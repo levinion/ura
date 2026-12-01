@@ -1,7 +1,8 @@
-#include "ura/render/raylib/renderer.hpp"
+#include "src/render/raylib/internal/renderer.hpp"
 #include "ura/core/log.hpp"
 
 #include <utility>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura::render::raylib {
 
@@ -51,23 +52,22 @@ namespace {
 
 } // namespace
 
-EffectProgram*
-effect_program_get(Renderer* renderer, const EffectInstance& instance) {
-  if (!renderer || !instance.active())
+EffectProgram* EffectManager::get_program(
+  Renderer&,
+  const EffectInstance& instance
+) {
+  if (!instance.active())
     return nullptr;
 
-  if (!renderer->effect_programs)
-    renderer->effect_programs = new EffectProgramCache;
-
-  auto& cache = *renderer->effect_programs;
+  auto& cache = this->programs;
   auto* key = instance.pipeline.get();
-  auto it = cache.programs.find(key);
-  if (it != cache.programs.end()) {
+  auto it = cache.find(key);
+  if (it != cache.end()) {
     auto existing = it->second.pipeline.lock();
     if (existing.get() == key)
       return it->second.failed ? nullptr : &it->second;
     effect_program_delete(it->second);
-    cache.programs.erase(it);
+    cache.erase(it);
   }
 
   EffectProgram program;
@@ -83,18 +83,16 @@ effect_program_get(Renderer* renderer, const EffectInstance& instance) {
     failed.handle = instance.pipeline->handle;
     failed.pipeline = instance.pipeline;
     failed.failed = true;
-    cache.programs.emplace(key, std::move(failed));
+    cache.emplace(key, std::move(failed));
     return nullptr;
   }
 
-  auto [inserted, _] = cache.programs.emplace(key, std::move(program));
+  auto [inserted, _] = cache.emplace(key, std::move(program));
   return &inserted->second;
 }
 
-void effect_programs_prune(Renderer* renderer) {
-  if (!renderer || !renderer->effect_programs)
-    return;
-  auto& programs = renderer->effect_programs->programs;
+void EffectManager::prune_programs() {
+  auto& programs = this->programs;
   for (auto it = programs.begin(); it != programs.end();) {
     if (!it->second.pipeline.expired()) {
       ++it;
@@ -105,13 +103,10 @@ void effect_programs_prune(Renderer* renderer) {
   }
 }
 
-void effect_programs_finish(Renderer* renderer) {
-  if (!renderer || !renderer->effect_programs)
-    return;
-  for (auto& [_, program] : renderer->effect_programs->programs)
+void EffectManager::finish_programs() {
+  for (auto& [_, program] : this->programs)
     effect_program_delete(program);
-  delete renderer->effect_programs;
-  renderer->effect_programs = nullptr;
+  this->programs.clear();
 }
 
 } // namespace ura::render::raylib

@@ -2,6 +2,7 @@
 #include "ura/core/server.hpp"
 #include "ura/seat/seat.hpp"
 #include "ura/view/view.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

@@ -1,8 +1,10 @@
-#include "ura/render/raylib/renderer.hpp"
+#include "src/render/raylib/internal/renderer.hpp"
 #include "ura/core/log.hpp"
 
 #include <cstdlib>
 #include <cstring>
+#include <new>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura::render::raylib {
 
@@ -160,6 +162,22 @@ static GLuint create_texture_object(
   return texture;
 }
 
+Texture::Texture() {
+  wl_list_init(&this->link);
+}
+
+Texture::~Texture() {
+  if (this->renderer) {
+    auto current = this->renderer->egl.make_current();
+    if (current.ok() && this->tex)
+      glDeleteTextures(1, &this->tex);
+  }
+
+  wl_list_remove(&this->link);
+  if (this->buffer)
+    wlr_buffer_unlock(this->buffer->buffer);
+}
+
 static Texture* texture_create(
   Renderer* renderer,
   uint32_t width,
@@ -168,7 +186,7 @@ static Texture* texture_create(
   bool has_alpha,
   bool mutable_texture
 ) {
-  auto* texture = static_cast<Texture*>(calloc(1, sizeof(Texture)));
+  auto* texture = new (std::nothrow) Texture();
   if (!texture)
     return nullptr;
 
@@ -189,7 +207,7 @@ static Texture* texture_create(
 }
 
 static Texture* texture_from_dmabuf(Renderer* renderer, wlr_buffer* buffer) {
-  Buffer* imported = buffer_get(renderer, buffer);
+  Buffer* imported = renderer->get_or_create_buffer(buffer);
   if (!imported)
     return nullptr;
 
@@ -216,9 +234,9 @@ static Texture* texture_from_dmabuf(Renderer* renderer, wlr_buffer* buffer) {
   if (!texture)
     return nullptr;
 
-  EglSavedContext saved {};
-  if (!egl_make_current(&renderer->egl, &saved)) {
-    texture_destroy(texture);
+  auto current = renderer->egl.make_current();
+  if (!current.ok()) {
+    delete texture;
     return nullptr;
   }
 
@@ -234,12 +252,10 @@ static Texture* texture_from_dmabuf(Renderer* renderer, wlr_buffer* buffer) {
 
   if (glGetError() != GL_NO_ERROR) {
     log::error("Failed to import DMA-BUF as GL texture");
-    egl_restore_context(&saved);
-    texture_destroy(texture);
+    delete texture;
     return nullptr;
   }
 
-  egl_restore_context(&saved);
 
   texture->buffer = imported;
   wlr_buffer_lock(buffer);
@@ -271,9 +287,9 @@ static Texture* texture_from_pixels(
     return nullptr;
   texture->drm_format = format;
 
-  EglSavedContext saved {};
-  if (!egl_make_current(&renderer->egl, &saved)) {
-    texture_destroy(texture);
+  auto current = renderer->egl.make_current();
+  if (!current.ok()) {
+    delete texture;
     return nullptr;
   }
 
@@ -286,17 +302,17 @@ static Texture* texture_from_pixels(
     stride
   );
 
-  egl_restore_context(&saved);
 
   if (!texture->tex) {
-    texture_destroy(texture);
+    delete texture;
     return nullptr;
   }
   return texture;
 }
 
-Texture* texture_from_buffer(Renderer* renderer, wlr_buffer* buffer) {
-  if (!renderer || !buffer)
+Texture* Texture::from_buffer(Renderer& renderer_ref, wlr_buffer* buffer) {
+  Renderer* renderer = &renderer_ref;
+  if (!buffer)
     return nullptr;
 
   wlr_dmabuf_attributes attributes {};
@@ -361,8 +377,8 @@ static bool texture_update_from_buffer(
   }
 
   Renderer* renderer = texture->renderer;
-  EglSavedContext saved {};
-  if (!egl_make_current(&renderer->egl, &saved)) {
+  auto current = renderer->egl.make_current();
+  if (!current.ok()) {
     wlr_buffer_end_data_ptr_access(buffer);
     return false;
   }
@@ -378,8 +394,7 @@ static bool texture_update_from_buffer(
     );
     if (!row) {
       glBindTexture(GL_TEXTURE_2D, 0);
-      egl_restore_context(&saved);
-      wlr_buffer_end_data_ptr_access(buffer);
+        wlr_buffer_end_data_ptr_access(buffer);
       return false;
     }
   }
@@ -426,7 +441,6 @@ static bool texture_update_from_buffer(
 
   free(row);
   glBindTexture(GL_TEXTURE_2D, 0);
-  egl_restore_context(&saved);
   wlr_buffer_end_data_ptr_access(buffer);
   return true;
 }
@@ -477,13 +491,12 @@ static bool texture_read_pixels(
     return false;
 
   Renderer* renderer = texture->renderer;
-  EglSavedContext saved {};
-  if (!egl_make_current(&renderer->egl, &saved))
+  auto current = renderer->egl.make_current();
+  if (!current.ok())
     return false;
 
   GLuint fbo = 0;
   if (!bind_texture_fbo(texture, &fbo)) {
-    egl_restore_context(&saved);
     return false;
   }
 
@@ -496,7 +509,6 @@ static bool texture_read_pixels(
     log::error("Unsupported readback format 0x{:x}", options->format);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &fbo);
-    egl_restore_context(&saved);
     return false;
   }
 
@@ -504,7 +516,6 @@ static bool texture_read_pixels(
   if (!row) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &fbo);
-    egl_restore_context(&saved);
     return false;
   }
 
@@ -533,7 +544,6 @@ static bool texture_read_pixels(
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDeleteFramebuffers(1, &fbo);
-  egl_restore_context(&saved);
   return glGetError() == GL_NO_ERROR;
 }
 
@@ -543,13 +553,12 @@ static uint32_t texture_preferred_read_format(wlr_texture* wlr_texture) {
     return DRM_FORMAT_INVALID;
 
   Renderer* renderer = texture->renderer;
-  EglSavedContext saved {};
-  if (!egl_make_current(&renderer->egl, &saved))
+  auto current = renderer->egl.make_current();
+  if (!current.ok())
     return DRM_FORMAT_INVALID;
 
   GLuint fbo = 0;
   if (!bind_texture_fbo(texture, &fbo)) {
-    egl_restore_context(&saved);
     return DRM_FORMAT_INVALID;
   }
 
@@ -560,7 +569,6 @@ static uint32_t texture_preferred_read_format(wlr_texture* wlr_texture) {
   glGetIntegerv(GL_ALPHA_BITS, &alpha_bits);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDeleteFramebuffers(1, &fbo);
-  egl_restore_context(&saved);
 
   const GlFormat* fmt = gl_format_from_gl(
     static_cast<GLenum>(gl_format),
@@ -572,31 +580,9 @@ static uint32_t texture_preferred_read_format(wlr_texture* wlr_texture) {
   return DRM_FORMAT_ARGB8888;
 }
 
-static void texture_destroy_impl(Texture* texture) {
-  if (!texture)
-    return;
-
-  Renderer* renderer = texture->renderer;
-  EglSavedContext saved {};
-  bool current = egl_make_current(&renderer->egl, &saved);
-  if (current && texture->tex)
-    glDeleteTextures(1, &texture->tex);
-  if (current)
-    egl_restore_context(&saved);
-
-  wl_list_remove(&texture->link);
-  if (texture->buffer)
-    wlr_buffer_unlock(texture->buffer->buffer);
-  free(texture);
-}
-
 static void handle_texture_destroy(wlr_texture* wlr_texture) {
   Texture* texture = wl_container_of(wlr_texture, texture, base);
-  texture_destroy_impl(texture);
-}
-
-void texture_destroy(Texture* texture) {
-  texture_destroy_impl(texture);
+  delete texture;
 }
 
 } // namespace ura::render::raylib

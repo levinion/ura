@@ -3,7 +3,7 @@
 #include "ura/core/entity.hpp"
 #include "ura/core/server.hpp"
 #include "ura/scene/components.hpp"
-#include "ura/ura.hpp"
+#include "ura/wlr_fwd.hpp"
 #include "ura/util/rect.hpp"
 #include "ura/util/tag.hpp"
 #include <array>

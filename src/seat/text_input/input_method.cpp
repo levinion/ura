@@ -4,6 +4,7 @@
 #include "ura/seat/text_input.hpp"
 #include "ura/view/client.hpp"
 #include "ura/view/view.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

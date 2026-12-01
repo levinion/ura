@@ -2,7 +2,7 @@
 
 #include "ura/core/entity.hpp"
 #include <memory>
-#include "ura/ura.hpp"
+#include "ura/wlr_fwd.hpp"
 #include "ura/view/output.hpp"
 
 namespace ura {

@@ -57,6 +57,7 @@ animation_tests = executable(
   '../src/core/entity.cpp',
   '../src/scene/scene.cpp',
   '../src/scene/animation_system.cpp',
+  '../src/scene/frame_clock.cpp',
   '../src/util/tag.cpp',
   dependencies: test_deps,
   include_directories: test_includes,
@@ -72,6 +73,7 @@ test('ura-animation-transition-move-merge', animation_tests, args: ['transition-
 test('ura-animation-destroy-on-finish', animation_tests, args: ['destroy-on-finish'])
 test('ura-animation-effect-uniform', animation_tests, args: ['effect-uniform'])
 test('ura-animation-rotation', animation_tests, args: ['rotation'])
+test('ura-animation-frame-tick', animation_tests, args: ['frame-tick'])
 
 worker_pool_tests = executable(
   'ura-worker-pool-tests',

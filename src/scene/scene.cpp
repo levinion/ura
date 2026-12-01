@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "ura/scene/layer.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

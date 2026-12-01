@@ -6,6 +6,7 @@
 #include "ura/view/view.hpp"
 #include "ura/seat/seat.hpp"
 #include "ura/core/lua.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 namespace {

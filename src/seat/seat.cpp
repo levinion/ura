@@ -1,4 +1,4 @@
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 #include "ura/util/flexible.hpp"
 #include "ura/core/server.hpp"
 #include "ura/core/runtime.hpp"

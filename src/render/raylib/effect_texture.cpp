@@ -1,21 +1,11 @@
-#include "ura/render/raylib/renderer.hpp"
+#include "src/render/raylib/internal/renderer.hpp"
 
 #include <memory>
 #include <unordered_map>
 #include <utility>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura::render::raylib {
-
-struct EffectTextureProgram {
-  std::weak_ptr<const EffectTexture> texture;
-  GLuint id = 0;
-  int width = 0;
-  int height = 0;
-};
-
-struct EffectTextureCache {
-  std::unordered_map<const EffectTexture*, EffectTextureProgram> textures;
-};
 
 static void effect_texture_destroy(EffectTextureProgram& program) {
   if (program.id)
@@ -25,8 +15,11 @@ static void effect_texture_destroy(EffectTextureProgram& program) {
   program.height = 0;
 }
 
-GLuint effect_texture_get(Renderer* renderer, const EffectTexture& texture) {
-  if (!renderer || texture.width <= 0 || texture.height <= 0)
+GLuint EffectManager::get_texture(
+  Renderer&,
+  const EffectTexture& texture
+) {
+  if (texture.width <= 0 || texture.height <= 0)
     return 0;
   if (
     texture.pixels.size()
@@ -41,18 +34,15 @@ GLuint effect_texture_get(Renderer* renderer, const EffectTexture& texture) {
   )
     return 0;
 
-  if (!renderer->effect_textures)
-    renderer->effect_textures = new EffectTextureCache;
-
   auto* key = &texture; // Lifetime is anchored by the pipeline shared_ptr.
-  auto& cache = *renderer->effect_textures;
-  auto it = cache.textures.find(key);
-  if (it != cache.textures.end()) {
+  auto& cache = this->textures;
+  auto it = cache.find(key);
+  if (it != cache.end()) {
     auto existing = it->second.texture.lock();
     if (existing.get() == key)
       return it->second.id;
     effect_texture_destroy(it->second);
-    cache.textures.erase(it);
+    cache.erase(it);
   }
 
   EffectTextureProgram program;
@@ -79,14 +69,12 @@ GLuint effect_texture_get(Renderer* renderer, const EffectTexture& texture) {
 
   program.width = texture.width;
   program.height = texture.height;
-  auto [inserted, _] = cache.textures.emplace(key, std::move(program));
+  auto [inserted, _] = cache.emplace(key, std::move(program));
   return inserted->second.id;
 }
 
-void effect_textures_prune(Renderer* renderer) {
-  if (!renderer || !renderer->effect_textures)
-    return;
-  auto& textures = renderer->effect_textures->textures;
+void EffectManager::prune_textures() {
+  auto& textures = this->textures;
   for (auto it = textures.begin(); it != textures.end();) {
     if (!it->second.texture.expired()) {
       ++it;
@@ -97,13 +85,10 @@ void effect_textures_prune(Renderer* renderer) {
   }
 }
 
-void effect_textures_finish(Renderer* renderer) {
-  if (!renderer || !renderer->effect_textures)
-    return;
-  for (auto& [_, texture] : renderer->effect_textures->textures)
+void EffectManager::finish_textures() {
+  for (auto& [_, texture] : this->textures)
     effect_texture_destroy(texture);
-  delete renderer->effect_textures;
-  renderer->effect_textures = nullptr;
+  this->textures.clear();
 }
 
 } // namespace ura::render::raylib

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "ura/scene/frame_plan.hpp"
@@ -21,7 +22,8 @@ public:
     const OutputFrameState& output,
     const OutputState& previous,
     OutputState& next,
-    const FrameWorldSnapshot& world
+    const FrameWorldSnapshot& world,
+    FramePlan&& reuse = {}
   );
   void finish_plan(UraOutput* output, FramePlan& plan);
   void commit_state(UraOutput* output, OutputState&& next);
@@ -59,6 +61,15 @@ public:
     double rotation_center_y = 0.0;
   };
 
+  struct Scratch {
+    std::vector<PreviousSurface> surfaces;
+    std::vector<PreviousRect> rects;
+    // Flat identity -> index table. A vector keeps its capacity across frames
+    // and avoids unordered_map node churn for the small surface counts that
+    // are typical for a single output.
+    std::vector<std::pair<uint64_t, std::size_t>> surface_index;
+  };
+
   struct OutputState {
     bool initialized = false;
     wlr_box logical_box {};
@@ -74,6 +85,7 @@ public:
   };
 
   std::unordered_map<UraOutput*, OutputState> outputs;
+  std::unordered_map<UraOutput*, Scratch> scratches;
 };
 
 } // namespace ura

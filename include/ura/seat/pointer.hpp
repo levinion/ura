@@ -1,6 +1,11 @@
 #pragma once
 
-#include "ura/ura.hpp"
+#include <optional>
+#include <string>
+
+struct libinput_device;
+
+#include "ura/wlr_fwd.hpp"
 #include "sol/sol.hpp" // IWYU pragma: keep
 
 namespace ura {

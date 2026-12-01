@@ -1,5 +1,6 @@
 #include "ura/seat/text_input.hpp"
 #include <algorithm>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

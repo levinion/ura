@@ -3,7 +3,7 @@
 #include "ura/core/runtime.hpp"
 #include "ura/seat/pointer.hpp"
 #include "ura/seat/seat.hpp"
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

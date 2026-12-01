@@ -2,6 +2,7 @@
 #include "ura/core/callback.hpp"
 #include "ura/seat/cursor.hpp"
 #include "ura/seat/seat.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

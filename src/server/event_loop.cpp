@@ -7,7 +7,7 @@
 #include "ura/core/server.hpp"
 #include "ura/core/callback.hpp"
 #include "ura/core/runtime.hpp"
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 #include "ura/view/view.hpp"
 #include "ura/core/lua.hpp"
 #include "ura/render/raylib/raylib_renderer.hpp"
@@ -317,6 +317,10 @@ Status UraServer::run() {
   // wayland event_loop
   RETURN_IF_ERROR(
     this->dispatcher->add_task(wl_event_loop_get_fd(event_loop), [=, this]() {
+      // All output frame callbacks handled by this dispatch share one
+      // animation sample. This prevents a second output from moving
+      // SceneNode bounds again and rebuilding FrameWorldSnapshot.
+      this->view->advance_frame_epoch();
       if (wl_event_loop_dispatch(event_loop, 0) == -1)
         return false;
       wl_display_flush_clients(this->display);

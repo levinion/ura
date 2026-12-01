@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

@@ -10,6 +10,7 @@
 #include "ura/seat/seat.hpp"
 #include "ura/seat/text_input.hpp"
 #include "ura/core/server.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 
@@ -254,10 +255,39 @@ void UraView::schedule_visual_change(
   (void)scheduled;
 }
 
-void UraView::tick_animations() {
+bool UraView::begin_frame(AnimationTimePoint now) {
   if (!this->animations)
-    return;
-  this->animations->tick(AnimationClock::now());
+    return false;
+  if (!this->frame_clock.begin_frame(now, this->frame_epoch))
+    return false;
+
+  auto changed = this->animations->tick(now);
+  if (changed) {
+    // `tick()` already damages the nodes whose bounds/opacity/effect changed
+    // through UraScene's visual-dirty callback. Scheduling here only keeps the
+    // animation clock moving when the change was internal (for example a
+    // commit-first timeout that reused the current rectangle); it must not
+    // invalidate the world again, or every animation frame would rebuild the
+    // snapshot for every output.
+    this->schedule_animation_frame();
+  }
+  return changed;
+}
+
+void UraView::end_frame() {
+  if (this->animations)
+    this->animations->flush_pending_destroys();
+}
+
+void UraView::advance_frame_epoch() {
+  ++this->frame_epoch;
+}
+
+void UraView::schedule_animation_frame() {
+  for (auto& [name, output] : this->outputs) {
+    if (output && output->output && output->output->enabled)
+      wlr_output_schedule_frame(output->output);
+  }
 }
 
 UraOutput* UraView::current_output() {
@@ -402,15 +432,15 @@ std::optional<UraClient> UraView::client_at(double lx, double ly) {
   return {};
 }
 
-int UraView::get_z_index_by_type(zwlr_layer_shell_v1_layer type) {
+int UraView::get_z_index_by_type(UraLayerShellLayer type) {
   switch (type) {
-    case ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND:
+    case UraLayerShellLayer::Background:
       return UraSceneLayer::Background;
-    case ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM:
+    case UraLayerShellLayer::Bottom:
       return UraSceneLayer::Bottom;
-    case ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
+    case UraLayerShellLayer::Overlay:
       return UraSceneLayer::Overlay;
-    case ZWLR_LAYER_SHELL_V1_LAYER_TOP:
+    case UraLayerShellLayer::Top:
       return UraSceneLayer::Top;
     default:
       std::unreachable();

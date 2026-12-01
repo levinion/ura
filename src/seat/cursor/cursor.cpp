@@ -6,7 +6,7 @@
 #include "ura/view/view.hpp"
 #include "ura/core/runtime.hpp"
 #include "ura/core/server.hpp"
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 #include "ura/core/callback.hpp"
 #include "ura/seat/seat.hpp"
 #include "ura/view/view.hpp"

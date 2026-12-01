@@ -9,6 +9,7 @@
 #include "ura/scene/frame_world.hpp"
 #include "ura/view/output.hpp"
 #include "ura/view/view.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 
@@ -49,6 +50,7 @@ namespace {
       .software_cursor = has_software_cursor(output->output),
       .damage_ring = output->damage_ring(),
       .background_color = output->background_color,
+      .attach_render_locks = output->output->attach_render_locks,
     };
   }
 
@@ -149,6 +151,7 @@ void UraFrameScheduler::invalidate_output(UraOutput* output) {
   this->cancel_retry(output);
   this->plans.erase(output);
   this->pending_states.erase(output);
+  this->spare_plans.erase(output);
   this->active_outputs.erase(output);
   this->dirty_outputs.erase(output);
   this->planner.reset_output(output);
@@ -159,8 +162,36 @@ void UraFrameScheduler::invalidate_output(UraOutput* output) {
 void UraFrameScheduler::ensure_world() {
   if (!this->world_dirty)
     return;
-  this->world = build_frame_world();
+  this->world_builder.build(this->world);
   this->world_dirty = false;
+}
+
+FramePlan UraFrameScheduler::take_spare(UraOutput* output) {
+  auto it = this->spare_plans.find(output);
+  if (it == this->spare_plans.end())
+    return {};
+  auto plan = std::move(it->second);
+  this->spare_plans.erase(it);
+  return plan;
+}
+
+void UraFrameScheduler::recycle(UraOutput* output, FramePlan&& plan) {
+  if (!output)
+    return;
+  plan.output = nullptr;
+  plan.damage_ring = nullptr;
+  plan.render_timeline = nullptr;
+  plan.render_point = 0;
+  plan.logical_box = {};
+  plan.background_color = { { 0.f, 0.f, 0.f, 1.f } };
+  plan.surfaces.clear();
+  plan.rects.clear();
+  plan.operations.clear();
+  plan.damage.clear();
+  plan.full_redraw = false;
+  plan.retained_buffers = nullptr;
+  plan.allow_direct_scanout = false;
+  this->spare_plans[output] = std::move(plan);
 }
 
 void UraFrameScheduler::rebuild_all() {
@@ -195,6 +226,9 @@ void UraFrameScheduler::rebuild_all() {
   this->active_outputs = std::move(next_active);
 
   std::vector<FramePlan> results(outputs.size());
+  std::vector<FramePlan> reuse(outputs.size());
+  for (std::size_t i = 0; i < outputs.size(); ++i)
+    reuse[i] = this->take_spare(outputs[i].output);
   auto estimated_work = outputs.size() * this->world.operations.size();
   this->pool
     .parallel_for(outputs.size(), estimated_work, [&](std::size_t index) {
@@ -202,7 +236,8 @@ void UraFrameScheduler::rebuild_all() {
         outputs[index],
         *previous_states[index],
         next_states[index],
-        this->world
+        this->world,
+        std::move(reuse[index])
       );
     });
   auto after_plan = UraFrameProfiler::Clock::now();
@@ -243,6 +278,7 @@ void UraFrameScheduler::rebuild_output(UraOutput* output) {
   if (!state || !state->enabled) {
     this->planner.reset_output(output);
     this->plans.erase(output);
+    this->spare_plans.erase(output);
     this->dirty_outputs.erase(output);
     this->active_outputs.erase(output);
     return;
@@ -250,7 +286,13 @@ void UraFrameScheduler::rebuild_output(UraOutput* output) {
 
   auto* previous = this->planner.prepare_output(output);
   UraFramePlanner::OutputState next;
-  auto plan = this->planner.build(*state, *previous, next, this->world);
+  auto plan = this->planner.build(
+    *state,
+    *previous,
+    next,
+    this->world,
+    this->take_spare(output)
+  );
   auto after_plan = UraFrameProfiler::Clock::now();
   this->planner.finish_plan(output, plan);
   auto after_merge = UraFrameProfiler::Clock::now();
@@ -283,11 +325,18 @@ FramePlan UraFrameScheduler::build_single(UraOutput* output) {
   auto state = make_output_state(output);
   if (!state) {
     this->planner.reset_output(output);
+    this->spare_plans.erase(output);
     return {};
   }
   auto* previous = this->planner.prepare_output(output);
   UraFramePlanner::OutputState next;
-  auto plan = this->planner.build(*state, *previous, next, this->world);
+  auto plan = this->planner.build(
+    *state,
+    *previous,
+    next,
+    this->world,
+    this->take_spare(output)
+  );
   this->planner.finish_plan(output, plan);
   this->pending_states[output] = std::move(next);
   return plan;
@@ -335,6 +384,7 @@ void UraFrameScheduler::remove(UraOutput* output) {
   this->cancel_retry(output);
   this->plans.erase(output);
   this->pending_states.erase(output);
+  this->spare_plans.erase(output);
   this->active_outputs.erase(output);
   this->dirty_outputs.erase(output);
   this->planner.remove(output);

@@ -6,8 +6,9 @@
 #include <string_view>
 #include <vector>
 
+#include "ura/geometry_types.hpp"
 #include "ura/render/effect.hpp"
-#include "ura/ura.hpp"
+#include "ura/wlr_fwd.hpp"
 
 namespace ura {
 
@@ -105,6 +106,9 @@ struct OutputFrameState {
   bool software_cursor = false;
   wlr_damage_ring* damage_ring = nullptr;
   std::array<float, 4> background_color { { 0.f, 0.f, 0.f, 1.f } };
+  // Capture protocols lock attach_render while they wait for a buffer
+  // commit. Such a frame must be rendered even when the scene has no damage.
+  int attach_render_locks = 0;
 };
 
 struct FrameOperation {

@@ -3,6 +3,7 @@
 #include "ura/core/runtime.hpp"
 #include "ura/view/layer_shell.hpp"
 #include "ura/view/output.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 void on_layer_shell_new_surface(wl_listener* listener, void* data) {

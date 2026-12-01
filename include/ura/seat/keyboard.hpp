@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ura/core/server.hpp"
+#include "ura/wlr_fwd.hpp"
 
 namespace ura {
 

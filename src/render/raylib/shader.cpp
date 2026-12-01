@@ -1,4 +1,4 @@
-#include "ura/render/raylib/renderer.hpp"
+#include "src/render/raylib/internal/renderer.hpp"
 #include "ura/core/log.hpp"
 
 #include <raymath.h>
@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura::render::raylib {
 

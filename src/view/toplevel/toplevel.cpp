@@ -5,7 +5,7 @@
 #include "ura/scene/animation_system.hpp"
 #include "ura/scene/layer.hpp"
 #include "ura/util/flexible.hpp"
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 #include "ura/util/rgb.hpp"
 #include "ura/util/vec.hpp"
 #include "ura/core/runtime.hpp"

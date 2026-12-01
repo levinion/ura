@@ -2,6 +2,7 @@
 #include <iostream>
 #include <string_view>
 #include <sol/sol.hpp>
+#include "src/internal/wlr_headers.hpp"
 
 namespace {
 

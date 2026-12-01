@@ -3,6 +3,7 @@
 #include "ura/core/runtime.hpp"
 #include "ura/seat/seat.hpp"
 #include "ura/seat/keyboard.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

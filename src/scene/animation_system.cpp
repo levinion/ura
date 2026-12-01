@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "ura/scene/scene.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 
@@ -345,6 +346,9 @@ bool UraAnimationSystem::tick(AnimationTimePoint now) {
   for (auto [entity, animation] : animations.each()) {
     if (animation.destroy_pending && !animation.running) {
       finished.push_back(entity);
+      // Mark it as queued so a second tick before the deferred flush does not
+      // enqueue the same entity again.
+      animation.destroy_pending = false;
       continue;
     }
     if (!animation.running)
@@ -439,18 +443,31 @@ bool UraAnimationSystem::tick(AnimationTimePoint now) {
     }
   }
 
-  for (auto entity : finished) {
+  this->pending_destroy.insert(
+    this->pending_destroy.end(),
+    finished.begin(),
+    finished.end()
+  );
+
+  return changed;
+}
+
+void UraAnimationSystem::flush_pending_destroys() {
+  if (this->pending_destroy.empty())
+    return;
+
+  auto pending = std::move(this->pending_destroy);
+  this->pending_destroy.clear();
+  for (auto entity : pending) {
+    if (!this->scene.raw().valid(entity))
+      continue;
     if (this->destroy_callback) {
       this->destroy_callback(entity);
       continue;
     }
-    if (this->scene.raw().valid(entity)) {
-      this->scene.raw().destroy(entity);
-      this->scene.invalidate();
-    }
+    this->scene.raw().destroy(entity);
+    this->scene.invalidate();
   }
-
-  return changed;
 }
 
 void UraAnimationSystem::set_destroy_callback(

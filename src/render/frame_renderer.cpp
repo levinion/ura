@@ -6,7 +6,7 @@
 #include <optional>
 #include <vector>
 
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 extern "C" {
 #include <wlr/render/swapchain.h>

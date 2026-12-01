@@ -2,6 +2,7 @@
 #include "ura/core/callback.hpp"
 #include "ura/core/runtime.hpp"
 #include "ura/view/toplevel.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

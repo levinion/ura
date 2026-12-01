@@ -1,7 +1,7 @@
 #pragma once
 
 #include <memory>
-#include "ura/ura.hpp"
+#include "ura/wlr_fwd.hpp"
 #include "ura/core/dispatcher.hpp"
 #include "ipc.hpp"
 #include "ura/core/entity.hpp"

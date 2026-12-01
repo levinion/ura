@@ -1,4 +1,4 @@
-#include "ura/render/raylib/renderer.hpp"
+#include "src/render/raylib/internal/renderer.hpp"
 #include "ura/core/log.hpp"
 
 #include <fcntl.h>
@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura::render::raylib {
 
@@ -297,11 +298,16 @@ static void drop_gbm_for_surfaceless(EglContext* egl) {
 }
 
 bool egl_context_init(EglContext* egl, wlr_backend* backend) {
-  memset(egl, 0, sizeof(*egl));
   egl->display = EGL_NO_DISPLAY;
   egl->context = EGL_NO_CONTEXT;
   egl->surface = EGL_NO_SURFACE;
+  egl->config = nullptr;
   egl->drm_fd = -1;
+  egl->gbm_device = nullptr;
+  egl->owns_drm_fd = false;
+  egl->owns_gbm_device = false;
+  egl->surfaceless = false;
+  egl->display_backend = nullptr;
 
   resolve_drm_fd(egl, backend);
 
@@ -488,6 +494,40 @@ void egl_restore_context(const EglSavedContext* saved) {
     saved->read_surface,
     saved->context
   );
+}
+
+EglContext::EglContext() = default;
+
+EglContext::~EglContext() {
+  this->finish();
+}
+
+bool EglContext::init(wlr_backend* backend) {
+  return egl_context_init(this, backend);
+}
+
+void EglContext::finish() {
+  wlr_drm_format_set_finish(&this->texture_formats);
+  wlr_drm_format_set_finish(&this->render_formats);
+  wlr_drm_format_set_finish(&this->shm_formats);
+  egl_context_finish(this);
+}
+
+bool EglContext::valid() const noexcept {
+  return this->display != EGL_NO_DISPLAY && this->context != EGL_NO_CONTEXT;
+}
+
+EglContext::ScopedCurrent EglContext::make_current() noexcept {
+  return ScopedCurrent(*this);
+}
+
+EglContext::ScopedCurrent::ScopedCurrent(EglContext& egl) noexcept {
+  this->active_ = egl_make_current(&egl, &this->saved_);
+}
+
+EglContext::ScopedCurrent::~ScopedCurrent() noexcept {
+  if (this->active_)
+    egl_restore_context(&this->saved_);
 }
 
 } // namespace ura::render::raylib

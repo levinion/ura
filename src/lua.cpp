@@ -10,6 +10,7 @@
 #include <sol/property.hpp>
 #include <sol/state_handling.hpp>
 #include <string>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

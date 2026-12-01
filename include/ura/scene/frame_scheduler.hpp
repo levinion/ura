@@ -5,6 +5,7 @@
 #include <unordered_set>
 
 #include "ura/scene/frame_plan.hpp"
+#include "ura/scene/frame_world.hpp"
 #include "ura/scene/frame_planner.hpp"
 #include "ura/util/worker_pool.hpp"
 
@@ -25,6 +26,9 @@ public:
 
   FramePlan take(UraOutput* output);
   void commit(UraOutput* output);
+  // Returns a consumed plan to the per-output spare slot so its vectors can be
+  // reused by the next build.
+  void recycle(UraOutput* output, FramePlan&& plan);
   // A transient render failure: keep enter/leave state, force full damage and
   // retry after a short backoff.
   void abort_frame(UraOutput* output);
@@ -43,6 +47,7 @@ private:
   UraFramePlanner& planner;
   UraFrameProfiler& profiler;
   UraWorkerPool pool;
+  UraFrameWorldBuilder world_builder;
   FrameWorldSnapshot world;
 
   struct CachedPlan {
@@ -55,10 +60,12 @@ private:
   std::unordered_set<UraOutput*> dirty_outputs;
   std::unordered_set<UraOutput*> active_outputs;
   std::unordered_map<UraOutput*, CachedPlan> plans;
+  std::unordered_map<UraOutput*, FramePlan> spare_plans;
   std::unordered_map<UraOutput*, UraFramePlanner::OutputState> pending_states;
   std::unordered_map<UraOutput*, std::unique_ptr<RetryState>> retries;
 
   void ensure_world();
+  FramePlan take_spare(UraOutput* output);
   void schedule_retry(UraOutput* output);
   void cancel_retry(UraOutput* output);
   static int handle_retry(void* data);

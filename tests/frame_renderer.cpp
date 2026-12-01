@@ -2,6 +2,7 @@
 
 #include "ura/render/frame_renderer.hpp"
 #include "ura/render/raylib/raylib_renderer.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 extern "C" {
 #include <drm_fourcc.h>

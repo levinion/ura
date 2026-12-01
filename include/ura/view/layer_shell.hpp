@@ -2,7 +2,9 @@
 
 #include "ura/core/entity.hpp"
 #include "ura/scene/components.hpp"
-#include "ura/ura.hpp"
+#include "ura/scene/layer.hpp"
+#include "ura/geometry_types.hpp"
+#include "ura/wlr_fwd.hpp"
 #include <string>
 
 namespace ura {
@@ -15,7 +17,7 @@ public:
   entt::entity entity { entt::null };
   wlr_layer_surface_v1* layer_surface;
   std::string output;
-  zwlr_layer_shell_v1_layer layer;
+  UraLayerShellLayer layer;
   uint64_t lru;
 
   const WindowLayout& layout();

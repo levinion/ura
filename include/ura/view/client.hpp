@@ -39,30 +39,11 @@ public:
     std::unreachable();
   }
 
-  template<typename T>
-  static UraClient from(T t) {
-    auto client = UraClient();
-    if constexpr (std::is_same_v<T, wlr_surface*>) {
-      client.type = get_surface_type(t);
-      client.surface = t;
-    } else if constexpr (std::is_same_v<T, UraToplevel*>) {
-      client.surface =
-        static_cast<UraToplevel*>(t)->xdg_toplevel->base->surface;
-      client.type = UraSurfaceType::Toplevel;
-    } else if constexpr (std::is_same_v<T, UraLayerShell*>) {
-      client.surface = static_cast<UraLayerShell*>(t)->layer_surface->surface;
-      client.type = UraSurfaceType::LayerShell;
-    } else if constexpr (std::is_same_v<T, UraPopup*>) {
-      client.surface = static_cast<UraPopup*>(t)->xdg_popup->base->surface;
-      client.type = UraSurfaceType::Popup;
-    } else if constexpr (std::is_same_v<T, UraSessionLockSurface*>) {
-      client.surface = static_cast<UraSessionLockSurface*>(t)->surface->surface;
-      client.type = UraSurfaceType::SessionLock;
-    } else {
-      std::unreachable();
-    }
-    return client;
-  }
+  static UraClient from(wlr_surface* surface);
+  static UraClient from(UraToplevel* toplevel);
+  static UraClient from(UraLayerShell* layer_shell);
+  static UraClient from(UraPopup* popup);
+  static UraClient from(UraSessionLockSurface* session_lock);
 
   static UraClient null() {
     auto client = UraClient();

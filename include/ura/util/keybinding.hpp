@@ -1,12 +1,13 @@
 #pragma once
 #include <wayland-server-protocol.h>
+#include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
-#include "ura/ura.hpp"
+#include "ura/util/modifier.hpp"
 #include "ura/util/string.hpp"
 #include <linux/input-event-codes.h>
 
@@ -42,21 +43,21 @@ inline std::optional<uint64_t> get_keybinding_id(std::string_view pattern) {
     for (std::size_t i = 0; i < keys.size() - 1; i++) {
       auto m = keys[i];
       if (m == "super") {
-        mod |= WLR_MODIFIER_LOGO;
+        mod |= ModifierLogo;
       } else if (m == "alt") {
-        mod |= WLR_MODIFIER_ALT;
+        mod |= ModifierAlt;
       } else if (m == "ctrl") {
-        mod |= WLR_MODIFIER_CTRL;
+        mod |= ModifierCtrl;
       } else if (m == "shift") {
-        mod |= WLR_MODIFIER_SHIFT;
+        mod |= ModifierShift;
       } else if (m == "caps") {
-        mod |= WLR_MODIFIER_CAPS;
+        mod |= ModifierCaps;
       } else if (m == "mod2") {
-        mod |= WLR_MODIFIER_MOD2;
+        mod |= ModifierMod2;
       } else if (m == "mod3") {
-        mod |= WLR_MODIFIER_MOD3;
+        mod |= ModifierMod3;
       } else if (m == "mod5") {
-        mod |= WLR_MODIFIER_MOD5;
+        mod |= ModifierMod5;
       } else {
         return {};
       }
@@ -68,7 +69,7 @@ inline std::optional<uint64_t> get_keybinding_id(std::string_view pattern) {
   );
 
   // if shift is pressed, then upper sym should be binded
-  if (mod & WLR_MODIFIER_SHIFT && sym >= XKB_KEY_a && sym <= XKB_KEY_z) {
+  if (mod & ModifierShift && sym >= XKB_KEY_a && sym <= XKB_KEY_z) {
     sym -= (XKB_KEY_a - XKB_KEY_A);
   }
 

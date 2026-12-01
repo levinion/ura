@@ -5,6 +5,7 @@
 #include "ura/core/server.hpp"
 #include "ura/core/callback.hpp"
 #include "ura/core/lua.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 // create a new toplevel

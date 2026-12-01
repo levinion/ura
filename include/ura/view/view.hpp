@@ -2,16 +2,22 @@
 
 #include <memory>
 #include <unordered_map>
-#include "ura/ura.hpp"
+#include "ura/geometry_types.hpp"
+#include "ura/wlr_fwd.hpp"
+#include "ura/scene/frame_clock.hpp"
 #include "ura/scene/frame_planner.hpp"
 #include "ura/scene/frame_profile.hpp"
 #include "ura/scene/frame_scheduler.hpp"
+#include "ura/scene/layer.hpp"
 #include "ura/scene/scene.hpp"
 #include "ura/view/output.hpp"
 
 namespace ura {
 
 class UraAnimationSystem;
+class UraClient;
+class UraLayerShell;
+class UraToplevel;
 
 // One immutable surface captured from a client surface tree. Positions are in
 // window-content coordinates (relative to the xdg window geometry origin).
@@ -57,7 +63,7 @@ public:
   UraOutput* get_output_by_name(std::string_view name);
   std::optional<UraClient> foreground_client();
   std::optional<UraClient> client_at(double lx, double ly);
-  int get_z_index_by_type(zwlr_layer_shell_v1_layer type);
+  int get_z_index_by_type(UraLayerShellLayer type);
   Vec<UraLayerShell*> layer_shells();
   void notify_scale(wlr_surface* surface, double scale);
   void track_surface(wlr_surface* surface);
@@ -68,7 +74,15 @@ public:
     const Rect<double>& previous,
     const Rect<double>& current
   );
-  void tick_animations();
+  // Samples animations at most once per frame epoch. The first output frame
+  // in an event-loop dispatch performs the sample; later outputs reuse it.
+  // Returns true when animation state changed.
+  bool begin_frame(AnimationTimePoint now);
+  // Runs after planning/rendering, when the current FramePlan no longer holds
+  // any pointers to scene entities that may be destroyed by close animations.
+  void end_frame();
+  // Advances the shared frame epoch once per event-loop dispatch.
+  void advance_frame_epoch();
 
 private:
   struct SurfaceListener;
@@ -77,6 +91,10 @@ private:
   std::unordered_map<uint64_t, RenderTargetResource> render_targets;
   uint64_t next_render_target = 1;
   uint64_t next_content_id = 1;
+  UraFrameClock frame_clock;
+  uint64_t frame_epoch = 0;
+
+  void schedule_animation_frame();
 
   static void handle_surface_commit(wl_listener* listener, void* data);
   static void handle_surface_destroy(wl_listener* listener, void* data);

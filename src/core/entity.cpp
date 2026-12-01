@@ -1,5 +1,6 @@
 #include "ura/core/entity.hpp"
 #include <limits>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

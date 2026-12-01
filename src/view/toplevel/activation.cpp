@@ -1,6 +1,7 @@
 #include "ura/core/callback.hpp"
 #include "ura/view/client.hpp"
 #include "ura/view/toplevel.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 void on_activation_request_activate(wl_listener* listener, void* data) {

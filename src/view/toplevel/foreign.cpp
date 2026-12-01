@@ -1,7 +1,7 @@
 #include "ura/view/toplevel.hpp"
 #include "ura/view/output.hpp"
 #include "ura/core/server.hpp"
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 #include "ura/core/callback.hpp"
 #include "ura/core/lua.hpp"
 

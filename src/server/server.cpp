@@ -4,7 +4,7 @@
 #include "ura/core/runtime.hpp" // IWYU pragma: keep
 #include "ura/seat/keyboard.hpp" // IWYU pragma: keep
 #include "ura/view/toplevel.hpp" // IWYU pragma: keep
-#include "ura/ura.hpp" // IWYU pragma: keep
+#include "src/internal/wlr_headers.hpp" // IWYU pragma: keep
 #include "ura/view/layer_shell.hpp" // IWYU pragma: keep
 #include "ura/seat/seat.hpp" // IWYU pragma: keep
 #include "ura/core/lua.hpp" // IWYU pragma: keep

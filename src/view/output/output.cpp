@@ -7,7 +7,7 @@
 #include "ura/core/server.hpp"
 #include "ura/core/runtime.hpp"
 #include "ura/core/callback.hpp"
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 #include "ura/util/rgb.hpp"
 #include "ura/util/vec.hpp"
 #include "ura/util/tag.hpp"
@@ -22,6 +22,39 @@
 #include "ura/seat/seat.hpp"
 
 namespace ura {
+
+namespace {
+
+  struct FrameEndGuard {
+    UraView* view;
+
+    ~FrameEndGuard() {
+      if (this->view)
+        this->view->end_frame();
+    }
+  };
+
+  struct PlanRecycleGuard {
+    UraFrameScheduler* scheduler;
+    UraOutput* output;
+    FramePlan* plan;
+
+    ~PlanRecycleGuard() {
+      if (this->scheduler && this->plan)
+        this->scheduler->recycle(this->output, std::move(*this->plan));
+    }
+  };
+
+} // namespace
+
+UraOutput::UraOutput() = default;
+
+UraOutput::~UraOutput() {
+  if (this->frame_damage_ring) {
+    wlr_damage_ring_finish(this->frame_damage_ring.get());
+    this->frame_damage_ring.reset();
+  }
+}
 
 void UraOutput::init(wlr_output* _wlr_output) {
   auto server = UraServer::get_instance();
@@ -43,7 +76,8 @@ void UraOutput::init(wlr_output* _wlr_output) {
   std::ranges::sort(this->tags, TagLess {});
 
   this->background_color = util::hex2rgba("#1D727A").value();
-  wlr_damage_ring_init(&this->frame_damage_ring);
+  this->frame_damage_ring = std::make_unique<wlr_damage_ring>();
+  wlr_damage_ring_init(this->frame_damage_ring.get());
 
   // bind render and allocator to this output
   wlr_output_init_render(_wlr_output, server->allocator, server->renderer);
@@ -196,7 +230,7 @@ float UraOutput::scale() {
 }
 
 wlr_damage_ring* UraOutput::damage_ring() {
-  return &this->frame_damage_ring;
+  return this->frame_damage_ring.get();
 }
 
 std::array<wlr_buffer*, 2>* UraOutput::retained_buffers() {
@@ -205,8 +239,30 @@ std::array<wlr_buffer*, 2>* UraOutput::retained_buffers() {
 
 void UraOutput::commit() {
   auto server = UraServer::get_instance();
-  server->view->tick_animations();
-  auto plan = server->view->frame_scheduler->take(this);
+  auto* view = server->view.get();
+  view->begin_frame(AnimationClock::now());
+  // Close animations may finish during the tick above. Keep their SceneNode
+  // and render-target alive until this output has finished planning and
+  // rendering, then destroy them outside the FramePlan lifetime.
+  FrameEndGuard frame_end { view };
+  // screencopy/ext-image-copy protocols set needs_frame and lock attach_render
+  // while they wait for a buffer commit. They need a real frame even when the
+  // scene has no damage, otherwise the capture blocks until some unrelated
+  // repaint happens.
+  if (this->output->attach_render_locks > 0)
+    view->frame_scheduler->mark_output_dirty(this);
+  auto plan = view->frame_scheduler->take(this);
+  // Defensive fallback: if a cached plan was produced before the capture lock
+  // became visible, force the frame to be composited instead of skipped.
+  if (this->output->attach_render_locks > 0 && !plan.full_redraw) {
+    plan.full_redraw = true;
+    plan.damage.push_back(plan.logical_box);
+  }
+  PlanRecycleGuard plan_recycle {
+    view->frame_scheduler.get(),
+    this,
+    &plan,
+  };
   plan.retained_buffers = this->retained_buffers();
   if (this->render_timeline) {
     plan.render_timeline = this->render_timeline;
@@ -289,7 +345,10 @@ void UraOutput::destroy() {
       buffer = nullptr;
     }
   }
-  wlr_damage_ring_finish(&this->frame_damage_ring);
+  if (this->frame_damage_ring) {
+    wlr_damage_ring_finish(this->frame_damage_ring.get());
+    this->frame_damage_ring.reset();
+  }
   server->view->frame_scheduler->remove(this);
   server->runtime->remove(this);
   server->view->outputs.erase(this->name);
@@ -305,7 +364,9 @@ void UraOutput::attach_layer_shells() {
     if (layer_shell->output != this->name)
       continue;
     if (layer_shell->layer_surface->initialized)
-      layer_shell->layer = layer_shell->layer_surface->current.layer;
+      layer_shell->layer = static_cast<UraLayerShellLayer>(
+        layer_shell->layer_surface->current.layer
+      );
     auto& layer = this->layer_shells_from_layer(layer_shell->layer);
     if (!layer.contains(layer_shell))
       layer.push_back(layer_shell);
@@ -326,18 +387,18 @@ void UraOutput::detach_layer_shells() {
 }
 
 Vec<UraLayerShell*>&
-UraOutput::layer_shells_from_layer(zwlr_layer_shell_v1_layer type) {
+UraOutput::layer_shells_from_layer(UraLayerShellLayer type) {
   switch (type) {
-    case ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND:
+    case UraLayerShellLayer::Background:
       return this->background_surfaces;
       break;
-    case ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM:
+    case UraLayerShellLayer::Bottom:
       return this->bottom_surfaces;
       break;
-    case ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
+    case UraLayerShellLayer::Overlay:
       return this->overlay_surfaces;
       break;
-    case ZWLR_LAYER_SHELL_V1_LAYER_TOP:
+    case UraLayerShellLayer::Top:
       return this->top_surfaces;
       break;
   }
@@ -346,10 +407,10 @@ UraOutput::layer_shells_from_layer(zwlr_layer_shell_v1_layer type) {
 
 Vec<UraLayerShell*> UraOutput::layer_shells() {
   Vec<UraLayerShell*> layer_shells;
-  for (auto layer : { ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,
-                      ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
-                      ZWLR_LAYER_SHELL_V1_LAYER_TOP,
-                      ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY }) {
+  for (auto layer : { UraLayerShellLayer::Background,
+                      UraLayerShellLayer::Bottom,
+                      UraLayerShellLayer::Top,
+                      UraLayerShellLayer::Overlay }) {
     auto layers = this->layer_shells_from_layer(layer);
     layer_shells.insert(layer_shells.begin(), layers.begin(), layers.end());
   }

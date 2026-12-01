@@ -1,6 +1,7 @@
 #include "ura/render/effect_registry.hpp"
 
 #include <utility>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

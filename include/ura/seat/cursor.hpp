@@ -1,7 +1,7 @@
 #pragma once
 
 #include <libinput.h>
-#include "ura/ura.hpp"
+#include "ura/wlr_fwd.hpp"
 #include <chrono>
 #include <string>
 #include <utility>

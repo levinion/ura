@@ -6,6 +6,7 @@
 #include <set>
 #include <thread>
 #include <vector>
+#include "src/internal/wlr_headers.hpp"
 
 int main() {
   ura::UraWorkerPool pool(4);

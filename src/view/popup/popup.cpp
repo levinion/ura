@@ -4,7 +4,7 @@
 #include "ura/view/popup.hpp"
 #include <cmath>
 #include <memory>
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 #include "ura/view/layer_shell.hpp"
 #include "ura/view/toplevel.hpp"
 #include "ura/view/output.hpp"

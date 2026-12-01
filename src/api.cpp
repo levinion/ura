@@ -29,6 +29,7 @@
 
 #include "ura/scene/animation_system.hpp"
 #include <fnmatch.h>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura::api::core {
 

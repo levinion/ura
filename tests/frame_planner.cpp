@@ -1,6 +1,7 @@
 #include "ura/scene/frame_planner.hpp"
 
 #include <iostream>
+#include "src/internal/wlr_headers.hpp"
 
 namespace {
 
@@ -91,6 +92,43 @@ bool test_damage_and_commit_state() {
     && filtered.surfaces[0].surface == world.surfaces[0].surface;
 }
 
+
+bool test_capture_forces_full_redraw() {
+  ura::UraFramePlanner planner;
+  auto* output = fake_output(0x5000);
+  auto* state = planner.prepare_output(output);
+
+  ura::OutputFrameState output_state {
+    .output = output,
+    .enabled = true,
+    .name = "OUT-1",
+    .logical_box = { 0, 0, 100, 100 },
+  };
+
+  ura::FrameWorldSnapshot world;
+  world.surfaces.push_back(surface_at(0x6000, 10, 10, 40, 40, 1));
+  world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
+
+  ura::UraFramePlanner::OutputState next;
+  auto first = planner.build(output_state, *state, next, world);
+  if (!first.full_redraw)
+    return false;
+  planner.commit_state(output, std::move(next));
+
+  state = planner.prepare_output(output);
+  ura::UraFramePlanner::OutputState idle_next;
+  auto idle = planner.build(output_state, *state, idle_next, world);
+  if (idle.full_redraw || !idle.damage.empty())
+    return false;
+  planner.commit_state(output, std::move(idle_next));
+
+  output_state.attach_render_locks = 1;
+  state = planner.prepare_output(output);
+  ura::UraFramePlanner::OutputState capture_next;
+  auto capture = planner.build(output_state, *state, capture_next, world);
+  return capture.full_redraw && !capture.damage.empty();
+}
+
 bool test_frozen_surface_identity() {
   ura::UraFramePlanner planner;
   auto* output = fake_output(0x12000);
@@ -139,6 +177,7 @@ bool test_frozen_surface_identity() {
     .pipeline = pipeline,
     .version = 1,
     .outset = pipeline->max_outset,
+    .uniforms = {},
   };
   state = planner.prepare_output(output);
   ura::UraFramePlanner::OutputState effect_next;
@@ -342,6 +381,10 @@ bool test_abort_frame_retry() {
 int main() {
   if (!test_damage_and_commit_state()) {
     std::cerr << "damage and commit state test failed\n";
+    return 1;
+  }
+  if (!test_capture_forces_full_redraw()) {
+    std::cerr << "capture full redraw test failed\n";
     return 1;
   }
   if (!test_frozen_surface_identity()) {

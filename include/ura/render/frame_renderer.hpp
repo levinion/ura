@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ura/scene/frame_plan.hpp"
+#include "ura/wlr_fwd.hpp"
 
 namespace ura {
 

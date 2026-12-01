@@ -5,9 +5,7 @@
 #include <cmath>
 #include <type_traits>
 
-extern "C" {
-#include <wlr/util/box.h>
-}
+#include "ura/geometry_types.hpp"
 
 namespace ura {
 

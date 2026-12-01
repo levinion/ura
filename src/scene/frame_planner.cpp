@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 
@@ -92,6 +93,7 @@ namespace {
 
 UraFramePlanner::OutputState*
 UraFramePlanner::prepare_output(UraOutput* output) {
+  this->scratches.try_emplace(output);
   return &this->outputs.try_emplace(output).first->second;
 }
 
@@ -99,17 +101,27 @@ FramePlan UraFramePlanner::build(
   const OutputFrameState& output,
   const OutputState& previous,
   OutputState& next,
-  const FrameWorldSnapshot& world
+  const FrameWorldSnapshot& world,
+  FramePlan&& reuse
 ) {
-  FramePlan plan;
+  FramePlan plan = std::move(reuse);
   plan.output = output.native;
   plan.damage_ring = output.damage_ring;
+  plan.render_timeline = nullptr;
+  plan.render_point = 0;
   plan.logical_box = output.logical_box;
   // Never flash the desktop background color while a lock surface is waiting
   // for its first commit.
   plan.background_color = world.locked
     ? std::array<float, 4> { { 0.f, 0.f, 0.f, 1.f } }
     : output.background_color;
+  plan.surfaces.clear();
+  plan.rects.clear();
+  plan.operations.clear();
+  plan.damage.clear();
+  plan.full_redraw = false;
+  plan.retained_buffers = nullptr;
+  plan.allow_direct_scanout = false;
   if (
     !output.enabled || plan.logical_box.width <= 0
     || plan.logical_box.height <= 0
@@ -121,6 +133,7 @@ FramePlan UraFramePlanner::build(
     || previous.scale != output.scale || previous.transform != output.transform
     || output.software_cursor
     || previous.software_cursor != output.software_cursor
+    || output.attach_render_locks > 0
     || previous.force_full_redraw;
   if (full_redraw) {
     plan.full_redraw = true;
@@ -188,10 +201,17 @@ FramePlan UraFramePlanner::build(
     }
   }
 
-  std::vector<PreviousSurface> current;
+  Scratch local_scratch;
+  Scratch* scratch = &local_scratch;
+  if (auto it = this->scratches.find(output.output); it != this->scratches.end())
+    scratch = &it->second;
+
+  auto& current = scratch->surfaces;
+  current.clear();
   current.reserve(plan.surfaces.size());
-  std::unordered_map<uint64_t, std::pair<const FrameSurface*, std::size_t>>
-    current_by_surface;
+  auto& surface_index = scratch->surface_index;
+  surface_index.clear();
+  surface_index.reserve(plan.surfaces.size());
   for (std::size_t i = 0; i < plan.surfaces.size(); ++i) {
     auto& surface = plan.surfaces[i];
     current.push_back(
@@ -209,11 +229,14 @@ FramePlan UraFramePlanner::build(
         .rotation_center_y = surface.rotation_center_y,
       }
     );
-    current_by_surface
-      [surface_identity(surface.surface, surface.content_id)] = { &surface, i };
+    surface_index.emplace_back(
+      surface_identity(surface.surface, surface.content_id),
+      i
+    );
   }
 
-  std::vector<PreviousRect> current_rects;
+  auto& current_rects = scratch->rects;
+  current_rects.clear();
   current_rects.reserve(plan.rects.size());
   for (std::size_t i = 0; i < plan.rects.size(); ++i) {
     auto& rect = plan.rects[i];
@@ -234,10 +257,12 @@ FramePlan UraFramePlanner::build(
 
   if (!full_redraw) {
     for (auto& previous : previous.surfaces) {
-      auto current_it = current_by_surface.find(
-        surface_identity(previous.surface, previous.content_id)
+      auto identity = surface_identity(previous.surface, previous.content_id);
+      auto current_it = std::ranges::find_if(
+        surface_index,
+        [&](const auto& entry) { return entry.first == identity; }
       );
-      if (current_it == current_by_surface.end()) {
+      if (current_it == surface_index.end()) {
         add_damage(
           plan,
           previous.effect.outset.apply(rotated_box(
@@ -250,8 +275,8 @@ FramePlan UraFramePlanner::build(
         continue;
       }
 
-      auto* surface = current_it->second.first;
-      auto order = current_it->second.second;
+      auto* surface = &plan.surfaces[current_it->second];
+      auto order = current_it->second;
       if (
         !same_box(previous.dst_box, surface->dst_box)
         || previous.transform != surface->transform
@@ -361,14 +386,17 @@ FramePlan UraFramePlanner::build(
     }
   }
 
-  next = OutputState {};
+  next.entered_surfaces.clear();
+  next.notified_scales.clear();
+  next.orphan_damage.clear();
   next.initialized = true;
+  next.force_full_redraw = false;
   next.logical_box = plan.logical_box;
   next.scale = output.scale;
   next.transform = output.transform;
   next.software_cursor = output.software_cursor;
-  next.surfaces = std::move(current);
-  next.rects = std::move(current_rects);
+  std::swap(next.surfaces, current);
+  std::swap(next.rects, current_rects);
   return plan;
 }
 
@@ -378,6 +406,12 @@ void UraFramePlanner::commit_state(UraOutput* output, OutputState&& next) {
     return;
   auto entered = std::move(it->second.entered_surfaces);
   auto scales = std::move(it->second.notified_scales);
+  if (auto scratch_it = this->scratches.find(output);
+      scratch_it != this->scratches.end()) {
+    // Reuse the previous frame's surface/rect buffers for the next build.
+    std::swap(scratch_it->second.surfaces, it->second.surfaces);
+    std::swap(scratch_it->second.rects, it->second.rects);
+  }
   it->second = std::move(next);
   it->second.entered_surfaces = std::move(entered);
   it->second.notified_scales = std::move(scales);

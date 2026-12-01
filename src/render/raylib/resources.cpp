@@ -1,8 +1,9 @@
-#include "ura/render/raylib/renderer.hpp"
+#include "src/render/raylib/internal/renderer.hpp"
 #include "ura/core/log.hpp"
 
 #include <cstdlib>
 #include <initializer_list>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura::render::raylib {
 
@@ -329,12 +330,6 @@ bool renderer_init_surface_formats(Renderer* renderer) {
   init_shm_formats(&renderer->egl);
   init_dmabuf_formats(&renderer->egl);
   return renderer->egl.shm_formats.len > 0;
-}
-
-void renderer_finish_surface_formats(Renderer* renderer) {
-  wlr_drm_format_set_finish(&renderer->egl.texture_formats);
-  wlr_drm_format_set_finish(&renderer->egl.render_formats);
-  wlr_drm_format_set_finish(&renderer->egl.shm_formats);
 }
 
 } // namespace ura::render::raylib

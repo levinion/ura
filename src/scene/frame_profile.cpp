@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

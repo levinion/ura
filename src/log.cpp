@@ -15,6 +15,8 @@
 
 #include "ura/util/string.hpp"
 
+#include "src/internal/wlr_headers.hpp"
+
 extern "C" {
 #include <wlr/util/log.h>
 }

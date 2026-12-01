@@ -16,16 +16,11 @@
 #include "ura/view/session_lock.hpp"
 #include "ura/view/toplevel.hpp"
 #include "ura/view/view.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 
 namespace {
-
-  struct WorldChunk {
-    std::vector<FrameSurfaceSnapshot> surfaces;
-    std::vector<FrameRectSnapshot> rects;
-    std::vector<FrameOperationSnapshot> operations;
-  };
 
   struct InputPopupTask {
     wlr_surface* surface = nullptr;
@@ -63,7 +58,7 @@ namespace {
   using WorldTask = std::variant<ToplevelTask, LayerTask, LockTask, FrozenTask>;
 
   struct CollectContext {
-    WorldChunk* chunk;
+    FrameWorldSnapshot* world;
     double bounds_x = 0.0;
     double bounds_y = 0.0;
     double scale_x = 1.0;
@@ -84,24 +79,25 @@ namespace {
     return static_cast<int>(std::lround(origin + local * scale));
   }
 
-  void append_surface(WorldChunk& chunk, FrameSurfaceSnapshot surface) {
-    chunk.operations.push_back(
+  void
+  append_surface(FrameWorldSnapshot& world, FrameSurfaceSnapshot surface) {
+    world.operations.push_back(
       FrameOperationSnapshot {
         .kind = FrameOperationKind::Surface,
-        .index = chunk.surfaces.size(),
+        .index = world.surfaces.size(),
       }
     );
-    chunk.surfaces.push_back(std::move(surface));
+    world.surfaces.push_back(std::move(surface));
   }
 
-  void append_rect(WorldChunk& chunk, FrameRectSnapshot rect) {
-    chunk.operations.push_back(
+  void append_rect(FrameWorldSnapshot& world, FrameRectSnapshot rect) {
+    world.operations.push_back(
       FrameOperationSnapshot {
         .kind = FrameOperationKind::Rect,
-        .index = chunk.rects.size(),
+        .index = world.rects.size(),
       }
     );
-    chunk.rects.push_back(std::move(rect));
+    world.rects.push_back(std::move(rect));
   }
 
   void collect_surface(wlr_surface* surface, int sx, int sy, void* data) {
@@ -161,10 +157,10 @@ namespace {
       item.wait_point = sync->acquire_point;
     }
 
-    append_surface(*context->chunk, item);
+    append_surface(*context->world, item);
   }
 
-  void collect_toplevel_borders(WorldChunk& chunk, const ToplevelTask& task) {
+  void collect_toplevel_borders(FrameWorldSnapshot& world, const ToplevelTask& task) {
     if (!task.has_border || task.border_width <= 0)
       return;
 
@@ -175,7 +171,7 @@ namespace {
     auto h = static_cast<int>(std::lround(task.item.node.bounds.height));
     auto add = [&](int bx, int by, int bw, int bh, int index) {
       append_rect(
-      chunk,
+        world,
       FrameRectSnapshot {
         .rect = {
           .dst_box = { x + bx, y + by, bw, bh },
@@ -200,8 +196,8 @@ namespace {
     add(-width, -width, width, h + 2 * width, 3);
   }
 
-  void build_toplevel(WorldChunk& chunk, const ToplevelTask& task) {
-    auto surface_start = chunk.surfaces.size();
+  void build_toplevel(FrameWorldSnapshot& world, const ToplevelTask& task) {
+    auto surface_start = world.surfaces.size();
     auto& bounds = task.item.node.bounds;
     auto& content = task.item.content;
     auto scale_x = content.geometry.width > 0
@@ -212,7 +208,7 @@ namespace {
       : 1.0;
 
     CollectContext context {
-      .chunk = &chunk,
+      .world = &world,
       .bounds_x = bounds.x,
       .bounds_y = bounds.y,
       .scale_x = scale_x,
@@ -230,7 +226,7 @@ namespace {
       collect_surface,
       &context
     );
-    collect_toplevel_borders(chunk, task);
+    collect_toplevel_borders(world, task);
     wlr_xdg_surface_for_each_popup_surface(
       task.xdg_surface,
       collect_surface,
@@ -239,7 +235,7 @@ namespace {
 
     for (auto& popup : task.input_popups) {
       CollectContext popup_context {
-        .chunk = &chunk,
+        .world = &world,
         .bounds_x = bounds.x,
         .bounds_y = bounds.y,
         .scale_x = scale_x,
@@ -259,12 +255,12 @@ namespace {
       );
     }
 
-    for (std::size_t i = surface_start; i < chunk.surfaces.size(); ++i)
-      chunk.surfaces[i].allow_direct_scanout = task.fullscreen;
+    for (std::size_t i = surface_start; i < world.surfaces.size(); ++i)
+      world.surfaces[i].allow_direct_scanout = task.fullscreen;
   }
 
-  void build_layer_shell(WorldChunk& chunk, const LayerTask& task) {
-    auto previous_size = chunk.surfaces.size();
+  void build_layer_shell(FrameWorldSnapshot& world, const LayerTask& task) {
+    auto previous_size = world.surfaces.size();
     auto& bounds = task.item.node.bounds;
     auto& content = task.item.content;
     auto scale_x = content.geometry.width > 0
@@ -274,7 +270,7 @@ namespace {
       ? bounds.height / static_cast<double>(content.geometry.height)
       : 1.0;
     CollectContext context {
-      .chunk = &chunk,
+      .world = &world,
       .bounds_x = bounds.x,
       .bounds_y = bounds.y,
       .scale_x = scale_x,
@@ -290,16 +286,16 @@ namespace {
       collect_surface,
       &context
     );
-    for (std::size_t i = previous_size; i < chunk.surfaces.size(); ++i) {
-      chunk.surfaces[i].output_name = task.output_name;
-      chunk.surfaces[i].allow_direct_scanout = true;
+    for (std::size_t i = previous_size; i < world.surfaces.size(); ++i) {
+      world.surfaces[i].output_name = task.output_name;
+      world.surfaces[i].allow_direct_scanout = true;
     }
   }
 
-  void build_lock(WorldChunk& chunk, const LockTask& task) {
-    auto previous_size = chunk.surfaces.size();
+  void build_lock(FrameWorldSnapshot& world, const LockTask& task) {
+    auto previous_size = world.surfaces.size();
     CollectContext context {
-      .chunk = &chunk,
+      .world = &world,
       .bounds_x = static_cast<double>(task.base.x),
       .bounds_y = static_cast<double>(task.base.y),
       .effect = {},
@@ -309,14 +305,14 @@ namespace {
       .owner = 0,
     };
     wlr_surface_for_each_surface(task.surface, collect_surface, &context);
-    for (std::size_t i = previous_size; i < chunk.surfaces.size(); ++i) {
-      chunk.surfaces[i].output_name = task.output_name;
-      chunk.surfaces[i].lock_surface = true;
-      chunk.surfaces[i].allow_direct_scanout = true;
+    for (std::size_t i = previous_size; i < world.surfaces.size(); ++i) {
+      world.surfaces[i].output_name = task.output_name;
+      world.surfaces[i].lock_surface = true;
+      world.surfaces[i].allow_direct_scanout = true;
     }
   }
 
-  void build_frozen(WorldChunk& chunk, const FrozenTask& task) {
+  void build_frozen(FrameWorldSnapshot& world, const FrozenTask& task) {
     auto* server = UraServer::get_instance();
     auto* resource = server->view->render_target(task.item.render_target);
     if (!resource)
@@ -369,27 +365,8 @@ namespace {
         .rotation_center_y = bounds.y + bounds.height / 2.0,
         .owner = task.item.id,
       };
-      append_surface(chunk, surface);
+      append_surface(world, surface);
     }
-  }
-
-  WorldChunk build_chunk(const WorldTask& task) {
-    WorldChunk chunk;
-    std::visit(
-      [&](const auto& value) {
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, ToplevelTask>)
-          build_toplevel(chunk, value);
-        else if constexpr (std::is_same_v<T, LayerTask>)
-          build_layer_shell(chunk, value);
-        else if constexpr (std::is_same_v<T, LockTask>)
-          build_lock(chunk, value);
-        else
-          build_frozen(chunk, value);
-      },
-      task
-    );
-    return chunk;
   }
 
   void
@@ -473,13 +450,28 @@ namespace {
 
 } // namespace
 
-FrameWorldSnapshot build_frame_world() {
-  FrameWorldSnapshot world;
+struct UraFrameWorldBuilder::Impl {
+  std::vector<WorldTask> tasks;
+};
+
+UraFrameWorldBuilder::UraFrameWorldBuilder() :
+  impl(std::make_unique<Impl>()) {}
+
+UraFrameWorldBuilder::~UraFrameWorldBuilder() = default;
+
+void UraFrameWorldBuilder::build(FrameWorldSnapshot& world) {
+  world.tasks = 0;
+  world.surfaces.clear();
+  world.rects.clear();
+  world.operations.clear();
+
   auto* server = UraServer::get_instance();
   world.locked = server->seat->locked;
 
-  std::vector<WorldTask> tasks;
+  auto& tasks = this->impl->tasks;
+  tasks.clear();
   auto& snapshot = server->view->scene->snapshot();
+  tasks.reserve(snapshot.items.size());
   for (auto& item : snapshot.items) {
     auto is_lock = item.role == SceneRole::SessionLock;
     // A locked seat renders lock surfaces only. Keeping this gate in the
@@ -494,31 +486,29 @@ FrameWorldSnapshot build_frame_world() {
 
   world.tasks = tasks.size();
   if (tasks.empty())
-    return world;
+    return;
 
   // Surface traversal, texture lookup and timeline state access stay on the
   // main thread. Only the resulting immutable snapshot may cross into the
   // worker pool for pure frame planning.
-  std::vector<WorldChunk> chunks;
-  chunks.reserve(tasks.size());
-  for (auto& task : tasks) chunks.push_back(build_chunk(task));
-
-  for (auto& chunk : chunks) {
-    auto surface_offset = world.surfaces.size();
-    auto rect_offset = world.rects.size();
-    for (auto& surface : chunk.surfaces)
-      world.surfaces.push_back(std::move(surface));
-    for (auto& rect : chunk.rects) world.rects.push_back(std::move(rect));
-    for (auto& operation : chunk.operations) {
-      if (operation.kind == FrameOperationKind::Surface)
-        operation.index += surface_offset;
-      else
-        operation.index += rect_offset;
-      world.operations.push_back(operation);
-    }
+  world.surfaces.reserve(world.surfaces.size() + tasks.size());
+  world.rects.reserve(world.rects.size() + tasks.size());
+  world.operations.reserve(world.operations.size() + tasks.size());
+  for (auto& task : tasks) {
+    std::visit(
+      [&](const auto& value) {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, ToplevelTask>)
+          build_toplevel(world, value);
+        else if constexpr (std::is_same_v<T, LayerTask>)
+          build_layer_shell(world, value);
+        else if constexpr (std::is_same_v<T, LockTask>)
+          build_lock(world, value);
+        else
+          build_frozen(world, value);
+      },
+      task
+    );
   }
-
-  return world;
 }
-
 } // namespace ura

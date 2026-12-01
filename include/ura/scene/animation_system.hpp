@@ -3,6 +3,7 @@
 #include <entt/entt.hpp>
 
 #include <functional>
+#include <vector>
 
 #include "ura/scene/animation.hpp"
 #include "ura/scene/components.hpp"
@@ -66,12 +67,19 @@ public:
   void set_destroy_callback(std::function<void(entt::entity)> callback);
 
   // Samples running animations and starts timed-out commit-first transitions.
-  // Returns true when scene state was changed.
+  // Returns true when scene state was changed. destroy_on_finish entities are
+  // only queued here; the caller flushes them after the frame plan/render is
+  // finished.
   bool tick(AnimationTimePoint now);
+
+  // Executes queued destroy_on_finish work. Must run outside the lifetime of
+  // the FramePlan that is currently being committed.
+  void flush_pending_destroys();
 
 private:
   UraScene& scene;
   std::function<void(entt::entity)> destroy_callback;
+  std::vector<entt::entity> pending_destroy;
 
   Rect<double> layout_target(entt::entity entity) const;
   void apply_bounds(entt::entity entity, const Rect<double>& bounds);

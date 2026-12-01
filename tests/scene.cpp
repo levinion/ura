@@ -5,6 +5,7 @@
 #include <iostream>
 #include <string_view>
 #include <vector>
+#include "src/internal/wlr_headers.hpp"
 
 namespace {
 

@@ -3,6 +3,7 @@
 #include <iostream>
 #include <limits>
 #include <string_view>
+#include "src/internal/wlr_headers.hpp"
 
 using ura::util::json;
 using ura::util::parse_json;

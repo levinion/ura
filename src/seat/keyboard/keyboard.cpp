@@ -6,6 +6,7 @@
 #include "ura/util/keybinding.hpp"
 #include "ura/seat/keyboard.hpp"
 #include <wayland-server-protocol.h>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

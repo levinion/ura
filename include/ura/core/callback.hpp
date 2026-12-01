@@ -1,7 +1,6 @@
 #pragma once
 
 #include <wayland-server-core.h>
-#include "ura/ura.hpp" // IWYU pragma: keep
 
 namespace ura {
 

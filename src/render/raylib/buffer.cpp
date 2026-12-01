@@ -1,7 +1,9 @@
-#include "ura/render/raylib/renderer.hpp"
+#include "src/render/raylib/internal/renderer.hpp"
 #include "ura/core/log.hpp"
 
 #include <cstdlib>
+#include <new>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura::render::raylib {
 
@@ -26,27 +28,26 @@ static void delete_buffer_gl_resources(Buffer* buffer) {
   }
 }
 
-static void buffer_finish_impl(Buffer* buffer) {
-  if (!buffer)
-    return;
+Buffer::Buffer() {
+  wl_list_init(&this->link);
+}
 
-  Renderer* renderer = buffer->renderer;
-  if (renderer) {
-    EglSavedContext saved {};
-    if (egl_make_current(&renderer->egl, &saved)) {
-      delete_buffer_gl_resources(buffer);
-      egl_restore_context(&saved);
-    }
+Buffer::~Buffer() {
+  if (this->renderer) {
+    auto current = this->renderer->egl.make_current();
+    if (current.ok())
+      delete_buffer_gl_resources(this);
   }
 
-  wl_list_remove(&buffer->link);
-  wlr_addon_finish(&buffer->addon);
-  free(buffer);
+  if (this->linked)
+    wl_list_remove(&this->link);
+  if (this->addon_registered)
+    wlr_addon_finish(&this->addon);
 }
 
 static void handle_buffer_destroy(wlr_addon* addon) {
   Buffer* buffer = wl_container_of(addon, buffer, addon);
-  buffer_finish_impl(buffer);
+  delete buffer;
 }
 
 static const wlr_addon_interface buffer_addon_impl_final = {
@@ -182,8 +183,9 @@ static EGLImageKHR create_egl_image(
   return image;
 }
 
-Buffer* buffer_get(Renderer* renderer, wlr_buffer* wlr_buffer) {
-  if (!renderer || !wlr_buffer)
+Buffer* Renderer::get_or_create_buffer(wlr_buffer* wlr_buffer) {
+  Renderer* renderer = this;
+  if (!wlr_buffer)
     return nullptr;
 
   wlr_addon* addon =
@@ -197,7 +199,7 @@ Buffer* buffer_get(Renderer* renderer, wlr_buffer* wlr_buffer) {
   if (!wlr_buffer_get_dmabuf(wlr_buffer, &attributes))
     return nullptr;
 
-  Buffer* buffer = static_cast<Buffer*>(calloc(1, sizeof(Buffer)));
+  auto* buffer = new (std::nothrow) Buffer();
   if (!buffer)
     return nullptr;
 
@@ -211,7 +213,7 @@ Buffer* buffer_get(Renderer* renderer, wlr_buffer* wlr_buffer) {
   buffer->image =
     create_egl_image(renderer, &attributes, &buffer->external_only);
   if (buffer->image == EGL_NO_IMAGE_KHR) {
-    free(buffer);
+    delete buffer;
     return nullptr;
   }
 
@@ -221,7 +223,9 @@ Buffer* buffer_get(Renderer* renderer, wlr_buffer* wlr_buffer) {
     renderer,
     &buffer_addon_impl_final
   );
+  buffer->addon_registered = true;
   wl_list_insert(&renderer->buffers, &buffer->link);
+  buffer->linked = true;
 
   log::debug(
     "Imported DMA-BUF buffer {}x{} (format 0x{:x}, modifier 0x{:x}){}",
@@ -235,9 +239,8 @@ Buffer* buffer_get(Renderer* renderer, wlr_buffer* wlr_buffer) {
   return buffer;
 }
 
-bool buffer_ensure_render_target(Buffer* buffer) {
-  if (!buffer)
-    return false;
+bool Buffer::ensure_render_target() {
+  Buffer* buffer = this;
   if (buffer->fbo)
     return true;
   if (buffer->external_only) {
@@ -246,8 +249,8 @@ bool buffer_ensure_render_target(Buffer* buffer) {
   }
 
   Renderer* renderer = buffer->renderer;
-  EglSavedContext saved {};
-  if (!egl_make_current(&renderer->egl, &saved))
+  auto current = renderer->egl.make_current();
+  if (!current.ok())
     return false;
 
   while (glGetError() != GL_NO_ERROR) {}
@@ -259,7 +262,6 @@ bool buffer_ensure_render_target(Buffer* buffer) {
   if (glGetError() != GL_NO_ERROR) {
     log::error("Failed to attach EGLImage to renderbuffer");
     delete_buffer_gl_resources(buffer);
-    egl_restore_context(&saved);
     return false;
   }
 
@@ -274,8 +276,6 @@ bool buffer_ensure_render_target(Buffer* buffer) {
   GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-  egl_restore_context(&saved);
-
   if (status != GL_FRAMEBUFFER_COMPLETE) {
     log::error("DMA-BUF framebuffer is incomplete: 0x{:x}", status);
     delete_buffer_gl_resources(buffer);
@@ -285,8 +285,6 @@ bool buffer_ensure_render_target(Buffer* buffer) {
   return true;
 }
 
-void buffer_finish(Buffer* buffer) {
-  buffer_finish_impl(buffer);
-}
+
 
 } // namespace ura::render::raylib

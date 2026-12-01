@@ -5,7 +5,7 @@
 #include "ura/core/server.hpp"
 #include "ura/view/client.hpp"
 #include "ura/view/view.hpp"
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

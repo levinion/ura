@@ -6,6 +6,7 @@
 #include "ura/core/server.hpp"
 #include "ura/view/output.hpp"
 #include "ura/view/view.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 
@@ -128,6 +129,7 @@ void UraFramePlanner::remove(UraOutput* output) {
       wlr_surface_send_leave(surface, output->output);
   }
   this->outputs.erase(it);
+  this->scratches.erase(output);
 }
 
 } // namespace ura

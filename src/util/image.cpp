@@ -3,6 +3,7 @@
 #include <string>
 
 #include <raylib.h>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

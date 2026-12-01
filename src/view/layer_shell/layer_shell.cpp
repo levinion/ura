@@ -3,7 +3,7 @@
 #include "ura/core/callback.hpp"
 #include "ura/core/server.hpp"
 #include "ura/view/layer_shell.hpp"
-#include "ura/ura.hpp"
+#include "src/internal/wlr_headers.hpp"
 #include "ura/view/output.hpp"
 #include "ura/view/view.hpp"
 #include "ura/seat/seat.hpp"
@@ -144,7 +144,7 @@ void UraLayerShell::init(wlr_layer_surface_v1* layer_surface) {
   auto output = UraOutput::from(layer_surface->output);
   this->output = output->name;
 
-  this->layer = layer_surface->pending.layer;
+  this->layer = static_cast<UraLayerShellLayer>(layer_surface->pending.layer);
   this->layer_surface = layer_surface;
   layer_surface->surface->data = this;
   this->entity = server->entities->create_layer_shell(this);
@@ -183,7 +183,9 @@ void UraLayerShell::init(wlr_layer_surface_v1* layer_surface) {
   );
 
   // add this shell to output's layer
-  auto& list = output->layer_shells_from_layer(layer_surface->pending.layer);
+  auto& list = output->layer_shells_from_layer(
+    static_cast<UraLayerShellLayer>(layer_surface->pending.layer)
+  );
   list.push_back(this);
   server->view->layer_shell_surfaces.push_back(this);
 }
@@ -264,7 +266,7 @@ void UraLayerShell::commit() {
   ) {
     // put the surface under proper layer
     output->layer_shells_from_layer(this->layer).remove(this);
-    this->layer = this->layer_surface->current.layer;
+    this->layer = static_cast<UraLayerShellLayer>(this->layer_surface->current.layer);
     output->layer_shells_from_layer(this->layer).push_back(this);
     this->set_scene_layer(server->view->get_z_index_by_type(this->layer));
     layer_changed = true;

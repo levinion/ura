@@ -1,9 +1,10 @@
-#include "ura/render/raylib/renderer.hpp"
+#include "src/render/raylib/internal/renderer.hpp"
 #include "ura/core/log.hpp"
 
 #include <cstdlib>
 
 #include "ura/util/rgb.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura::render::raylib {
 

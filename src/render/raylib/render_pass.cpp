@@ -1,4 +1,4 @@
-#include "ura/render/raylib/renderer.hpp"
+#include "src/render/raylib/internal/renderer.hpp"
 #include "ura/core/log.hpp"
 #include "ura/render/effect.hpp"
 #include "ura/render/raylib/effect_renderer.hpp"
@@ -9,12 +9,14 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <new>
 #include <cstring>
 #include <vector>
 
 extern "C" {
 #include <wlr/util/box.h>
 #include <wlr/util/transform.h>
+#include "src/internal/wlr_headers.hpp"
 }
 
 namespace ura::render::raylib {
@@ -400,7 +402,7 @@ static bool readback_shm(RenderPass* pass) {
   return ok;
 }
 
-static bool signal_timeline(RenderPass* pass) {
+static bool signal_render_timeline(RenderPass* pass) {
   Renderer* renderer = pass->renderer;
   EglContext* egl = &renderer->egl;
   if (!egl->has_native_fence || !egl->create_sync || !egl->dup_native_fence_fd)
@@ -435,25 +437,28 @@ static bool signal_timeline(RenderPass* pass) {
   return ok;
 }
 
-RenderPass* render_pass_begin(
-  Renderer* renderer,
+RenderPass* RenderPass::begin(
+  Renderer& renderer_ref,
   wlr_buffer* buffer,
   const wlr_buffer_pass_options* options
 ) {
-  if (!renderer || !buffer)
+  Renderer* renderer = &renderer_ref;
+  if (!buffer)
     return nullptr;
 
-  auto* pass = static_cast<RenderPass*>(calloc(1, sizeof(RenderPass)));
+  auto* pass = new (std::nothrow) RenderPass();
   if (!pass)
     return nullptr;
 
   wlr_render_pass_init(&pass->base, &render_pass_impl);
   pass->renderer = renderer;
   pass->buffer = wlr_buffer_lock(buffer);
+  pass->buffer_locked = true;
   pass->width = buffer->width;
   pass->height = buffer->height;
   pass->shm_format = DRM_FORMAT_INVALID;
   pixman_region32_init(&pass->damage);
+  pass->damage_initialized = true;
 
   if (options) {
     pass->signal_timeline = options->signal_timeline
@@ -465,24 +470,16 @@ RenderPass* render_pass_begin(
   }
 
   if (!egl_make_current(&renderer->egl, &pass->saved)) {
-    if (pass->signal_timeline)
-      wlr_drm_syncobj_timeline_unref(pass->signal_timeline);
-    wlr_buffer_unlock(pass->buffer);
-    pixman_region32_fini(&pass->damage);
-    free(pass);
+    delete pass;
     return nullptr;
   }
+  pass->saved_context = true;
 
   wlr_dmabuf_attributes attributes {};
   if (wlr_buffer_get_dmabuf(buffer, &attributes)) {
-    pass->target = buffer_get(renderer, buffer);
-    if (!pass->target || !buffer_ensure_render_target(pass->target)) {
-      egl_restore_context(&pass->saved);
-      if (pass->signal_timeline)
-        wlr_drm_syncobj_timeline_unref(pass->signal_timeline);
-      wlr_buffer_unlock(pass->buffer);
-      pixman_region32_fini(&pass->damage);
-      free(pass);
+    pass->target = renderer->get_or_create_buffer(buffer);
+    if (!pass->target || !pass->target->ensure_render_target()) {
+      delete pass;
       return nullptr;
     }
     pass->fbo = pass->target->fbo;
@@ -507,12 +504,7 @@ RenderPass* render_pass_begin(
             &format,
             &stride
           )) {
-        egl_restore_context(&pass->saved);
-        if (pass->signal_timeline)
-          wlr_drm_syncobj_timeline_unref(pass->signal_timeline);
-        wlr_buffer_unlock(pass->buffer);
-        pixman_region32_fini(&pass->damage);
-        free(pass);
+        delete pass;
         return nullptr;
       }
       log::info("SHM render target is read-only");
@@ -526,13 +518,7 @@ RenderPass* render_pass_begin(
 
     const GlFormat* gl_format = gl_format_from_drm(format);
     if (!gl_format || !create_shm_target(pass, gl_format)) {
-      wlr_buffer_end_data_ptr_access(buffer);
-      egl_restore_context(&pass->saved);
-      if (pass->signal_timeline)
-        wlr_drm_syncobj_timeline_unref(pass->signal_timeline);
-      wlr_buffer_unlock(pass->buffer);
-      pixman_region32_fini(&pass->damage);
-      free(pass);
+      delete pass;
       return nullptr;
     }
   }
@@ -570,31 +556,30 @@ RenderPass* render_pass_begin(
   return pass;
 }
 
-static void destroy_pass(RenderPass* pass) {
-  if (!pass)
-    return;
-
-  if (pass->shm_texture) {
-    glDeleteFramebuffers(1, &pass->fbo);
-    glDeleteTextures(1, &pass->shm_texture);
+RenderPass::~RenderPass() {
+  if (this->shm_texture) {
+    glDeleteFramebuffers(1, &this->fbo);
+    glDeleteTextures(1, &this->shm_texture);
   }
 
-  if (pass->shm_access)
-    wlr_buffer_end_data_ptr_access(pass->buffer);
+  if (this->shm_access)
+    wlr_buffer_end_data_ptr_access(this->buffer);
 
-  if (pass->signal_timeline)
-    wlr_drm_syncobj_timeline_unref(pass->signal_timeline);
+  if (this->signal_timeline)
+    wlr_drm_syncobj_timeline_unref(this->signal_timeline);
 
-  egl_restore_context(&pass->saved);
-  wlr_buffer_unlock(pass->buffer);
-  pixman_region32_fini(&pass->damage);
-  free(pass);
+  if (this->saved_context)
+    egl_restore_context(&this->saved);
+
+  if (this->buffer_locked)
+    wlr_buffer_unlock(this->buffer);
+
+  if (this->damage_initialized)
+    pixman_region32_fini(&this->damage);
 }
 
-bool render_pass_submit(RenderPass* pass) {
-  if (!pass)
-    return false;
-
+bool RenderPass::submit() {
+  RenderPass* pass = this;
   glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
   effects_apply(pass->renderer, pass);
   flush_batch(pass);
@@ -608,7 +593,7 @@ bool render_pass_submit(RenderPass* pass) {
   }
 
   if (pass->signal_timeline) {
-    if (!signal_timeline(pass)) {
+    if (!signal_render_timeline(pass)) {
       log::error("Failed to signal render timeline");
       ok = false;
     }
@@ -624,15 +609,13 @@ bool render_pass_submit(RenderPass* pass) {
   }
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  destroy_pass(pass);
+  delete pass;
   return ok;
 }
 
-void render_pass_add_rect(
-  RenderPass* pass,
-  const wlr_render_rect_options* options
-) {
-  if (!pass || !options)
+void RenderPass::add_rect(const wlr_render_rect_options* options) {
+  RenderPass* pass = this;
+  if (!options)
     return;
 
   wlr_box box {};
@@ -663,7 +646,10 @@ static bool wait_for_timeline(
   wlr_drm_syncobj_timeline* timeline,
   uint64_t point
 ) {
-  if (!timeline)
+  // Point 0 is the timeline's initial value: there is nothing to wait for.
+  // Exporting it through drmSyncobjTransfer returns EINVAL on some drivers and
+  // would otherwise make the surface be skipped every frame.
+  if (!timeline || point == 0)
     return true;
 
   EglContext* egl = &pass->renderer->egl;
@@ -715,19 +701,18 @@ static void effect_target_destroy(EffectTarget& target) {
   target.height = 0;
 }
 
-void effect_targets_finish(Renderer* renderer) {
-  if (!renderer || !renderer->effect_targets)
-    return;
-  for (auto& target : *renderer->effect_targets) effect_target_destroy(target);
-  delete renderer->effect_targets;
-  renderer->effect_targets = nullptr;
+void EffectManager::finish_targets() {
+  for (auto& target : this->targets)
+    effect_target_destroy(target);
+  this->targets.clear();
 }
 
-static EffectTarget*
-effect_target_ensure(Renderer* renderer, int index, int width, int height) {
-  if (!renderer->effect_targets)
-    renderer->effect_targets = new std::vector<EffectTarget>;
-  auto& targets = *renderer->effect_targets;
+EffectTarget* EffectManager::ensure_target(
+  int index,
+  int width,
+  int height
+) {
+  auto& targets = this->targets;
   if (targets.size() <= static_cast<std::size_t>(index))
     targets.resize(static_cast<std::size_t>(index) + 1);
   auto& target = targets[index];
@@ -1148,21 +1133,19 @@ bool render_pass_add_group_effect(
   )
     return false;
 
-  EglSavedContext saved {};
-  if (!egl_make_current(&renderer->egl, &saved))
+  auto current = renderer->egl.make_current();
+  if (!current.ok())
     return false;
 
   auto restore = [&] {
     glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
     glViewport(0, 0, pass->width, pass->height);
-    egl_restore_context(&saved);
   };
 
   auto target_count = effect.active() ? effect.pipeline->passes.size() + 1 : 2;
   target_count = std::max<std::size_t>(target_count, 2);
   for (std::size_t i = 0; i < target_count; ++i) {
-    if (!effect_target_ensure(
-          renderer,
+    if (!renderer->effects->ensure_target(
           static_cast<int>(i),
           target_box.width,
           target_box.height
@@ -1171,7 +1154,7 @@ bool render_pass_add_group_effect(
       return false;
     }
   }
-  auto* target0 = &(*renderer->effect_targets)[0];
+  auto* target0 = &renderer->effects->targets[0];
 
   effect_pass_begin(target_box.width, target_box.height, target0->fbo);
   glEnable(GL_BLEND);
@@ -1238,19 +1221,19 @@ bool render_pass_add_group_effect(
   glDisable(GL_BLEND);
   GLuint final_texture = target0->texture;
   if (effect.active()) {
-    auto* program = effect_program_get(renderer, effect);
+    auto* program = renderer->effects->get_program(*renderer, effect);
     if (program) {
       GLuint source = target0->texture;
       for (std::size_t i = 0; i < program->passes.size(); ++i) {
         auto& pass_program = program->passes[i];
         auto& pass = effect.pipeline->passes[i];
-        auto& destination = (*renderer->effect_targets)[i + 1];
+        auto& destination = renderer->effects->targets[i + 1];
 
         std::vector<GLuint> inputs;
         inputs.reserve(pass.inputs.size());
         for (auto& input : pass.inputs) {
           if (input.texture) {
-            auto texture = effect_texture_get(renderer, *input.texture);
+            auto texture = renderer->effects->get_texture(*renderer, *input.texture);
             inputs.push_back(texture ? texture : target0->texture);
             continue;
           }
@@ -1266,7 +1249,7 @@ bool render_pass_add_group_effect(
           GLuint texture = target0->texture;
           for (std::size_t previous = 0; previous < i; ++previous) {
             if (effect.pipeline->passes[previous].id == input.source) {
-              texture = (*renderer->effect_targets)[previous + 1].texture;
+              texture = renderer->effects->targets[previous + 1].texture;
               break;
             }
           }
@@ -1336,11 +1319,9 @@ bool render_pass_add_texture_effect(
   return render_pass_add_texture_group_effect(base, options, 1, effect);
 }
 
-void render_pass_add_texture(
-  RenderPass* pass,
-  const wlr_render_texture_options* options
-) {
-  if (!pass || !options || !options->texture)
+void RenderPass::add_texture(const wlr_render_texture_options* options) {
+  RenderPass* pass = this;
+  if (!options || !options->texture)
     return;
 
   Texture* texture = wl_container_of(options->texture, texture, base);
@@ -1363,14 +1344,12 @@ void render_pass_add_texture(
   if (!shader->valid)
     return;
 
-  EglSavedContext saved {};
-  if (!egl_make_current(&renderer->egl, &saved))
+  auto current = renderer->egl.make_current();
+  if (!current.ok())
     return;
 
-  if (!wait_for_timeline(pass, options->wait_timeline, options->wait_point)) {
-    egl_restore_context(&saved);
+  if (!wait_for_timeline(pass, options->wait_timeline, options->wait_point))
     return;
-  }
 
   glBindTexture(texture->target, texture->tex);
   switch (options->filter_mode) {
@@ -1384,7 +1363,6 @@ void render_pass_add_texture(
       break;
   }
   glBindTexture(texture->target, 0);
-  egl_restore_context(&saved);
 
   auto tex_matrix = set_tex_matrix(options, texture);
   auto uv0 = Vector2Transform({ 0.0f, 0.0f }, tex_matrix);
@@ -1445,26 +1423,24 @@ void render_pass_add_texture(
 }
 
 static bool render_pass_submit_cb(wlr_render_pass* pass) {
-  RenderPass* render_pass = wl_container_of(pass, render_pass, base);
-  effect_programs_prune(render_pass->renderer);
-  effect_textures_prune(render_pass->renderer);
-  return render_pass_submit(render_pass);
+  RenderPass* render_pass = RenderPass::from(pass);
+  render_pass->renderer->effects->prune_programs();
+  render_pass->renderer->effects->prune_textures();
+  return render_pass->submit();
 }
 
 static void render_pass_add_texture_cb(
   wlr_render_pass* pass,
   const wlr_render_texture_options* options
 ) {
-  RenderPass* render_pass = wl_container_of(pass, render_pass, base);
-  render_pass_add_texture(render_pass, options);
+  RenderPass::from(pass)->add_texture(options);
 }
 
 static void render_pass_add_rect_cb(
   wlr_render_pass* pass,
   const wlr_render_rect_options* options
 ) {
-  RenderPass* render_pass = wl_container_of(pass, render_pass, base);
-  render_pass_add_rect(render_pass, options);
+  RenderPass::from(pass)->add_rect(options);
 }
 
 } // namespace ura::render::raylib

@@ -12,7 +12,7 @@
 #include "ura/seat/text_input.hpp"
 #include "ura/view/toplevel.hpp"
 #include "ura/view/layer_shell.hpp"
-#include "ura/ura.hpp"
+#include "ura/wlr_fwd.hpp"
 
 namespace ura {
 

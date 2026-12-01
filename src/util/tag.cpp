@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cctype>
 #include <string>
+#include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 

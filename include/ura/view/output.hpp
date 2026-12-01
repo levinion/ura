@@ -1,12 +1,19 @@
 #pragma once
 
 #include "ura/core/entity.hpp"
-#include "ura/core/server.hpp"
+#include <array>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "ura/geometry_types.hpp"
+#include "ura/wlr_fwd.hpp"
 #include "ura/util/vec.hpp"
 #include "ura/util/rect.hpp"
+#include "ura/scene/layer.hpp"
 #include "ura/util/tag.hpp"
 #include <sol/sol.hpp>
-#include <array>
 
 namespace ura {
 
@@ -28,6 +35,12 @@ public:
   std::vector<Tag> tags;
   std::array<float, 4> background_color { { 0.f, 0.f, 0.f, 1.f } };
   bool dpms_off = false;
+
+  UraOutput();
+  ~UraOutput();
+
+  UraOutput(const UraOutput&) = delete;
+  UraOutput& operator=(const UraOutput&) = delete;
 
   void init(wlr_output* output);
   static UraOutput* from(wlr_output* output);
@@ -54,13 +67,13 @@ public:
   UraSessionLockSurface* session_lock_surface = nullptr;
 
   Vec<UraLayerShell*> layer_shells();
-  Vec<UraLayerShell*>& layer_shells_from_layer(zwlr_layer_shell_v1_layer type);
+  Vec<UraLayerShell*>& layer_shells_from_layer(UraLayerShellLayer type);
   bool configure_layers();
 
   void set_tags(std::vector<Tag>&& tags);
 
 private:
-  wlr_damage_ring frame_damage_ring;
+  std::unique_ptr<wlr_damage_ring> frame_damage_ring;
   std::array<wlr_buffer*, 2> retained_frame_buffers { nullptr, nullptr };
   wlr_drm_syncobj_timeline* render_timeline = nullptr;
   uint64_t render_point = 0;

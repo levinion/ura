@@ -6,6 +6,7 @@
 #include "ura/seat/seat.hpp"
 #include "ura/view/client.hpp"
 #include "ura/view/view.hpp"
+#include "src/internal/wlr_headers.hpp"
 
 // TEXT INPUT V3
 namespace ura {

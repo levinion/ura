@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 #include <unistd.h>
+#include "src/internal/wlr_headers.hpp"
 
 namespace {
 
@@ -49,10 +50,10 @@ bool test_keybinding_parser() {
 
   return letter
     == construct_keybinding_id(
-           WLR_MODIFIER_LOGO | WLR_MODIFIER_SHIFT,
+           ura::util::ModifierLogo | ura::util::ModifierShift,
            XKB_KEY_A
     )
-    && enter == construct_keybinding_id(WLR_MODIFIER_CTRL, XKB_KEY_Return)
+    && enter == construct_keybinding_id(ura::util::ModifierCtrl, XKB_KEY_Return)
     && wheel
     == construct_keybinding_id(
          0,
