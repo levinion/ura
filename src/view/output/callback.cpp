@@ -35,7 +35,6 @@ void on_output_damage(wl_listener* listener, void* data) {
   if (!output->output || !output->output->enabled || !event->damage)
     return;
   wlr_damage_ring_add(output->damage_ring(), event->damage);
-  server->view->frame_scheduler->mark_output_damage(output);
   wlr_output_schedule_frame(output->output);
 }
 

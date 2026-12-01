@@ -60,7 +60,7 @@ Status UraServer::setup_base() {
   this->renderer = ura_raylib_renderer_create(this->backend);
   if (!this->renderer)
     return DeviceError("failed to create raylib renderer");
-  log::info("Using raylib/rlgl renderer backend");
+  log::info("Using raylib/GLES2 renderer backend");
 
   this->allocator = wlr_allocator_autocreate(this->backend, this->renderer);
   if (!this->allocator)

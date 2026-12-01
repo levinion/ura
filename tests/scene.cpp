@@ -47,14 +47,12 @@ bool test_snapshot_order() {
   scene.set_visible(first, true);
   scene.set_visible(second, true);
 
-  auto snapshot = scene.snapshot();
-  if (snapshot.items.size() != 2)
+  auto& order = scene.ordered_entities();
+  if (order.size() != 2)
     return false;
-  if (snapshot.items[0].id != ura::UraEntityRegistry::to_id(first))
+  if (order[0] != first || order[1] != second)
     return false;
-  if (snapshot.items[1].id != ura::UraEntityRegistry::to_id(second))
-    return false;
-  if (snapshot.items[0].role != ura::SceneRole::Toplevel)
+  if (scene.role_of(order[0]) != ura::SceneRole::Toplevel)
     return false;
 
   // The floating window is above the normal window and wins the rectangle
@@ -84,15 +82,14 @@ bool test_epoch_and_stale_handle() {
     ura::Rect<double> { .width = 400, .height = 300 }
   );
 
-  auto snapshot = scene.snapshot();
-  auto updated = snapshot.items.size() == 1
-    && snapshot.items[0].layout.target.width == 400
-    && snapshot.items[0].visibility.visible && scene.epoch() > visible_epoch
-    && visible_epoch > initial_epoch;
+  auto& order = scene.ordered_entities();
+  auto updated = order.size() == 1 && order[0] == entity
+    && scene.get<ura::WindowLayout>(entity).target.width == 400
+    && scene.get<ura::Visibility>(entity).visible
+    && scene.epoch() > visible_epoch && visible_epoch > initial_epoch;
 
   entities.destroy(entity);
-  auto after_destroy = scene.snapshot();
-  return updated && after_destroy.items.empty() && !scene.topmost_at(0, 0);
+  return updated && scene.ordered_entities().empty() && !scene.topmost_at(0, 0);
 }
 
 bool test_layer_shell_order() {
@@ -116,12 +113,12 @@ bool test_layer_shell_order() {
   scene.set_visible(toplevel, true);
   scene.set_visible(layer_shell, true);
 
-  auto snapshot = scene.snapshot();
-  if (snapshot.items.size() != 2)
+  auto& order = scene.ordered_entities();
+  if (order.size() != 2)
     return false;
-  if (snapshot.items[0].role != ura::SceneRole::Toplevel)
+  if (scene.role_of(order[0]) != ura::SceneRole::Toplevel)
     return false;
-  if (snapshot.items[1].role != ura::SceneRole::LayerShell)
+  if (scene.role_of(order[1]) != ura::SceneRole::LayerShell)
     return false;
 
   auto layer_hit = scene.topmost_at(25, 25);
@@ -146,32 +143,45 @@ bool test_snapshot_cache() {
     second,
     ura::Rect<double> { .x = 10, .y = 10, .width = 50, .height = 50 },
     ura::WindowTags { { tag("1") } },
-    ura::ZOrder { ura::UraSceneLayer::Floating, 0 }
+    ura::ZOrder { ura::UraSceneLayer::Normal, 0 }
   );
   scene.set_visible(first, true);
   scene.set_visible(second, true);
 
-  auto* cached = &scene.snapshot();
-  if (cached->items.size() != 2)
-    return false;
-  if (&scene.snapshot() != cached)
+  auto& cached = scene.ordered_entities();
+  if (cached.size() != 2 || cached[0] != first || cached[1] != second)
     return false;
 
-  scene.set_layout_target(
+  // Animation hot paths must keep the cached order list: they neither change
+  // the sort keys nor invalidate the cache.
+  scene.set_node_bounds(
     first,
     ura::Rect<double> { .x = 20, .y = 30, .width = 100, .height = 100 }
   );
-  auto* updated = &scene.snapshot();
-  if (updated != cached || updated->items[0].layout.target.x != 20)
+  scene.set_node_rotation(first, 0.25f);
+  scene.set_opacity(first, 0.5f);
+  if (&scene.ordered_entities() != &cached)
+    return false;
+  if (cached[0] != first || cached[1] != second)
     return false;
 
-  auto epoch_before_destroy = scene.epoch();
-  entities.destroy(first);
-  auto epoch_after_destroy = scene.epoch();
-  auto* after_destroy = &scene.snapshot();
-  return epoch_after_destroy > epoch_before_destroy && after_destroy == cached
-    && after_destroy->items.size() == 1
-    && after_destroy->items[0].id == ura::UraEntityRegistry::to_id(second);
+  // Mutating ZOrder behind the scene's back only becomes visible after an
+  // explicit reorder. The stale list proves the hot paths above did not
+  // re-sort the cache.
+  scene.get<ura::ZOrder>(second).order = 0;
+  if (scene.ordered_entities()[0] != first)
+    return false;
+
+  // raise() is a ZOrder change and must rebuild the cache.
+  scene.raise(first);
+  auto& reordered = scene.ordered_entities();
+  if (reordered.size() != 2 || reordered[0] != second || reordered[1] != first)
+    return false;
+
+  // Entity destruction also invalidates it.
+  scene.destroy(second);
+  auto& after_destroy = scene.ordered_entities();
+  return after_destroy.size() == 1 && after_destroy[0] == first;
 }
 
 bool test_components_and_dirty_state() {
@@ -216,12 +226,13 @@ bool test_components_and_dirty_state() {
     dirty.flags & static_cast<uint32_t>(ura::DirtyFlag::Layout);
   auto effect_flag =
     dirty.flags & static_cast<uint32_t>(ura::DirtyFlag::Effect);
-  auto snapshot = scene.snapshot();
+  auto& snapshot = scene.get<ura::ShaderEffect>(entity).effect;
+  auto& order = scene.ordered_entities();
   return opacity.value == 1.f && tags.contains(tag("gamma"))
     && !tags.contains(tag("alpha")) && z_order.layer == ura::UraSceneLayer::Top
     && dirty.epoch > 0 && layout_flag != 0 && effect_flag != 0
-    && snapshot.items.size() == 1 && snapshot.items[0].effect.active()
-    && snapshot.items[0].effect.pipeline == pipeline;
+    && order.size() == 1 && order[0] == entity && snapshot.active()
+    && snapshot.pipeline == pipeline;
 }
 
 bool test_rotation_hit_test() {
@@ -297,14 +308,14 @@ bool test_session_lock_role() {
   );
   scene.set_visible(entity, true);
 
-  auto snapshot = scene.snapshot();
-  if (snapshot.items.size() != 1)
+  auto& order = scene.ordered_entities();
+  if (order.size() != 1 || order[0] != entity)
     return false;
-  auto& item = snapshot.items[0];
   if (
-    item.role != ura::SceneRole::SessionLock
-    || item.z_order.layer != ura::UraSceneLayer::LockScreen
-    || item.node.bounds.width != 640 || item.node.bounds.height != 480
+    scene.role_of(entity) != ura::SceneRole::SessionLock
+    || scene.get<ura::ZOrder>(entity).layer != ura::UraSceneLayer::LockScreen
+    || scene.get<ura::SceneNode>(entity).bounds.width != 640
+    || scene.get<ura::SceneNode>(entity).bounds.height != 480
   )
     return false;
 
@@ -313,8 +324,7 @@ bool test_session_lock_role() {
     return false;
 
   entities.destroy(entity);
-  auto empty = scene.snapshot();
-  return empty.items.empty();
+  return scene.ordered_entities().empty();
 }
 
 } // namespace

@@ -16,15 +16,14 @@ static const wlr_render_timer_impl render_timer_impl = {
   .destroy = renderer_timer_destroy,
 };
 
-Renderer::Renderer() :
-  effects(std::make_unique<EffectManager>()) {
+Renderer::Renderer() : effects(std::make_unique<EffectManager>()) {
   wl_list_init(&this->buffers);
   wl_list_init(&this->textures);
 }
 
 Renderer::~Renderer() {
   // Texture and buffer helpers make the EGL context current themselves. The
-  // outer guard keeps effect/shader/rlgl teardown in one context scope.
+  // outer guard keeps effect/shader teardown in one context scope.
   Texture* texture;
   Texture* texture_tmp;
   wl_list_for_each_safe(texture, texture_tmp, &this->textures, link) {
@@ -44,11 +43,8 @@ Renderer::~Renderer() {
       this->effects->finish_textures();
       this->effects->finish_targets();
       shader_finish(this);
-      if (this->rlgl_ready)
-        rlglClose();
     }
   }
-  this->rlgl_ready = false;
 
   // EglContext's destructor finishes the display/context after all GL owners
   // above have run.
@@ -151,16 +147,6 @@ bool Renderer::init(wlr_backend* backend) {
   if (!current.ok())
     return false;
 
-  rlLoadExtensions(reinterpret_cast<void*>(eglGetProcAddress));
-  rlglInit(1, 1);
-  if (rlGetShaderIdDefault() == 0 || rlGetTextureIdDefault() == 0) {
-    ura::log::error("Failed to initialize rlgl");
-    this->rlgl_ready = true; // The destructor must call rlglClose().
-    return false;
-  }
-  this->rlgl_ready = true;
-  this->white_texture = rlGetTextureIdDefault();
-
   const char* gl_renderer =
     reinterpret_cast<const char*>(glGetString(GL_RENDERER));
   const char* gl_version =
@@ -191,7 +177,7 @@ bool Renderer::init(wlr_backend* backend) {
   this->drm_fd = this->egl.drm_fd;
 
   ura::log::info(
-    "Created raylib renderer (GLES2 via rlgl, drm_fd={}, dmabuf={}, "
+    "Created raylib renderer (GLES2 via EGL, drm_fd={}, dmabuf={}, "
     "modifiers={}, timeline={})",
     this->drm_fd,
     this->egl.has_dmabuf_import ? "yes" : "no",

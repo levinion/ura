@@ -23,7 +23,7 @@ Dependencies include:
 - [libnotify](https://gitlab.gnome.org/GNOME/libnotify)
 - [spdlog](https://github.com/gabime/spdlog)
 - [EnTT](https://github.com/skypjack/entt)
-- raylib (only `rlgl.h` is required; the raylib window/2D modules are not initialized)
+- raylib (only the `<raylib.h>` image decoding helpers are used; the raylib window/GPU modules are never initialized)
 - EGL, OpenGL ES 2.0, GBM and libdrm
 
 Build dependencies include:
@@ -108,18 +108,20 @@ renderer.
 The implementation lives in [`src/render/raylib`](src/render/raylib):
 
 - `renderer.cpp` — `wlr_renderer_impl`, format queries, timers and factory
-- `render_pass.cpp` — `wlr_render_pass_impl`, clipping, transforms and explicit sync
+- `render_pass.cpp` — `wlr_render_pass_impl`, pass lifecycle, clipping and transforms
+- `shm_target.cpp` — SHM upload, readback and pixel-format conversion
+- `sync_timeline.cpp` — explicit DRM timeline wait and signal
+- `effect_composer.cpp` — offscreen effect targets, passes and composition
 - `texture.cpp` — SHM/DMA-BUF textures, updates and readback
 - `egl.cpp` — GBM/surfaceless EGL context and extension loading
 - `buffer.cpp` — DMA-BUF import, modifiers, multi-plane EGLImages and FBOs
 - `shader.cpp` — GLES2 shader programs and direct quad submission
 - `resources.cpp` — DRM/EGL format sets and pixel-format mapping
-- `effects.cpp` — optional rlgl-based post-processing hook
-- `rlgl_es.cpp` — an in-tree OpenGL ES 2.0 build of raylib's rlgl
+- `effects.cpp` — optional full-screen tint post-processing hook
 
-The system raylib package is often built for desktop OpenGL 3.3, so Ura compiles
-rlgl for ES 2.0 directly and never calls `InitWindow()` or creates a second
-graphical context. EGL and OpenGL ES come from the system graphics stack
+The renderer talks to EGL and OpenGL ES 2.0 directly and never calls
+`InitWindow()` or creates a second graphical context; the raylib render module
+is not used. EGL and OpenGL ES come from the system graphics stack
 (Mesa/GBM or the vendor driver); there is no ANGLE, archlinuxcn or AUR
 dependency.
 
@@ -133,24 +135,23 @@ If no DRM node is supplied by the backend, Ura opens a render node or uses a
 surfaceless EGL context; `WLR_RENDER_DRM_DEVICE` can select a specific node.
 `WLR_RENDERER` no longer has any effect on Ura's renderer selection.
 
-An optional rlgl effect is available for validating the extra-draw path:
+An optional full-screen tint effect is available for validating the extra-draw
+path:
 
 ```shell
 URA_RAYLIB_EFFECT_TINT='#RRGGBBAA' ura
 ```
 
 The EnTT scene is now the authoritative scene model. Frame preparation is
-split into explicit stages: main-thread task discovery and surface-tree
-collection into an immutable world snapshot, pure CPU per-output frame planning,
-a main-thread enter/leave and primary-output merge, and finally the GPU/output
-commit. Surface traversal, texture lookup and timeline access stay on the main
-thread because they use wlroots state; worker threads only consume the finished
-snapshot. Per-output planning runs inline for small plans and uses the small
-persistent worker pool only when the estimated work is large enough to amortize
-thread wake-up.
+single-threaded: the scene's lazy order cache and surface-tree traversal build
+an immutable world snapshot, then each output builds its frame plan on demand
+when it is taken, including enter/leave and primary-output bookkeeping, and
+finally the frame is rendered and committed on the GPU. Surface traversal,
+texture lookup and timeline access stay on the main thread because they use
+wlroots state.
 
 The output path tracks scene and surface-commit damage, renders toplevel
-borders as frame-plan rectangles, and commits through the raylib renderer.
+borders as frame-plan rectangles, and commits through the EGL/GLES2 renderer.
 Surface enter/leave, preferred scale, frame scheduling and render-completion
 synchronization are handled by Ura itself. A transient render failure keeps the
 last successful frame history and output association, forces a full repaint and

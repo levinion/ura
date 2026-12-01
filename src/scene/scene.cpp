@@ -56,6 +56,7 @@ void UraScene::attach_toplevel(
     }
   );
   ++this->current_epoch;
+  this->order_dirty = true;
   this->notify_dirty();
 }
 
@@ -98,6 +99,7 @@ void UraScene::attach_layer_shell(
     }
   );
   ++this->current_epoch;
+  this->order_dirty = true;
   this->notify_dirty();
 }
 
@@ -129,6 +131,7 @@ void UraScene::attach_session_lock(entt::entity entity, Rect<double> bounds) {
     }
   );
   ++this->current_epoch;
+  this->order_dirty = true;
   this->notify_dirty();
 }
 
@@ -224,6 +227,7 @@ void UraScene::set_layer(entt::entity entity, int layer) {
   if (!current || current->layer == layer)
     return;
   current->layer = layer;
+  this->order_dirty = true;
   this->touch(entity, DirtyFlag::ZOrder);
 }
 
@@ -295,6 +299,7 @@ void UraScene::raise(entt::entity entity) {
   if (!current)
     return;
   current->order = this->next_order++;
+  this->order_dirty = true;
   this->touch(entity, DirtyFlag::ZOrder);
 }
 
@@ -313,82 +318,70 @@ void UraScene::set_visual_dirty_callback(
   this->visual_dirty_callback = std::move(callback);
 }
 
-const SceneSnapshot& UraScene::snapshot() const {
-  if (!this->snapshot_dirty)
-    return this->cached_snapshot;
+const std::vector<entt::entity>& UraScene::ordered_entities() const {
+  if (!this->order_dirty)
+    return this->cached_order;
 
-  auto& result = this->cached_snapshot;
-  result.items.clear();
-  result.epoch = this->current_epoch;
-
-  auto view = this->entities.raw()
-                .view<
-                  WindowLayout,
-                  SurfaceContent,
-                  SceneNode,
-                  Visibility,
-                  ZOrder,
-                  Opacity>();
-  for (auto [entity, layout, content, node, visibility, z_order, opacity] :
-       view.each()) {
-    SceneRole role = SceneRole::Primitive;
-    if (this->entities.raw().all_of<ToplevelRef>(entity))
-      role = SceneRole::Toplevel;
-    else if (this->entities.raw().all_of<LayerShellRef>(entity))
-      role = SceneRole::LayerShell;
-    else if (this->entities.raw().all_of<PopupRef>(entity))
-      role = SceneRole::Popup;
-    else if (this->entities.raw().all_of<SessionLockRef>(entity))
-      role = SceneRole::SessionLock;
-
-    auto* target = this->entities.raw().try_get<RenderTarget>(entity);
-    auto* shader_effect = this->entities.raw().try_get<ShaderEffect>(entity);
-    result.items.push_back(
-      SceneItemSnapshot {
-        .id = UraEntityRegistry::to_id(entity),
-        .role = role,
-        .layout = layout,
-        .content = content,
-        .node = node,
-        .visibility = visibility,
-        .z_order = z_order,
-        .opacity = opacity,
-        .effect = shader_effect ? shader_effect->effect : EffectInstance {},
-        .render_target = target ? target->resource : 0,
-      }
-    );
-  }
+  auto& registry = this->entities.raw();
+  auto& order = this->cached_order;
+  order.clear();
+  auto view = registry.view<
+    WindowLayout,
+    SurfaceContent,
+    SceneNode,
+    Visibility,
+    ZOrder,
+    Opacity>();
+  order.reserve(order.size() + view.size_hint());
+  for (auto entity : view) order.push_back(entity);
 
   std::sort(
-    result.items.begin(),
-    result.items.end(),
-    [](const auto& lhs, const auto& rhs) {
-      if (lhs.z_order.layer != rhs.z_order.layer)
-        return lhs.z_order.layer < rhs.z_order.layer;
-      if (lhs.z_order.order != rhs.z_order.order)
-        return lhs.z_order.order < rhs.z_order.order;
-      return lhs.id < rhs.id;
+    order.begin(),
+    order.end(),
+    [&](entt::entity lhs, entt::entity rhs) {
+      auto& left = registry.get<ZOrder>(lhs);
+      auto& right = registry.get<ZOrder>(rhs);
+      if (left.layer != right.layer)
+        return left.layer < right.layer;
+      if (left.order != right.order)
+        return left.order < right.order;
+      return UraEntityRegistry::to_id(lhs) < UraEntityRegistry::to_id(rhs);
     }
   );
-  this->snapshot_dirty = false;
-  return result;
+  this->order_dirty = false;
+  return order;
+}
+
+SceneRole UraScene::role_of(entt::entity entity) const {
+  auto& registry = this->entities.raw();
+  if (registry.all_of<ToplevelRef>(entity))
+    return SceneRole::Toplevel;
+  if (registry.all_of<LayerShellRef>(entity))
+    return SceneRole::LayerShell;
+  if (registry.all_of<PopupRef>(entity))
+    return SceneRole::Popup;
+  if (registry.all_of<SessionLockRef>(entity))
+    return SceneRole::SessionLock;
+  return SceneRole::Primitive;
 }
 
 std::optional<uint64_t> UraScene::topmost_at(int x, int y) const {
-  auto& current = this->snapshot();
-  for (auto item = current.items.rbegin(); item != current.items.rend();
-       ++item) {
-    if (!item->visibility.visible || item->visibility.occluded)
+  auto& registry = this->entities.raw();
+  auto& order = this->ordered_entities();
+  for (auto entity = order.rbegin(); entity != order.rend(); ++entity) {
+    auto* visibility = registry.try_get<Visibility>(*entity);
+    auto* node = registry.try_get<SceneNode>(*entity);
+    if (!visibility || !node || !visibility->visible || visibility->occluded)
       continue;
-    auto& node = item->node;
-    auto& bounds = node.bounds;
+
+    auto& bounds = node->bounds;
     auto px = static_cast<double>(x);
     auto py = static_cast<double>(y);
-    if (node.rotation != 0.f) {
+    if (node->rotation != 0.f) {
       auto cx = bounds.x + bounds.width / 2.0;
       auto cy = bounds.y + bounds.height / 2.0;
-      auto c = std::cos(node.rotation);
-      auto s = std::sin(node.rotation);
+      auto c = std::cos(node->rotation);
+      auto s = std::sin(node->rotation);
       auto dx = px - cx;
       auto dy = py - cy;
       px = cx + dx * c + dy * s;
@@ -397,7 +390,7 @@ std::optional<uint64_t> UraScene::topmost_at(int x, int y) const {
     auto right = bounds.x + bounds.width;
     auto bottom = bounds.y + bounds.height;
     if (px >= bounds.x && px < right && py >= bounds.y && py < bottom)
-      return item->id;
+      return UraEntityRegistry::to_id(*entity);
   }
   return {};
 }
@@ -416,11 +409,10 @@ void UraScene::touch(entt::entity entity, DirtyFlag flag, bool notify) {
   ++this->current_epoch;
   if (notify)
     this->notify_dirty();
-  else
-    this->snapshot_dirty = true;
 }
 
 void UraScene::destroy(entt::entity entity) {
+  this->order_dirty = true;
   this->entities.destroy(entity);
 }
 
@@ -428,11 +420,11 @@ void UraScene::invalidate() {
   // Structural changes (entity destruction, explicit invalidation) must move
   // the snapshot version even though no component was touched.
   ++this->current_epoch;
+  this->order_dirty = true;
   this->notify_dirty();
 }
 
 void UraScene::notify_dirty() {
-  this->snapshot_dirty = true;
   if (this->dirty_callback)
     this->dirty_callback();
 }
@@ -442,7 +434,6 @@ void UraScene::notify_visual_dirty(
   const Rect<double>& previous,
   const Rect<double>& current
 ) {
-  this->snapshot_dirty = true;
   if (this->visual_dirty_callback)
     this->visual_dirty_callback(entity, previous, current);
   else if (this->dirty_callback)

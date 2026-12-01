@@ -3,12 +3,20 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <vector>
 
 #include "ura/core/entity.hpp"
 #include "ura/scene/components.hpp"
-#include "ura/scene/snapshot.hpp"
 
 namespace ura {
+
+enum class SceneRole {
+  Toplevel,
+  LayerShell,
+  Popup,
+  SessionLock,
+  Primitive,
+};
 
 class UraScene {
 public:
@@ -67,7 +75,12 @@ public:
     return this->entities.raw().try_get<T>(entity);
   }
 
-  const SceneSnapshot& snapshot() const;
+  // Entities that make up the composited scene, ordered by
+  // (ZOrder::layer, ZOrder::order, entity id). The list is rebuilt lazily and
+  // keeps its capacity across rebuilds; animation-only component changes do
+  // not invalidate it.
+  const std::vector<entt::entity>& ordered_entities() const;
+  SceneRole role_of(entt::entity entity) const;
   void invalidate();
   void destroy(entt::entity entity);
   void set_dirty_callback(std::function<void()> callback);
@@ -94,8 +107,8 @@ private:
   std::function<void()> dirty_callback;
   std::function<void(entt::entity, const Rect<double>&, const Rect<double>&)>
     visual_dirty_callback;
-  mutable SceneSnapshot cached_snapshot;
-  mutable bool snapshot_dirty = true;
+  mutable std::vector<entt::entity> cached_order;
+  mutable bool order_dirty = true;
 
   void touch(entt::entity entity, DirtyFlag flag, bool notify = true);
   void notify_dirty();

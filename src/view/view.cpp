@@ -334,32 +334,36 @@ std::optional<UraClient> UraView::client_at(double lx, double ly) {
     return client;
   };
 
-  auto& snapshot = this->scene->snapshot();
-  for (auto item = snapshot.items.rbegin(); item != snapshot.items.rend();
-       ++item) {
-    if (!item->visibility.visible || item->visibility.occluded)
+  auto& order = this->scene->ordered_entities();
+  for (auto entity = order.rbegin(); entity != order.rend(); ++entity) {
+    auto* visibility = this->scene->try_get<Visibility>(*entity);
+    if (!visibility || !visibility->visible || visibility->occluded)
       continue;
 
-    auto is_lock = item->role == SceneRole::SessionLock;
+    auto role = this->scene->role_of(*entity);
+    auto is_lock = role == SceneRole::SessionLock;
     if (server->seat->locked != is_lock)
       continue;
 
-    auto entity = UraEntityRegistry::from_id(item->id);
+    auto* node = this->scene->try_get<SceneNode>(*entity);
+    auto* content = this->scene->try_get<SurfaceContent>(*entity);
+    if (!node || !content)
+      continue;
+
     double sx, sy;
 
-    auto& bounds = item->node.bounds;
+    auto& bounds = node->bounds;
     if (bounds.width <= 0 || bounds.height <= 0)
       continue;
-    auto& content = item->content;
-    auto scale_x = content.geometry.width > 0
-      ? bounds.width / static_cast<double>(content.geometry.width)
+    auto scale_x = content->geometry.width > 0
+      ? bounds.width / static_cast<double>(content->geometry.width)
       : 1.0;
-    auto scale_y = content.geometry.height > 0
-      ? bounds.height / static_cast<double>(content.geometry.height)
+    auto scale_y = content->geometry.height > 0
+      ? bounds.height / static_cast<double>(content->geometry.height)
       : 1.0;
 
-    if (item->role == SceneRole::Toplevel) {
-      auto* toplevel = server->entities->toplevel(entity);
+    if (role == SceneRole::Toplevel) {
+      auto* toplevel = server->entities->toplevel(*entity);
       if (!toplevel || !toplevel->mapped())
         continue;
 
@@ -391,15 +395,15 @@ std::optional<UraClient> UraView::client_at(double lx, double ly) {
       auto* xdg_surface = toplevel->xdg_toplevel->base;
       auto* surface = wlr_xdg_surface_surface_at(
         xdg_surface,
-        local_x + content.geometry.x,
-        local_y + content.geometry.y,
+        local_x + content->geometry.x,
+        local_y + content->geometry.y,
         &sx,
         &sy
       );
       if (surface)
         return make_client(surface, sx, sy);
-    } else if (item->role == SceneRole::LayerShell) {
-      auto* layer_shell = server->entities->layer_shell(entity);
+    } else if (role == SceneRole::LayerShell) {
+      auto* layer_shell = server->entities->layer_shell(*entity);
       if (!layer_shell || !layer_shell->layer_surface->surface->mapped)
         continue;
 
@@ -412,8 +416,8 @@ std::optional<UraClient> UraView::client_at(double lx, double ly) {
       );
       if (surface)
         return make_client(surface, sx, sy);
-    } else if (item->role == SceneRole::SessionLock) {
-      auto* session_lock = server->entities->session_lock(entity);
+    } else if (role == SceneRole::SessionLock) {
+      auto* session_lock = server->entities->session_lock(*entity);
       if (!session_lock || !session_lock->surface->surface->mapped)
         continue;
 

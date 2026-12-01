@@ -29,7 +29,7 @@ namespace {
   };
 
   struct ToplevelTask {
-    SceneItemSnapshot item;
+    entt::entity entity;
     wlr_xdg_surface* xdg_surface = nullptr;
     bool fullscreen = false;
     bool has_border = false;
@@ -40,7 +40,7 @@ namespace {
   };
 
   struct LayerTask {
-    SceneItemSnapshot item;
+    entt::entity entity;
     wlr_layer_surface_v1* layer_surface = nullptr;
     std::string_view output_name;
   };
@@ -52,7 +52,7 @@ namespace {
   };
 
   struct FrozenTask {
-    SceneItemSnapshot item;
+    entt::entity entity;
   };
 
   using WorldTask = std::variant<ToplevelTask, LayerTask, LockTask, FrozenTask>;
@@ -79,8 +79,13 @@ namespace {
     return static_cast<int>(std::lround(origin + local * scale));
   }
 
-  void
-  append_surface(FrameWorldSnapshot& world, FrameSurfaceSnapshot surface) {
+  const EffectInstance& effect_of(const UraScene& scene, entt::entity entity) {
+    static const EffectInstance empty;
+    auto* effect = scene.try_get<ShaderEffect>(entity);
+    return effect ? effect->effect : empty;
+  }
+
+  void append_surface(FrameWorldSnapshot& world, FrameSurfaceSnapshot surface) {
     world.operations.push_back(
       FrameOperationSnapshot {
         .kind = FrameOperationKind::Surface,
@@ -160,15 +165,20 @@ namespace {
     append_surface(*context->world, item);
   }
 
-  void collect_toplevel_borders(FrameWorldSnapshot& world, const ToplevelTask& task) {
+  void collect_toplevel_borders(
+    FrameWorldSnapshot& world,
+    const ToplevelTask& task,
+    const SceneNode& node,
+    const EffectInstance& effect
+  ) {
     if (!task.has_border || task.border_width <= 0)
       return;
 
     auto width = task.border_width;
-    auto x = static_cast<int>(std::lround(task.item.node.bounds.x));
-    auto y = static_cast<int>(std::lround(task.item.node.bounds.y));
-    auto w = static_cast<int>(std::lround(task.item.node.bounds.width));
-    auto h = static_cast<int>(std::lround(task.item.node.bounds.height));
+    auto x = static_cast<int>(std::lround(node.bounds.x));
+    auto y = static_cast<int>(std::lround(node.bounds.y));
+    auto w = static_cast<int>(std::lround(node.bounds.width));
+    auto h = static_cast<int>(std::lround(node.bounds.height));
     auto add = [&](int bx, int by, int bw, int bh, int index) {
       append_rect(
         world,
@@ -178,12 +188,10 @@ namespace {
           .color = task.border_color,
           .owner = task.owner,
           .index = index,
-          .effect = task.item.effect,
-          .rotation = task.item.node.rotation,
-          .rotation_center_x =
-            task.item.node.bounds.x + task.item.node.bounds.width / 2.0,
-          .rotation_center_y =
-            task.item.node.bounds.y + task.item.node.bounds.height / 2.0,
+          .effect = effect,
+          .rotation = node.rotation,
+          .rotation_center_x = node.bounds.x + node.bounds.width / 2.0,
+          .rotation_center_y = node.bounds.y + node.bounds.height / 2.0,
         },
         .output_name = {},
       }
@@ -196,10 +204,16 @@ namespace {
     add(-width, -width, width, h + 2 * width, 3);
   }
 
-  void build_toplevel(FrameWorldSnapshot& world, const ToplevelTask& task) {
+  void build_toplevel(
+    FrameWorldSnapshot& world,
+    const UraScene& scene,
+    const ToplevelTask& task
+  ) {
     auto surface_start = world.surfaces.size();
-    auto& bounds = task.item.node.bounds;
-    auto& content = task.item.content;
+    auto& node = scene.get<SceneNode>(task.entity);
+    auto& content = scene.get<SurfaceContent>(task.entity);
+    auto& effect = effect_of(scene, task.entity);
+    auto& bounds = node.bounds;
     auto scale_x = content.geometry.width > 0
       ? bounds.width / static_cast<double>(content.geometry.width)
       : 1.0;
@@ -215,8 +229,8 @@ namespace {
       .scale_y = scale_y,
       .offset_x = -static_cast<double>(content.geometry.x),
       .offset_y = -static_cast<double>(content.geometry.y),
-      .effect = task.item.effect,
-      .rotation = task.item.node.rotation,
+      .effect = effect,
+      .rotation = node.rotation,
       .rotation_center_x = bounds.x + bounds.width / 2.0,
       .rotation_center_y = bounds.y + bounds.height / 2.0,
       .owner = task.owner,
@@ -226,7 +240,7 @@ namespace {
       collect_surface,
       &context
     );
-    collect_toplevel_borders(world, task);
+    collect_toplevel_borders(world, task, node, effect);
     wlr_xdg_surface_for_each_popup_surface(
       task.xdg_surface,
       collect_surface,
@@ -242,8 +256,8 @@ namespace {
         .scale_y = scale_y,
         .offset_x = static_cast<double>(popup.x),
         .offset_y = static_cast<double>(popup.y),
-        .effect = task.item.effect,
-        .rotation = task.item.node.rotation,
+        .effect = effect,
+        .rotation = node.rotation,
         .rotation_center_x = bounds.x + bounds.width / 2.0,
         .rotation_center_y = bounds.y + bounds.height / 2.0,
         .owner = task.owner,
@@ -259,10 +273,16 @@ namespace {
       world.surfaces[i].allow_direct_scanout = task.fullscreen;
   }
 
-  void build_layer_shell(FrameWorldSnapshot& world, const LayerTask& task) {
+  void build_layer_shell(
+    FrameWorldSnapshot& world,
+    const UraScene& scene,
+    const LayerTask& task
+  ) {
     auto previous_size = world.surfaces.size();
-    auto& bounds = task.item.node.bounds;
-    auto& content = task.item.content;
+    auto& node = scene.get<SceneNode>(task.entity);
+    auto& content = scene.get<SurfaceContent>(task.entity);
+    auto& effect = effect_of(scene, task.entity);
+    auto& bounds = node.bounds;
     auto scale_x = content.geometry.width > 0
       ? bounds.width / static_cast<double>(content.geometry.width)
       : 1.0;
@@ -275,11 +295,11 @@ namespace {
       .bounds_y = bounds.y,
       .scale_x = scale_x,
       .scale_y = scale_y,
-      .effect = task.item.effect,
-      .rotation = task.item.node.rotation,
+      .effect = effect,
+      .rotation = node.rotation,
       .rotation_center_x = bounds.x + bounds.width / 2.0,
       .rotation_center_y = bounds.y + bounds.height / 2.0,
-      .owner = task.item.id,
+      .owner = UraEntityRegistry::to_id(task.entity),
     };
     wlr_layer_surface_v1_for_each_surface(
       task.layer_surface,
@@ -312,14 +332,24 @@ namespace {
     }
   }
 
-  void build_frozen(FrameWorldSnapshot& world, const FrozenTask& task) {
+  void build_frozen(
+    FrameWorldSnapshot& world,
+    const UraScene& scene,
+    const FrozenTask& task
+  ) {
     auto* server = UraServer::get_instance();
-    auto* resource = server->view->render_target(task.item.render_target);
+    auto* target = scene.try_get<RenderTarget>(task.entity);
+    if (!target || target->resource == 0)
+      return;
+    auto* resource = server->view->render_target(target->resource);
     if (!resource)
       return;
 
-    auto& bounds = task.item.node.bounds;
-    auto& content = task.item.content;
+    auto& node = scene.get<SceneNode>(task.entity);
+    auto& content = scene.get<SurfaceContent>(task.entity);
+    auto& effect = effect_of(scene, task.entity);
+    auto* opacity = scene.try_get<Opacity>(task.entity);
+    auto& bounds = node.bounds;
     auto scale_x = content.geometry.width > 0
       ? bounds.width / static_cast<double>(content.geometry.width)
       : 1.0;
@@ -355,36 +385,40 @@ namespace {
           std::max(1, bottom - top),
         },
         .transform = frozen.transform,
-        .opacity = frozen.opacity * task.item.opacity.value,
+        .opacity = frozen.opacity * (opacity ? opacity->value : 1.f),
         .seq = 0,
         .output_name = {},
         .content_id = frozen.content_id,
-        .effect = task.item.effect,
-        .rotation = task.item.node.rotation,
+        .effect = effect,
+        .rotation = node.rotation,
         .rotation_center_x = bounds.x + bounds.width / 2.0,
         .rotation_center_y = bounds.y + bounds.height / 2.0,
-        .owner = task.item.id,
+        .owner = UraEntityRegistry::to_id(task.entity),
       };
       append_surface(world, surface);
     }
   }
 
-  void
-  collect_tasks(std::vector<WorldTask>& tasks, const SceneItemSnapshot& item) {
+  void collect_tasks(
+    std::vector<WorldTask>& tasks,
+    const UraScene& scene,
+    entt::entity entity,
+    SceneRole role
+  ) {
     auto* server = UraServer::get_instance();
-    if (item.render_target != 0) {
-      tasks.emplace_back(FrozenTask { .item = item });
+    auto* target = scene.try_get<RenderTarget>(entity);
+    if (target && target->resource != 0) {
+      tasks.emplace_back(FrozenTask { .entity = entity });
       return;
     }
 
-    if (item.role == SceneRole::Toplevel) {
-      auto* toplevel =
-        server->entities->toplevel(UraEntityRegistry::from_id(item.id));
+    if (role == SceneRole::Toplevel) {
+      auto* toplevel = server->entities->toplevel(entity);
       if (!toplevel || !toplevel->mapped())
         return;
 
       ToplevelTask task {
-        .item = item,
+        .entity = entity,
         .xdg_surface = toplevel->xdg_toplevel->base,
         .fullscreen = toplevel->is_fullscreen(),
         .owner = toplevel->id(),
@@ -411,35 +445,35 @@ namespace {
         );
       }
       tasks.emplace_back(std::move(task));
-    } else if (item.role == SceneRole::LayerShell) {
-      auto* layer_shell =
-        server->entities->layer_shell(UraEntityRegistry::from_id(item.id));
+    } else if (role == SceneRole::LayerShell) {
+      auto* layer_shell = server->entities->layer_shell(entity);
       if (!layer_shell || !layer_shell->layer_surface->surface->mapped)
         return;
       tasks.emplace_back(
         LayerTask {
-          .item = item,
+          .entity = entity,
           .layer_surface = layer_shell->layer_surface,
           .output_name = layer_shell->output,
         }
       );
-    } else if (item.role == SceneRole::SessionLock) {
-      auto* session_lock =
-        server->entities->session_lock(UraEntityRegistry::from_id(item.id));
+    } else if (role == SceneRole::SessionLock) {
+      auto* session_lock = server->entities->session_lock(entity);
       if (
         !session_lock || !session_lock->output
         || !session_lock->surface->surface->mapped
       )
         return;
 
+      auto* node = scene.try_get<SceneNode>(entity);
+      auto bounds = node ? node->bounds : Rect<double> {};
       tasks.emplace_back(
         LockTask {
           .surface = session_lock->surface->surface,
           .base = {
-            .x = static_cast<int>(std::lround(item.node.bounds.x)),
-            .y = static_cast<int>(std::lround(item.node.bounds.y)),
-            .width = static_cast<int>(std::lround(item.node.bounds.width)),
-            .height = static_cast<int>(std::lround(item.node.bounds.height)),
+            .x = static_cast<int>(std::lround(bounds.x)),
+            .y = static_cast<int>(std::lround(bounds.y)),
+            .width = static_cast<int>(std::lround(bounds.width)),
+            .height = static_cast<int>(std::lround(bounds.height)),
           },
           .output_name = session_lock->output ? session_lock->output->name
                                               : std::string_view {},
@@ -454,8 +488,7 @@ struct UraFrameWorldBuilder::Impl {
   std::vector<WorldTask> tasks;
 };
 
-UraFrameWorldBuilder::UraFrameWorldBuilder() :
-  impl(std::make_unique<Impl>()) {}
+UraFrameWorldBuilder::UraFrameWorldBuilder() : impl(std::make_unique<Impl>()) {}
 
 UraFrameWorldBuilder::~UraFrameWorldBuilder() = default;
 
@@ -470,18 +503,21 @@ void UraFrameWorldBuilder::build(FrameWorldSnapshot& world) {
 
   auto& tasks = this->impl->tasks;
   tasks.clear();
-  auto& snapshot = server->view->scene->snapshot();
-  tasks.reserve(snapshot.items.size());
-  for (auto& item : snapshot.items) {
-    auto is_lock = item.role == SceneRole::SessionLock;
+  auto* scene = server->view->scene.get();
+  auto& order = scene->ordered_entities();
+  tasks.reserve(order.size());
+  for (auto entity : order) {
+    auto role = scene->role_of(entity);
+    auto is_lock = role == SceneRole::SessionLock;
     // A locked seat renders lock surfaces only. Keeping this gate in the
     // planner/world boundary prevents any normal scene node from leaking
     // through during or after a lock transition.
     if (world.locked != is_lock)
       continue;
-    if (!item.visibility.visible || item.visibility.occluded)
+    auto* visibility = scene->try_get<Visibility>(entity);
+    if (!visibility || !visibility->visible || visibility->occluded)
       continue;
-    collect_tasks(tasks, item);
+    collect_tasks(tasks, *scene, entity, role);
   }
 
   world.tasks = tasks.size();
@@ -489,8 +525,8 @@ void UraFrameWorldBuilder::build(FrameWorldSnapshot& world) {
     return;
 
   // Surface traversal, texture lookup and timeline state access stay on the
-  // main thread. Only the resulting immutable snapshot may cross into the
-  // worker pool for pure frame planning.
+  // main thread. The resulting world snapshot is consumed by the planner on
+  // the same thread.
   world.surfaces.reserve(world.surfaces.size() + tasks.size());
   world.rects.reserve(world.rects.size() + tasks.size());
   world.operations.reserve(world.operations.size() + tasks.size());
@@ -499,13 +535,13 @@ void UraFrameWorldBuilder::build(FrameWorldSnapshot& world) {
       [&](const auto& value) {
         using T = std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T, ToplevelTask>)
-          build_toplevel(world, value);
+          build_toplevel(world, *scene, value);
         else if constexpr (std::is_same_v<T, LayerTask>)
-          build_layer_shell(world, value);
+          build_layer_shell(world, *scene, value);
         else if constexpr (std::is_same_v<T, LockTask>)
           build_lock(world, value);
         else
-          build_frozen(world, value);
+          build_frozen(world, *scene, value);
       },
       task
     );

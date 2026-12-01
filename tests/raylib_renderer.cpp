@@ -534,7 +534,7 @@ void main() {
   wlr_buffer_drop(&rect_target->base);
   wlr_buffer_drop(&source_rect->base);
 
-  // Verify the optional rlgl effect path on a separate render target.
+  // Verify the optional tint effect path on a separate render target.
   setenv("URA_RAYLIB_EFFECT_TINT", "#00FF00FF", 1);
   TestBuffer* effect_target = create_test_buffer(16, 16, 0);
   if (!effect_target) {

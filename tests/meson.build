@@ -75,15 +75,6 @@ test('ura-animation-effect-uniform', animation_tests, args: ['effect-uniform'])
 test('ura-animation-rotation', animation_tests, args: ['rotation'])
 test('ura-animation-frame-tick', animation_tests, args: ['frame-tick'])
 
-worker_pool_tests = executable(
-  'ura-worker-pool-tests',
-  'worker_pool.cpp',
-  '../src/util/worker_pool.cpp',
-  dependencies: test_deps,
-  include_directories: test_includes,
-)
-test('ura-worker-pool', worker_pool_tests)
-
 frame_planner_tests = executable(
   'ura-frame-planner-tests',
   'frame_planner.cpp',

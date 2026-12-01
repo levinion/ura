@@ -82,20 +82,6 @@ void main() {
 }
 )";
 
-static const char* effect_fragment_source = R"(
-#version 100
-precision mediump float;
-varying vec2 fragTexCoord;
-varying vec4 fragColor;
-uniform sampler2D texture0;
-uniform vec4 colDiffuse;
-uniform vec4 tintColor;
-void main() {
-    vec4 texel = texture2D(texture0, fragTexCoord);
-    gl_FragColor = tintColor + (texel + fragColor + colDiffuse) * 0.0001;
-}
-)";
-
 static const char* effect_copy_fragment_source = R"(
 #version 100
 precision mediump float;
@@ -124,7 +110,14 @@ void main() {
 )";
 
 static void init_shader_locations(Shader* shader) {
-  for (int& loc : shader->locs) loc = -1;
+  shader->mvp = -1;
+  shader->texture = -1;
+  shader->color = -1;
+  shader->tint = -1;
+  shader->direction = -1;
+  shader->opaque = -1;
+  shader->pos_attrib = -1;
+  shader->tex_attrib = -1;
 }
 
 static GLuint compile_shader(GLenum type, const char* source) {
@@ -212,14 +205,6 @@ static Shader load_shader(
       glGetAttribLocation(shader.id, "vertexPositionTexCoord");
   shader.tex_attrib = glGetAttribLocation(shader.id, "vertexTexCoord");
 
-  shader.locs[RL_SHADER_LOC_VERTEX_POSITION] = shader.pos_attrib;
-  shader.locs[RL_SHADER_LOC_VERTEX_TEXCOORD01] = shader.tex_attrib;
-  shader.locs[RL_SHADER_LOC_VERTEX_COLOR] =
-    glGetAttribLocation(shader.id, "vertexColor");
-  shader.locs[RL_SHADER_LOC_MATRIX_MVP] = shader.mvp;
-  shader.locs[RL_SHADER_LOC_COLOR_DIFFUSE] = shader.color;
-  shader.locs[RL_SHADER_LOC_MAP_DIFFUSE] = shader.texture;
-
   shader.valid = shader.mvp >= 0 && shader.pos_attrib >= 0
     && (!require_texture || shader.texture >= 0)
     && (!require_color || shader.color >= 0);
@@ -236,31 +221,19 @@ bool shader_init(Renderer* renderer) {
   memset(&renderer->tex_rgba, 0, sizeof(renderer->tex_rgba));
   memset(&renderer->tex_rgbx, 0, sizeof(renderer->tex_rgbx));
   memset(&renderer->external, 0, sizeof(renderer->external));
-  memset(&renderer->effect, 0, sizeof(renderer->effect));
   memset(&renderer->effect_copy, 0, sizeof(renderer->effect_copy));
 
   renderer->rect =
     load_shader(vertex_shader_source, rect_fragment_source, false);
-  renderer->effect =
-    load_shader(vertex_shader_source, effect_fragment_source, true);
   renderer->effect_copy =
     load_shader(texture_vertex_source, effect_copy_fragment_source, true);
-  // rlgl's non-VAO batch path binds every standard attribute location. Keep
-  // unused ones valid for the optional effect pass.
-  renderer->effect.locs[RL_SHADER_LOC_VERTEX_NORMAL] =
-    RL_DEFAULT_SHADER_ATTRIB_LOCATION_NORMAL;
-  renderer->effect.locs[RL_SHADER_LOC_VERTEX_TANGENT] =
-    RL_DEFAULT_SHADER_ATTRIB_LOCATION_TANGENT;
-  renderer->effect.locs[RL_SHADER_LOC_VERTEX_TEXCOORD02] =
-    RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD2;
   renderer->tex_rgba =
     load_shader(texture_vertex_source, texture_fragment_source, true);
   renderer->tex_rgbx =
     load_shader(texture_vertex_source, texture_rgbx_fragment_source, true);
 
   if (
-    !renderer->rect.valid || !renderer->effect.valid
-    || renderer->effect.tint < 0 || !renderer->tex_rgba.valid
+    !renderer->rect.valid || !renderer->tex_rgba.valid
     || !renderer->tex_rgbx.valid || !renderer->effect_copy.valid
     || renderer->effect_copy.tint < 0
   ) {
@@ -280,11 +253,7 @@ bool shader_init(Renderer* renderer) {
 }
 
 void shader_finish(Renderer* renderer) {
-  if (renderer->rlgl_ready)
-    rlDrawRenderBatchActive();
-
   for (Shader* shader : { &renderer->rect,
-                          &renderer->effect,
                           &renderer->effect_copy,
                           &renderer->tex_rgba,
                           &renderer->tex_rgbx,

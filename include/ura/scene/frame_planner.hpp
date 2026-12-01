@@ -13,6 +13,25 @@ namespace ura {
 
 class UraOutput;
 
+// Lightweight identity of the effect applied to a surface or rect. The frame
+// planner only compares and damages effects, so it records this stamp instead
+// of deep-copying EffectInstance::uniforms into the previous-frame history.
+struct EffectStamp {
+  EffectHandle handle {};
+  uint64_t version = 0;
+  PaintOutset outset {};
+
+  bool operator==(const EffectStamp&) const = default;
+};
+
+inline EffectStamp make_effect_stamp(const EffectInstance& effect) {
+  return EffectStamp {
+    .handle = effect.pipeline ? effect.pipeline->handle : EffectHandle {},
+    .version = effect.version,
+    .outset = effect.outset,
+  };
+}
+
 class UraFramePlanner {
 public:
   struct OutputState;
@@ -43,7 +62,7 @@ public:
     float opacity = 1.f;
     uint32_t seq = 0;
     std::size_t order = 0;
-    EffectInstance effect;
+    EffectStamp effect;
     float rotation = 0.f;
     double rotation_center_x = 0.0;
     double rotation_center_y = 0.0;
@@ -55,7 +74,7 @@ public:
     uint64_t owner = 0;
     int index = 0;
     std::size_t order = 0;
-    EffectInstance effect;
+    EffectStamp effect;
     float rotation = 0.f;
     double rotation_center_x = 0.0;
     double rotation_center_y = 0.0;

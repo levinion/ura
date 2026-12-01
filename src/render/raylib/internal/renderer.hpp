@@ -6,7 +6,7 @@
 #include <GLES2/gl2ext.h>
 #include <drm_fourcc.h>
 #include <pixman.h>
-#include <rlgl.h>
+#include <raymath.h>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
@@ -67,7 +67,6 @@ struct GlFormat {
 
 struct Shader {
   GLuint id;
-  int locs[RL_MAX_SHADER_LOCATIONS];
   int mvp;
   int texture;
   int color;
@@ -191,10 +190,8 @@ struct EffectManager {
   std::unordered_map<const EffectPipeline*, EffectProgram> programs;
   std::unordered_map<const EffectTexture*, EffectTextureProgram> textures;
 
-  EffectProgram* get_program(
-    Renderer& renderer,
-    const EffectInstance& instance
-  );
+  EffectProgram*
+  get_program(Renderer& renderer, const EffectInstance& instance);
   GLuint get_texture(Renderer& renderer, const EffectTexture& texture);
 
   EffectTarget* ensure_target(int index, int width, int height);
@@ -213,11 +210,8 @@ struct Renderer {
   Shader tex_rgba {};
   Shader tex_rgbx {};
   Shader external {};
-  Shader effect {};
   Shader effect_copy {};
   std::unique_ptr<EffectManager> effects;
-  GLuint white_texture = 0;
-  bool rlgl_ready = false;
   wl_list buffers {}; // Buffer::link
   wl_list textures {}; // Texture::link
 
@@ -226,10 +220,8 @@ struct Renderer {
 
   bool init(wlr_backend* backend);
 
-  RenderPass* begin_buffer_pass(
-    wlr_buffer* buffer,
-    const wlr_buffer_pass_options* options
-  );
+  RenderPass*
+  begin_buffer_pass(wlr_buffer* buffer, const wlr_buffer_pass_options* options);
   Texture* create_texture_from_buffer(wlr_buffer* buffer);
   Buffer* get_or_create_buffer(wlr_buffer* buffer);
 
@@ -301,7 +293,6 @@ struct RenderPass {
   uint64_t signal_point = 0;
   RenderTimer* timer = nullptr;
   EglSavedContext saved {};
-  bool rlgl_active = false;
 
   bool buffer_locked = false;
   bool damage_initialized = false;
@@ -354,6 +345,36 @@ bool shader_init(Renderer* renderer);
 void shader_finish(Renderer* renderer);
 void shader_set_projection(int location, int width, int height);
 Shader shader_load_fragment(const char* fragment_source);
+
+// render_pass.cpp
+RenderPass* render_pass_from_wlr(wlr_render_pass* base);
+Matrix transform_matrix(enum wl_output_transform transform);
+Matrix
+set_tex_matrix(const wlr_render_texture_options* options, Texture* texture);
+void damage_add_box(RenderPass* pass, const wlr_box* box);
+void reset_vertex_attributes();
+void setup_blend(RenderPass* pass, bool none);
+bool scissor_rect(RenderPass* pass, const pixman_box32_t* rect);
+void draw_rect(
+  RenderPass* pass,
+  const wlr_box* box,
+  const wlr_render_color* color,
+  const pixman_region32_t* clip,
+  bool blend_none
+);
+
+// shm_target.cpp
+bool create_shm_target(RenderPass* pass, const GlFormat* format);
+bool readback_shm(RenderPass* pass);
+
+// sync_timeline.cpp
+bool wait_for_timeline(
+  Renderer* renderer,
+  wlr_drm_syncobj_timeline* timeline,
+  uint64_t point
+);
+bool signal_timeline(RenderPass* pass);
+
 // effects.cpp
 void effects_apply(Renderer* renderer, RenderPass* pass);
 
