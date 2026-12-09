@@ -648,7 +648,7 @@ bool render_pass_add_texture_group_effect(
   items.reserve(count);
   for (std::size_t i = 0; i < count; ++i)
     items.push_back(EffectGroupItem { .texture = &options[i] });
-  return render_pass_add_group_effect(
+  return ::ura::render::raylib::render_pass_add_group_effect(
     base,
     items.data(),
     items.size(),
@@ -662,7 +662,12 @@ bool render_pass_add_texture_effect(
   const wlr_render_texture_options* options,
   const EffectInstance& effect
 ) {
-  return render_pass_add_texture_group_effect(base, options, 1, effect);
+  return ::ura::render::raylib::render_pass_add_texture_group_effect(
+    base,
+    options,
+    1,
+    effect
+  );
 }
 
 } // namespace ura::render::raylib

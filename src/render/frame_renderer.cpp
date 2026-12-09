@@ -1,5 +1,5 @@
 #include "ura/render/frame_renderer.hpp"
-#include "ura/render/raylib/effect_renderer.hpp"
+#include "ura/render/backend.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -356,7 +356,7 @@ namespace {
       auto capacity = plan.operations.size() - start_index;
       std::vector<wlr_render_texture_options> group_textures;
       std::vector<wlr_render_rect_options> group_rects;
-      std::vector<render::raylib::EffectGroupItem> group_items;
+      std::vector<render::EffectGroupItem> group_items;
       std::vector<const FrameSurface*> group_surfaces;
       group_textures.reserve(capacity);
       group_rects.reserve(capacity);
@@ -372,7 +372,7 @@ namespace {
             break;
           group_rects.push_back(this->make_rect_options(rect));
           group_items.push_back(
-            render::raylib::EffectGroupItem { .rect = &group_rects.back() }
+            render::EffectGroupItem { .rect = &group_rects.back() }
           );
           ++j;
           continue;
@@ -385,7 +385,7 @@ namespace {
         if (options) {
           group_textures.push_back(*options);
           group_items.push_back(
-            render::raylib::EffectGroupItem { .texture =
+            render::EffectGroupItem { .texture =
                                                 &group_textures.back() }
           );
           group_surfaces.push_back(&item);
@@ -405,7 +405,7 @@ namespace {
           this->buffer->height,
           &rotation_center
         );
-        bool rendered = render::raylib::render_pass_add_group_effect(
+        bool rendered = render::render_pass_add_group_effect(
           this->pass,
           group_items.data(),
           group_items.size(),

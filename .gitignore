@@ -4,3 +4,5 @@
 /subprojects/packagecache/
 /subprojects/sol2-c1f*/
 /subprojects/.wraplock
+/subprojects/hierro/
+/build-*/

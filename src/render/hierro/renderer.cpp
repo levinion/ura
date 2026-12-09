@@ -1,0 +1,947 @@
+#include "src/render/hierro/internal/renderer.hpp"
+#include "ura/core/log.hpp"
+#include "ura_quad_shaders.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <new>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <unistd.h>
+#include <xf86drm.h>
+
+namespace ura::render::hierro_backend {
+
+namespace {
+
+  constexpr const char* kShaderPath = "shaders/ura_quad.spv";
+  constexpr const char* kBindlessShaderPath = "shaders/ura_quad.bindless.spv";
+  constexpr const char* kWhiteTextureName = "ura-hierro-white";
+
+  void add_format(wlr_drm_format_set* set, uint32_t format, uint64_t modifier) {
+    if (format == DRM_FORMAT_INVALID || modifier == DRM_FORMAT_MOD_INVALID)
+      return;
+    wlr_drm_format_set_add(set, format, modifier);
+  }
+
+  bool device_has_extension(vk::PhysicalDevice device, const char* name) {
+    auto extensions = device.enumerateDeviceExtensionProperties().value;
+    for (const auto& extension : extensions) {
+      if (strcmp(extension.extensionName, name) == 0)
+        return true;
+    }
+    return false;
+  }
+
+} // namespace
+
+bool query_external_image_support(
+  vk::PhysicalDevice physical,
+  vk::Format format,
+  uint64_t modifier,
+  vk::ImageUsageFlags usage
+) {
+  vk::PhysicalDeviceExternalImageFormatInfo external;
+  external.setHandleType(vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT);
+
+  vk::PhysicalDeviceImageDrmFormatModifierInfoEXT modifier_info;
+  modifier_info.setDrmFormatModifier(modifier)
+    .setSharingMode(vk::SharingMode::eExclusive)
+    .setPNext(&external);
+
+  vk::PhysicalDeviceImageFormatInfo2 info;
+  info.setFormat(format)
+    .setType(vk::ImageType::e2D)
+    .setTiling(vk::ImageTiling::eDrmFormatModifierEXT)
+    .setUsage(usage)
+    .setPNext(&modifier_info);
+
+  vk::ExternalImageFormatProperties external_properties;
+  vk::ImageFormatProperties2 properties;
+  properties.pNext = &external_properties;
+
+  auto result = physical.getImageFormatProperties2(&info, &properties);
+  if (result != vk::Result::eSuccess)
+    return false;
+  return bool(
+    external_properties.externalMemoryProperties.externalMemoryFeatures
+    & vk::ExternalMemoryFeatureFlagBits::eImportable
+  );
+}
+
+namespace {
+
+  struct ModifierInfo {
+    uint64_t modifier = 0;
+    vk::FormatFeatureFlags features {};
+  };
+
+  std::vector<ModifierInfo>
+  query_modifiers(vk::PhysicalDevice physical, vk::Format format) {
+    std::vector<ModifierInfo> result;
+    uint32_t count = 0;
+    vk::DrmFormatModifierPropertiesListEXT list;
+    list.drmFormatModifierCount = 0;
+    list.pDrmFormatModifierProperties = nullptr;
+    vk::FormatProperties2 properties;
+    properties.pNext = &list;
+    physical.getFormatProperties2(format, &properties);
+    count = list.drmFormatModifierCount;
+    if (count == 0)
+      return result;
+
+    std::vector<vk::DrmFormatModifierPropertiesEXT> modifiers(count);
+    list.drmFormatModifierCount = count;
+    list.pDrmFormatModifierProperties = modifiers.data();
+    properties.pNext = &list;
+    physical.getFormatProperties2(format, &properties);
+
+    result.reserve(count);
+    for (const auto& modifier : modifiers) {
+      if (modifier.drmFormatModifier == DRM_FORMAT_MOD_INVALID)
+        continue;
+      if (modifier.drmFormatModifierPlaneCount != 1)
+        continue;
+      result.push_back(
+        ModifierInfo {
+          .modifier = modifier.drmFormatModifier,
+          .features = modifier.drmFormatModifierTilingFeatures,
+        }
+      );
+    }
+    return result;
+  }
+
+  bool supports_sync_file(vk::PhysicalDevice physical) {
+    vk::PhysicalDeviceExternalSemaphoreInfo info;
+    info.setHandleType(vk::ExternalSemaphoreHandleTypeFlagBits::eSyncFd);
+    vk::ExternalSemaphoreProperties properties;
+    physical.getExternalSemaphoreProperties(&info, &properties);
+    const auto features = properties.externalSemaphoreFeatures;
+    return bool(features & vk::ExternalSemaphoreFeatureFlagBits::eExportable)
+      && bool(features & vk::ExternalSemaphoreFeatureFlagBits::eImportable);
+  }
+
+  int open_render_node() {
+    int count = drmGetDevices2(0, nullptr, 0);
+    if (count < 0)
+      return -1;
+    auto devices = static_cast<drmDevice**>(calloc(count, sizeof(drmDevice*)));
+    if (!devices)
+      return -1;
+    count = drmGetDevices2(0, devices, count);
+    int fd = -1;
+    if (count < 0) {
+      free(devices);
+      return -1;
+    }
+    for (int i = 0; i < count; i++) {
+      auto* device = devices[i];
+      if ((device->available_nodes & (1 << DRM_NODE_RENDER)) == 0)
+        continue;
+      const char* path = device->nodes[DRM_NODE_RENDER];
+      if (!path)
+        continue;
+      fd = open(path, O_RDWR | O_CLOEXEC);
+      if (fd >= 0) {
+        ura::log::info("Using DRM render node {} for hierro renderer", path);
+        break;
+      }
+    }
+    for (int i = 0; i < count; i++) drmFreeDevice(&devices[i]);
+    free(devices);
+    return fd;
+  }
+
+  void resolve_drm_fd(Renderer& renderer, wlr_backend* backend) {
+    int backend_fd = wlr_backend_get_drm_fd(backend);
+    if (backend_fd >= 0) {
+      renderer.drm_fd = backend_fd;
+      return;
+    }
+
+    const char* device = getenv("WLR_RENDER_DRM_DEVICE");
+    if (device && *device) {
+      int fd = open(device, O_RDWR | O_CLOEXEC);
+      if (fd >= 0) {
+        renderer.drm_fd = fd;
+        renderer.owns_drm_fd = true;
+        return;
+      }
+      ura::log::error("Failed to open {}: {}", device, strerror(errno));
+    }
+
+    if ((backend->buffer_caps & WLR_BUFFER_CAP_DMABUF) == 0)
+      return;
+    int fd = open_render_node();
+    if (fd >= 0) {
+      renderer.drm_fd = fd;
+      renderer.owns_drm_fd = true;
+    }
+  }
+
+  int timer_get_duration_ns(wlr_render_timer* timer) {
+    RenderTimer* render_timer = wl_container_of(timer, render_timer, base);
+    if (render_timer->end.tv_sec == 0 && render_timer->end.tv_nsec == 0)
+      return -1;
+    time_t sec = render_timer->end.tv_sec - render_timer->start.tv_sec;
+    long nsec = render_timer->end.tv_nsec - render_timer->start.tv_nsec;
+    return static_cast<int>(sec * 1000000000L + nsec);
+  }
+
+  void timer_destroy(wlr_render_timer* timer) {
+    RenderTimer* render_timer = wl_container_of(timer, render_timer, base);
+    delete render_timer;
+  }
+
+  const wlr_render_timer_impl timer_impl = {
+    .get_duration_ns = timer_get_duration_ns,
+    .destroy = timer_destroy,
+  };
+
+  wlr_render_timer* timer_create(wlr_renderer* renderer) {
+    (void)renderer;
+    auto* timer = new (std::nothrow) RenderTimer();
+    if (!timer)
+      return nullptr;
+    timer->base.impl = &timer_impl;
+    return &timer->base;
+  }
+
+  const wlr_drm_format_set*
+  get_texture_formats(wlr_renderer* renderer, uint32_t buffer_caps) {
+    auto* self = Renderer::from(renderer);
+    if (buffer_caps & WLR_BUFFER_CAP_DMABUF)
+      return &self->texture_formats;
+    if (buffer_caps & (WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM))
+      return &self->shm_formats;
+    return nullptr;
+  }
+
+  const wlr_drm_format_set* get_render_formats(wlr_renderer* renderer) {
+    auto* self = Renderer::from(renderer);
+    if (self->render_formats.len > 0)
+      return &self->render_formats;
+    return &self->shm_formats;
+  }
+
+  int get_drm_fd(wlr_renderer* renderer) {
+    return Renderer::from(renderer)->drm_fd;
+  }
+
+  wlr_texture* texture_from_buffer(wlr_renderer* renderer, wlr_buffer* buffer) {
+    auto* self = Renderer::from(renderer);
+    auto* texture = self->create_texture_from_buffer(buffer);
+    return texture ? &texture->base : nullptr;
+  }
+
+  wlr_render_pass* begin_buffer_pass(
+    wlr_renderer* renderer,
+    wlr_buffer* buffer,
+    const wlr_buffer_pass_options* options
+  ) {
+    auto* self = Renderer::from(renderer);
+    auto* pass = self->begin_buffer_pass(buffer, options);
+    return pass ? &pass->base : nullptr;
+  }
+
+  void destroy(wlr_renderer* renderer) {
+    delete Renderer::from(renderer);
+  }
+
+  const wlr_renderer_impl renderer_impl = {
+    .get_texture_formats = get_texture_formats,
+    .get_render_formats = get_render_formats,
+    .destroy = destroy,
+    .get_drm_fd = get_drm_fd,
+    .texture_from_buffer = texture_from_buffer,
+    .begin_buffer_pass = begin_buffer_pass,
+    .render_timer_create = timer_create,
+  };
+
+} // namespace
+
+Renderer::Renderer() {
+  wl_list_init(&this->buffers);
+  wl_list_init(&this->textures);
+}
+
+Renderer::~Renderer() {
+  Texture* texture;
+  Texture* texture_tmp;
+  wl_list_for_each_safe(texture, texture_tmp, &this->textures, link) {
+    delete texture;
+  }
+
+  Buffer* buffer;
+  Buffer* buffer_tmp;
+  wl_list_for_each_safe(buffer, buffer_tmp, &this->buffers, link) {
+    delete buffer;
+  }
+
+  if (this->engine && this->immediate_pool != vk::CommandPool {}) {
+    this->device().destroyCommandPool(this->immediate_pool);
+    this->immediate_pool = nullptr;
+  }
+
+  this->engine.reset();
+
+  wlr_drm_format_set_finish(&this->texture_formats);
+  wlr_drm_format_set_finish(&this->render_formats);
+  wlr_drm_format_set_finish(&this->shm_formats);
+
+  if (this->drm_fd >= 0 && this->owns_drm_fd)
+    close(this->drm_fd);
+  this->drm_fd = -1;
+}
+
+bool Renderer::init(wlr_backend* backend) {
+  if (!backend)
+    return false;
+
+  resolve_drm_fd(*this, backend);
+
+  bool has_drm_dev = false;
+  uint32_t drm_major = 0;
+  uint32_t drm_minor = 0;
+  if (this->drm_fd >= 0) {
+    struct stat st {};
+    if (fstat(this->drm_fd, &st) == 0) {
+      has_drm_dev = true;
+      drm_major = major(st.st_rdev);
+      drm_minor = minor(st.st_rdev);
+    }
+  }
+
+  hierro::native::vulkan::NativeHeadlessDesc desc;
+  desc.extent = { 1, 1 };
+  desc.format = hierro::Format::eB8G8R8A8Unorm;
+  desc.optional_device_extensions = {
+    vk::KHRExternalMemoryFdExtensionName,
+    vk::EXTExternalMemoryDmaBufExtensionName,
+    vk::EXTImageDrmFormatModifierExtensionName,
+    vk::KHRExternalSemaphoreFdExtensionName,
+    vk::EXTQueueFamilyForeignExtensionName,
+    vk::KHRImageFormatListExtensionName,
+    vk::EXTPhysicalDeviceDrmExtensionName,
+  };
+  if (has_drm_dev) {
+    desc.physical_device_selector = [drm_major,
+                                     drm_minor](vk::PhysicalDevice physical) {
+      if (!device_has_extension(
+            physical,
+            vk::EXTPhysicalDeviceDrmExtensionName
+          ))
+        return false;
+      auto properties = physical.getProperties2<
+        vk::PhysicalDeviceProperties2,
+        vk::PhysicalDeviceDrmPropertiesEXT>();
+      const auto& drm = properties.get<vk::PhysicalDeviceDrmPropertiesEXT>();
+      const bool render_match = drm.hasRender
+        && static_cast<uint32_t>(drm.renderMajor) == drm_major
+        && static_cast<uint32_t>(drm.renderMinor) == drm_minor;
+      const bool primary_match = drm.hasPrimary
+        && static_cast<uint32_t>(drm.primaryMajor) == drm_major
+        && static_cast<uint32_t>(drm.primaryMinor) == drm_minor;
+      return render_match || primary_match;
+    };
+  }
+
+  auto result = hierro::native::vulkan::init_headless(desc);
+  if (!result && desc.physical_device_selector) {
+    ura::log::warn(
+      "No Vulkan device matched DRM node {}:{}, falling back to default: {}",
+      drm_major,
+      drm_minor,
+      result.error().message
+    );
+    desc.physical_device_selector = {};
+    result = hierro::native::vulkan::init_headless(desc);
+  }
+  if (!result) {
+    ura::log::error(
+      "Failed to initialize hierro Vulkan renderer: {}",
+      result.error().message
+    );
+    return false;
+  }
+  this->engine = std::move(*result);
+
+  auto device = this->device();
+  auto physical = this->physical_device();
+  auto has_extension = [this](const char* name) {
+    return hierro::native::vulkan::has_device_extension(*this->engine, name);
+  };
+
+  this->dmabuf_supported = has_extension(vk::KHRExternalMemoryFdExtensionName)
+    && has_extension(vk::EXTExternalMemoryDmaBufExtensionName)
+    && has_extension(vk::EXTImageDrmFormatModifierExtensionName);
+  this->foreign_queue_supported =
+    has_extension(vk::EXTQueueFamilyForeignExtensionName);
+  this->timeline_supported =
+    has_extension(vk::KHRExternalSemaphoreFdExtensionName)
+    && supports_sync_file(physical);
+
+  vk::CommandPoolCreateInfo pool_info;
+  pool_info.setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
+    .setQueueFamilyIndex(
+      hierro::native::vulkan::queue_family_index(*this->engine)
+    );
+  auto pool_result = device.createCommandPool(pool_info);
+  if (pool_result.result != vk::Result::eSuccess) {
+    ura::log::error("Failed to create hierro command pool");
+    return false;
+  }
+  this->immediate_pool = pool_result.value;
+
+  // SHM is always available: it is the fallback for headless and nested
+  // backends and the readback path for screencopy.
+  for (uint32_t format : {
+         DRM_FORMAT_ARGB8888,
+         DRM_FORMAT_XRGB8888,
+         DRM_FORMAT_ABGR8888,
+         DRM_FORMAT_XBGR8888,
+       }) {
+    if (!DrmFormat::from_drm(format))
+      continue;
+    wlr_drm_format_set_add(&this->shm_formats, format, DRM_FORMAT_MOD_INVALID);
+  }
+
+  if (this->dmabuf_supported) {
+    for (const auto& info : DrmFormat::all()) {
+      bool sampled = query_external_image_support(
+        physical,
+        info.vk_format,
+        DRM_FORMAT_MOD_LINEAR,
+        vk::ImageUsageFlagBits::eSampled
+      );
+      bool render = query_external_image_support(
+        physical,
+        info.vk_format,
+        DRM_FORMAT_MOD_LINEAR,
+        vk::ImageUsageFlagBits::eColorAttachment
+      );
+      bool added_any = false;
+      if (sampled) {
+        add_format(
+          &this->texture_formats,
+          info.drm_format,
+          DRM_FORMAT_MOD_LINEAR
+        );
+        added_any = true;
+      }
+      if (render && info.renderable()) {
+        add_format(
+          &this->render_formats,
+          info.drm_format,
+          DRM_FORMAT_MOD_LINEAR
+        );
+        added_any = true;
+      }
+
+      // 10-bit DRM formats stay in texture_formats so clients can submit
+      // them, but render_formats is limited to the 8-bit UNORM targets the
+      // public hierro PipelineDesc format set can build today.
+      auto modifiers = query_modifiers(physical, info.vk_format);
+      for (const auto& modifier : modifiers) {
+        const auto features = modifier.features;
+        const bool mod_sampled =
+          bool(features & vk::FormatFeatureFlagBits::eSampledImage);
+        const bool mod_render =
+          bool(features & vk::FormatFeatureFlagBits::eColorAttachment)
+          && bool(features & vk::FormatFeatureFlagBits::eColorAttachmentBlend);
+        if (mod_sampled && sampled) {
+          add_format(
+            &this->texture_formats,
+            info.drm_format,
+            modifier.modifier
+          );
+          added_any = true;
+        }
+        if (mod_render && render && info.renderable()) {
+          add_format(&this->render_formats, info.drm_format, modifier.modifier);
+        }
+      }
+      if (!added_any)
+        ura::log::debug(
+          "No usable DMA-BUF modifiers for DRM format 0x{:x}",
+          info.drm_format
+        );
+    }
+  }
+
+  ura::log::info(
+    "Initialized hierro Vulkan renderer (drm_fd={}, dmabuf={}, "
+    "foreign_queue={}, timeline={}, texture_formats={}, render_formats={})",
+    this->drm_fd,
+    this->dmabuf_supported ? "yes" : "no",
+    this->foreign_queue_supported ? "yes" : "no",
+    this->timeline_supported ? "yes" : "no",
+    this->texture_formats.len,
+    this->render_formats.len
+  );
+
+  hierro::register_embedded_shader(kShaderPath, ura_quad_spv_span());
+  hierro::register_embedded_shader(
+    kBindlessShaderPath,
+    ura_quad_bindless_spv_span()
+  );
+
+  if (!this->import_white_texture()) {
+    ura::log::error("Failed to create hierro fallback white texture");
+    return false;
+  }
+
+  this->graph_pass = &this->engine->graph().add_pass("ura-quads");
+  this->graph_pass->write_color(
+    hierro::ColorAttachment {
+      hierro::SWAPCHAIN_ID,
+      hierro::LoadOp::eLoad,
+      { 0.f, 0.f, 0.f, 0.f },
+    }
+  );
+  this->graph_pass->on_execute([this](hierro::RenderContext& context) {
+    return this->record_quads(context);
+  });
+
+  uint32_t caps = WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM;
+  if (this->dmabuf_supported)
+    caps |= WLR_BUFFER_CAP_DMABUF;
+
+  wlr_renderer_init(&this->base, &renderer_impl, caps);
+  this->base.features.input_color_transform = false;
+  this->base.features.output_color_transform = false;
+  this->base.features.timeline = this->timeline_supported;
+
+  return true;
+}
+
+RenderPass* Renderer::begin_buffer_pass(
+  wlr_buffer* buffer,
+  const wlr_buffer_pass_options* options
+) {
+  return RenderPass::begin(*this, buffer, options);
+}
+
+Texture* Renderer::create_texture_from_buffer(wlr_buffer* buffer) {
+  return Texture::from_buffer(*this, buffer);
+}
+
+uint32_t Renderer::find_memory_type(
+  uint32_t type_bits,
+  vk::MemoryPropertyFlags required
+) const {
+  auto properties = this->physical_device().getMemoryProperties();
+  for (uint32_t i = 0; i < properties.memoryTypeCount; i++) {
+    if (
+      (type_bits & (1u << i)) != 0
+      && (properties.memoryTypes[i].propertyFlags & required) == required
+    )
+      return i;
+  }
+  return UINT32_MAX;
+}
+
+bool Renderer::immediate(const std::function<void(vk::CommandBuffer)>& record) {
+  if (!this->engine || this->immediate_pool == vk::CommandPool {})
+    return false;
+  auto device = this->device();
+  vk::CommandBufferAllocateInfo allocate;
+  allocate.setCommandPool(this->immediate_pool)
+    .setLevel(vk::CommandBufferLevel::ePrimary)
+    .setCommandBufferCount(1);
+  auto allocated = device.allocateCommandBuffers(allocate);
+  if (allocated.result != vk::Result::eSuccess)
+    return false;
+  auto command = allocated.value.front();
+
+  vk::CommandBufferBeginInfo begin;
+  begin.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit);
+  if (command.begin(begin) != vk::Result::eSuccess) {
+    device.freeCommandBuffers(this->immediate_pool, command);
+    return false;
+  }
+  record(command);
+  if (command.end() != vk::Result::eSuccess) {
+    device.freeCommandBuffers(this->immediate_pool, command);
+    return false;
+  }
+
+  auto fence_result = device.createFence({});
+  if (fence_result.result != vk::Result::eSuccess) {
+    device.freeCommandBuffers(this->immediate_pool, command);
+    return false;
+  }
+  auto fence = fence_result.value;
+  vk::SubmitInfo submit;
+  submit.setCommandBuffers(command);
+  auto result = this->queue().submit(submit, fence);
+  if (result == vk::Result::eSuccess) {
+    result = device.waitForFences(fence, vk::True, UINT64_MAX);
+  }
+  device.destroyFence(fence);
+  device.freeCommandBuffers(this->immediate_pool, command);
+  return result == vk::Result::eSuccess;
+}
+
+bool Renderer::transition_image(
+  vk::Image image,
+  vk::ImageLayout old_layout,
+  vk::ImageLayout new_layout,
+  vk::PipelineStageFlags2 src_stage,
+  vk::AccessFlags2 src_access,
+  vk::PipelineStageFlags2 dst_stage,
+  vk::AccessFlags2 dst_access
+) {
+  if (old_layout == new_layout)
+    return true;
+  vk::ImageMemoryBarrier2 barrier;
+  barrier.setSrcStageMask(src_stage)
+    .setSrcAccessMask(src_access)
+    .setDstStageMask(dst_stage)
+    .setDstAccessMask(dst_access)
+    .setOldLayout(old_layout)
+    .setNewLayout(new_layout)
+    .setImage(image)
+    .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+  return this->immediate([&barrier](vk::CommandBuffer command) {
+    command.pipelineBarrier2(
+      vk::DependencyInfo {}.setImageMemoryBarriers(barrier)
+    );
+  });
+}
+
+bool Renderer::create_local_image(
+  vk::Format format,
+  uint32_t width,
+  uint32_t height,
+  vk::ImageUsageFlags usage,
+  vk::Image& image,
+  vk::DeviceMemory& memory,
+  vk::ImageView& view
+) {
+  auto device = this->device();
+  vk::ImageCreateInfo info;
+  info.setImageType(vk::ImageType::e2D)
+    .setFormat(format)
+    .setExtent({ width, height, 1 })
+    .setMipLevels(1)
+    .setArrayLayers(1)
+    .setSamples(vk::SampleCountFlagBits::e1)
+    .setTiling(vk::ImageTiling::eOptimal)
+    .setUsage(usage)
+    .setSharingMode(vk::SharingMode::eExclusive)
+    .setInitialLayout(vk::ImageLayout::eUndefined);
+  auto image_result = device.createImage(info);
+  if (image_result.result != vk::Result::eSuccess)
+    return false;
+  image = image_result.value;
+
+  auto requirements = device.getImageMemoryRequirements(image);
+  uint32_t type = this->find_memory_type(
+    requirements.memoryTypeBits,
+    vk::MemoryPropertyFlagBits::eDeviceLocal
+  );
+  if (type == UINT32_MAX)
+    type = this->find_memory_type(requirements.memoryTypeBits, {});
+  if (type == UINT32_MAX) {
+    device.destroyImage(image);
+    image = nullptr;
+    return false;
+  }
+
+  vk::MemoryAllocateInfo allocation;
+  allocation.setAllocationSize(requirements.size).setMemoryTypeIndex(type);
+  auto memory_result = device.allocateMemory(allocation);
+  if (memory_result.result != vk::Result::eSuccess) {
+    device.destroyImage(image);
+    image = nullptr;
+    return false;
+  }
+  memory = memory_result.value;
+  if (device.bindImageMemory(image, memory, 0) != vk::Result::eSuccess) {
+    device.freeMemory(memory);
+    device.destroyImage(image);
+    image = nullptr;
+    memory = nullptr;
+    return false;
+  }
+
+  vk::ImageViewCreateInfo view_info;
+  view_info.setImage(image)
+    .setViewType(vk::ImageViewType::e2D)
+    .setFormat(format)
+    .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+  auto view_result = device.createImageView(view_info);
+  if (view_result.result != vk::Result::eSuccess) {
+    device.freeMemory(memory);
+    device.destroyImage(image);
+    image = nullptr;
+    memory = nullptr;
+    return false;
+  }
+  view = view_result.value;
+  return true;
+}
+
+bool Renderer::create_host_buffer(
+  vk::DeviceSize size,
+  vk::Buffer& buffer,
+  vk::DeviceMemory& memory,
+  void** mapped
+) const {
+  auto device = this->device();
+  vk::BufferCreateInfo info;
+  info.setSize(size)
+    .setUsage(vk::BufferUsageFlagBits::eTransferDst)
+    .setSharingMode(vk::SharingMode::eExclusive);
+  auto buffer_result = device.createBuffer(info);
+  if (buffer_result.result != vk::Result::eSuccess)
+    return false;
+  buffer = buffer_result.value;
+
+  auto requirements = device.getBufferMemoryRequirements(buffer);
+  uint32_t type = this->find_memory_type(
+    requirements.memoryTypeBits,
+    vk::MemoryPropertyFlagBits::eHostVisible
+      | vk::MemoryPropertyFlagBits::eHostCoherent
+  );
+  if (type == UINT32_MAX) {
+    device.destroyBuffer(buffer);
+    buffer = nullptr;
+    return false;
+  }
+  vk::MemoryAllocateInfo allocation;
+  allocation.setAllocationSize(requirements.size).setMemoryTypeIndex(type);
+  auto memory_result = device.allocateMemory(allocation);
+  if (memory_result.result != vk::Result::eSuccess) {
+    device.destroyBuffer(buffer);
+    buffer = nullptr;
+    return false;
+  }
+  memory = memory_result.value;
+  if (device.bindBufferMemory(buffer, memory, 0) != vk::Result::eSuccess) {
+    device.freeMemory(memory);
+    device.destroyBuffer(buffer);
+    buffer = nullptr;
+    memory = nullptr;
+    return false;
+  }
+  if (mapped) {
+    auto map_result = device.mapMemory(memory, 0, size);
+    if (map_result.result != vk::Result::eSuccess) {
+      device.freeMemory(memory);
+      device.destroyBuffer(buffer);
+      buffer = nullptr;
+      memory = nullptr;
+      return false;
+    }
+    *mapped = map_result.value;
+  }
+  return true;
+}
+
+bool Renderer::copy_image_to_host(
+  vk::Image image,
+  vk::ImageLayout current_layout,
+  vk::ImageLayout final_layout,
+  vk::Buffer destination,
+  uint32_t width,
+  uint32_t height
+) {
+  return this->immediate([&](vk::CommandBuffer command) {
+    if (current_layout != vk::ImageLayout::eTransferSrcOptimal) {
+      vk::ImageMemoryBarrier2 to_transfer;
+      to_transfer.setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+        .setSrcAccessMask(vk::AccessFlagBits2::eMemoryWrite)
+        .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+        .setDstAccessMask(vk::AccessFlagBits2::eTransferRead)
+        .setOldLayout(current_layout)
+        .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
+        .setImage(image)
+        .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+      command.pipelineBarrier2(
+        vk::DependencyInfo {}.setImageMemoryBarriers(to_transfer)
+      );
+    }
+
+    vk::BufferImageCopy region;
+    region.setBufferOffset(0)
+      .setBufferRowLength(0)
+      .setBufferImageHeight(0)
+      .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
+      .setImageOffset({ 0, 0, 0 })
+      .setImageExtent({ width, height, 1 });
+    command.copyImageToBuffer(
+      image,
+      vk::ImageLayout::eTransferSrcOptimal,
+      destination,
+      region
+    );
+
+    if (final_layout != vk::ImageLayout::eTransferSrcOptimal) {
+      vk::ImageMemoryBarrier2 to_final;
+      to_final.setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+        .setSrcAccessMask(vk::AccessFlagBits2::eTransferRead)
+        .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+        .setDstAccessMask(vk::AccessFlagBits2::eMemoryRead)
+        .setOldLayout(vk::ImageLayout::eTransferSrcOptimal)
+        .setNewLayout(final_layout)
+        .setImage(image)
+        .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+      command.pipelineBarrier2(
+        vk::DependencyInfo {}.setImageMemoryBarriers(to_final)
+      );
+    }
+
+    vk::BufferMemoryBarrier2 host_barrier;
+    host_barrier.setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+      .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+      .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
+      .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
+      .setBuffer(destination)
+      .setOffset(0)
+      .setSize(VK_WHOLE_SIZE);
+    command.pipelineBarrier2(
+      vk::DependencyInfo {}.setBufferMemoryBarriers(host_barrier)
+    );
+  });
+}
+
+bool Renderer::import_white_texture() {
+  std::array<uint8_t, 4> white { 255, 255, 255, 255 };
+  hierro::TextureDesc desc;
+  desc.width = 1;
+  desc.height = 1;
+  desc.format = hierro::Format::eR8G8B8A8Unorm;
+  desc.data = white.data();
+  desc.filter = hierro::TextureFilter::eLinear;
+  auto handle =
+    this->engine->resources().create_texture(kWhiteTextureName, desc);
+  if (!handle) {
+    ura::log::error(
+      "Failed to create white texture: {}",
+      handle.error().message
+    );
+    return false;
+  }
+  this->white_texture = *handle;
+  auto* texture = this->engine->resources().get(this->white_texture);
+  if (!texture)
+    return false;
+  auto handles = texture->handles();
+  if (!handles)
+    return false;
+  this->white_handles = *handles;
+  return true;
+}
+
+hierro::Pipeline* Renderer::pipeline_for(vk::Format format, bool blend_none) {
+  const auto* info = DrmFormat::from_vk(format);
+  if (!info || !info->renderable()) {
+    ura::log::error(
+      "No hierro pipeline format for Vulkan format {}",
+      static_cast<int>(format)
+    );
+    return nullptr;
+  }
+  uint64_t key =
+    (static_cast<uint64_t>(format) << 1) | (blend_none ? 1ull : 0ull);
+  auto found = this->pipelines.find(key);
+  if (found != this->pipelines.end())
+    return found->second;
+
+  hierro::GraphicsPipelineState state;
+  state.cull_mode = hierro::CullMode::eNone;
+  state.topology = hierro::PrimitiveTopology::eTriangleList;
+  state.depth_compare = hierro::CompareOp::eAlways;
+  state.depth_test = false;
+  state.depth_write = false;
+  state.blend = blend_none ? hierro::BlendMode::eNone
+                           : hierro::BlendMode::ePremultipliedAlpha;
+
+  hierro::PipelineDesc desc;
+  desc.shader = kShaderPath;
+  desc.color_formats = { info->hierro_format };
+  desc.graphics = state;
+  auto result = this->engine->create_pipeline(desc);
+  if (!result) {
+    ura::log::error(
+      "Failed to create hierro quad pipeline: {}",
+      result.error().message
+    );
+    this->pipelines.emplace(key, nullptr);
+    return nullptr;
+  }
+  this->pipelines.emplace(key, *result);
+  return *result;
+}
+
+hierro::Status Renderer::record_quads(hierro::RenderContext& context) {
+  if (!this->current_commands || this->current_commands->empty())
+    return hierro::Ok();
+
+  std::vector<QuadInstance> instances;
+  instances.reserve(this->current_commands->size());
+  for (const auto& command : *this->current_commands)
+    instances.push_back(command.instance);
+
+  auto address = context.upload_transient(
+    instances.data(),
+    instances.size() * sizeof(QuadInstance),
+    alignof(QuadInstance)
+  );
+  if (!address)
+    return std::unexpected(address.error());
+
+  QuadPush push;
+  push.instances = *address;
+  push.width = this->current_extent.width;
+  push.height = this->current_extent.height;
+
+  hierro::Pipeline* bound = nullptr;
+  for (std::size_t i = 0; i < this->current_commands->size(); i++) {
+    const auto& command = (*this->current_commands)[i];
+    if (!command.pipeline || command.scissors.empty())
+      continue;
+    if (bound != command.pipeline) {
+      auto status = context.bind_pipeline(command.pipeline);
+      if (!status)
+        return status;
+      bound = command.pipeline;
+    }
+    push.first = static_cast<uint32_t>(i);
+    context.push_data(push);
+    for (const auto& scissor : command.scissors) {
+      context.set_scissor(
+        scissor.x1,
+        scissor.y1,
+        static_cast<uint32_t>(scissor.x2 - scissor.x1),
+        static_cast<uint32_t>(scissor.y2 - scissor.y1)
+      );
+      context.draw(6, 1, 0, 0);
+    }
+  }
+  return hierro::Ok();
+}
+
+} // namespace ura::render::hierro_backend
+
+extern "C" struct wlr_renderer*
+ura_hierro_renderer_create(struct wlr_backend* backend) {
+  using namespace ura::render::hierro_backend;
+
+  if (!backend)
+    return nullptr;
+  auto* renderer = new (std::nothrow) Renderer();
+  if (!renderer)
+    return nullptr;
+  if (!renderer->init(backend)) {
+    delete renderer;
+    return nullptr;
+  }
+  return &renderer->base;
+}

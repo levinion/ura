@@ -10,7 +10,7 @@
 #include "src/internal/wlr_headers.hpp"
 #include "ura/view/view.hpp"
 #include "ura/core/lua.hpp"
-#include "ura/render/raylib/raylib_renderer.hpp"
+#include "ura/render/backend.hpp"
 #include "ura/render/effect_registry.hpp"
 #include "ura/ext_workspace.hpp"
 #include <sys/epoll.h>
@@ -57,10 +57,14 @@ Status UraServer::setup_base() {
   if (!this->backend)
     return DeviceError("failed to create wlroots backend");
 
-  this->renderer = ura_raylib_renderer_create(this->backend);
+  this->renderer = ura_renderer_create(this->backend);
   if (!this->renderer)
-    return DeviceError("failed to create raylib renderer");
+    return DeviceError("failed to create renderer");
+#if defined(URA_RENDERER_HIERRO)
+  log::info("Using hierro/Vulkan renderer backend");
+#else
   log::info("Using raylib/GLES2 renderer backend");
+#endif
 
   this->allocator = wlr_allocator_autocreate(this->backend, this->renderer);
   if (!this->allocator)

@@ -1,0 +1,2 @@
+option('renderer', type: 'combo', choices: ['hierro', 'raylib'], value: 'hierro',
+       description: 'Select compositor rendering backend')

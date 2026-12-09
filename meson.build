@@ -15,6 +15,8 @@ project(
 cc = meson.get_compiler('cpp')
 fs = import('fs')
 
+renderer = get_option('renderer')
+
 entt_dep = dependency('entt', required: false)
 if not entt_dep.found()
   if not cc.has_header('entt/entt.hpp')
@@ -43,10 +45,7 @@ add_project_arguments(
   language: 'cpp',
 )
 
-
 deps = [
-  dependency('egl'),
-  dependency('glesv2'),
   dependency('wlroots-0.20'),
   dependency('wayland-server'),
   dependency('xkbcommon'),
@@ -58,12 +57,108 @@ deps = [
   dependency('gbm'),
   dependency('libdrm'),
   dependency('pixman-1'),
-  dependency('raylib'),
   dependency('threads'),
   entt_dep,
   glaze_dep,
   dependency('sol2', fallback: ['sol2', 'sol2_dep']),
 ]
+
+backend_sources = []
+backend_generated = []
+
+if renderer == 'hierro'
+  add_project_arguments('-DURA_RENDERER_HIERRO=1', language: ['c', 'cpp'])
+  add_project_arguments('-DVULKAN_HPP_NO_EXCEPTIONS', language: 'cpp')
+
+  vulkan_dep = dependency('vulkan')
+
+  hierro_native_dep = dependency('hierro-native', required: false)
+  if not hierro_native_dep.found()
+    cmake = import('cmake')
+    hierro_opts = cmake.subproject_options()
+    hierro_opts.add_cmake_defines({
+      'HIERRO_BUILD_TESTS': 'OFF',
+      'HIERRO_BUILD_EXAMPLES': 'OFF',
+      'HIERRO_BUILD_SCENE': 'OFF',
+      'HIERRO_BUILD_DEBUG_UI': 'OFF',
+      'HIERRO_BUILD_AUDIO': 'OFF',
+      'HIERRO_BUILD_PHYSICS2D': 'OFF',
+    })
+    hierro_sub = cmake.subproject('hierro', options: hierro_opts)
+    hierro_native_dep = hierro_sub.dependency('hierro_vulkan_native')
+    # The native interface target carries Vulkan/headers; the render target
+    # carries the implementation symbols.
+    hierro_render_dep = hierro_sub.dependency('hierro')
+  else
+    hierro_render_dep = declare_dependency()
+  endif
+
+  deps += [hierro_native_dep, hierro_render_dep, vulkan_dep, dependency('gdk-pixbuf-2.0')]
+
+  backend_paths = run_command(
+    'find',
+    'src/render/hierro',
+    '-type',
+    'f',
+    '-name',
+    '*.cpp',
+    check: true,
+  ).stdout().strip().split('\n')
+  backend_sources = files(backend_paths)
+
+  slangc = find_program(
+    'slangc',
+    required: false,
+    dirs: ['/opt/shader-slang-bin/bin', '/usr/local/bin'],
+  )
+  if not slangc.found()
+    error('slangc is required for the hierro renderer backend')
+  endif
+  python3 = find_program('python3', required: true)
+  embed_script = meson.current_source_dir() / 'src/render/hierro/shaders/embed_spirv.py'
+  shader_include = files('src/render/hierro/shaders/hierro_bindless.slang')
+
+  ura_quad_spv = custom_target(
+    'ura-quad-spv',
+    input: 'src/render/hierro/shaders/ura_quad.slang',
+    output: ['ura_quad.spv', 'ura_quad.bindless.spv'],
+    command: [
+      python3,
+      embed_script,
+      'compile',
+      slangc,
+      '@INPUT@',
+      '@OUTDIR@',
+    ],
+    depend_files: shader_include,
+    build_by_default: true,
+  )
+  ura_quad_header = custom_target(
+    'ura-quad-shader-header',
+    input: ura_quad_spv,
+    output: 'ura_quad_shaders.hpp',
+    command: [python3, embed_script, 'embed', '@OUTDIR@'],
+    build_by_default: true,
+  )
+  backend_generated = [ura_quad_header]
+else
+  deps += [
+    dependency('egl'),
+    dependency('glesv2'),
+    dependency('raylib'),
+  ]
+
+  backend_paths = run_command(
+    'find',
+    'src/render/raylib',
+    '-type',
+    'f',
+    '-name',
+    '*.cpp',
+    check: true,
+  ).stdout().strip().split('\n')
+  backend_sources = files(backend_paths)
+endif
 
 scanner = find_program('wayland-scanner')
 
@@ -104,22 +199,16 @@ source_paths = run_command(
   'f',
   '-name',
   '*.cpp',
+  '-not',
+  '-path',
+  'src/render/raylib/*',
+  '-not',
+  '-path',
+  'src/render/hierro/*',
   check: true,
 ).stdout().strip().split('\n')
 
-sources = files(source_paths)
-
-raylib_paths = run_command(
-  'find',
-  'src/render/raylib',
-  '-type',
-  'f',
-  '-name',
-  '*.cpp',
-  check: true,
-).stdout().strip().split('\n')
-
-raylib_sources = files(raylib_paths)
+sources = files(source_paths) + backend_sources + backend_generated
 
 include_dirs = include_directories('include', '.')
 
@@ -132,7 +221,6 @@ ura = executable(
   include_directories: include_dirs,
   install: true,
 )
-
 
 install_subdir('ura', install_dir: get_option('datadir'))
 install_data(

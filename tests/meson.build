@@ -97,24 +97,38 @@ test('ura-core-status', util_tests, args: ['status'])
 test('ura-core-dispatcher-pipe', util_tests, args: ['dispatcher-pipe'], timeout: 5)
 test('ura-core-dispatcher-timeout', util_tests, args: ['dispatcher-timeout'], timeout: 5)
 
-raylib_renderer_tests = executable(
-  'ura-raylib-renderer-tests',
-  'raylib_renderer.cpp',
-  raylib_sources,
-  dependencies: test_deps,
-  include_directories: test_includes,
-)
-test('ura-raylib-renderer', raylib_renderer_tests, timeout: 60)
+if renderer == 'raylib'
+  raylib_renderer_tests = executable(
+    'ura-raylib-renderer-tests',
+    'raylib_renderer.cpp',
+    backend_sources,
+    dependencies: test_deps,
+    include_directories: test_includes,
+  )
+  test('ura-raylib-renderer', raylib_renderer_tests, timeout: 60)
 
-frame_renderer_tests = executable(
-  'ura-frame-renderer-tests',
-  'frame_renderer.cpp',
-  '../src/render/frame_renderer.cpp',
-  raylib_sources,
-  dependencies: test_deps,
-  include_directories: test_includes,
-)
-test('ura-frame-renderer', frame_renderer_tests, timeout: 60)
+  frame_renderer_tests = executable(
+    'ura-frame-renderer-tests',
+    'frame_renderer.cpp',
+    '../src/render/frame_renderer.cpp',
+    backend_sources,
+    dependencies: test_deps,
+    include_directories: test_includes,
+  )
+  test('ura-frame-renderer', frame_renderer_tests, timeout: 60)
+else
+  hierro_renderer_tests = executable(
+    'ura-hierro-renderer-tests',
+    'hierro_renderer.cpp',
+    '../src/render/backend.cpp',
+    '../src/render/frame_renderer.cpp',
+    backend_sources,
+    backend_generated,
+    dependencies: test_deps,
+    include_directories: test_includes,
+  )
+  test('ura-hierro-renderer', hierro_renderer_tests, timeout: 120)
+endif
 
 luajit = find_program('luajit', required: false)
 if luajit.found()

@@ -2,20 +2,15 @@
 
 #include <cstddef>
 
+#include "ura/render/backend.hpp"
+
 namespace ura {
 struct EffectInstance;
 }
 
-struct wlr_render_pass;
-struct wlr_render_texture_options;
-struct wlr_render_rect_options;
-
 namespace ura::render::raylib {
 
-struct EffectGroupItem {
-  const wlr_render_texture_options* texture = nullptr;
-  const wlr_render_rect_options* rect = nullptr;
-};
+using EffectGroupItem = ura::render::EffectGroupItem;
 
 bool render_pass_add_texture_effect(
   wlr_render_pass* pass,
