@@ -3,7 +3,7 @@
 #include <chrono>
 #include <cstdint>
 
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 
 namespace ura {
 
@@ -69,7 +69,7 @@ private:
 };
 
 inline FrameProfiler& frame_profiler() {
-  return resource<FrameProfiler>();
+  return application_world().resource<FrameProfiler>();
 }
 
 } // namespace ura

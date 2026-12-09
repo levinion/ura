@@ -70,7 +70,7 @@ private:
 };
 
 inline SeatState& seat_state() {
-  return resource<SeatState>();
+  return application_world().resource<SeatState>();
 }
 
 namespace seat {

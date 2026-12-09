@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "core/wlr_fwd.hpp"
 
 struct wlr_backend;
@@ -23,7 +23,7 @@ struct RenderState {
 };
 
 inline RenderState& render_state() {
-  return resource<RenderState>();
+  return application_world().resource<RenderState>();
 }
 
 } // namespace ura

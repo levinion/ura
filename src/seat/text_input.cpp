@@ -207,7 +207,7 @@ void on_new_input_method(wlr_input_method_v2* input_method) {
       popup->popup_surface = popup_surface;
       popup->popup_surface->data = popup;
 
-      auto focused = Client::foreground(world());
+      auto focused = Client::foreground(application_world());
       if (!focused || focused->type != SurfaceType::Toplevel) {
         delete popup;
         return;
@@ -219,17 +219,17 @@ void on_new_input_method(wlr_input_method_v2* input_method) {
       popup->signals.connect(&popup_surface->events.destroy, [raw] {
         std::erase(text_input_state().popups, raw);
         delete raw;
-        request_all_output_frames(world(), true);
+        request_all_output_frames(application_world(), true);
       });
       popup->signals.connect(&popup_surface->surface->events.map, [raw] {
         auto active_text_input = text_input_state().get_active_text_input();
         if (!active_text_input)
           return;
         raw->constrain(active_text_input);
-        request_all_output_frames(world(), true);
+        request_all_output_frames(application_world(), true);
       });
       popup->signals.connect(&popup_surface->surface->events.unmap, [] {
-        request_all_output_frames(world(), true);
+        request_all_output_frames(application_world(), true);
       });
       popup->signals.connect(&popup_surface->surface->events.commit, [raw] {
         if (!raw->popup_surface->surface->mapped)
@@ -238,7 +238,7 @@ void on_new_input_method(wlr_input_method_v2* input_method) {
         if (!active_text_input)
           return;
         raw->constrain(active_text_input);
-        request_all_output_frames(world(), true);
+        request_all_output_frames(application_world(), true);
       });
     }
   );
@@ -251,7 +251,8 @@ void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
   if (client.type != SurfaceType::Toplevel)
     return;
   auto parent_entity = client.entity;
-  auto* parent = registry_of(world()).try_get<Toplevel>(parent_entity);
+  auto* parent =
+    registry_of(application_world()).try_get<Toplevel>(parent_entity);
   if (!parent)
     return;
   auto cursor_rect = text_input->current.cursor_rectangle;
@@ -265,7 +266,7 @@ void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
   auto output_entity = parent->output_entity();
   if (output_entity == entt::null)
     return;
-  auto geo = output::logical_geometry(world(), output_entity);
+  auto geo = output::logical_geometry(application_world(), output_entity);
   auto parent_bounds = parent->node().bounds;
   auto parent_x = static_cast<int>(std::lround(parent_bounds.x));
   auto parent_y = static_cast<int>(std::lround(parent_bounds.y));
@@ -285,7 +286,7 @@ void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
 
   if (this->geometry != popup_rect) {
     this->geometry = popup_rect;
-    request_all_output_frames(world(), true);
+    request_all_output_frames(application_world(), true);
   }
 }
 } // namespace ura

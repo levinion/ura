@@ -63,8 +63,8 @@ void on_pointer_constraints_new_constraint(
 void on_new_virtual_pointer(wlr_virtual_pointer_v1_new_pointer_event* event) {
   auto virtual_pointer = event->new_pointer;
   auto device = &virtual_pointer->pointer.base;
-  auto entity = spawn_lua_entity(world());
-  auto& pointer = registry_of(world()).emplace<Pointer>(entity);
+  auto entity = spawn_lua_entity(application_world());
+  auto& pointer = registry_of(application_world()).emplace<Pointer>(entity);
   pointer.entity = entity;
   pointer.virt = true;
   pointer.init(device);

@@ -16,7 +16,7 @@
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
 #include "view/frozen_surface_store.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "core/wlr_headers.hpp"
 
 namespace ura {
@@ -141,7 +141,7 @@ void RenderSceneExtractor::emit_toplevel(
   const Scene& scene,
   entt::entity entity
 ) {
-  auto* toplevel = registry_of(world()).try_get<Toplevel>(entity);
+  auto* toplevel = registry_of(application_world()).try_get<Toplevel>(entity);
   if (!toplevel || !toplevel->mapped())
     return;
 
@@ -214,7 +214,8 @@ void RenderSceneExtractor::emit_layer_shell(
   const Scene& scene,
   entt::entity entity
 ) {
-  auto* layer_shell = registry_of(world()).try_get<LayerShell>(entity);
+  auto* layer_shell =
+    registry_of(application_world()).try_get<LayerShell>(entity);
   if (!layer_shell || !layer_shell->surface || !layer_shell->surface->surface)
     return;
   if (!layer_shell->surface->surface->mapped)
@@ -257,7 +258,8 @@ void RenderSceneExtractor::emit_session_lock(
   const Scene& scene,
   entt::entity entity
 ) {
-  auto* session_lock = registry_of(world()).try_get<SessionLockSurface>(entity);
+  auto* session_lock =
+    registry_of(application_world()).try_get<SessionLockSurface>(entity);
   if (
     !session_lock || session_lock->output == entt::null
     || !session_lock->surface || !session_lock->surface->surface->mapped
@@ -277,7 +279,8 @@ void RenderSceneExtractor::emit_session_lock(
     collect_surface_cb,
     &context
   );
-  auto* output = registry_of(world()).try_get<Output>(session_lock->output);
+  auto* output =
+    registry_of(application_world()).try_get<Output>(session_lock->output);
   for (std::size_t i = previous_size; i < out.surfaces.size(); ++i) {
     out.surfaces[i].output_name = output ? output->name : std::string_view {};
     out.surfaces[i].lock_surface = true;
@@ -372,7 +375,7 @@ void RenderSceneExtractor::build(FrameScene& out) {
 
   out.locked = seat_state().locked;
 
-  auto* scene = world().try_resource<Scene>();
+  auto* scene = application_world().try_resource<Scene>();
   if (!scene)
     return;
   auto& order = scene->ordered_entities();

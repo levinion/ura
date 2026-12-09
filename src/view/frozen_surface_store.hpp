@@ -5,7 +5,7 @@
 #include <vector>
 
 #include <entt/entt.hpp>
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 
 #include "util/rect.hpp"
 #include "core/wlr_fwd.hpp"
@@ -47,7 +47,7 @@ private:
 };
 
 inline FrozenSurfaceStore& frozen_surface_store() {
-  return resource<FrozenSurfaceStore>();
+  return application_world().resource<FrozenSurfaceStore>();
 }
 
 } // namespace ura

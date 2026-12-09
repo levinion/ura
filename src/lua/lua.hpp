@@ -1,5 +1,5 @@
 #pragma once
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 
 #include <sol/forward.hpp>
 #include <sol/sol.hpp>
@@ -57,7 +57,7 @@ struct LuaState {
 };
 
 inline LuaState& lua_state() {
-  return resource<LuaState>();
+  return application_world().resource<LuaState>();
 }
 
 } // namespace ura

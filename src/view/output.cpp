@@ -818,12 +818,13 @@ namespace output {
 namespace ura {
 
 void on_new_output(wlr_output* output) {
-  output::spawn(world(), output);
+  output::spawn(application_world(), output);
 }
 
 void on_output_frame(entt::entity entity) {
   if (
-    auto* state = registry_of(world()).try_get<OutputCompositorState>(entity)
+    auto* state =
+      registry_of(application_world()).try_get<OutputCompositorState>(entity)
   ) {
     state->needs_render = true;
     state->damage_dirty = true;
@@ -834,20 +835,20 @@ void on_output_request_state(
   entt::entity entity,
   wlr_output_event_request_state* event
 ) {
-  auto* out = registry_of(world()).try_get<Output>(entity);
+  auto* out = registry_of(application_world()).try_get<Output>(entity);
   if (out && out->handle)
     wlr_output_commit_state(out->handle, event->state);
 }
 
 void on_output_damage(entt::entity entity, wlr_output_event_damage* event) {
-  auto& registry = registry_of(world());
+  auto& registry = registry_of(application_world());
   auto* out = registry.try_get<Output>(entity);
   auto* state = registry.try_get<OutputRenderState>(entity);
   if (!out || !out->handle || !out->handle->enabled || !event->damage || !state)
     return;
   if (auto* ring = state->damage_ring.get())
     wlr_damage_ring_add(ring, event->damage);
-  request_output_frame(world(), entity);
+  request_output_frame(application_world(), entity);
   if (auto* compositor = registry.try_get<OutputCompositorState>(entity)) {
     compositor->needs_render = true;
     compositor->damage_dirty = true;
@@ -855,17 +856,17 @@ void on_output_damage(entt::entity entity, wlr_output_event_damage* event) {
 }
 
 void on_output_needs_frame(entt::entity entity) {
-  request_output_frame(world(), entity);
+  request_output_frame(application_world(), entity);
 }
 
 void on_output_destroy(entt::entity entity) {
-  output::destroy(world(), entity);
+  output::destroy(application_world(), entity);
 }
 
 void on_output_manager_apply(wlr_output_configuration_v1* config) {
-  auto view = registry_of(world()).view<Output>();
+  auto view = registry_of(application_world()).view<Output>();
   if (!view.empty()) {
-    output::apply(world(), *view.begin(), config);
+    output::apply(application_world(), *view.begin(), config);
     return;
   }
   wlr_output_configuration_v1_send_failed(config);
@@ -873,17 +874,18 @@ void on_output_manager_apply(wlr_output_configuration_v1* config) {
 }
 
 void on_output_layout_change() {
-  auto view = registry_of(world()).view<Output>();
-  for (auto entity : view) output::refresh_geometry(world(), entity);
-  world().send_event(OutputLayoutChangedEvent {});
+  auto view = registry_of(application_world()).view<Output>();
+  for (auto entity : view)
+    output::refresh_geometry(application_world(), entity);
+  application_world().send_event(OutputLayoutChangedEvent {});
 }
 
 void on_output_power_manager_set_mode(
   wlr_output_power_v1_set_mode_event* event
 ) {
-  auto entity = output::find_by_wlr(world(), event->output);
+  auto entity = output::find_by_wlr(application_world(), event->output);
   if (entity != entt::null)
-    output::set_dpms_mode(world(), entity, event->mode);
+    output::set_dpms_mode(application_world(), entity, event->mode);
 }
 
 } // namespace ura

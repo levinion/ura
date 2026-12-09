@@ -6,7 +6,7 @@
 struct libinput_device;
 
 #include "core/entity.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "core/wlr_fwd.hpp"
 #include "core/wlr.hpp"
 

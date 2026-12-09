@@ -6,7 +6,7 @@
 #include <utility>
 
 #include "core/wlr.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "core/wlr_fwd.hpp"
 
 namespace ura {
@@ -58,7 +58,7 @@ namespace cursor {
 } // namespace cursor
 
 inline CursorState& cursor_state() {
-  return resource<CursorState>();
+  return application_world().resource<CursorState>();
 }
 
 } // namespace ura

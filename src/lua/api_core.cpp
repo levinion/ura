@@ -71,7 +71,7 @@ void notify(std::string summary, std::string body) {
 }
 
 flexible::object get_userdata(uint64_t id) {
-  return lua_userdata(world(), id);
+  return lua_userdata(application_world(), id);
 }
 
 void set_env(std::string name, std::string value) {
@@ -202,7 +202,7 @@ void unset_env(std::string name) {
 }
 
 void set_userdata(uint64_t id, flexible::object obj) {
-  set_lua_userdata(world(), id, obj);
+  set_lua_userdata(application_world(), id, obj);
 }
 
 } // namespace ura::api::core

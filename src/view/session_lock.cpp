@@ -201,13 +201,13 @@ namespace {
     cursor_state().set_visible(true);
     seat_state().focus_lru();
 
-    auto view = registry_of(world()).view<Output>();
+    auto view = registry_of(application_world()).view<Output>();
     for (auto output_entity : view) {
       auto lock_entity = view.get<Output>(output_entity).session_lock_surface;
       if (lock_entity != entt::null)
         scene_resource().set_visible(lock_entity, false);
     }
-    request_all_output_frames(world(), true);
+    request_all_output_frames(application_world(), true);
     if (was_locked && lua_state().lua)
       lua_state().lua->emit_hook("session-unlock", {});
   }
@@ -246,11 +246,12 @@ void on_session_lock_unlock(SessionLock* lock) {
 }
 
 void on_session_lock_new_surface(wlr_session_lock_surface_v1* surface) {
-  auto output_entity = output::find_by_wlr(world(), surface->output);
+  auto output_entity =
+    output::find_by_wlr(application_world(), surface->output);
   if (output_entity == entt::null)
     return;
 
-  auto entity = session_lock::spawn(world(), surface);
+  auto entity = session_lock::spawn(application_world(), surface);
   if (entity == entt::null)
     return;
 
@@ -258,20 +259,21 @@ void on_session_lock_new_surface(wlr_session_lock_surface_v1* surface) {
   seat_state().unfocus();
   cursor_state().set_visible(false);
   seat_state().locked = true;
-  session_lock::focus(world(), entity);
-  request_all_output_frames(world(), true);
+  session_lock::focus(application_world(), entity);
+  request_all_output_frames(application_world(), true);
   if (!was_locked && lua_state().lua)
     lua_state().lua->emit_hook("session-lock", {});
 }
 
 void on_session_lock_surface_commit(entt::entity entity) {
-  auto* lock = registry_of(world()).try_get<SessionLockSurface>(entity);
+  auto* lock =
+    registry_of(application_world()).try_get<SessionLockSurface>(entity);
   if (!lock)
     return;
 
   if (lock->surface && lock->surface->surface) {
     auto* scene = &scene_resource();
-    session_lock::update_scene_geometry(world(), entity);
+    session_lock::update_scene_geometry(application_world(), entity);
     auto* state = &lock->surface->surface->current;
     if (state->width > 0 && state->height > 0) {
       scene->set_surface_content(
@@ -285,24 +287,25 @@ void on_session_lock_surface_commit(entt::entity entity) {
         }
       );
     }
-    session_lock::update_visibility(world(), entity);
+    session_lock::update_visibility(application_world(), entity);
   }
 
   auto* out = lock->output != entt::null
-    ? registry_of(world()).try_get<Output>(lock->output)
+    ? registry_of(application_world()).try_get<Output>(lock->output)
     : nullptr;
   if (!out || !out->handle || !out->handle->enabled) {
-    request_all_output_frames(world(), true);
+    request_all_output_frames(application_world(), true);
     return;
   }
-  request_output_frame(world(), lock->output);
+  request_output_frame(application_world(), lock->output);
 }
 
 void on_session_lock_surface_destroy(entt::entity entity) {
-  auto* lock = registry_of(world()).try_get<SessionLockSurface>(entity);
+  auto* lock =
+    registry_of(application_world()).try_get<SessionLockSurface>(entity);
   if (lock && lock->surface)
     scene_resource().set_visible(entity, false);
-  session_lock::destroy(world(), entity);
+  session_lock::destroy(application_world(), entity);
 }
 
 } // namespace ura

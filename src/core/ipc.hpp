@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/wlr.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "ura-ipc-protocol.h"
 
 namespace ura {
@@ -35,7 +35,7 @@ struct IpcState {
 };
 
 inline IpcState& ipc_state() {
-  return resource<IpcState>();
+  return application_world().resource<IpcState>();
 }
 
 } // namespace ura

@@ -162,7 +162,7 @@ private:
 
   template<typename T>
   std::optional<T> get_userdata(std::string_view name) const {
-    return get_lua_userdata<T>(world(), this->id(), name);
+    return get_lua_userdata<T>(application_world(), this->id(), name);
   }
 };
 

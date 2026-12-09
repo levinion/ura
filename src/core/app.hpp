@@ -12,7 +12,7 @@
 #include <hierro/core/status.hpp>
 
 #include "core/dispatcher.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "view/ext_workspace.hpp"
 #include "view/protocols.hpp"
 
@@ -66,11 +66,11 @@ struct FrameRender {};
 struct WaylandFlush {};
 
 inline RuntimeState& runtime_state() {
-  return resource<RuntimeState>();
+  return application_world().resource<RuntimeState>();
 }
 
 inline WaylandState& wayland_state() {
-  return resource<WaylandState>();
+  return application_world().resource<WaylandState>();
 }
 
 // Startup systems run in this order: Lua prepare hook, Wayland/backend start,
@@ -90,7 +90,7 @@ public:
   hierro::Status build(hierro::App& app) override;
 
 private:
-  std::unique_ptr<WorldScope> scope;
+  bool world_bound = false;
 };
 
 class WaylandPlugin final: public hierro::Plugin {

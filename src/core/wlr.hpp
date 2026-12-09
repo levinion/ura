@@ -15,7 +15,7 @@ extern "C" {
 #include <wlr/types/wlr_damage_ring.h>
 }
 
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 
 namespace ura::wlr {
 

@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "lua/api_detail.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "seat/seat.hpp"
 #include "seat/seat.hpp"
 #include "util/flexible.hpp"
@@ -35,11 +35,12 @@ namespace {
 
   std::vector<Tag> all_tags() {
     std::set<Tag, TagLess> values;
-    for (auto entity : registry_of(world()).view<OutputTags>()) {
-      auto& tags = registry_of(world()).get<OutputTags>(entity).values;
+    for (auto entity : registry_of(application_world()).view<OutputTags>()) {
+      auto& tags =
+        registry_of(application_world()).get<OutputTags>(entity).values;
       values.insert(tags.begin(), tags.end());
     }
-    for (auto* toplevel : ToplevelView::all(world())) {
+    for (auto* toplevel : ToplevelView::all(application_world())) {
       if (toplevel)
         values.insert(
           toplevel->tags().values.begin(),
@@ -65,7 +66,7 @@ namespace {
     for (auto& tag : all_tags()) {
       if (tag.name_space != name_space)
         continue;
-      for (auto* toplevel : ToplevelView::all(world())) {
+      for (auto* toplevel : ToplevelView::all(application_world())) {
         if (!toplevel || !toplevel->tags().contains(tag))
           continue;
         auto lru = toplevel->lru;
@@ -79,10 +80,10 @@ namespace {
   }
 
   std::pair<entt::entity, std::optional<Tag>> current_output_tag() {
-    auto output = output::current(world());
+    auto output = output::current(application_world());
     if (output == entt::null)
       return { entt::null, {} };
-    auto* tags = registry_of(world()).try_get<OutputTags>(output);
+    auto* tags = registry_of(application_world()).try_get<OutputTags>(output);
     if (!tags || tags->values.empty())
       return { output, {} };
     return { output, tags->values.front() };
@@ -91,17 +92,17 @@ namespace {
   bool set_output_tag(entt::entity output, const Tag& tag) {
     if (output == entt::null)
       return false;
-    output::set_tags(world(), output, { tag });
+    output::set_tags(application_world(), output, { tag });
     return true;
   }
 
 } // namespace
 
 sol::optional<uint64_t> get_output(std::string name) {
-  auto output = output::find_by_name(world(), name);
+  auto output = output::find_by_name(application_world(), name);
   if (output == entt::null)
     return {};
-  return output::id(world(), output);
+  return output::id(application_world(), output);
 }
 
 bool set_current_tag(std::string name) {
@@ -114,30 +115,30 @@ bool set_current_tag(std::string name) {
 }
 
 flexible::object get_output_logical_geometry(uint64_t id) {
-  auto output = output::find_by_id(world(), id);
+  auto output = output::find_by_id(application_world(), id);
   if (output == entt::null)
     return {};
-  return rect_table(output::logical_geometry(world(), output));
+  return rect_table(output::logical_geometry(application_world(), output));
 }
 
 flexible::object get_all_outputs() {
   auto table = flexible::create_table();
-  for (auto output : registry_of(world()).view<Output>())
-    table.add(output::id(world(), output));
+  for (auto output : registry_of(application_world()).view<Output>())
+    table.add(output::id(application_world(), output));
   return table;
 }
 
 void set_output_dpms(uint64_t id, bool flag) {
-  auto output = output::find_by_id(world(), id);
+  auto output = output::find_by_id(application_world(), id);
   if (output != entt::null)
-    output::set_dpms_mode(world(), output, flag);
+    output::set_dpms_mode(application_world(), output, flag);
 }
 
 sol::optional<std::string> get_output_name(uint64_t id) {
-  auto output = output::find_by_id(world(), id);
+  auto output = output::find_by_id(application_world(), id);
   if (output == entt::null)
     return {};
-  return registry_of(world()).get<Output>(output).name;
+  return registry_of(application_world()).get<Output>(output).name;
 }
 
 bool shift_window_tag_index(int delta, bool update_output) {
@@ -164,10 +165,12 @@ flexible::object get_active_tag(std::string name_space) {
 }
 
 flexible::object get_output_tags(uint64_t id) {
-  auto output = output::find_by_id(world(), id);
+  auto output = output::find_by_id(application_world(), id);
   if (output == entt::null)
     return {};
-  return tag_table(registry_of(world()).get<OutputTags>(output).values);
+  return tag_table(
+    registry_of(application_world()).get<OutputTags>(output).values
+  );
 }
 
 flexible::object get_current_tag() {
@@ -192,10 +195,10 @@ bool shift_tag_index(int delta) {
 }
 
 void set_output_tags(uint64_t id, std::vector<std::string> tags) {
-  auto output = output::find_by_id(world(), id);
+  auto output = output::find_by_id(application_world(), id);
   if (output == entt::null)
     return;
-  output::set_tags(world(), output, parse_tags(tags));
+  output::set_tags(application_world(), output, parse_tags(tags));
 }
 
 flexible::object get_namespaces() {
@@ -223,24 +226,26 @@ bool switch_tag_namespace(int delta) {
 }
 
 sol::optional<uint64_t> get_current_output() {
-  auto output = output::current(world());
+  auto output = output::current(application_world());
   if (output == entt::null)
     return {};
-  return output::id(world(), output);
+  return output::id(application_world(), output);
 }
 
 sol::optional<float> get_output_scale(uint64_t id) {
-  auto output = output::find_by_id(world(), id);
+  auto output = output::find_by_id(application_world(), id);
   if (output == entt::null)
     return {};
-  return output::scale(world(), output);
+  return output::scale(application_world(), output);
 }
 
 flexible::object get_output_usable_geometry(uint64_t id) {
-  auto output = output::find_by_id(world(), id);
+  auto output = output::find_by_id(application_world(), id);
   if (output == entt::null)
     return {};
-  return rect_table(registry_of(world()).get<Output>(output).usable_area);
+  return rect_table(
+    registry_of(application_world()).get<Output>(output).usable_area
+  );
 }
 
 flexible::object get_tags() {

@@ -6,7 +6,7 @@
 #include <entt/entt.hpp>
 
 #include "core/wlr.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "util/rect.hpp"
 #include "core/wlr_fwd.hpp"
 
@@ -44,7 +44,7 @@ namespace text_input {
 } // namespace text_input
 
 inline TextInputState& text_input_state() {
-  return resource<TextInputState>();
+  return application_world().resource<TextInputState>();
 }
 
 } // namespace ura

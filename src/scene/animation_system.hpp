@@ -5,7 +5,7 @@
 #include <functional>
 #include <vector>
 
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "scene/animation.hpp"
 #include "scene/components.hpp"
 
@@ -85,7 +85,7 @@ private:
 };
 
 inline AnimationSystem& animation_system() {
-  return resource<AnimationSystem>();
+  return application_world().resource<AnimationSystem>();
 }
 
 } // namespace ura

@@ -7,11 +7,28 @@
 #include <utility>
 
 #include <entt/entt.hpp>
+#include <hierro/core/world.hpp>
 
-#include "core/world_context.hpp"
 #include "util/flexible.hpp"
 
 namespace ura {
+
+// App-scoped binding for the remaining implicit resource lookups. The World
+// itself is owned by App; this pointer is only a lookup bridge while a plugin
+// callback is executing.
+hierro::World*& active_world_slot();
+void bind_world(hierro::World& world);
+void unbind_world(const hierro::World& world);
+bool world_bound();
+hierro::World& application_world();
+
+inline entt::registry& registry_of(hierro::World& value) {
+  return value.registry();
+}
+
+inline const entt::registry& registry_of(const hierro::World& value) {
+  return value.registry();
+}
 
 struct LuaUserdata {
   flexible::object value;

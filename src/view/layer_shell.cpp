@@ -425,23 +425,23 @@ namespace layer_shell {
 namespace ura {
 
 void on_layer_shell_new_surface(wlr_layer_surface_v1* surface) {
-  layer_shell::spawn(world(), surface);
+  layer_shell::spawn(application_world(), surface);
 }
 
 void on_layer_shell_surface_commit(entt::entity entity) {
-  layer_shell::commit(world(), entity);
+  layer_shell::commit(application_world(), entity);
 }
 
 void on_layer_shell_surface_destroy(entt::entity entity) {
-  layer_shell::destroy(world(), entity);
+  layer_shell::destroy(application_world(), entity);
 }
 
 void on_layer_shell_surface_map(entt::entity entity) {
-  layer_shell::map(world(), entity);
+  layer_shell::map(application_world(), entity);
 }
 
 void on_layer_shell_surface_unmap(entt::entity entity) {
-  layer_shell::unmap(world(), entity);
+  layer_shell::unmap(application_world(), entity);
 }
 
 } // namespace ura

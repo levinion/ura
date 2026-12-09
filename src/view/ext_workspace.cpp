@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <utility>
 
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "core/wlr_headers.hpp"
 #include "view/output.hpp"
 #include "view/client.hpp"
@@ -26,7 +26,7 @@ ExtWorkspace::ExtWorkspace(wl_display* display) {
   this->signals.connect<wlr_ext_workspace_v1_commit_event>(
     &this->manager->events.commit,
     [this](wlr_ext_workspace_v1_commit_event* event) {
-      this->handle_commit(world(), event);
+      this->handle_commit(application_world(), event);
     }
   );
 }
@@ -66,7 +66,7 @@ ExtWorkspace::find_group(wlr_ext_workspace_group_handle_v1* handle) {
 }
 
 void ExtWorkspace::create_workspace(Group& group, const Tag& tag) {
-  auto& registry = registry_of(world());
+  auto& registry = registry_of(application_world());
   auto* out = registry.try_get<Output>(group.output);
   if (!out)
     return;
@@ -137,13 +137,13 @@ void ExtWorkspace::remove_output(hierro::World& world, entt::entity output) {
 
 void ExtWorkspace::refresh() {
   std::set<Tag, TagLess> current;
-  auto& registry = registry_of(world());
+  auto& registry = registry_of(application_world());
   auto outputs = registry.view<OutputTags>();
   for (auto entity : outputs) {
     auto& tags = outputs.get<OutputTags>(entity).values;
     current.insert(tags.begin(), tags.end());
   }
-  for (auto* toplevel : ToplevelView::all(world())) {
+  for (auto* toplevel : ToplevelView::all(application_world())) {
     if (!toplevel)
       continue;
     auto& tags = toplevel->tags().values;
@@ -168,7 +168,7 @@ void ExtWorkspace::refresh() {
         this->create_workspace(*group, tag);
     }
     this->update_coordinates(*group);
-    this->sync_group(world(), *group);
+    this->sync_group(application_world(), *group);
   }
 }
 
@@ -179,7 +179,8 @@ void ExtWorkspace::sync_output(hierro::World& world, entt::entity output) {
 }
 
 void ExtWorkspace::sync_all() {
-  for (auto& group : this->groups) this->sync_group(world(), *group);
+  for (auto& group : this->groups)
+    this->sync_group(application_world(), *group);
 }
 
 void ExtWorkspace::handle_commit(

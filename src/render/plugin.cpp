@@ -376,7 +376,8 @@ namespace {
 
   int handle_output_retry(void* data) {
     auto* state = static_cast<OutputCompositorState*>(data);
-    auto* out = ura::registry_of(world()).try_get<Output>(state->retry_entity);
+    auto* out = ura::registry_of(application_world())
+                  .try_get<Output>(state->retry_entity);
     if (out && out->handle && out->handle->enabled) {
       state->needs_render = true;
       wlr_output_schedule_frame(out->handle);

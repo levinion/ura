@@ -124,7 +124,7 @@ void CursorState::set_xcursor(std::string name) {
   this->visible = true;
   this->idle_hidden = false;
   if (!was_visible)
-    request_all_output_frames(world(), true);
+    request_all_output_frames(application_world(), true);
 }
 
 void CursorState::set_visible(bool flag, bool from_idle) {
@@ -146,7 +146,7 @@ void CursorState::set_visible(bool flag, bool from_idle) {
   if (!flag)
     wlr_cursor_unset_image(this->cursor);
   this->visible = flag;
-  request_all_output_frames(world(), true);
+  request_all_output_frames(application_world(), true);
 }
 
 void CursorState::notify_activity() {
@@ -167,7 +167,7 @@ void CursorState::process_motion(
   auto seat = seat_state().seat;
 
   // get foreground surface
-  auto client = Client::foreground(world());
+  auto client = Client::foreground(application_world());
   auto surface = client ? client.value().surface : nullptr;
 
   // send enter if move to another surface
@@ -212,7 +212,7 @@ void CursorState::process_motion(
   // focus if move to another surface
   if (focus_follow_mouse) {
     auto callback = [=]() {
-      auto client = Client::foreground(world());
+      auto client = Client::foreground(application_world());
       auto surface = client ? client.value().surface : nullptr;
       if (surface == seat_state().seat->keyboard_state.focused_surface)
         return;
@@ -295,7 +295,7 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
     lua_state().lua->get_option<bool>("focus_follow_mouse").value_or(true);
   // only works when focus_follow_mouse is disabled
   if (!focus_follow_mouse && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    auto client = Client::foreground(world());
+    auto client = Client::foreground(application_world());
     // unfocus if there's no surface under cursor
     if ((!client || !client.value().surface)) {
       seat_state().unfocus();

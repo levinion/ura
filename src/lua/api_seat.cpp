@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "seat/cursor.hpp"
 #include "seat/keyboard.hpp"
 #include "seat/seat.hpp"
@@ -109,7 +109,7 @@ flexible::object get_cursor_pos() {
 }
 
 void set_keyboard_repeat(int rate, int delay) {
-  auto keyboards = registry_of(world()).view<Keyboard>();
+  auto keyboards = registry_of(application_world()).view<Keyboard>();
   for (auto entity : keyboards)
     keyboards.get<Keyboard>(entity).set_repeat(rate, delay);
 }

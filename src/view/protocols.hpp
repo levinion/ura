@@ -9,7 +9,7 @@
 #include <hierro/core/plugin_group.hpp>
 
 #include "core/wlr.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "core/wlr_fwd.hpp"
 
 namespace ura {
@@ -64,23 +64,23 @@ struct InputProtocolsState {
 };
 
 inline OutputProtocolState& output_protocol_state() {
-  return resource<OutputProtocolState>();
+  return application_world().resource<OutputProtocolState>();
 }
 
 inline XdgShellProtocolState& xdg_shell_protocol_state() {
-  return resource<XdgShellProtocolState>();
+  return application_world().resource<XdgShellProtocolState>();
 }
 
 inline LayerShellProtocolState& layer_shell_protocol_state() {
-  return resource<LayerShellProtocolState>();
+  return application_world().resource<LayerShellProtocolState>();
 }
 
 inline SessionLockProtocolState& session_lock_protocol_state() {
-  return resource<SessionLockProtocolState>();
+  return application_world().resource<SessionLockProtocolState>();
 }
 
 inline InputProtocolsState& input_protocols_state() {
-  return resource<InputProtocolsState>();
+  return application_world().resource<InputProtocolsState>();
 }
 
 class OutputProtocolPlugin final: public hierro::Plugin {

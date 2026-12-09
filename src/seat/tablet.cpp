@@ -114,7 +114,7 @@ void on_tablet_axis(wlr_tablet_tool_axis_event* event) {
 
 void on_tablet_proximity(wlr_tablet_tool_proximity_event* event) {
   auto entity = entity_from_userdata(event->tablet->data);
-  auto* tablet = registry_of(world()).try_get<Tablet>(entity);
+  auto* tablet = registry_of(application_world()).try_get<Tablet>(entity);
   if (!tablet || !tablet->tablet_v2)
     return;
   auto* tablet_v2 = tablet->tablet_v2;
@@ -128,7 +128,7 @@ void on_tablet_proximity(wlr_tablet_tool_proximity_event* event) {
   auto tool = static_cast<wlr_tablet_v2_tablet_tool*>(event->tool->data);
   switch (event->state) {
     case WLR_TABLET_TOOL_PROXIMITY_IN: {
-      auto client = Client::foreground(world());
+      auto client = Client::foreground(application_world());
       if (!client)
         return;
       wlr_tablet_v2_tablet_tool_notify_proximity_in(
@@ -145,9 +145,9 @@ void on_tablet_proximity(wlr_tablet_tool_proximity_event* event) {
 }
 
 void on_tablet_destroy(entt::entity entity) {
-  if (auto* tablet = registry_of(world()).try_get<Tablet>(entity))
+  if (auto* tablet = registry_of(application_world()).try_get<Tablet>(entity))
     tablet->listeners = wlr::SignalGroup {};
-  destroy_entity(world(), entity);
+  destroy_entity(application_world(), entity);
 }
 
 } // namespace ura

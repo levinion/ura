@@ -102,9 +102,9 @@ void SeatState::unfocus() {
     if (client->type == SurfaceType::Toplevel)
       client->toplevel()->unfocus();
     else if (client->type == SurfaceType::LayerShell)
-      layer_shell::unfocus(world(), client->entity);
+      layer_shell::unfocus(application_world(), client->entity);
     else if (client->type == SurfaceType::Popup)
-      popup::unfocus(world(), client->entity);
+      popup::unfocus(application_world(), client->entity);
     cursor_state().set_xcursor("left_ptr");
   }
   this->logical_focused = entt::null;
@@ -147,14 +147,15 @@ void SeatState::focus_toplevel(entt::entity toplevel) {
 }
 
 void SeatState::focus_layer_shell(entt::entity layer_shell) {
-  auto* shell = registry_of(world()).try_get<LayerShell>(layer_shell);
+  auto* shell =
+    registry_of(application_world()).try_get<LayerShell>(layer_shell);
   if (!shell || !shell->surface)
     return;
   this->focus(Client::from(shell->surface->surface));
 }
 
 void SeatState::focus_lru() {
-  auto mapped_toplevels = ToplevelView::all(world())
+  auto mapped_toplevels = ToplevelView::all(application_world())
     | std::views::filter([](auto v) { return v->mapped(); })
     | std::ranges::to<std::vector<Toplevel*>>();
   auto toplevel = std::max_element(
@@ -169,7 +170,7 @@ void SeatState::focus_lru() {
 }
 
 void SeatState::notify_idle_activity() {
-  wake_outputs(world());
+  wake_outputs(application_world());
   cursor_state().notify_activity();
   wlr_idle_notifier_v1_notify_activity(
     session_lock_protocol_state().idle_notifier,
@@ -318,12 +319,12 @@ void SeatState::on_idle_stage(const std::string& name) {
 void SeatState::update_capability() {
   uint32_t caps = 0;
   if (
-    !registry_of(world()).view<Pointer>().empty()
-    || !registry_of(world()).view<Tablet>().empty()
+    !registry_of(application_world()).view<Pointer>().empty()
+    || !registry_of(application_world()).view<Tablet>().empty()
   ) {
     caps |= WL_SEAT_CAPABILITY_POINTER;
   }
-  if (!registry_of(world()).view<Keyboard>().empty()) {
+  if (!registry_of(application_world()).view<Keyboard>().empty()) {
     caps |= WL_SEAT_CAPABILITY_KEYBOARD;
   }
   wlr_seat_set_capabilities(this->seat, caps);
@@ -354,27 +355,28 @@ void SeatState::attach_new_input(wlr_input_device* device) {
 
   switch (device->type) {
     case WLR_INPUT_DEVICE_KEYBOARD: {
-      auto entity = world().spawn();
-      registry_of(world()).emplace<LuaUserdata>(entity);
-      auto& keyboard = registry_of(world()).emplace<Keyboard>(entity);
+      auto entity = application_world().spawn();
+      registry_of(application_world()).emplace<LuaUserdata>(entity);
+      auto& keyboard =
+        registry_of(application_world()).emplace<Keyboard>(entity);
       keyboard.entity = entity;
       keyboard.init(device);
       break;
     }
     case WLR_INPUT_DEVICE_POINTER: {
       cursor_state().attach_device(device);
-      auto entity = world().spawn();
-      registry_of(world()).emplace<LuaUserdata>(entity);
-      auto& pointer = registry_of(world()).emplace<Pointer>(entity);
+      auto entity = application_world().spawn();
+      registry_of(application_world()).emplace<LuaUserdata>(entity);
+      auto& pointer = registry_of(application_world()).emplace<Pointer>(entity);
       pointer.entity = entity;
       pointer.init(device);
       break;
     }
     case WLR_INPUT_DEVICE_TABLET: {
       cursor_state().attach_device(device);
-      auto entity = world().spawn();
-      registry_of(world()).emplace<LuaUserdata>(entity);
-      auto& tablet = registry_of(world()).emplace<Tablet>(entity);
+      auto entity = application_world().spawn();
+      registry_of(application_world()).emplace<LuaUserdata>(entity);
+      auto& tablet = registry_of(application_world()).emplace<Tablet>(entity);
       tablet.entity = entity;
       tablet.init(device);
       break;
@@ -396,7 +398,7 @@ void SeatState::attach_new_input(wlr_input_device* device) {
 
 uint32_t SeatState::get_modifiers() {
   uint32_t modifiers = 0u;
-  auto keyboards = registry_of(world()).view<Keyboard>();
+  auto keyboards = registry_of(application_world()).view<Keyboard>();
   for (auto entity : keyboards)
     modifiers |=
       wlr_keyboard_get_modifiers(keyboards.get<Keyboard>(entity).handle);

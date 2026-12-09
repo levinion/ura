@@ -13,7 +13,7 @@
 #include "core/ipc.hpp"
 #include "lua/lua.hpp"
 #include "core/app.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/components.hpp"
 #include "render/profiler.hpp"
@@ -222,8 +222,8 @@ int run_app(bool stop_immediately) {
     }
   }
 
-  if (!ura::WorldContext::bound()) {
-    fprintf(stderr, "WorldContext is not bound while App is alive\n");
+  if (!ura::world_bound()) {
+    fprintf(stderr, "application world is not bound while App is alive\n");
     return 1;
   }
 
@@ -285,8 +285,8 @@ int main() {
       return first;
   }
 
-  if (ura::WorldContext::bound()) {
-    fprintf(stderr, "WorldContext leaked after App destruction\n");
+  if (ura::world_bound()) {
+    fprintf(stderr, "application world leaked after App destruction\n");
     return 1;
   }
 
@@ -294,8 +294,8 @@ int main() {
   if (second != 0)
     return second;
 
-  if (ura::WorldContext::bound()) {
-    fprintf(stderr, "WorldContext leaked after second App destruction\n");
+  if (ura::world_bound()) {
+    fprintf(stderr, "application world leaked after second App destruction\n");
     return 1;
   }
   return 0;

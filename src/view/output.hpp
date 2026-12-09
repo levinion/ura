@@ -17,7 +17,7 @@ extern "C" {
 }
 
 #include "core/entity.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "render/plan.hpp"
 #include "util/rect.hpp"
 #include "util/rect.hpp"
@@ -74,7 +74,7 @@ struct SavedOutputConfigs {
 };
 
 inline SavedOutputConfigs& saved_output_configs() {
-  return resource<SavedOutputConfigs>();
+  return application_world().resource<SavedOutputConfigs>();
 }
 
 namespace output {

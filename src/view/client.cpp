@@ -1,6 +1,6 @@
 #include "view/client.hpp"
 
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "core/wlr_headers.hpp"
 #include "view/layer_shell.hpp"
 #include "view/popup.hpp"
@@ -31,7 +31,7 @@ SurfaceType get_surface_type(wlr_surface* surface) {
 Toplevel* Client::toplevel() const {
   if (this->entity == entt::null)
     return nullptr;
-  return registry_of(world()).try_get<Toplevel>(this->entity);
+  return registry_of(application_world()).try_get<Toplevel>(this->entity);
 }
 
 void Client::focus() {
@@ -41,10 +41,10 @@ void Client::focus() {
         toplevel->focus();
       break;
     case SurfaceType::LayerShell:
-      layer_shell::focus(world(), this->entity);
+      layer_shell::focus(application_world(), this->entity);
       break;
     case SurfaceType::SessionLock:
-      session_lock::focus(world(), this->entity);
+      session_lock::focus(application_world(), this->entity);
       break;
     default:
       break;
@@ -54,7 +54,7 @@ void Client::focus() {
 Client Client::from(entt::entity entity) {
   Client client;
   client.entity = entity;
-  auto& registry = registry_of(world());
+  auto& registry = registry_of(application_world());
   if (auto* toplevel = registry.try_get<Toplevel>(entity)) {
     client.type = SurfaceType::Toplevel;
     client.surface = toplevel->handle->base->surface;
@@ -91,13 +91,13 @@ Client Client::from(wlr_surface* surface) {
         client.entity = toplevel->entity;
       break;
     case SurfaceType::LayerShell:
-      client.entity = layer_shell::from_surface(world(), surface);
+      client.entity = layer_shell::from_surface(application_world(), surface);
       break;
     case SurfaceType::Popup:
-      client.entity = popup::from_surface(world(), surface);
+      client.entity = popup::from_surface(application_world(), surface);
       break;
     case SurfaceType::SessionLock:
-      client.entity = session_lock::from_surface(world(), surface);
+      client.entity = session_lock::from_surface(application_world(), surface);
       break;
     default:
       break;

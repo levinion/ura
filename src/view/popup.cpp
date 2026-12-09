@@ -222,15 +222,15 @@ namespace popup {
 namespace ura {
 
 void on_new_popup(wlr_xdg_popup* popup) {
-  popup::spawn(world(), popup);
+  popup::spawn(application_world(), popup);
 }
 
 void on_popup_commit(entt::entity entity) {
-  popup::commit(world(), entity);
+  popup::commit(application_world(), entity);
 }
 
 void on_popup_destroy(entt::entity entity) {
-  popup::destroy(world(), entity);
+  popup::destroy(application_world(), entity);
 }
 
 } // namespace ura

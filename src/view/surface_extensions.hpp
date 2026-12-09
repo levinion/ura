@@ -6,7 +6,7 @@
 #include <hierro/core/world.hpp>
 
 #include "core/wlr.hpp"
-#include "core/world_context.hpp"
+#include "core/entity.hpp"
 #include "core/wlr_fwd.hpp"
 
 namespace ura {
@@ -34,7 +34,7 @@ private:
 };
 
 inline SurfaceExtensionsState& surface_extensions() {
-  return resource<SurfaceExtensionsState>();
+  return application_world().resource<SurfaceExtensionsState>();
 }
 
 } // namespace ura

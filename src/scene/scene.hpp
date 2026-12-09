@@ -105,7 +105,7 @@ private:
 };
 
 inline Scene& scene_resource() {
-  return resource<Scene>();
+  return application_world().resource<Scene>();
 }
 
 } // namespace ura
