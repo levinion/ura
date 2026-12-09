@@ -264,6 +264,8 @@ RenderPass* RenderPass::try_from(wlr_render_pass* base) {
 }
 
 RenderPass::~RenderPass() {
+  if (this->renderer && this->renderer->effects)
+    this->renderer->effects->release(*this);
   if (this->shm_access && this->buffer)
     wlr_buffer_end_data_ptr_access(this->buffer);
   if (this->signal_timeline)
@@ -444,6 +446,8 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
       return;
     handles = &buffer->bindless;
   } else if (texture->is_shm) {
+    if (!texture->ensure_sampled_layout())
+      return;
     handles = &texture->shm_bindless;
   }
   if (!handles || handles->texture == UINT32_MAX)
@@ -542,6 +546,15 @@ bool RenderPass::submit() {
     return false;
   }
 
+  if (!this->execute_effects()) {
+    if (this->renderer->effects)
+      this->renderer->effects->release(*this);
+    delete this;
+    return false;
+  }
+  if (this->renderer->effects)
+    this->renderer->effects->prune();
+
   bool ok = false;
   if (this->target_is_dmabuf)
     ok = this->render_dmabuf();
@@ -553,7 +566,24 @@ bool RenderPass::submit() {
     this->timer->started = false;
   }
 
+  if (this->renderer->effects)
+    this->renderer->effects->release(*this);
   delete this;
+  return ok;
+}
+
+bool RenderPass::execute_effects() {
+  if (this->effect_jobs.empty())
+    return true;
+  if (!this->renderer->effects)
+    return false;
+  ImportedWaits waits;
+  if (!import_waits(*this->renderer, this->effect_waits, waits))
+    return false;
+  bool ok = this->renderer->effects->execute(*this, waits.infos);
+  auto device = this->renderer->device();
+  (void)device.waitIdle();
+  destroy_waits(*this->renderer, waits);
   return ok;
 }
 

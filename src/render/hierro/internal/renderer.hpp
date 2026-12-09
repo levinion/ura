@@ -19,6 +19,7 @@
 #include <hierro/native/vulkan.hpp>
 #include <vulkan/vulkan.hpp>
 
+#include "ura/render/backend.hpp"
 #include "ura/render/effect.hpp"
 
 extern "C" {
@@ -217,6 +218,10 @@ struct Texture {
   // on the lifetime of the source wlr_buffer (wlr_texture_from_pixels may
   // release its temporary buffer immediately).
   bool is_shm = false;
+  vk::Image image = nullptr;
+  vk::DeviceMemory memory = nullptr;
+  vk::ImageView view = nullptr;
+  vk::ImageLayout layout = vk::ImageLayout::eUndefined;
   hierro::TextureHandle shm_handle {};
   hierro::TextureHandles shm_bindless {};
   std::vector<uint8_t> shm_rgba;
@@ -233,11 +238,140 @@ struct Texture {
     const void* data,
     bool update
   );
+  bool ensure_sampled_layout();
+  bool upload_shm_pixels();
 
   static Texture* from(wlr_texture* texture) {
     Texture* sample = nullptr;
     return wl_container_of(texture, sample, base);
   }
+};
+
+struct EffectItem {
+  bool is_rect = false;
+  Texture* texture = nullptr;
+  wlr_box dst {};
+  float uv0[2] = { 0.f, 0.f };
+  float uvx[2] = { 1.f, 0.f };
+  float uvy[2] = { 0.f, 1.f };
+  float alpha = 1.f;
+  bool blend_none = false;
+  bool opaque = false;
+  wlr_render_color rect_color {};
+  WaitPoint wait {};
+};
+
+struct EffectTarget {
+  int width = 0;
+  int height = 0;
+  vk::Image image = nullptr;
+  vk::DeviceMemory memory = nullptr;
+  vk::ImageView view = nullptr;
+  vk::ImageLayout layout = vk::ImageLayout::eUndefined;
+  hierro::TextureHandle imported {};
+  hierro::TextureHandles bindless {};
+  bool registered = false;
+  bool in_use = false;
+};
+
+struct EffectJob {
+  std::vector<EffectItem> items;
+  EffectInstance effect;
+  float scale = 1.f;
+  float rotation = 0.f;
+  double rotation_center_x = 0.0;
+  double rotation_center_y = 0.0;
+  wlr_box target_box {};
+  std::vector<pixman_box32_t> clip;
+  std::vector<EffectTarget*> targets;
+  bool blend_none = false;
+  float alpha = 1.f;
+};
+
+class EffectManager {
+public:
+  explicit EffectManager(Renderer& renderer);
+  ~EffectManager();
+  EffectManager(const EffectManager&) = delete;
+  EffectManager& operator=(const EffectManager&) = delete;
+
+  bool init();
+  bool compose(
+    RenderPass& pass,
+    const EffectGroupItem* items,
+    std::size_t count,
+    const EffectInstance& effect,
+    float scale,
+    float rotation,
+    double rotation_center_x,
+    double rotation_center_y
+  );
+  bool
+  execute(RenderPass& pass, std::span<const vk::SemaphoreSubmitInfo> waits);
+  void prune();
+  void release(RenderPass& pass);
+
+private:
+  struct GpuTexture;
+  struct PassProgram;
+  struct Program;
+
+  Renderer* renderer;
+  vk::DescriptorSetLayout source_set_layout = nullptr;
+  vk::DescriptorSetLayout effect_set_layout = nullptr;
+  vk::PipelineLayout source_pipeline_layout = nullptr;
+  vk::PipelineLayout effect_pipeline_layout = nullptr;
+  vk::Pipeline source_pipeline = nullptr;
+  vk::ShaderModule vertex_module = nullptr;
+  vk::Sampler sampler = nullptr;
+  vk::DescriptorPool source_pool = nullptr;
+  vk::DescriptorPool effect_pool = nullptr;
+  vk::Buffer uniform_buffer = nullptr;
+  vk::DeviceMemory uniform_memory = nullptr;
+  void* uniform_mapped = nullptr;
+  vk::DeviceSize uniform_buffer_size = 0;
+  vk::DeviceSize uniform_cursor = 0;
+  std::vector<std::unique_ptr<EffectTarget>> target_pool;
+  std::unordered_map<const EffectPipeline*, Program> programs;
+  std::unordered_map<const EffectTexture*, GpuTexture> textures;
+  vk::Image white_image = nullptr;
+  vk::DeviceMemory white_memory = nullptr;
+  vk::ImageView white_view = nullptr;
+  vk::ImageLayout white_layout = vk::ImageLayout::eUndefined;
+
+  bool create_white_texture();
+  bool
+  acquire_targets(EffectJob& job, std::size_t count, int width, int height);
+  bool ensure_target(EffectTarget& target, int width, int height);
+  void release_targets(EffectJob& job);
+  bool ensure_program(const EffectInstance& effect);
+  bool ensure_texture(const std::shared_ptr<const EffectTexture>& texture);
+  void destroy_target(EffectTarget& target);
+  void destroy_texture(GpuTexture& texture);
+  void destroy_program(Program& program);
+  bool upload_image(
+    vk::Image image,
+    vk::ImageLayout& layout,
+    const std::vector<uint8_t>& rgba,
+    uint32_t width,
+    uint32_t height
+  );
+  bool
+  create_effect_pipeline(const std::string& fragment_source, PassProgram& out);
+  vk::DescriptorSet allocate_source_set();
+  vk::DescriptorSet allocate_effect_set();
+  void write_source_descriptor(vk::DescriptorSet set, vk::ImageView view);
+  void write_effect_descriptor(
+    vk::DescriptorSet set,
+    const std::vector<vk::ImageView>& views,
+    vk::Buffer uniform,
+    vk::DeviceSize range
+  );
+  bool execute_job(
+    EffectJob& job,
+    vk::CommandBuffer command,
+    vk::DescriptorSet source_set_default
+  );
 };
 
 struct RenderTimer {
@@ -263,6 +397,8 @@ struct RenderPass {
   int height = 0;
   std::vector<DrawCommand> commands;
   std::vector<WaitPoint> waits;
+  std::vector<EffectJob> effect_jobs;
+  std::vector<WaitPoint> effect_waits;
 
   wlr_drm_syncobj_timeline* signal_timeline = nullptr;
   uint64_t signal_point = 0;
@@ -289,15 +425,39 @@ struct RenderPass {
   bool submit();
 
 private:
+  bool execute_effects();
   bool signal_render_timeline();
   bool readback_shm();
   bool render_dmabuf();
   bool render_shm();
 };
 
+struct EffectManager::GpuTexture {
+  std::weak_ptr<const EffectTexture> source;
+  vk::Image image = nullptr;
+  vk::DeviceMemory memory = nullptr;
+  vk::ImageView view = nullptr;
+  vk::ImageLayout layout = vk::ImageLayout::eUndefined;
+};
+
+struct EffectManager::PassProgram {
+  vk::Pipeline pipeline = nullptr;
+  uint32_t uniform_size = 16;
+  std::unordered_map<std::string, uint32_t> uniform_offsets;
+  std::unordered_map<std::string, EffectUniformType> uniform_types;
+  std::unordered_map<std::string, uint32_t> sampler_bindings;
+};
+
+struct EffectManager::Program {
+  std::weak_ptr<const EffectPipeline> pipeline;
+  std::vector<PassProgram> passes;
+  bool failed = false;
+};
+
 struct Renderer {
   wlr_renderer base {};
   std::unique_ptr<hierro::Renderer> engine;
+  std::unique_ptr<EffectManager> effects;
   int drm_fd = -1;
   bool owns_drm_fd = false;
   bool dmabuf_supported = false;
@@ -349,7 +509,10 @@ struct Renderer {
 
   uint32_t
   find_memory_type(uint32_t type_bits, vk::MemoryPropertyFlags required) const;
-  bool immediate(const std::function<void(vk::CommandBuffer)>& record);
+  bool immediate(
+    const std::function<void(vk::CommandBuffer)>& record,
+    std::span<const vk::SemaphoreSubmitInfo> waits = {}
+  );
   bool transition_image(
     vk::Image image,
     vk::ImageLayout old_layout,
@@ -372,7 +535,8 @@ struct Renderer {
     vk::DeviceSize size,
     vk::Buffer& buffer,
     vk::DeviceMemory& memory,
-    void** mapped
+    void** mapped,
+    vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eTransferDst
   ) const;
   bool copy_image_to_host(
     vk::Image image,

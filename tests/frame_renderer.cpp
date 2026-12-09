@@ -1,7 +1,7 @@
 #include <cstdio>
 
 #include "ura/render/frame_renderer.hpp"
-#include "ura/render/raylib/raylib_renderer.hpp"
+#include "ura/render/backend.hpp"
 #include "src/internal/wlr_headers.hpp"
 
 extern "C" {
@@ -23,9 +23,9 @@ int main() {
     return 77;
   }
 
-  wlr_renderer* renderer = ura_raylib_renderer_create(backend);
+  wlr_renderer* renderer = ura_renderer_create(backend);
   if (!renderer) {
-    fprintf(stderr, "skipping: raylib renderer could not be created\n");
+    fprintf(stderr, "skipping: renderer could not be created\n");
     wlr_backend_destroy(backend);
     wl_display_destroy(display);
     return 77;

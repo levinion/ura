@@ -1,7 +1,14 @@
+#include "ura/plugins/plugins.hpp"
+#include "ura/core/log.hpp"
 #include "ura/core/server.hpp"
+
+#include <cstdint>
 #include <print>
 #include <string>
+
 #include <cxxopts.hpp>
+#include <hierro/core/app.hpp>
+
 #include "src/internal/wlr_headers.hpp"
 
 int main(int argc, char** argv) {
@@ -23,7 +30,7 @@ int main(int argc, char** argv) {
     "v,version",
     "Show version information",
     cxxopts::value<bool>()->default_value("false")
-  )("h,help","Print help message");
+  )("h,help", "Print help message");
 
   auto result = options.parse(argc, argv);
 
@@ -34,10 +41,22 @@ int main(int argc, char** argv) {
 
   if (result.contains("help")) {
     std::println("{}", options.help());
+    return 0;
   }
 
-  auto server = ura::UraServer::get_instance();
-  EXIT_IF_ERROR(server->init());
-  EXIT_IF_ERROR(server->run());
+  hierro::App app;
+  app.add_plugins(ura::UraDefaultPlugins {});
+  auto status = app.run();
+  if (!status) {
+    ura::log::error(
+      "ura failed: {}: {}",
+      hierro::to_string(status.error().code),
+      status.error().message
+    );
+    ura::UraServer::get_instance()->destroy();
+    return 1;
+  }
+
+  ura::UraServer::get_instance()->destroy();
   return 0;
 }

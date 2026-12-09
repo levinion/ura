@@ -63,32 +63,15 @@ public:
   std::unique_ptr<UraLogger> logger;
 
   static UraServer* get_instance();
-  Status init();
-  Status run();
   void destroy();
   void terminate();
   ~UraServer();
 
+  bool quit = false;
+
 private:
   static UraServer* instance;
-  bool quit = false;
-  Status setup_ipc();
-  void setup_signal();
-  void setup_seat();
-  void setup_toplevel();
-  void setup_popup();
-  void setup_output();
-  void setup_compositor();
-  Status setup_base();
-  void setup_decoration();
-  void setup_layer_shell();
-  void setup_activation();
-  void setup_foreign();
-  void setup_drm();
-  void setup_text_input();
-  void setup_idle();
-  void setup_session_lock();
-  void setup_others();
+  bool destroyed = false;
 };
 
 } // namespace ura

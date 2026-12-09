@@ -25,28 +25,28 @@ void UraCursor::init() {
   server->runtime->register_callback(
     &this->cursor->events.motion,
     on_cursor_motion,
-    nullptr
+    this
   );
   server->runtime->register_callback(
     &this->cursor->events.motion_absolute,
     on_cursor_motion_absolute,
-    nullptr
+    this
   );
   server->runtime->register_callback(
     &this->cursor->events.button,
     on_cursor_button,
-    nullptr
+    this
   );
   server->runtime
-    ->register_callback(&this->cursor->events.axis, on_cursor_axis, nullptr);
+    ->register_callback(&this->cursor->events.axis, on_cursor_axis, this);
   server->runtime
-    ->register_callback(&this->cursor->events.frame, on_cursor_frame, nullptr);
+    ->register_callback(&this->cursor->events.frame, on_cursor_frame, this);
   server->cursor_shape_manager =
     wlr_cursor_shape_manager_v1_create(server->display, 1);
   server->runtime->register_callback(
     &server->cursor_shape_manager->events.request_set_shape,
     on_cursor_request_set_shape,
-    nullptr
+    this
   );
 }
 
@@ -286,6 +286,9 @@ void UraCursor::process_button(wlr_pointer_button_event* event) {
 }
 
 void UraCursor::destroy() {
+  auto* server = UraServer::get_instance();
+  if (server->runtime)
+    server->runtime->remove(this);
   wlr_xcursor_manager_destroy(this->cursor_mgr);
   wlr_cursor_destroy(this->cursor);
 }

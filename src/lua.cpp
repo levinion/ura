@@ -177,6 +177,14 @@ std::unique_ptr<Lua> Lua::init() {
 Status Lua::load_runtime() {
   api::core::prepend_package_path("/usr/share/ura/runtime/lua/?/init.lua");
   api::core::prepend_package_path("/usr/share/ura/runtime/lua/?.lua");
+#ifdef URA_RUNTIME_LUA_DIR
+  // Prefer the source tree during development; installed builds fall back to
+  // /usr/share when this path no longer exists.
+  api::core::prepend_package_path(
+    std::string(URA_RUNTIME_LUA_DIR) + "/?/init.lua"
+  );
+  api::core::prepend_package_path(std::string(URA_RUNTIME_LUA_DIR) + "/?.lua");
+#endif
   RETURN_IF_ERROR(this->execute("require('ura')"));
   return Ok();
 }

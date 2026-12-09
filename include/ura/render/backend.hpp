@@ -14,14 +14,10 @@ struct wlr_renderer;
 
 extern "C" {
 
-// Creates the compositor renderer selected at build time.
+// Creates the hierro Vulkan compositor renderer.
 struct wlr_renderer* ura_renderer_create(struct wlr_backend* backend);
 
-#if defined(URA_RENDERER_HIERRO)
 struct wlr_renderer* ura_hierro_renderer_create(struct wlr_backend* backend);
-#else
-struct wlr_renderer* ura_raylib_renderer_create(struct wlr_backend* backend);
-#endif
 
 } // extern "C"
 
@@ -35,10 +31,8 @@ struct EffectGroupItem {
   const wlr_render_rect_options* rect = nullptr;
 };
 
-// Phase 1 backend-neutral effect entry points. The hierro backend draws the
-// original items (and applies group rotation) so frames keep rendering while
-// effect pipelines are migrated. The raylib backend keeps its existing compose
-// implementation.
+// Backend-neutral effect entry points implemented by the hierro Vulkan
+// backend.
 bool render_pass_add_texture_effect(
   wlr_render_pass* pass,
   const wlr_render_texture_options* options,

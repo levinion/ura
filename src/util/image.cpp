@@ -2,19 +2,14 @@
 
 #include <string>
 
-#if defined(URA_RENDERER_HIERRO)
-  #include <vector>
-  #include <gdk-pixbuf/gdk-pixbuf.h>
-#else
-  #include <raylib.h>
-#endif
+#include <vector>
+#include <gdk-pixbuf/gdk-pixbuf.h>
 
 #include "src/internal/wlr_headers.hpp"
 
 namespace ura {
 
 std::optional<ImageData> load_image_rgba(std::string_view path) {
-#if defined(URA_RENDERER_HIERRO)
   auto file_name = std::string(path);
   GError* error = nullptr;
   GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file(file_name.c_str(), &error);
@@ -56,27 +51,6 @@ std::optional<ImageData> load_image_rgba(std::string_view path) {
   }
   g_object_unref(pixbuf);
   return result;
-#else
-  auto fileName = std::string(path);
-  Image image = LoadImage(fileName.c_str());
-  if (!image.data || image.width <= 0 || image.height <= 0) {
-    if (image.data)
-      UnloadImage(image);
-    return {};
-  }
-  ImageFormat(&image, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
-
-  ImageData result;
-  result.width = image.width;
-  result.height = image.height;
-  auto size = static_cast<std::size_t>(image.width) * image.height * 4;
-  result.pixels.assign(
-    static_cast<uint8_t*>(image.data),
-    static_cast<uint8_t*>(image.data) + size
-  );
-  UnloadImage(image);
-  return result;
-#endif
 }
 
 } // namespace ura

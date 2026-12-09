@@ -97,38 +97,48 @@ test('ura-core-status', util_tests, args: ['status'])
 test('ura-core-dispatcher-pipe', util_tests, args: ['dispatcher-pipe'], timeout: 5)
 test('ura-core-dispatcher-timeout', util_tests, args: ['dispatcher-timeout'], timeout: 5)
 
-if renderer == 'raylib'
-  raylib_renderer_tests = executable(
-    'ura-raylib-renderer-tests',
-    'raylib_renderer.cpp',
-    backend_sources,
-    dependencies: test_deps,
-    include_directories: test_includes,
-  )
-  test('ura-raylib-renderer', raylib_renderer_tests, timeout: 60)
+hierro_renderer_tests = executable(
+  'ura-hierro-renderer-tests',
+  'hierro_renderer.cpp',
+  '../src/render/backend.cpp',
+  '../src/render/frame_renderer.cpp',
+  backend_sources,
+  backend_generated,
+  dependencies: test_deps,
+  include_directories: test_includes,
+)
+test('ura-hierro-renderer', hierro_renderer_tests, timeout: 120)
 
-  frame_renderer_tests = executable(
-    'ura-frame-renderer-tests',
-    'frame_renderer.cpp',
-    '../src/render/frame_renderer.cpp',
-    backend_sources,
-    dependencies: test_deps,
-    include_directories: test_includes,
-  )
-  test('ura-frame-renderer', frame_renderer_tests, timeout: 60)
-else
-  hierro_renderer_tests = executable(
-    'ura-hierro-renderer-tests',
-    'hierro_renderer.cpp',
-    '../src/render/backend.cpp',
-    '../src/render/frame_renderer.cpp',
-    backend_sources,
-    backend_generated,
-    dependencies: test_deps,
-    include_directories: test_includes,
-  )
-  test('ura-hierro-renderer', hierro_renderer_tests, timeout: 120)
-endif
+frame_renderer_tests = executable(
+  'ura-frame-renderer-tests',
+  'frame_renderer.cpp',
+  '../src/render/backend.cpp',
+  '../src/render/frame_renderer.cpp',
+  backend_sources,
+  backend_generated,
+  dependencies: test_deps,
+  include_directories: test_includes,
+)
+test('ura-frame-renderer', frame_renderer_tests, timeout: 60)
+
+plugin_test_sources = []
+foreach path : source_paths
+  if path != 'src/main.cpp'
+    plugin_test_sources += files('../' + path)
+  endif
+endforeach
+plugin_test_sources += backend_sources + backend_generated
+
+plugin_tests = executable(
+  'ura-plugins-tests',
+  'plugins.cpp',
+  plugin_test_sources,
+  ipc_protocol,
+  protocol_headers,
+  dependencies: test_deps,
+  include_directories: test_includes,
+)
+test('ura-plugins', plugin_tests, timeout: 120)
 
 luajit = find_program('luajit', required: false)
 if luajit.found()

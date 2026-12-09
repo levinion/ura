@@ -179,13 +179,147 @@ Texture::~Texture() {
     this->linked = false;
   }
   if (this->owner && this->owner->engine && this->is_shm) {
-    (void)this->owner->engine->resources().destroy(this->shm_handle);
+    auto device = this->owner->device();
+    (void)device.waitIdle();
+    (void)hierro::native::vulkan::unregister_external_image(
+      this->owner->engine->resources(),
+      this->shm_handle
+    );
+    if (this->view) {
+      device.destroyImageView(this->view);
+      this->view = nullptr;
+    }
+    if (this->image) {
+      device.destroyImage(this->image);
+      this->image = nullptr;
+    }
+    if (this->memory) {
+      device.freeMemory(this->memory);
+      this->memory = nullptr;
+    }
     this->is_shm = false;
   }
   if (this->locked && this->buffer && this->buffer->buffer) {
     wlr_buffer_unlock(this->buffer->buffer);
     this->locked = false;
   }
+}
+
+bool Texture::upload_shm_pixels() {
+  if (!this->owner || !this->owner->engine || !this->image)
+    return false;
+  if (this->base.width == 0 || this->base.height == 0)
+    return false;
+
+  const auto size = static_cast<vk::DeviceSize>(this->base.width)
+    * static_cast<vk::DeviceSize>(this->base.height) * 4;
+  if (this->shm_rgba.size() < static_cast<size_t>(size))
+    return false;
+
+  vk::Buffer staging = nullptr;
+  vk::DeviceMemory staging_memory = nullptr;
+  void* mapped = nullptr;
+  if (!this->owner->create_host_buffer(
+        size,
+        staging,
+        staging_memory,
+        &mapped,
+        vk::BufferUsageFlagBits::eTransferSrc
+      )) {
+    return false;
+  }
+  memcpy(mapped, this->shm_rgba.data(), static_cast<size_t>(size));
+
+  auto old_layout = this->layout;
+  bool ok = this->owner->immediate([&](vk::CommandBuffer command) {
+    vk::ImageMemoryBarrier2 to_transfer;
+    to_transfer
+      .setSrcStageMask(
+        old_layout == vk::ImageLayout::eUndefined
+          ? vk::PipelineStageFlagBits2::eTopOfPipe
+          : vk::PipelineStageFlagBits2::eAllCommands
+      )
+      .setSrcAccessMask(
+        old_layout == vk::ImageLayout::eUndefined
+          ? vk::AccessFlags2 {}
+          : vk::AccessFlagBits2::eMemoryWrite
+      )
+      .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+      .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
+      .setOldLayout(old_layout)
+      .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
+      .setImage(this->image)
+      .setSubresourceRange(
+        { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }
+      );
+    command.pipelineBarrier2(
+      vk::DependencyInfo {}.setImageMemoryBarriers(to_transfer)
+    );
+
+    vk::BufferImageCopy region;
+    region.setBufferOffset(0)
+      .setBufferRowLength(0)
+      .setBufferImageHeight(0)
+      .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
+      .setImageOffset({ 0, 0, 0 })
+      .setImageExtent(
+        { this->base.width, this->base.height, 1 }
+      );
+    command.copyBufferToImage(
+      staging,
+      this->image,
+      vk::ImageLayout::eTransferDstOptimal,
+      region
+    );
+
+    vk::ImageMemoryBarrier2 to_sampled;
+    to_sampled
+      .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+      .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+      .setDstStageMask(
+        vk::PipelineStageFlagBits2::eVertexShader
+        | vk::PipelineStageFlagBits2::eFragmentShader
+      )
+      .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
+      .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
+      .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+      .setImage(this->image)
+      .setSubresourceRange(
+        { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }
+      );
+    command.pipelineBarrier2(
+      vk::DependencyInfo {}.setImageMemoryBarriers(to_sampled)
+    );
+  });
+
+  auto device = this->owner->device();
+  device.unmapMemory(staging_memory);
+  device.destroyBuffer(staging);
+  device.freeMemory(staging_memory);
+  if (ok)
+    this->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+  return ok;
+}
+
+bool Texture::ensure_sampled_layout() {
+  if (!this->owner || !this->owner->engine || !this->image)
+    return false;
+  if (this->layout == vk::ImageLayout::eShaderReadOnlyOptimal)
+    return true;
+  if (!this->owner->transition_image(
+        this->image,
+        this->layout,
+        vk::ImageLayout::eShaderReadOnlyOptimal,
+        vk::PipelineStageFlagBits2::eAllCommands,
+        vk::AccessFlagBits2::eMemoryWrite,
+        vk::PipelineStageFlagBits2::eVertexShader
+          | vk::PipelineStageFlagBits2::eFragmentShader,
+        vk::AccessFlagBits2::eShaderRead
+      )) {
+    return false;
+  }
+  this->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+  return true;
 }
 
 bool Texture::ensure_shm_image(
@@ -211,18 +345,53 @@ bool Texture::ensure_shm_image(
 
   auto& engine = *this->owner->engine;
   if (!this->is_shm) {
-    hierro::TextureDesc desc;
-    desc.width = this->base.width;
-    desc.height = this->base.height;
-    desc.format = hierro::Format::eR8G8B8A8Unorm;
-    desc.data = this->shm_rgba.data();
-    desc.filter = hierro::TextureFilter::eLinear;
+    if (!this->owner->create_local_image(
+          vk::Format::eR8G8B8A8Unorm,
+          this->base.width,
+          this->base.height,
+          vk::ImageUsageFlagBits::eSampled
+            | vk::ImageUsageFlagBits::eTransferDst,
+          this->image,
+          this->memory,
+          this->view
+        )) {
+      return false;
+    }
+    this->is_shm = true;
+    this->drm_format = format;
+    this->layout = vk::ImageLayout::eUndefined;
+    if (!this->upload_shm_pixels()) {
+      auto device = this->owner->device();
+      device.destroyImageView(this->view);
+      device.freeMemory(this->memory);
+      device.destroyImage(this->image);
+      this->view = nullptr;
+      this->memory = nullptr;
+      this->image = nullptr;
+      this->is_shm = false;
+      return false;
+    }
+
     auto name =
       "ura-hierro-shm-" + std::to_string(this->owner->next_texture_name++);
-    auto handle = engine.resources().create_texture(name, desc);
+    hierro::native::vulkan::ExternalImageViewDesc desc;
+    desc.image = this->image;
+    desc.image_view = this->view;
+    desc.format = vk::Format::eR8G8B8A8Unorm;
+    desc.extent = {
+      this->base.width,
+      this->base.height,
+    };
+    desc.sampler = hierro::Sampler::eLinearClamp;
+    auto handle = hierro::native::vulkan::import_external_image(
+      engine,
+      engine.resources(),
+      name,
+      desc
+    );
     if (!handle) {
       ura::log::error(
-        "Failed to create SHM texture: {}",
+        "Failed to register SHM texture: {}",
         handle.error().message
       );
       return false;
@@ -243,20 +412,12 @@ bool Texture::ensure_shm_image(
     }
     this->shm_handle = *handle;
     this->shm_bindless = *bindless;
-    this->is_shm = true;
-    this->drm_format = format;
     return true;
   }
 
   if (!update)
     return true;
-  auto status =
-    engine.resources().update_texture(this->shm_handle, this->shm_rgba);
-  if (!status) {
-    ura::log::error("Failed to update SHM texture: {}", status.error().message);
-    return false;
-  }
-  return true;
+  return this->upload_shm_pixels();
 }
 
 Texture* Texture::from_buffer(Renderer& renderer, wlr_buffer* buffer) {

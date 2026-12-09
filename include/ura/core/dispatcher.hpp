@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <sys/timerfd.h>
+#include <sys/eventfd.h>
 #include <chrono>
 #include <string>
 #include <utility>
@@ -32,8 +33,36 @@ public:
   }
 
   ~UraDispatcher() {
+    this->remove_task(this->wakeup_fd);
     if (this->fd != -1)
       close(this->fd);
+  }
+
+  Status init_wakeup() {
+    this->wakeup_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (this->wakeup_fd == -1) {
+      return IoError(
+        "eventfd failed: " + std::string(std::strerror(errno))
+      );
+    }
+    auto fd = this->wakeup_fd;
+    auto status = this->add_task(fd, [this, fd]() {
+      uint64_t value = 0;
+      (void)read(fd, &value, sizeof(value));
+      return true;
+    });
+    if (!status) {
+      close(fd);
+      this->wakeup_fd = -1;
+    }
+    return status;
+  }
+
+  void wakeup() {
+    if (this->wakeup_fd == -1)
+      return;
+    uint64_t value = 1;
+    (void)write(this->wakeup_fd, &value, sizeof(value));
   }
 
   Status dispatch() {
@@ -168,6 +197,7 @@ public:
 
 private:
   int fd = -1;
+  int wakeup_fd = -1;
   std::array<epoll_event, MAXEVENTS> events;
   std::unordered_map<int, std::function<bool()>> tasks;
 };

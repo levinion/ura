@@ -282,6 +282,8 @@ Renderer::~Renderer() {
     delete buffer;
   }
 
+  this->effects.reset();
+
   if (this->engine && this->immediate_pool != vk::CommandPool {}) {
     this->device().destroyCommandPool(this->immediate_pool);
     this->immediate_pool = nullptr;
@@ -495,6 +497,12 @@ bool Renderer::init(wlr_backend* backend) {
     return false;
   }
 
+  this->effects = std::make_unique<EffectManager>(*this);
+  if (!this->effects->init()) {
+    ura::log::error("Failed to initialize hierro effect pipeline");
+    return false;
+  }
+
   this->graph_pass = &this->engine->graph().add_pass("ura-quads");
   this->graph_pass->write_color(
     hierro::ColorAttachment {
@@ -545,7 +553,10 @@ uint32_t Renderer::find_memory_type(
   return UINT32_MAX;
 }
 
-bool Renderer::immediate(const std::function<void(vk::CommandBuffer)>& record) {
+bool Renderer::immediate(
+  const std::function<void(vk::CommandBuffer)>& record,
+  std::span<const vk::SemaphoreSubmitInfo> waits
+) {
   if (!this->engine || this->immediate_pool == vk::CommandPool {})
     return false;
   auto device = this->device();
@@ -576,9 +587,13 @@ bool Renderer::immediate(const std::function<void(vk::CommandBuffer)>& record) {
     return false;
   }
   auto fence = fence_result.value;
-  vk::SubmitInfo submit;
-  submit.setCommandBuffers(command);
-  auto result = this->queue().submit(submit, fence);
+  vk::CommandBufferSubmitInfo command_info;
+  command_info.setCommandBuffer(command);
+  vk::SubmitInfo2 submit;
+  submit.setCommandBufferInfos(command_info)
+    .setWaitSemaphoreInfoCount(static_cast<uint32_t>(waits.size()))
+    .setPWaitSemaphoreInfos(waits.data());
+  auto result = this->queue().submit2(submit, fence);
   if (result == vk::Result::eSuccess) {
     result = device.waitForFences(fence, vk::True, UINT64_MAX);
   }
@@ -691,12 +706,13 @@ bool Renderer::create_host_buffer(
   vk::DeviceSize size,
   vk::Buffer& buffer,
   vk::DeviceMemory& memory,
-  void** mapped
+  void** mapped,
+  vk::BufferUsageFlags usage
 ) const {
   auto device = this->device();
   vk::BufferCreateInfo info;
   info.setSize(size)
-    .setUsage(vk::BufferUsageFlagBits::eTransferDst)
+    .setUsage(usage)
     .setSharingMode(vk::SharingMode::eExclusive);
   auto buffer_result = device.createBuffer(info);
   if (buffer_result.result != vk::Result::eSuccess)

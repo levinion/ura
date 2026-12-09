@@ -441,6 +441,439 @@ int main() {
     }
   }
 
+  // Active effect: single pass with a uniform-colour fragment shader.
+  {
+    auto pipeline = std::make_shared<ura::EffectPipeline>();
+    pipeline->handle = ura::EffectHandle { .id = 100, .generation = 1 };
+    pipeline->name = "test-solid";
+    pipeline->passes.push_back(
+      ura::EffectPass {
+        .id = {},
+        .fragment_shader = R"(
+#version 100
+precision mediump float;
+varying vec2 fragTexCoord;
+uniform vec4 effectColor;
+void main() {
+  gl_FragColor = effectColor;
+}
+)",
+        .inputs = {},
+        .uniforms = {},
+      }
+    );
+    pipeline->uniforms = {
+      ura::EffectUniformDef {
+        .name = "effectColor",
+        .type = ura::EffectUniformType::Vec4,
+      },
+    };
+    ura::EffectInstance instance;
+    instance.pipeline = pipeline;
+    instance.uniforms = {
+      ura::EffectUniform {
+        .name = "effectColor",
+        .type = ura::EffectUniformType::Vec4,
+        .values = { { 1.f, 0.f, 0.f, 1.f } },
+      },
+    };
+
+    wlr_render_pass* effect_pass =
+      wlr_renderer_begin_buffer_pass(renderer, &target->base, nullptr);
+    if (!effect_pass) {
+      fprintf(stderr, "failed to begin active effect pass\n");
+      return 1;
+    }
+    wlr_render_texture_options effect_options {};
+    effect_options.texture = texture;
+    effect_options.dst_box = { .x = 40, .y = 40, .width = 16, .height = 16 };
+    effect_options.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    effect_options.filter_mode = WLR_SCALE_FILTER_BILINEAR;
+    effect_options.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+    if (!ura::render::render_pass_add_texture_effect(
+          effect_pass,
+          &effect_options,
+          instance
+        )) {
+      fprintf(stderr, "active single-pass effect failed\n");
+      return 1;
+    }
+    if (!wlr_render_pass_submit(effect_pass)) {
+      fprintf(stderr, "failed to submit active effect pass\n");
+      return 1;
+    }
+    if (pixel_at(target, 40, 40) != 0xFFFF0000u) {
+      fprintf(
+        stderr,
+        "unexpected active effect pixel: 0x%08x\n",
+        pixel_at(target, 40, 40)
+      );
+      return 1;
+    }
+  }
+
+  // Multi-pass effect: named copy -> previous chain, uniform additions.
+  {
+    auto pipeline = std::make_shared<ura::EffectPipeline>();
+    pipeline->handle = ura::EffectHandle { .id = 101, .generation = 1 };
+    pipeline->name = "test-multipass";
+    pipeline->passes = {
+      ura::EffectPass {
+        .id = "copy",
+        .fragment_shader = R"(
+#version 100
+precision mediump float;
+varying vec2 fragTexCoord;
+void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }
+)",
+        .inputs = {},
+        .uniforms = {},
+      },
+      ura::EffectPass {
+        .id = "green",
+        .fragment_shader = R"(
+#version 100
+precision mediump float;
+varying vec2 fragTexCoord;
+uniform sampler2D input0;
+void main() {
+  gl_FragColor = texture2D(input0, fragTexCoord) + vec4(0.0, 1.0, 0.0, 0.0);
+}
+)",
+        .inputs = {
+          ura::EffectPassInput {
+            .name = "input0",
+            .source = "copy",
+            .texture = {},
+          },
+        },
+        .uniforms = {},
+      },
+      ura::EffectPass {
+        .id = {},
+        .fragment_shader = R"(
+#version 100
+precision mediump float;
+varying vec2 fragTexCoord;
+uniform sampler2D texture0;
+void main() { gl_FragColor = texture2D(texture0, fragTexCoord); }
+)",
+        .inputs = {
+          ura::EffectPassInput {
+            .name = "texture0",
+            .source = "previous",
+            .texture = {},
+          },
+        },
+        .uniforms = {},
+      },
+    };
+
+    ura::EffectInstance instance;
+    instance.pipeline = pipeline;
+    wlr_render_pass* effect_pass =
+      wlr_renderer_begin_buffer_pass(renderer, &target->base, nullptr);
+    if (!effect_pass) {
+      fprintf(stderr, "failed to begin multipass effect\n");
+      return 1;
+    }
+    wlr_render_texture_options effect_options {};
+    effect_options.texture = texture;
+    effect_options.dst_box = { .x = 8, .y = 40, .width = 16, .height = 16 };
+    effect_options.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    effect_options.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+    if (!ura::render::render_pass_add_texture_effect(
+          effect_pass,
+          &effect_options,
+          instance
+        )) {
+      fprintf(stderr, "multipass effect failed\n");
+      return 1;
+    }
+    if (!wlr_render_pass_submit(effect_pass)) {
+      fprintf(stderr, "failed to submit multipass effect\n");
+      return 1;
+    }
+    if (pixel_at(target, 8, 40) != 0xFFFFFF00u) {
+      fprintf(
+        stderr,
+        "unexpected multipass pixel: 0x%08x\n",
+        pixel_at(target, 8, 40)
+      );
+      return 1;
+    }
+  }
+
+  // EffectTexture plugin image input.
+  {
+    auto image_texture = std::make_shared<ura::EffectTexture>();
+    image_texture->width = 1;
+    image_texture->height = 1;
+    image_texture->pixels = { 0, 0, 255, 255 };
+    auto pipeline = std::make_shared<ura::EffectPipeline>();
+    pipeline->handle = ura::EffectHandle { .id = 102, .generation = 1 };
+    pipeline->name = "test-effect-texture";
+    pipeline->passes.push_back(
+      ura::EffectPass {
+        .id = {},
+        .fragment_shader = R"(
+#version 100
+precision mediump float;
+varying vec2 fragTexCoord;
+uniform sampler2D noise;
+void main() { gl_FragColor = texture2D(noise, fragTexCoord); }
+)",
+        .inputs = {
+          ura::EffectPassInput {
+            .name = "noise",
+            .source = "texture",
+            .texture = image_texture,
+          },
+        },
+        .uniforms = {},
+      }
+    );
+    ura::EffectInstance instance;
+    instance.pipeline = pipeline;
+    wlr_render_pass* effect_pass =
+      wlr_renderer_begin_buffer_pass(renderer, &target->base, nullptr);
+    if (!effect_pass) {
+      fprintf(stderr, "failed to begin effect texture pass\n");
+      return 1;
+    }
+    wlr_render_texture_options effect_options {};
+    effect_options.texture = texture;
+    effect_options.dst_box = { .x = 40, .y = 24, .width = 8, .height = 8 };
+    effect_options.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    effect_options.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+    if (!ura::render::render_pass_add_texture_effect(
+          effect_pass,
+          &effect_options,
+          instance
+        )) {
+      fprintf(stderr, "effect texture pass failed\n");
+      return 1;
+    }
+    if (!wlr_render_pass_submit(effect_pass)) {
+      fprintf(stderr, "failed to submit effect texture pass\n");
+      return 1;
+    }
+    if (pixel_at(target, 40, 24) != 0xFF0000FFu) {
+      fprintf(
+        stderr,
+        "unexpected effect texture pixel: 0x%08x\n",
+        pixel_at(target, 40, 24)
+      );
+      return 1;
+    }
+  }
+
+  // Paint outset expands the offscreen target beyond the source box.
+  {
+    auto pipeline = std::make_shared<ura::EffectPipeline>();
+    pipeline->handle = ura::EffectHandle { .id = 103, .generation = 1 };
+    pipeline->name = "test-outset";
+    pipeline->passes.push_back(
+      ura::EffectPass {
+        .id = {},
+        .fragment_shader = R"(
+#version 100
+precision mediump float;
+varying vec2 fragTexCoord;
+void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }
+)",
+        .inputs = {},
+        .uniforms = {},
+      }
+    );
+    ura::EffectInstance instance;
+    instance.pipeline = pipeline;
+    instance.outset = { .left = 8, .top = 8, .right = 8, .bottom = 8 };
+    wlr_render_pass* effect_pass =
+      wlr_renderer_begin_buffer_pass(renderer, &target->base, nullptr);
+    if (!effect_pass) {
+      fprintf(stderr, "failed to begin outset effect\n");
+      return 1;
+    }
+    wlr_render_texture_options effect_options {};
+    effect_options.texture = texture;
+    effect_options.dst_box = { .x = 12, .y = 12, .width = 8, .height = 8 };
+    effect_options.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    effect_options.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+    if (!ura::render::render_pass_add_texture_effect(
+          effect_pass,
+          &effect_options,
+          instance
+        )) {
+      fprintf(stderr, "outset effect failed\n");
+      return 1;
+    }
+    if (!wlr_render_pass_submit(effect_pass)) {
+      fprintf(stderr, "failed to submit outset effect\n");
+      return 1;
+    }
+    if (pixel_at(target, 5, 5) != 0xFFFF0000u) {
+      fprintf(
+        stderr,
+        "unexpected outset pixel: 0x%08x\n",
+        pixel_at(target, 5, 5)
+      );
+      return 1;
+    }
+  }
+
+  // Group rotation without an effect still uses the offscreen composer.
+  {
+    TestBuffer* stripes = create_test_buffer(16, 16, 0xFFFF0000u);
+    if (!stripes) {
+      fprintf(stderr, "failed to create stripes buffer\n");
+      return 1;
+    }
+    for (int y = 0; y < 16; y++) {
+      for (int x = 8; x < 16; x++) {
+        uint32_t blue = 0xFF0000FFu;
+        memcpy(
+          stripes->data + static_cast<size_t>(y) * stripes->stride
+            + static_cast<size_t>(x) * 4,
+          &blue,
+          4
+        );
+      }
+    }
+    wlr_texture* stripes_texture =
+      wlr_texture_from_buffer(renderer, &stripes->base);
+    if (!stripes_texture) {
+      fprintf(stderr, "failed to create stripes texture\n");
+      return 1;
+    }
+    wlr_render_texture_options options {};
+    options.texture = stripes_texture;
+    options.dst_box = { .x = 40, .y = 40, .width = 16, .height = 16 };
+    options.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    options.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+    ura::render::EffectGroupItem item { .texture = &options };
+    ura::EffectInstance empty;
+    wlr_render_pass* rotation_pass =
+      wlr_renderer_begin_buffer_pass(renderer, &target->base, nullptr);
+    if (
+      !rotation_pass
+      || !ura::render::render_pass_add_group_effect(
+        rotation_pass,
+        &item,
+        1,
+        empty,
+        1.f,
+        1.57079632679f,
+        48.0,
+        48.0
+      )
+    ) {
+      fprintf(stderr, "rotation effect failed\n");
+      return 1;
+    }
+    if (!wlr_render_pass_submit(rotation_pass)) {
+      fprintf(stderr, "failed to submit rotation effect\n");
+      return 1;
+    }
+    if (
+      pixel_at(target, 48, 44) != 0xFFFF0000u
+      || pixel_at(target, 48, 52) != 0xFF0000FFu
+    ) {
+      fprintf(
+        stderr,
+        "unexpected rotation pixels: 0x%08x 0x%08x\n",
+        pixel_at(target, 48, 44),
+        pixel_at(target, 48, 52)
+      );
+      return 1;
+    }
+    wlr_texture_destroy(stripes_texture);
+    wlr_buffer_drop(&stripes->base);
+  }
+
+  // Two effect groups in one pass must keep their offscreen targets isolated.
+  {
+    auto pipeline = std::make_shared<ura::EffectPipeline>();
+    pipeline->handle = ura::EffectHandle { .id = 104, .generation = 1 };
+    pipeline->name = "test-multi-group";
+    pipeline->passes.push_back(
+      ura::EffectPass {
+        .id = {},
+        .fragment_shader = R"(
+#version 100
+precision mediump float;
+varying vec2 fragTexCoord;
+uniform vec4 color;
+void main() { gl_FragColor = color; }
+)",
+        .inputs = {},
+        .uniforms = {},
+      }
+    );
+    pipeline->uniforms = {
+      ura::EffectUniformDef {
+        .name = "color",
+        .type = ura::EffectUniformType::Vec4,
+      },
+    };
+    auto make_instance = [&](std::array<float, 4> color) {
+      ura::EffectInstance instance;
+      instance.pipeline = pipeline;
+      instance.uniforms = {
+        ura::EffectUniform {
+          .name = "color",
+          .type = ura::EffectUniformType::Vec4,
+          .values = color,
+        },
+      };
+      return instance;
+    };
+    auto red = make_instance({ 1.f, 0.f, 0.f, 1.f });
+    auto blue = make_instance({ 0.f, 0.f, 1.f, 1.f });
+
+    wlr_render_pass* effect_pass =
+      wlr_renderer_begin_buffer_pass(renderer, &target->base, nullptr);
+    if (!effect_pass) {
+      fprintf(stderr, "failed to begin multi-group pass\n");
+      return 1;
+    }
+    wlr_render_texture_options red_options {};
+    red_options.texture = texture;
+    red_options.dst_box = { .x = 0, .y = 48, .width = 8, .height = 8 };
+    red_options.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    red_options.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+    wlr_render_texture_options blue_options = red_options;
+    blue_options.dst_box = { .x = 56, .y = 48, .width = 4, .height = 4 };
+    if (
+      !ura::render::render_pass_add_texture_effect(
+        effect_pass,
+        &red_options,
+        red
+      )
+      || !ura::render::render_pass_add_texture_effect(
+        effect_pass,
+        &blue_options,
+        blue
+      )
+      || !wlr_render_pass_submit(effect_pass)
+    ) {
+      fprintf(stderr, "multi-group effect failed\n");
+      return 1;
+    }
+    if (
+      pixel_at(target, 0, 48) != 0xFFFF0000u
+      || pixel_at(target, 56, 48) != 0xFF0000FFu
+    ) {
+      fprintf(
+        stderr,
+        "unexpected multi-group pixels: 0x%08x 0x%08x\n",
+        pixel_at(target, 0, 48),
+        pixel_at(target, 56, 48)
+      );
+      return 1;
+    }
+  }
+
   // DMA-BUF texture import. The buffer comes from GBM on the render node
   // exposed by the renderer, exactly like a client's linux-dmabuf buffer.
   if (drm_fd >= 0) {
