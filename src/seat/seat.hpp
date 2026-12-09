@@ -1,19 +1,19 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <entt/entt.hpp>
-#include <sol/sol.hpp>
 #include <hierro/core/world.hpp>
 
 #include "wlr_fwd.hpp"
 
 namespace ura {
 
-class UraClient;
+class Client;
 struct Toplevel;
 
 struct SeatState {
@@ -36,11 +36,11 @@ struct SeatState {
   wlr_virtual_pointer_manager_v1* virtual_pointer_manager = nullptr;
 
   Toplevel* focused_toplevel();
-  std::optional<UraClient> focused_client();
+  std::optional<Client> focused_client();
   void init();
   void attach_new_input(wlr_input_device* device);
   void unfocus();
-  void focus(UraClient client);
+  void focus(Client client);
   void focus_toplevel(entt::entity toplevel);
   void focus_layer_shell(entt::entity layer_shell);
   void focus_lru();
@@ -49,8 +49,8 @@ struct SeatState {
   void add_idle_timeout(
     std::string name,
     std::chrono::milliseconds timeout,
-    std::optional<sol::protected_function> on_idle = {},
-    std::optional<sol::protected_function> on_resume = {}
+    std::function<void()> on_idle = {},
+    std::function<void()> on_resume = {}
   );
   void remove_idle_timeout(const std::string& name);
   void clear_idle_timeouts();
@@ -63,8 +63,8 @@ struct SeatState {
     std::chrono::milliseconds timeout { 0 };
     int timer = -1;
     bool fired = false;
-    std::optional<sol::protected_function> on_idle;
-    std::optional<sol::protected_function> on_resume;
+    std::function<void()> on_idle;
+    std::function<void()> on_resume;
   };
 
   std::vector<IdleTimeout> idle_timeouts;

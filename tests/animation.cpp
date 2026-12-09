@@ -7,7 +7,6 @@
 #include "scene/animation.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/events.hpp"
-#include "scene/frame_clock.hpp"
 #include "view/toplevel.hpp"
 #include "scene/layer.hpp"
 #include "scene/scene.hpp"
@@ -34,9 +33,9 @@ bool near(const ura::Rect<double>& lhs, const ura::Rect<double>& rhs) {
 
 struct Fixture {
   hierro::World world;
-  ura::UraEntityRegistry entities { world.registry() };
-  ura::UraScene scene { world };
-  ura::UraAnimationSystem animations { scene };
+  ura::EntityRegistry entities { world.registry() };
+  ura::Scene scene { world };
+  ura::AnimationSystem animations { scene };
   entt::entity entity { entt::null };
 
   Fixture() {
@@ -46,7 +45,7 @@ struct Fixture {
       this->entity,
       ura::Rect<double> { .x = 10, .y = 20, .width = 100, .height = 100 },
       ura::WindowTags { { tag("1") } },
-      ura::ZOrder { ura::UraSceneLayer::Normal, 0 }
+      ura::ZOrder { ura::SceneLayer::Normal, 0 }
     );
     this->scene.set_visible(this->entity, true);
   }
@@ -129,7 +128,7 @@ bool test_layout_content_and_node_are_separate() {
   auto hit_inside = fixture.scene.topmost_at(45, 55);
   auto hit_outside = fixture.scene.topmost_at(39, 55);
   return near(bounds, { 40.0, 50.0, 200.0, 150.0 }) && hit_inside
-    && *hit_inside == ura::UraEntityRegistry::to_id(fixture.entity)
+    && *hit_inside == ura::EntityRegistry::to_id(fixture.entity)
     && !hit_outside;
 }
 
@@ -410,71 +409,6 @@ bool test_transition_inherits_move_animation() {
     && transition.options.easing.sample(0.5) == move.easing.sample(0.5);
 }
 
-bool test_frame_tick_coalescing() {
-  Fixture fixture;
-  ura::UraFrameClock clock;
-  auto start = ura::AnimationClock::now();
-  auto options = ura::AnimationOptions {
-    .duration = std::chrono::milliseconds(100),
-    .easing = ura::EasingCurve::from_name("linear"),
-  };
-  fixture.animations.animate_from(
-    fixture.entity,
-    fixture.scene.node_bounds(fixture.entity),
-    ura::Rect<double> { .x = 100, .y = 20, .width = 100, .height = 100 },
-    options,
-    start
-  );
-
-  // The visual-bounds observer eventually calls
-  // UraFrameScheduler::mark_output_dirty(), which sets world_dirty. Counting
-  // it here proves a coalesced frame does not rebuild the world twice.
-  int visual_updates = 0;
-  fixture.world.observe<ura::VisualBoundsChangedEvent>(
-    [&](hierro::World&, const ura::VisualBoundsChangedEvent&) {
-      visual_updates++;
-    }
-  );
-
-  auto sample_frame = [&](ura::AnimationTimePoint now, uint64_t epoch) {
-    if (!clock.begin_frame(now, epoch))
-      return false;
-    return fixture.animations.tick(now);
-  };
-
-  auto first = start + std::chrono::milliseconds(50);
-  if (!sample_frame(first, 1))
-    return false;
-  auto halfway = fixture.scene.node_bounds(fixture.entity);
-  auto updates_after_first = visual_updates;
-  if (updates_after_first != 1 || clock.sample_count() != 1)
-    return false;
-
-  // A second output in the same dispatch shares the epoch. Even a slow first
-  // render must not produce a second animation sample.
-  if (sample_frame(first + std::chrono::milliseconds(20), 1))
-    return false;
-
-  // Two adjacent dispatches can still belong to the same vblank. The time
-  // window merges them as well.
-  if (sample_frame(first + std::chrono::microseconds(500), 2))
-    return false;
-
-  if (
-    clock.sample_count() != 1 || visual_updates != updates_after_first
-    || !near(fixture.scene.node_bounds(fixture.entity), halfway)
-  )
-    return false;
-
-  // The next real frame is outside the merge window and must sample again.
-  auto next = first + std::chrono::milliseconds(2);
-  if (!sample_frame(next, 3))
-    return false;
-  auto advanced = fixture.scene.node_bounds(fixture.entity);
-  return clock.sample_count() == 2 && visual_updates == updates_after_first + 1
-    && advanced.x > halfway.x;
-}
-
 bool test_destroy_on_animation_finish() {
   Fixture fixture;
   auto start = ura::AnimationClock::now();
@@ -541,8 +475,6 @@ int main(int argc, char** argv) {
     return test_effect_uniform_animation() ? 0 : 1;
   if (test == "rotation")
     return test_rotation_animation() ? 0 : 1;
-  if (test == "frame-tick")
-    return test_frame_tick_coalescing() ? 0 : 1;
   if (test == "transition-move-merge")
     return test_transition_inherits_move_animation() ? 0 : 1;
   if (test == "destroy-on-finish")

@@ -1,8 +1,8 @@
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/entity.hpp"
 #include "core/lua.hpp"
 #include "core/lua_state.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "util/flexible.hpp"
@@ -14,7 +14,7 @@ namespace {
 
   Toplevel* toplevel_from_listener(wl_listener* listener) {
     auto entity =
-      entity_from_userdata(runtime_state().runtime->fetch<void*>(listener));
+      entity_from_userdata(wl_listeners().fetch<void*>(listener));
     return world().registry().try_get<Toplevel>(entity);
   }
 
@@ -103,4 +103,20 @@ void on_toplevel_set_title(wl_listener* listener, void* data) {
     toplevel->set_title(toplevel->handle->title ? toplevel->handle->title : "");
 }
 
+} // namespace ura
+#include "core/wl_callbacks.hpp"
+#include "view/client.hpp"
+#include "view/toplevel.hpp"
+#include "internal/wlr_headers.hpp"
+
+namespace ura {
+void on_activation_request_activate(wl_listener* listener, void* data) {
+  auto event = static_cast<wlr_xdg_activation_v1_request_activate_event*>(data);
+  auto surface = event->surface;
+  auto client = Client::from(surface);
+  if (client.type == UraSurfaceType::Toplevel) {
+    auto toplevel = client.toplevel();
+    toplevel->activate();
+  }
+}
 } // namespace ura

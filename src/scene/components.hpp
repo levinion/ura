@@ -229,7 +229,6 @@ enum class DirtyFlag : uint32_t {
 };
 
 struct DirtyState {
-  uint64_t epoch = 0;
   uint32_t flags = static_cast<uint32_t>(DirtyFlag::None);
 };
 

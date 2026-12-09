@@ -3,9 +3,9 @@
 #include <cmath>
 #include <string>
 
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/entity.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "scene/scene.hpp"
@@ -85,12 +85,12 @@ namespace popup {
     if (xdg_popup->base->surface)
       xdg_popup->base->surface->data = data;
 
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &xdg_popup->base->surface->events.commit,
       on_popup_commit,
       data
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &xdg_popup->events.destroy,
       on_popup_destroy,
       data
@@ -108,7 +108,7 @@ namespace popup {
   }
 
   entt::entity from_id(hierro::World& world, uint64_t id) {
-    auto entity = UraEntityRegistry::from_id(id);
+    auto entity = EntityRegistry::from_id(id);
     return world.registry().valid(entity)
         && world.registry().all_of<Popup>(entity)
       ? entity
@@ -195,7 +195,7 @@ namespace popup {
     auto* popup = world.registry().try_get<Popup>(entity);
     if (!popup)
       return;
-    runtime_state().runtime->remove(entity_to_userdata(entity));
+    wl_listeners().remove(entity_to_userdata(entity));
     dismiss_popups(world, entity);
     entity_registry().destroy(entity);
     request_all_output_frames(world, true);
@@ -203,7 +203,7 @@ namespace popup {
 
   uint64_t id(hierro::World& world, entt::entity entity) {
     (void)world;
-    return UraEntityRegistry::to_id(entity);
+    return EntityRegistry::to_id(entity);
   }
 
 } // namespace popup

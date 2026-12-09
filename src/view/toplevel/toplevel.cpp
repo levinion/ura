@@ -8,8 +8,7 @@
 #include "util/flexible.hpp"
 #include "internal/wlr_headers.hpp"
 #include "util/rgb.hpp"
-#include "util/vec.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
 #include "core/lua_state.hpp"
@@ -18,7 +17,7 @@
 #include "core/entity.hpp"
 #include "view/output.hpp"
 #include "ext_workspace.hpp"
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
 #include "core/lua.hpp"
@@ -47,7 +46,7 @@ namespace {
 
 } // namespace
 
-UraScene& Toplevel::scene_model() {
+Scene& Toplevel::scene_model() {
   return scene_resource();
 }
 
@@ -108,7 +107,7 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
     this->entity,
     Rect<double> {},
     std::move(tags),
-    ZOrder { UraSceneLayer::Normal, 0 }
+    ZOrder { SceneLayer::Normal, 0 }
   );
   auto entity_data = entity_to_userdata(this->entity);
   xdg_toplevel->base->data = entity_data;
@@ -120,47 +119,47 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
 
   // register callback
   {
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &xdg_toplevel->base->surface->events.map,
       on_toplevel_map,
       entity_data
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &xdg_toplevel->base->surface->events.unmap,
       on_toplevel_unmap,
       entity_data
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &xdg_toplevel->base->surface->events.commit,
       on_toplevel_commit,
       entity_data
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &xdg_toplevel->events.destroy,
       on_toplevel_destroy,
       entity_data
     );
-    // runtime_state().runtime->register_callback(
+    // wl_listeners().register_callback(
     //   &xdg_toplevel->events.request_resize,
     //   on_toplevel_request_resize,
     //   toplevel
     // );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &xdg_toplevel->events.request_maximize,
       on_toplevel_request_maximize,
       entity_data
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &xdg_toplevel->events.request_fullscreen,
       on_toplevel_request_fullscreen,
       entity_data
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &xdg_toplevel->events.set_app_id,
       on_toplevel_set_app_id,
       entity_data
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &xdg_toplevel->events.set_title,
       on_toplevel_set_title,
       entity_data
@@ -172,12 +171,12 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
     wlr_foreign_toplevel_handle_v1_create(shell_state().foreign_manager);
   this->foreign_handle->data = entity_to_userdata(this->entity);
 
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->foreign_handle->events.request_fullscreen,
     on_foreign_toplevel_handle_request_fullscreen,
     entity_data
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->foreign_handle->events.request_activate,
     on_foreign_toplevel_handle_request_activate,
     entity_data
@@ -200,7 +199,7 @@ void Toplevel::destroy() {
   if (this->is_focused()) {
     seat_state().focus_lru();
   }
-  runtime_state().runtime->remove(entity_to_userdata(this->entity));
+  wl_listeners().remove(entity_to_userdata(this->entity));
   wlr_foreign_toplevel_handle_v1_destroy(this->foreign_handle);
   this->dismiss_popups();
 
@@ -461,7 +460,7 @@ Toplevel* Toplevel::from(wlr_surface* surface) {
 }
 
 Toplevel* Toplevel::from(uint64_t id) {
-  auto entity = UraEntityRegistry::from_id(id);
+  auto entity = EntityRegistry::from_id(id);
   return world().registry().try_get<Toplevel>(entity);
 }
 
@@ -478,7 +477,7 @@ namespace toplevel {
   }
 
   Toplevel* from_id(hierro::World& world, uint64_t id) {
-    auto entity = UraEntityRegistry::from_id(id);
+    auto entity = EntityRegistry::from_id(id);
     return world.registry().try_get<Toplevel>(entity);
   }
 
@@ -1114,7 +1113,7 @@ void Toplevel::dismiss_popups() {
 }
 
 uint64_t Toplevel::id() const {
-  return UraEntityRegistry::to_id(this->entity);
+  return EntityRegistry::to_id(this->entity);
 }
 
 void Toplevel::set_fullscreen(bool flag) {

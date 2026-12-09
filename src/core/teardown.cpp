@@ -4,6 +4,7 @@
 #include "core/ipc_state.hpp"
 #include "core/lua_state.hpp"
 #include "core/runtime_state.hpp"
+#include "core/wl_listeners.hpp"
 #include "internal/wlr_headers.hpp"
 #include "render/effect_registry.hpp"
 #include "render/render_state.hpp"
@@ -16,7 +17,6 @@
 #include "view/shell_state.hpp"
 #include "view/output.hpp"
 #include "view/toplevel.hpp"
-#include "scene/frame_clock.hpp"
 #include "scene/frame_scheduler.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/surface_tracker.hpp"
@@ -24,20 +24,20 @@
 
 namespace ura {
 
-UraTeardown::UraTeardown(hierro::World& world) : world(&world), scope(world) {}
+Teardown::Teardown(hierro::World& world) : world(&world), scope(world) {}
 
-UraTeardown::~UraTeardown() {
+Teardown::~Teardown() {
   this->shutdown();
 }
 
-void UraTeardown::shutdown() {
+void Teardown::shutdown() {
   if (!this->active)
     return;
   this->active = false;
   this->teardown();
 }
 
-void UraTeardown::teardown() {
+void Teardown::teardown() {
   auto* wayland = this->world->try_resource<WaylandState>();
   auto* render = this->world->try_resource<RenderState>();
   auto* seat = this->world->try_resource<SeatState>();
@@ -45,8 +45,6 @@ void UraTeardown::teardown() {
   auto* scheduler = this->world->try_resource<UraFrameScheduler>();
   auto* frozen = this->world->try_resource<FrozenSurfaceStore>();
   auto* tracker = this->world->try_resource<SurfaceTracker>();
-  auto* frame_clock = this->world->try_resource<UraFrameClock>();
-  auto* frame_epoch = this->world->try_resource<FrameEpoch>();
 
   if (scheduler)
     scheduler->shutdown();
@@ -67,8 +65,7 @@ void UraTeardown::teardown() {
   for (auto entity : this->world->registry().view<Toplevel>())
     role_entities.push_back(entity);
   for (auto entity : role_entities) {
-    if (runtime && runtime->runtime)
-      runtime->runtime->remove(entity_to_userdata(entity));
+    wl_listeners().remove(entity_to_userdata(entity));
     if (this->world->registry().valid(entity))
       this->world->registry().destroy(entity);
   }
@@ -86,8 +83,7 @@ void UraTeardown::teardown() {
   if (auto* cursor = this->world->try_resource<CursorState>())
     cursor->destroy();
 
-  if (runtime && runtime->runtime)
-    runtime->runtime->remove(nullptr);
+  wl_listeners().remove(nullptr);
 
   if (render) {
     if (render->allocator) {
@@ -114,27 +110,20 @@ void UraTeardown::teardown() {
     seat->seat = nullptr;
   if (auto* effects = this->world->try_resource<EffectRegistry>())
     effects->clear();
-  if (auto* entities = this->world->try_resource<UraEntityRegistry>())
+  if (auto* entities = this->world->try_resource<EntityRegistry>())
     entities->clear();
   if (auto* lua = this->world->try_resource<LuaState>())
     lua->lua.reset();
 
   output_context_store().contexts.clear();
-  if (frame_clock)
-    frame_clock->reset();
-  if (frame_epoch)
-    frame_epoch->value = 0;
 
   if (wayland && wayland->display) {
     wl_display_destroy(wayland->display);
     wayland->display = nullptr;
   }
 
-  if (runtime) {
+  if (runtime)
     runtime->dispatcher.reset();
-    runtime->runtime.reset();
-    runtime->logger.reset();
-  }
 }
 
 } // namespace ura

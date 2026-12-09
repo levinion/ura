@@ -12,15 +12,15 @@
 
 namespace ura {
 
-UraScene::UraScene(hierro::World& world) : world_(world) {
+Scene::Scene(hierro::World& world) : world_(world) {
   this->destroy_connection = world_.registry()
                                .on_destroy<entt::entity>()
-                               .connect<&UraScene::on_entity_destroy>(this);
+                               .connect<&Scene::on_entity_destroy>(this);
 }
 
-UraScene::~UraScene() = default;
+Scene::~Scene() = default;
 
-void UraScene::on_entity_destroy(
+void Scene::on_entity_destroy(
   entt::registry& registry,
   entt::entity entity
 ) {
@@ -29,7 +29,7 @@ void UraScene::on_entity_destroy(
   this->invalidate();
 }
 
-void UraScene::attach_toplevel(
+void Scene::attach_toplevel(
   entt::entity entity,
   Rect<double> target,
   WindowTags tags,
@@ -64,17 +64,13 @@ void UraScene::attach_toplevel(
   registry.emplace_or_replace<ShaderEffect>(entity, ShaderEffect {});
   registry.emplace_or_replace<DirtyState>(
     entity,
-    DirtyState {
-      .epoch = this->current_epoch + 1,
-      .flags = static_cast<uint32_t>(DirtyFlag::All),
-    }
+    DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
   );
-  ++this->current_epoch;
   this->order_dirty = true;
   this->notify_dirty();
 }
 
-void UraScene::attach_layer_shell(
+void Scene::attach_layer_shell(
   entt::entity entity,
   Rect<double> target,
   ZOrder z_order
@@ -107,17 +103,13 @@ void UraScene::attach_layer_shell(
   registry.emplace_or_replace<ShaderEffect>(entity, ShaderEffect {});
   registry.emplace_or_replace<DirtyState>(
     entity,
-    DirtyState {
-      .epoch = this->current_epoch + 1,
-      .flags = static_cast<uint32_t>(DirtyFlag::All),
-    }
+    DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
   );
-  ++this->current_epoch;
   this->order_dirty = true;
   this->notify_dirty();
 }
 
-void UraScene::attach_session_lock(entt::entity entity, Rect<double> bounds) {
+void Scene::attach_session_lock(entt::entity entity, Rect<double> bounds) {
   auto& registry = this->world_.registry();
   if (!registry.valid(entity))
     return;
@@ -134,22 +126,18 @@ void UraScene::attach_session_lock(entt::entity entity, Rect<double> bounds) {
   registry.emplace_or_replace<Visibility>(entity, Visibility {});
   registry.emplace_or_replace<ZOrder>(
     entity,
-    ZOrder { UraSceneLayer::LockScreen, this->next_order++ }
+    ZOrder { SceneLayer::LockScreen, this->next_order++ }
   );
   registry.emplace_or_replace<Opacity>(entity, Opacity {});
   registry.emplace_or_replace<DirtyState>(
     entity,
-    DirtyState {
-      .epoch = this->current_epoch + 1,
-      .flags = static_cast<uint32_t>(DirtyFlag::All),
-    }
+    DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
   );
-  ++this->current_epoch;
   this->order_dirty = true;
   this->notify_dirty();
 }
 
-void UraScene::set_layout_target(
+void Scene::set_layout_target(
   entt::entity entity,
   const Rect<double>& target
 ) {
@@ -160,7 +148,7 @@ void UraScene::set_layout_target(
   this->touch(entity, DirtyFlag::Layout);
 }
 
-void UraScene::set_surface_content(
+void Scene::set_surface_content(
   entt::entity entity,
   const SurfaceContent& content
 ) {
@@ -171,7 +159,7 @@ void UraScene::set_surface_content(
   this->touch(entity, DirtyFlag::Content);
 }
 
-void UraScene::set_node_bounds(
+void Scene::set_node_bounds(
   entt::entity entity,
   const Rect<double>& bounds
 ) {
@@ -185,7 +173,7 @@ void UraScene::set_node_bounds(
   this->notify_visual_dirty(entity, previous, next);
 }
 
-void UraScene::set_node_rotation(entt::entity entity, float radians) {
+void Scene::set_node_rotation(entt::entity entity, float radians) {
   auto* current = this->try_get<SceneNode>(entity);
   if (!current || current->rotation == radians)
     return;
@@ -196,7 +184,7 @@ void UraScene::set_node_rotation(entt::entity entity, float radians) {
   this->notify_visual_dirty(entity, previous, next);
 }
 
-void UraScene::sync_scene_node(entt::entity entity) {
+void Scene::sync_scene_node(entt::entity entity) {
   auto* layout = this->try_get<WindowLayout>(entity);
   auto* content = this->try_get<SurfaceContent>(entity);
   if (!layout || !content)
@@ -204,7 +192,7 @@ void UraScene::sync_scene_node(entt::entity entity) {
   this->set_node_bounds(entity, layout->resolve(*content));
 }
 
-Rect<double> UraScene::window_bounds(entt::entity entity) const {
+Rect<double> Scene::window_bounds(entt::entity entity) const {
   auto* layout = this->try_get<WindowLayout>(entity);
   auto* content = this->try_get<SurfaceContent>(entity);
   if (!layout || !content)
@@ -212,31 +200,31 @@ Rect<double> UraScene::window_bounds(entt::entity entity) const {
   return layout->resolve(*content);
 }
 
-Rect<double> UraScene::node_bounds(entt::entity entity) const {
+Rect<double> Scene::node_bounds(entt::entity entity) const {
   auto* node = this->try_get<SceneNode>(entity);
   return node ? node->bounds : Rect<double> {};
 }
 
-WindowTransition& UraScene::ensure_window_transition(entt::entity entity) {
+WindowTransition& Scene::ensure_window_transition(entt::entity entity) {
   if (auto* transition = this->try_get<WindowTransition>(entity))
     return *transition;
   return this->world_.registry().emplace<WindowTransition>(entity);
 }
 
-WindowAnimation& UraScene::ensure_window_animation(entt::entity entity) {
+WindowAnimation& Scene::ensure_window_animation(entt::entity entity) {
   if (auto* animation = this->try_get<WindowAnimation>(entity))
     return *animation;
   return this->world_.registry().emplace<WindowAnimation>(entity);
 }
 
 EffectUniformAnimation&
-UraScene::ensure_effect_uniform_animation(entt::entity entity) {
+Scene::ensure_effect_uniform_animation(entt::entity entity) {
   if (auto* animation = this->try_get<EffectUniformAnimation>(entity))
     return *animation;
   return this->world_.registry().emplace<EffectUniformAnimation>(entity);
 }
 
-void UraScene::set_layer(entt::entity entity, int layer) {
+void Scene::set_layer(entt::entity entity, int layer) {
   auto* current = this->try_get<ZOrder>(entity);
   if (!current || current->layer == layer)
     return;
@@ -245,7 +233,7 @@ void UraScene::set_layer(entt::entity entity, int layer) {
   this->touch(entity, DirtyFlag::ZOrder);
 }
 
-void UraScene::set_visible(entt::entity entity, bool visible) {
+void Scene::set_visible(entt::entity entity, bool visible) {
   auto* current = this->try_get<Visibility>(entity);
   if (!current || current->visible == visible)
     return;
@@ -253,7 +241,7 @@ void UraScene::set_visible(entt::entity entity, bool visible) {
   this->touch(entity, DirtyFlag::Visibility);
 }
 
-void UraScene::set_opacity(entt::entity entity, float opacity) {
+void Scene::set_opacity(entt::entity entity, float opacity) {
   auto* current = this->try_get<Opacity>(entity);
   if (!current)
     return;
@@ -274,7 +262,7 @@ void UraScene::set_opacity(entt::entity entity, float opacity) {
   this->notify_visual_dirty(entity, bounds, bounds);
 }
 
-void UraScene::set_effect(entt::entity entity, const EffectInstance& effect) {
+void Scene::set_effect(entt::entity entity, const EffectInstance& effect) {
   auto* current = this->try_get<ShaderEffect>(entity);
   if (!current)
     return;
@@ -300,7 +288,7 @@ void UraScene::set_effect(entt::entity entity, const EffectInstance& effect) {
     this->notify_dirty();
 }
 
-void UraScene::set_tags(entt::entity entity, WindowTags&& tags) {
+void Scene::set_tags(entt::entity entity, WindowTags&& tags) {
   auto* current = this->try_get<WindowTags>(entity);
   if (!current)
     return;
@@ -308,7 +296,7 @@ void UraScene::set_tags(entt::entity entity, WindowTags&& tags) {
   this->touch(entity, DirtyFlag::Tags);
 }
 
-void UraScene::raise(entt::entity entity) {
+void Scene::raise(entt::entity entity) {
   auto* current = this->try_get<ZOrder>(entity);
   if (!current)
     return;
@@ -317,11 +305,11 @@ void UraScene::raise(entt::entity entity) {
   this->touch(entity, DirtyFlag::ZOrder);
 }
 
-void UraScene::mark_dirty(entt::entity entity, DirtyFlag flag) {
+void Scene::mark_dirty(entt::entity entity, DirtyFlag flag) {
   this->touch(entity, flag);
 }
 
-const std::vector<entt::entity>& UraScene::ordered_entities() const {
+const std::vector<entt::entity>& Scene::ordered_entities() const {
   if (!this->order_dirty)
     return this->cached_order;
 
@@ -348,14 +336,14 @@ const std::vector<entt::entity>& UraScene::ordered_entities() const {
         return left.layer < right.layer;
       if (left.order != right.order)
         return left.order < right.order;
-      return UraEntityRegistry::to_id(lhs) < UraEntityRegistry::to_id(rhs);
+      return EntityRegistry::to_id(lhs) < EntityRegistry::to_id(rhs);
     }
   );
   this->order_dirty = false;
   return order;
 }
 
-SceneRole UraScene::role_of(entt::entity entity) const {
+SceneRole Scene::role_of(entt::entity entity) const {
   auto& registry = this->world_.registry();
   if (registry.all_of<Toplevel>(entity))
     return SceneRole::Toplevel;
@@ -368,7 +356,7 @@ SceneRole UraScene::role_of(entt::entity entity) const {
   return SceneRole::Primitive;
 }
 
-std::optional<uint64_t> UraScene::topmost_at(int x, int y) const {
+std::optional<uint64_t> Scene::topmost_at(int x, int y) const {
   auto& registry = this->world_.registry();
   auto& order = this->ordered_entities();
   for (auto entity = order.rbegin(); entity != order.rend(); ++entity) {
@@ -393,12 +381,12 @@ std::optional<uint64_t> UraScene::topmost_at(int x, int y) const {
     auto right = bounds.x + bounds.width;
     auto bottom = bounds.y + bounds.height;
     if (px >= bounds.x && px < right && py >= bounds.y && py < bottom)
-      return UraEntityRegistry::to_id(*entity);
+      return EntityRegistry::to_id(*entity);
   }
   return {};
 }
 
-void UraScene::touch(entt::entity entity, DirtyFlag flag, bool notify) {
+void Scene::touch(entt::entity entity, DirtyFlag flag, bool notify) {
   auto& registry = this->world_.registry();
   if (!registry.valid(entity))
     return;
@@ -407,31 +395,28 @@ void UraScene::touch(entt::entity entity, DirtyFlag flag, bool notify) {
   if (!dirty) {
     dirty = &registry.emplace<DirtyState>(entity);
   }
-  dirty->epoch = this->current_epoch + 1;
   dirty->flags |= static_cast<uint32_t>(flag);
-  ++this->current_epoch;
   if (notify)
     this->notify_dirty();
 }
 
-void UraScene::destroy(entt::entity entity) {
+void Scene::destroy(entt::entity entity) {
   this->order_dirty = true;
   this->world_.registry().destroy(entity);
 }
 
-void UraScene::invalidate() {
+void Scene::invalidate() {
   // Structural changes (entity destruction, explicit invalidation) must move
   // the snapshot version even though no component was touched.
-  ++this->current_epoch;
   this->order_dirty = true;
   this->notify_dirty();
 }
 
-void UraScene::notify_dirty() {
+void Scene::notify_dirty() {
   this->world_.trigger(SceneDirtyEvent {});
 }
 
-void UraScene::notify_visual_dirty(
+void Scene::notify_visual_dirty(
   entt::entity entity,
   const Rect<double>& previous,
   const Rect<double>& current
@@ -446,19 +431,19 @@ void UraScene::notify_visual_dirty(
   );
 }
 
-entt::registry& UraScene::raw() {
+entt::registry& Scene::raw() {
   return this->world_.registry();
 }
 
-const entt::registry& UraScene::raw() const {
+const entt::registry& Scene::raw() const {
   return this->world_.registry();
 }
 
-hierro::World& UraScene::world() {
+hierro::World& Scene::world() {
   return this->world_;
 }
 
-const hierro::World& UraScene::world() const {
+const hierro::World& Scene::world() const {
   return this->world_;
 }
 

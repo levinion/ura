@@ -9,7 +9,7 @@
 
 #include <entt/entt.hpp>
 
-#include "geometry_types.hpp"
+#include "util/rect.hpp"
 #include "render/effect.hpp"
 #include "wlr_fwd.hpp"
 

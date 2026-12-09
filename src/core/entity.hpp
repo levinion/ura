@@ -14,10 +14,10 @@ struct LuaUserdata {
   flexible::object value;
 };
 
-class UraEntityRegistry {
+class EntityRegistry {
 public:
-  explicit UraEntityRegistry(hierro::World& world);
-  explicit UraEntityRegistry(entt::registry& registry);
+  explicit EntityRegistry(hierro::World& world);
+  explicit EntityRegistry(entt::registry& registry);
 
   // Generic entity with the Lua userdata bridge component.
   entt::entity create_entity();
@@ -71,8 +71,8 @@ inline entt::entity entity_from_userdata(void* data) {
   return static_cast<entt::entity>(value - 1);
 }
 
-inline UraEntityRegistry& entity_registry() {
-  return resource<UraEntityRegistry>();
+inline EntityRegistry& entity_registry() {
+  return resource<EntityRegistry>();
 }
 
 } // namespace ura

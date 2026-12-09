@@ -1,5 +1,5 @@
 #include "core/dispatcher.hpp"
-#include "core/status.hpp"
+#include "core/hierro_status.hpp"
 #include "util/keybinding.hpp"
 #include "util/rgb.hpp"
 #include "util/string.hpp"
@@ -95,12 +95,12 @@ bool test_status_helpers() {
     && failure.error().code == ura::ErrorCode::InvalidArgument
     && failure.error().message == "bad value" && !propagated
     && propagated.error().code == ura::ErrorCode::NotFound
-    && ura::to_string(ura::ErrorCode::ScriptError)
-    == std::string_view("ScriptError");
+    && ura::to_string(ura::ErrorCode::InvalidArgument)
+    == std::string_view("InvalidArgument");
 }
 
 bool test_dispatcher_pipe() {
-  auto created = ura::UraDispatcher<8>::init();
+  auto created = ura::Dispatcher<8>::init();
   if (!created)
     return false;
   auto dispatcher = std::move(created.value());
@@ -134,7 +134,7 @@ bool test_dispatcher_pipe() {
 }
 
 bool test_dispatcher_timeout() {
-  auto created = ura::UraDispatcher<8>::init();
+  auto created = ura::Dispatcher<8>::init();
   if (!created)
     return false;
   auto dispatcher = std::move(created.value());

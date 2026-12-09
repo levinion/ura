@@ -4,7 +4,7 @@
 #include "core/world_context.hpp"
 #include "core/lua_state.hpp"
 #include "internal/wlr_headers.hpp"
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/lua.hpp"
 
 namespace ura {

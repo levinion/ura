@@ -1,7 +1,6 @@
 #include "core/entity.hpp"
 #include <iostream>
 #include <string_view>
-#include <sol/sol.hpp>
 #include <hierro/core/world.hpp>
 
 #include "internal/wlr_headers.hpp"
@@ -18,10 +17,10 @@ namespace {
 
 bool test_identity() {
   hierro::World world;
-  ura::UraEntityRegistry registry(world.registry());
+  ura::EntityRegistry registry(world.registry());
   auto toplevel_entity = registry.create_entity();
   world.registry().emplace<ura::Toplevel>(toplevel_entity);
-  auto toplevel_id = ura::UraEntityRegistry::to_id(toplevel_entity);
+  auto toplevel_id = ura::EntityRegistry::to_id(toplevel_entity);
 
   auto output_entity = registry.create_entity();
   ura::Output output_component;
@@ -30,7 +29,7 @@ bool test_identity() {
     output_entity,
     std::move(output_component)
   );
-  auto output_id = ura::UraEntityRegistry::to_id(output_entity);
+  auto output_id = ura::EntityRegistry::to_id(output_entity);
 
   auto layer_entity = registry.create_entity();
   world.registry().emplace<ura::LayerShell>(layer_entity);
@@ -44,35 +43,35 @@ bool test_identity() {
     && registry.contains(toplevel_entity) && registry.contains(toplevel_id)
     && world.registry().all_of<ura::Toplevel>(toplevel_entity)
     && world.registry().all_of<ura::Toplevel>(
-      ura::UraEntityRegistry::from_id(toplevel_id)
+      ura::EntityRegistry::from_id(toplevel_id)
     )
     && world.registry().all_of<ura::Output>(output_entity)
     && world.registry().all_of<ura::LayerShell>(layer_entity)
     && world.registry().all_of<ura::Popup>(popup_entity)
     && world.registry().all_of<ura::SessionLockSurface>(lock_entity)
-    && ura::UraEntityRegistry::from_id(0) == entt::null
-    && ura::UraEntityRegistry::from_id(1ull << 40) == entt::null;
+    && ura::EntityRegistry::from_id(0) == entt::null
+    && ura::EntityRegistry::from_id(1ull << 40) == entt::null;
 }
 
 bool test_stale_handle() {
   hierro::World world;
-  ura::UraEntityRegistry registry(world.registry());
+  ura::EntityRegistry registry(world.registry());
   auto first_entity = registry.create_entity();
   world.registry().emplace<ura::Toplevel>(first_entity);
-  auto first_id = ura::UraEntityRegistry::to_id(first_entity);
+  auto first_id = ura::EntityRegistry::to_id(first_entity);
 
   registry.destroy(first_entity);
   auto invalidated = !registry.contains(first_entity)
     && !registry.contains(first_id)
-    && !world.registry().valid(ura::UraEntityRegistry::from_id(first_id));
+    && !world.registry().valid(ura::EntityRegistry::from_id(first_id));
 
   auto second_entity = registry.create_entity();
   world.registry().emplace<ura::Toplevel>(second_entity);
-  auto second_id = ura::UraEntityRegistry::to_id(second_entity);
+  auto second_id = ura::EntityRegistry::to_id(second_entity);
 
   return invalidated && second_id != first_id
     && world.registry().all_of<ura::Toplevel>(
-      ura::UraEntityRegistry::from_id(second_id)
+      ura::EntityRegistry::from_id(second_id)
     );
 }
 
@@ -81,9 +80,9 @@ bool test_userdata() {
   lua.open_libraries(sol::lib::base);
 
   hierro::World world;
-  ura::UraEntityRegistry registry(world.registry());
+  ura::EntityRegistry registry(world.registry());
   auto entity = registry.create_entity();
-  auto id = ura::UraEntityRegistry::to_id(entity);
+  auto id = ura::EntityRegistry::to_id(entity);
 
   auto table = lua.create_table();
   table["border_width"] = 4u;

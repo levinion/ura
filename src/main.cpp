@@ -44,7 +44,7 @@ int main(int argc, char** argv) {
   }
 
   hierro::App app;
-  app.add_plugins(ura::UraDefaultPlugins {});
+  app.add_plugins(ura::DefaultPlugins {});
   auto status = app.run();
   if (!status) {
     ura::log::error(

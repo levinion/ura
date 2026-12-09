@@ -21,7 +21,7 @@ enum class UraSurfaceType {
 
 UraSurfaceType get_surface_type(wlr_surface* surface);
 
-class UraClient {
+class Client {
 public:
   UraSurfaceType type = UraSurfaceType::Null;
   wlr_surface* surface = nullptr;
@@ -31,14 +31,14 @@ public:
 
   Toplevel* toplevel() const;
 
-  static UraClient from(wlr_surface* surface);
-  static UraClient from(entt::entity entity);
+  static Client from(wlr_surface* surface);
+  static Client from(entt::entity entity);
 
-  static UraClient null() {
-    return UraClient {};
+  static Client null() {
+    return Client {};
   }
 
-  inline bool operator==(const UraClient& rhs) const {
+  inline bool operator==(const Client& rhs) const {
     return this->surface == rhs.surface;
   }
 

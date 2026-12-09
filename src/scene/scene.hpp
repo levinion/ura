@@ -17,10 +17,10 @@ enum class SceneRole {
   Primitive,
 };
 
-class UraScene {
+class Scene {
 public:
-  explicit UraScene(hierro::World& world);
-  ~UraScene();
+  explicit Scene(hierro::World& world);
+  ~Scene();
 
   void attach_toplevel(
     entt::entity entity,
@@ -89,13 +89,8 @@ public:
 
   std::optional<uint64_t> topmost_at(int x, int y) const;
 
-  uint64_t epoch() const {
-    return this->current_epoch;
-  }
-
 private:
   hierro::World& world_;
-  uint64_t current_epoch = 1;
   uint64_t next_order = 1;
   mutable std::vector<entt::entity> cached_order;
   mutable bool order_dirty = true;
@@ -111,8 +106,8 @@ private:
   );
 };
 
-inline UraScene& scene_resource() {
-  return resource<UraScene>();
+inline Scene& scene_resource() {
+  return resource<Scene>();
 }
 
 } // namespace ura

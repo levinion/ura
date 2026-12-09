@@ -11,11 +11,11 @@
 
 namespace ura {
 
-class UraScene;
+class Scene;
 
-class UraAnimationSystem {
+class AnimationSystem {
 public:
-  explicit UraAnimationSystem(UraScene& scene);
+  explicit AnimationSystem(Scene& scene);
 
   // Animate from the current visible rectangle to `to`.
   void animate(
@@ -78,7 +78,7 @@ public:
   void flush_pending_destroys();
 
 private:
-  UraScene& scene;
+  Scene& scene;
   std::function<void(entt::entity)> destroy_callback;
   std::vector<entt::entity> pending_destroy;
 
@@ -97,8 +97,8 @@ private:
   );
 };
 
-inline UraAnimationSystem& animation_system() {
-  return resource<UraAnimationSystem>();
+inline AnimationSystem& animation_system() {
+  return resource<AnimationSystem>();
 }
 
 } // namespace ura

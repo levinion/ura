@@ -15,7 +15,6 @@
 #include "core/world_context.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/events.hpp"
-#include "scene/frame_clock.hpp"
 #include "scene/frame_planner.hpp"
 #include "scene/frame_profile.hpp"
 #include "scene/frame_scheduler.hpp"
@@ -61,24 +60,22 @@ public:
           return hierro::Ok();
         }
       )
-      .after<ura::UraStartupSet::ReadyLua>();
+      .after<ura::StartupSet::ReadyLua>();
     return hierro::Ok();
   }
 };
 
 bool has_default_resources(hierro::World& world) {
   return world.has_resource<ura::RuntimeState>()
-    && world.has_resource<ura::UraEntityRegistry>()
+    && world.has_resource<ura::EntityRegistry>()
     && world.has_resource<ura::EffectRegistry>()
     && world.has_resource<ura::WaylandState>()
     && world.has_resource<ura::RenderState>()
-    && world.has_resource<ura::UraScene>()
-    && world.has_resource<ura::UraAnimationSystem>()
+    && world.has_resource<ura::Scene>()
+    && world.has_resource<ura::AnimationSystem>()
     && world.has_resource<ura::UraFramePlanner>()
     && world.has_resource<ura::UraFrameProfiler>()
     && world.has_resource<ura::UraFrameScheduler>()
-    && world.has_resource<ura::UraFrameClock>()
-    && world.has_resource<ura::FrameEpoch>()
     && world.has_resource<ura::FrozenSurfaceStore>()
     && world.has_resource<ura::OutputContextStore>()
     && world.has_resource<ura::SurfaceTracker>()
@@ -172,12 +169,12 @@ bool test_scene_observers(hierro::World& world) {
   );
 
   auto entity = world.spawn();
-  auto& scene = world.resource<ura::UraScene>();
+  auto& scene = world.resource<ura::Scene>();
   scene.attach_toplevel(
     entity,
     ura::Rect<double> { .width = 100, .height = 100 },
     ura::WindowTags {},
-    ura::ZOrder { ura::UraSceneLayer::Normal, 0 }
+    ura::ZOrder { ura::SceneLayer::Normal, 0 }
   );
   if (dirty_events == 0)
     return false;
@@ -202,7 +199,7 @@ bool test_scene_observers(hierro::World& world) {
 
 int run_app(bool stop_immediately) {
   hierro::App app;
-  app.add_plugins(ura::UraDefaultPlugins {});
+  app.add_plugins(ura::DefaultPlugins {});
   if (stop_immediately)
     app.add_plugin<StopPlugin>();
 
@@ -235,7 +232,7 @@ int run_app(bool stop_immediately) {
     return 1;
   }
 
-  auto& entities = app.world().resource<ura::UraEntityRegistry>();
+  auto& entities = app.world().resource<ura::EntityRegistry>();
   if (&entities.raw() != &app.world().registry()) {
     fprintf(stderr, "entity registry is not the World registry\n");
     return 1;

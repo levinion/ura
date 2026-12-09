@@ -23,13 +23,13 @@ UraSurfaceType get_surface_type(wlr_surface* surface) {
   return UraSurfaceType::Unknown;
 }
 
-Toplevel* UraClient::toplevel() const {
+Toplevel* Client::toplevel() const {
   if (this->entity == entt::null)
     return nullptr;
   return world().registry().try_get<Toplevel>(this->entity);
 }
 
-void UraClient::focus() {
+void Client::focus() {
   switch (this->type) {
     case UraSurfaceType::Toplevel:
       if (auto* toplevel = this->toplevel())
@@ -46,8 +46,8 @@ void UraClient::focus() {
   }
 }
 
-UraClient UraClient::from(entt::entity entity) {
-  UraClient client;
+Client Client::from(entt::entity entity) {
+  Client client;
   client.entity = entity;
   auto& registry = world().registry();
   if (auto* toplevel = registry.try_get<Toplevel>(entity)) {
@@ -74,8 +74,8 @@ UraClient UraClient::from(entt::entity entity) {
   return client;
 }
 
-UraClient UraClient::from(wlr_surface* surface) {
-  UraClient client;
+Client Client::from(wlr_surface* surface) {
+  Client client;
   client.type = get_surface_type(surface);
   client.surface = surface;
   if (!surface)

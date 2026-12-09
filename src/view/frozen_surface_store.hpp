@@ -7,7 +7,7 @@
 #include <entt/entt.hpp>
 #include "core/world_context.hpp"
 
-#include "geometry_types.hpp"
+#include "util/rect.hpp"
 #include "wlr_fwd.hpp"
 
 namespace ura {

@@ -2,9 +2,10 @@
 
 #include <iterator>
 
-#include "core/callback.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_callbacks.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
+#include "core/wl_listeners.hpp"
 #include "view/shell_state.hpp"
 #include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
@@ -25,14 +26,10 @@ std::vector<hierro::PluginId> ShellPlugin::requires_plugins() const {
 
 hierro::Status ShellPlugin::build(hierro::App& app) {
   auto* wayland = app.world().try_resource<WaylandState>();
-  auto* runtime_state = app.world().try_resource<RuntimeState>();
-  if (
-    !wayland || !wayland->display || !wayland->output_layout || !runtime_state
-    || !runtime_state->runtime
-  )
+  if (!wayland || !wayland->display || !wayland->output_layout)
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
-  auto& runtime = *runtime_state->runtime;
+  auto& runtime = wl_listeners();
   auto& shell = app.world().ensure_resource<ShellState>();
 
   runtime.register_callback(

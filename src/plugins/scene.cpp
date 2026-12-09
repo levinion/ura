@@ -3,7 +3,6 @@
 #include "core/entity.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/events.hpp"
-#include "scene/frame_clock.hpp"
 #include "scene/frame_planner.hpp"
 #include "scene/frame_profile.hpp"
 #include "scene/frame_scheduler.hpp"
@@ -29,7 +28,7 @@ std::vector<hierro::PluginId> ScenePlugin::requires_plugins() const {
 
 hierro::Status ScenePlugin::build(hierro::App& app) {
   auto& world = app.world();
-  if (!world.try_resource<UraEntityRegistry>())
+  if (!world.try_resource<EntityRegistry>())
     return hierro::FailedPrecondition("core plugin must be built first");
 
   // Required components are the single source of truth for scene archetypes.
@@ -58,13 +57,11 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   app.add_event<CloseAnimationFinishedEvent>();
   app.add_event<SurfaceCommittedEvent>();
 
-  auto& scene = world.ensure_resource<UraScene>(world);
-  auto& animations = world.ensure_resource<UraAnimationSystem>(scene);
+  auto& scene = world.ensure_resource<Scene>(world);
+  auto& animations = world.ensure_resource<AnimationSystem>(scene);
   auto& planner = world.ensure_resource<UraFramePlanner>();
   auto& profiler = world.ensure_resource<UraFrameProfiler>();
   world.ensure_resource<UraFrameScheduler>(planner, profiler);
-  world.ensure_resource<UraFrameClock>();
-  world.ensure_resource<FrameEpoch>();
   world.ensure_resource<FrozenSurfaceStore>();
   world.ensure_resource<SurfaceTracker>(world);
   world.ensure_resource<OutputContextStore>();
@@ -102,15 +99,11 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::Update,
       [](hierro::World& w) -> hierro::Status {
-        auto* animations = w.try_resource<UraAnimationSystem>();
-        auto* clock = w.try_resource<UraFrameClock>();
-        auto* epoch = w.try_resource<FrameEpoch>();
-        if (!animations || !clock || !epoch)
+        auto* animations = w.try_resource<AnimationSystem>();
+        if (!animations)
           return hierro::NotInitialized("scene plugin is not initialized");
 
         auto now = AnimationClock::now();
-        if (!clock->begin_frame(now, epoch->value))
-          return hierro::Ok();
         if (animations->has_active() && animations->tick(now))
           request_all_output_frames(w, false);
         return hierro::Ok();
@@ -135,7 +128,7 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
           finished = true;
         }
         if (finished) {
-          if (auto* animations = w.try_resource<UraAnimationSystem>())
+          if (auto* animations = w.try_resource<AnimationSystem>())
             animations->flush_pending_destroys();
         }
         return hierro::Ok();

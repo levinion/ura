@@ -117,7 +117,7 @@ void FrozenSurfaceStore::destroy_scene_entity(
     return;
   if (auto* target = registry.try_get<RenderTarget>(entity))
     this->release_render_target(target->resource);
-  if (auto* scene = world.try_resource<UraScene>()) {
+  if (auto* scene = world.try_resource<Scene>()) {
     scene->destroy(entity);
     return;
   }

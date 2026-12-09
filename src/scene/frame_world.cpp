@@ -32,7 +32,7 @@ namespace {
     return empty;
   }
 
-  const EffectInstance& effect_of(const UraScene& scene, entt::entity entity) {
+  const EffectInstance& effect_of(const Scene& scene, entt::entity entity) {
     auto* effect = scene.try_get<ShaderEffect>(entity);
     return effect ? effect->effect : empty_effect();
   }
@@ -145,7 +145,7 @@ void UraFrameWorldBuilder::emit_toplevel_borders(
 
 void UraFrameWorldBuilder::emit_toplevel(
   FrameScene& out,
-  const UraScene& scene,
+  const Scene& scene,
   entt::entity entity
 ) {
   auto* toplevel = world().registry().try_get<Toplevel>(entity);
@@ -221,7 +221,7 @@ void UraFrameWorldBuilder::emit_toplevel(
 
 void UraFrameWorldBuilder::emit_layer_shell(
   FrameScene& out,
-  const UraScene& scene,
+  const Scene& scene,
   entt::entity entity
 ) {
   auto* layer_shell = world().registry().try_get<LayerShell>(entity);
@@ -251,7 +251,7 @@ void UraFrameWorldBuilder::emit_layer_shell(
     .rotation = node.rotation,
     .rotation_center_x = bounds.x + bounds.width / 2.0,
     .rotation_center_y = bounds.y + bounds.height / 2.0,
-    .owner = UraEntityRegistry::to_id(entity),
+    .owner = EntityRegistry::to_id(entity),
   };
   wlr_layer_surface_v1_for_each_surface(
     layer_shell->surface,
@@ -266,7 +266,7 @@ void UraFrameWorldBuilder::emit_layer_shell(
 
 void UraFrameWorldBuilder::emit_session_lock(
   FrameScene& out,
-  const UraScene& scene,
+  const Scene& scene,
   entt::entity entity
 ) {
   auto* session_lock = world().registry().try_get<SessionLockSurface>(entity);
@@ -300,7 +300,7 @@ void UraFrameWorldBuilder::emit_session_lock(
 
 void UraFrameWorldBuilder::emit_frozen(
   FrameScene& out,
-  const UraScene& scene,
+  const Scene& scene,
   entt::entity entity,
   uint64_t resource_id
 ) {
@@ -356,7 +356,7 @@ void UraFrameWorldBuilder::emit_frozen(
         .rotation = node.rotation,
         .rotation_center_x = bounds.x + bounds.width / 2.0,
         .rotation_center_y = bounds.y + bounds.height / 2.0,
-        .owner = UraEntityRegistry::to_id(entity),
+        .owner = EntityRegistry::to_id(entity),
       }
     );
   }
@@ -364,7 +364,7 @@ void UraFrameWorldBuilder::emit_frozen(
 
 void UraFrameWorldBuilder::emit_entity(
   FrameScene& out,
-  const UraScene& scene,
+  const Scene& scene,
   entt::entity entity,
   SceneRole role
 ) {
@@ -387,7 +387,7 @@ void UraFrameWorldBuilder::build(FrameScene& out) {
 
   out.locked = seat_state().locked;
 
-  auto* scene = world().try_resource<UraScene>();
+  auto* scene = world().try_resource<Scene>();
   if (!scene)
     return;
   auto& order = scene->ordered_entities();

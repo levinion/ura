@@ -17,7 +17,7 @@ extern "C" {
 }
 
 #include "core/world_context.hpp"
-#include "geometry_types.hpp"
+#include "util/rect.hpp"
 #include "util/rect.hpp"
 #include "scene/layer.hpp"
 #include "util/tag.hpp"
@@ -25,7 +25,7 @@ extern "C" {
 
 namespace ura {
 
-struct UraOutputContext {
+struct OutputContext {
   std::vector<Tag> tags;
   Rect<int> logical_geometry;
   float scale = 1.0f;
@@ -66,7 +66,7 @@ public:
 };
 
 struct OutputContextStore {
-  std::unordered_map<std::string, UraOutputContext> contexts;
+  std::unordered_map<std::string, OutputContext> contexts;
 };
 
 inline OutputContextStore& output_context_store() {
@@ -101,7 +101,7 @@ namespace output {
   uint64_t id(hierro::World& world, entt::entity entity);
   bool enabled(hierro::World& world, entt::entity entity);
   void save_context(hierro::World& world, entt::entity entity);
-  std::optional<UraOutputContext>
+  std::optional<OutputContext>
   restore_context(hierro::World& world, entt::entity entity);
 
 } // namespace output

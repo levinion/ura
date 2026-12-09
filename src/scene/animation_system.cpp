@@ -10,9 +10,9 @@
 
 namespace ura {
 
-UraAnimationSystem::UraAnimationSystem(UraScene& scene) : scene(scene) {}
+AnimationSystem::AnimationSystem(Scene& scene) : scene(scene) {}
 
-Rect<double> UraAnimationSystem::layout_target(entt::entity entity) const {
+Rect<double> AnimationSystem::layout_target(entt::entity entity) const {
   auto* layout = this->scene.try_get<WindowLayout>(entity);
   auto* content = this->scene.try_get<SurfaceContent>(entity);
   if (!layout || !content)
@@ -20,20 +20,20 @@ Rect<double> UraAnimationSystem::layout_target(entt::entity entity) const {
   return layout->resolve(*content);
 }
 
-void UraAnimationSystem::apply_bounds(
+void AnimationSystem::apply_bounds(
   entt::entity entity,
   const Rect<double>& bounds
 ) {
   this->scene.set_node_bounds(entity, bounds);
 }
 
-void UraAnimationSystem::finish_transition(entt::entity entity) {
+void AnimationSystem::finish_transition(entt::entity entity) {
   auto* transition = this->scene.try_get<WindowTransition>(entity);
   if (transition && transition->phase == WindowTransitionPhase::Animating)
     transition->phase = WindowTransitionPhase::Idle;
 }
 
-void UraAnimationSystem::start_timed_out_transition(
+void AnimationSystem::start_timed_out_transition(
   entt::entity entity,
   WindowTransition& transition,
   AnimationTimePoint now
@@ -47,7 +47,7 @@ void UraAnimationSystem::start_timed_out_transition(
   this->animate_from(entity, transition.from, target, transition.options, now);
 }
 
-void UraAnimationSystem::animate(
+void AnimationSystem::animate(
   entt::entity entity,
   const Rect<double>& to,
   const AnimationOptions& options,
@@ -57,7 +57,7 @@ void UraAnimationSystem::animate(
   this->animate_from(entity, this->scene.node_bounds(entity), to, options, now);
 }
 
-void UraAnimationSystem::animate_from(
+void AnimationSystem::animate_from(
   entt::entity entity,
   const Rect<double>& from,
   const Rect<double>& to,
@@ -138,7 +138,7 @@ void UraAnimationSystem::animate_from(
   this->apply_bounds(entity, from);
 }
 
-void UraAnimationSystem::settle(entt::entity entity, AnimationTimePoint now) {
+void AnimationSystem::settle(entt::entity entity, AnimationTimePoint now) {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   if (!animation || !animation->running)
     return;
@@ -177,7 +177,7 @@ void UraAnimationSystem::settle(entt::entity entity, AnimationTimePoint now) {
   this->finish_transition(entity);
 }
 
-void UraAnimationSystem::snap(entt::entity entity, const Rect<double>& to) {
+void AnimationSystem::snap(entt::entity entity, const Rect<double>& to) {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   if (animation) {
     animation->running = false;
@@ -187,7 +187,7 @@ void UraAnimationSystem::snap(entt::entity entity, const Rect<double>& to) {
   this->finish_transition(entity);
 }
 
-void UraAnimationSystem::cancel(entt::entity entity) {
+void AnimationSystem::cancel(entt::entity entity) {
   this->cancel_effect_uniforms(entity);
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   if (!animation)
@@ -198,7 +198,7 @@ void UraAnimationSystem::cancel(entt::entity entity) {
   animation->generation++;
 }
 
-void UraAnimationSystem::animate_effect_uniform(
+void AnimationSystem::animate_effect_uniform(
   entt::entity entity,
   const EffectUniformTrack& track,
   AnimationTimePoint now
@@ -229,14 +229,14 @@ void UraAnimationSystem::animate_effect_uniform(
   animation.tracks.push_back(std::move(next));
 }
 
-void UraAnimationSystem::cancel_effect_uniforms(entt::entity entity) {
+void AnimationSystem::cancel_effect_uniforms(entt::entity entity) {
   auto* animation = this->scene.try_get<EffectUniformAnimation>(entity);
   if (!animation)
     return;
   animation->tracks.clear();
 }
 
-bool UraAnimationSystem::apply_effect_uniform(
+bool AnimationSystem::apply_effect_uniform(
   entt::entity entity,
   const EffectUniformTrack& track,
   const std::array<float, 4>& values
@@ -259,12 +259,12 @@ bool UraAnimationSystem::apply_effect_uniform(
   return true;
 }
 
-bool UraAnimationSystem::running(entt::entity entity) const {
+bool AnimationSystem::running(entt::entity entity) const {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   return animation && animation->running;
 }
 
-bool UraAnimationSystem::active(entt::entity entity) const {
+bool AnimationSystem::active(entt::entity entity) const {
   if (this->running(entity))
     return true;
   auto* transition = this->scene.try_get<WindowTransition>(entity);
@@ -273,7 +273,7 @@ bool UraAnimationSystem::active(entt::entity entity) const {
 }
 
 Rect<double>
-UraAnimationSystem::sample(entt::entity entity, AnimationTimePoint now) const {
+AnimationSystem::sample(entt::entity entity, AnimationTimePoint now) const {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   if (!animation || !animation->running)
     return this->scene.node_bounds(entity);
@@ -294,7 +294,7 @@ UraAnimationSystem::sample(entt::entity entity, AnimationTimePoint now) const {
   return lerp(animation->from, animation->to, eased);
 }
 
-bool UraAnimationSystem::has_active() const {
+bool AnimationSystem::has_active() const {
   auto& registry = this->scene.raw();
   auto animations = registry.view<WindowAnimation>();
   for (auto [entity, animation] : animations.each()) {
@@ -316,7 +316,7 @@ bool UraAnimationSystem::has_active() const {
   return false;
 }
 
-bool UraAnimationSystem::tick(AnimationTimePoint now) {
+bool AnimationSystem::tick(AnimationTimePoint now) {
   bool changed = false;
   auto& registry = this->scene.raw();
 
@@ -453,7 +453,7 @@ bool UraAnimationSystem::tick(AnimationTimePoint now) {
   return changed;
 }
 
-void UraAnimationSystem::flush_pending_destroys() {
+void AnimationSystem::flush_pending_destroys() {
   if (this->pending_destroy.empty())
     return;
 
@@ -471,7 +471,7 @@ void UraAnimationSystem::flush_pending_destroys() {
   }
 }
 
-void UraAnimationSystem::set_destroy_callback(
+void AnimationSystem::set_destroy_callback(
   std::function<void(entt::entity)> callback
 ) {
   this->destroy_callback = std::move(callback);

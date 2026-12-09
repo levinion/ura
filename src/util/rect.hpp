@@ -5,7 +5,10 @@
 #include <cmath>
 #include <type_traits>
 
-#include "geometry_types.hpp"
+extern "C" {
+#include <wayland-server-protocol.h>
+#include <wlr/util/box.h>
+}
 
 namespace ura {
 

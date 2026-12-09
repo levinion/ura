@@ -23,10 +23,10 @@ namespace ura {
 
 // Adapts Ura's tag model to ext-workspace-v1. Tags remain the source of truth
 // for window visibility; this class only publishes them as workspaces.
-class UraExtWorkspace {
+class ExtWorkspace {
 public:
-  static std::unique_ptr<UraExtWorkspace> create(wl_display* display);
-  ~UraExtWorkspace();
+  static std::unique_ptr<ExtWorkspace> create(wl_display* display);
+  ~ExtWorkspace();
 
   void add_output(hierro::World& world, entt::entity output);
   void remove_output(hierro::World& world, entt::entity output);
@@ -44,7 +44,7 @@ private:
     std::unordered_map<wlr_ext_workspace_handle_v1*, Tag> tags;
   };
 
-  explicit UraExtWorkspace(wl_display* display);
+  explicit ExtWorkspace(wl_display* display);
   static void on_commit(wl_listener* listener, void* data);
   Group* find_group(entt::entity output);
   Group* find_group(wlr_ext_workspace_group_handle_v1* handle);

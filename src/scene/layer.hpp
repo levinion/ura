@@ -13,9 +13,7 @@ enum class LayerShellLayer : uint32_t {
   Overlay = 3,
 };
 
-using UraLayerShellLayer = LayerShellLayer;
-
-enum UraSceneLayer {
+enum SceneLayer {
   Clear = -50,
   Background = 0,
   Bottom = 50,

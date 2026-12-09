@@ -6,18 +6,18 @@ namespace ura {
 
 // Owns the compositor-specific teardown order. It lives in CorePlugin, so it
 // is destroyed before hierro::World (and every World resource) is released.
-class UraTeardown {
+class Teardown {
 public:
-  explicit UraTeardown(hierro::World& world);
-  ~UraTeardown();
+  explicit Teardown(hierro::World& world);
+  ~Teardown();
 
   // Idempotent; can be called before the resource itself is erased.
   void shutdown();
 
-  UraTeardown(const UraTeardown&) = delete;
-  UraTeardown& operator=(const UraTeardown&) = delete;
-  UraTeardown(UraTeardown&&) = delete;
-  UraTeardown& operator=(UraTeardown&&) = delete;
+  Teardown(const Teardown&) = delete;
+  Teardown& operator=(const Teardown&) = delete;
+  Teardown(Teardown&&) = delete;
+  Teardown& operator=(Teardown&&) = delete;
 
 private:
   void teardown();

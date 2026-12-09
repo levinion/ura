@@ -1,8 +1,8 @@
 #include "core/entity.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "core/callback.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_callbacks.hpp"
+#include "core/wl_listeners.hpp"
 #include "seat/seat.hpp"
 #include "seat/keyboard.hpp"
 #include "internal/wlr_headers.hpp"
@@ -12,7 +12,7 @@ namespace ura {
 namespace {
   entt::entity keyboard_entity(wl_listener* listener) {
     return entity_from_userdata(
-      runtime_state().runtime->fetch<void*>(listener)
+      wl_listeners().fetch<void*>(listener)
     );
   }
 } // namespace
@@ -34,7 +34,7 @@ void on_keyboard_key(wl_listener* listener, void* data) {
 void on_keyboard_destroy(struct wl_listener* listener, void* data) {
   (void)data;
   auto entity = keyboard_entity(listener);
-  runtime_state().runtime->remove(entity_to_userdata(entity));
+  wl_listeners().remove(entity_to_userdata(entity));
   entity_registry().destroy(entity);
   seat_state().update_capability();
 }
@@ -53,7 +53,7 @@ void on_new_virtual_keyboard(wl_listener* listener, void* data) {
 
 void on_new_keyboard_shortcuts_inhibitor(wl_listener* listener, void* data) {
   auto inhibitor = static_cast<wlr_keyboard_shortcuts_inhibitor_v1*>(data);
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &inhibitor->events.destroy,
     on_keyboard_shortcuts_inhibitor_destroy,
     inhibitor
@@ -67,12 +67,12 @@ void on_keyboard_shortcuts_inhibitor_destroy(
   void* data
 ) {
   auto inhibitor =
-    runtime_state().runtime->fetch<wlr_keyboard_shortcuts_inhibitor_v1*>(
+    wl_listeners().fetch<wlr_keyboard_shortcuts_inhibitor_v1*>(
       listener
     );
   wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
   seat_state().keyboard_shortcuts_inhibited = false;
-  runtime_state().runtime->remove(inhibitor);
+  wl_listeners().remove(inhibitor);
 }
 
 } // namespace ura

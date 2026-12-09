@@ -7,12 +7,11 @@
 #include "util/tag.hpp"
 #include <array>
 #include <string>
-#include <sol/sol.hpp>
 #include <string_view>
 
 namespace ura {
 
-class UraScene;
+class Scene;
 
 struct ToplevelMeta {
   std::string title;
@@ -128,7 +127,7 @@ public:
   void set_border_color(std::string_view color);
 
 private:
-  UraScene& scene_model();
+  Scene& scene_model();
   void dismiss_popups();
   void set_output(entt::entity output);
   void update_surface_content_from_surface();

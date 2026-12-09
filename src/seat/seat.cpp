@@ -7,8 +7,8 @@
 #include "core/lua_state.hpp"
 #include "core/wayland_state.hpp"
 #include "view/shell_state.hpp"
-#include "core/runtime.hpp"
-#include "core/callback.hpp"
+#include "core/wl_listeners.hpp"
+#include "core/wl_callbacks.hpp"
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
 #include "view/popup.hpp"
@@ -27,32 +27,32 @@
 namespace ura {
 void SeatState::init() {
   this->seat = wlr_seat_create(wayland_state().display, "seat0");
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &wayland_state().backend->events.new_input,
     on_new_input,
     nullptr
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->seat->events.request_set_cursor,
     on_seat_request_cursor,
     nullptr
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->seat->events.request_set_selection,
     on_seat_request_set_selection,
     nullptr
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->seat->events.request_set_primary_selection,
     on_seat_request_set_primary_selection,
     nullptr
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->seat->events.request_start_drag,
     on_seat_request_start_drag,
     nullptr
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->seat->events.start_drag,
     on_seat_start_drag,
     nullptr
@@ -68,15 +68,15 @@ Toplevel* SeatState::focused_toplevel() {
 }
 
 // only layer_shell and toplevel can be focused
-std::optional<UraClient> SeatState::focused_client() {
+std::optional<Client> SeatState::focused_client() {
   // Keep a logical focus independently from wlr_seat's keyboard surface. A
   // seat can temporarily have no keyboard (headless, device removal, session
   // lock) while a toplevel is still the active logical window.
   if (this->logical_focused != entt::null)
-    return UraClient::from(this->logical_focused);
+    return Client::from(this->logical_focused);
   if (!this->seat->keyboard_state.focused_surface)
     return {};
-  auto client = UraClient::from(this->seat->keyboard_state.focused_surface);
+  auto client = Client::from(this->seat->keyboard_state.focused_surface);
   return client;
 }
 
@@ -97,7 +97,7 @@ void SeatState::unfocus() {
     wlr_seat_keyboard_notify_clear_focus(seat);
 }
 
-void SeatState::focus(UraClient client) {
+void SeatState::focus(Client client) {
   if (
     !client.surface || client.type == UraSurfaceType::Popup
     || client.type == UraSurfaceType::SessionLock
@@ -129,14 +129,14 @@ void SeatState::focus(UraClient client) {
 }
 
 void SeatState::focus_toplevel(entt::entity toplevel) {
-  this->focus(UraClient::from(toplevel));
+  this->focus(Client::from(toplevel));
 }
 
 void SeatState::focus_layer_shell(entt::entity layer_shell) {
   auto* shell = world().registry().try_get<LayerShell>(layer_shell);
   if (!shell || !shell->surface)
     return;
-  this->focus(UraClient::from(shell->surface->surface));
+  this->focus(Client::from(shell->surface->surface));
 }
 
 void SeatState::focus_lru() {
@@ -167,20 +167,12 @@ void SeatState::notify_idle_activity() {
     auto args = flexible::create_table();
     args.set("idle", elapsed.count());
 
-    std::vector<sol::protected_function> callbacks;
     for (auto& stage : this->idle_timeouts) {
       if (!stage.fired)
         continue;
       stage.fired = false;
       if (stage.on_resume)
-        callbacks.push_back(*stage.on_resume);
-    }
-    for (auto& callback : callbacks) {
-      auto result = callback(args);
-      if (!result.valid()) {
-        sol::error err = result;
-        log::error("[lua] idle resume callback: {}", err.what());
-      }
+        stage.on_resume();
     }
     lua_state().lua->emit_hook("resume", args);
   }
@@ -205,8 +197,8 @@ void SeatState::clear_idle_timeouts() {
 void SeatState::add_idle_timeout(
   std::string name,
   std::chrono::milliseconds timeout,
-  std::optional<sol::protected_function> on_idle,
-  std::optional<sol::protected_function> on_resume
+  std::function<void()> on_idle,
+  std::function<void()> on_resume
 ) {
   if (name.empty())
     name = "default";
@@ -298,13 +290,8 @@ void SeatState::on_idle_stage(const std::string& name) {
   auto args = flexible::create_table();
   args.set("name", it->name);
   args.set("timeout", std::chrono::duration<double>(it->timeout).count());
-  if (it->on_idle) {
-    auto result = (*it->on_idle)(args);
-    if (!result.valid()) {
-      sol::error err = result;
-      log::error("[lua] idle callback: {}", err.what());
-    }
-  }
+  if (it->on_idle)
+    it->on_idle();
   lua_state().lua->emit_hook("idle", args);
 }
 

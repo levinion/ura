@@ -1,8 +1,8 @@
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/entity.hpp"
 #include "core/lua.hpp"
 #include "core/lua_state.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "scene/scene.hpp"
@@ -18,7 +18,7 @@ namespace {
 
   entt::entity entity_from_listener(wl_listener* listener) {
     return entity_from_userdata(
-      runtime_state().runtime->fetch<void*>(listener)
+      wl_listeners().fetch<void*>(listener)
     );
   }
 
@@ -48,17 +48,17 @@ void on_new_session_lock(wl_listener* listener, void* data) {
   auto session_lock = static_cast<wlr_session_lock_v1*>(data);
   auto lock = new UraSessionLock;
   lock->lock = session_lock;
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &session_lock->events.new_surface,
     on_session_lock_new_surface,
     lock
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &session_lock->events.unlock,
     on_session_lock_unlock,
     lock
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &session_lock->events.destroy,
     on_session_lock_destroy,
     lock
@@ -68,16 +68,16 @@ void on_new_session_lock(wl_listener* listener, void* data) {
 
 void on_session_lock_destroy(wl_listener* listener, void* data) {
   (void)data;
-  auto lock = runtime_state().runtime->fetch<UraSessionLock*>(listener);
+  auto lock = wl_listeners().fetch<UraSessionLock*>(listener);
   if (seat_state().locked)
     restore_session_after_unlock(lock);
-  runtime_state().runtime->remove(lock);
+  wl_listeners().remove(lock);
   delete lock;
 }
 
 void on_session_lock_unlock(wl_listener* listener, void* data) {
   (void)data;
-  auto lock = runtime_state().runtime->fetch<UraSessionLock*>(listener);
+  auto lock = wl_listeners().fetch<UraSessionLock*>(listener);
   restore_session_after_unlock(lock);
 }
 

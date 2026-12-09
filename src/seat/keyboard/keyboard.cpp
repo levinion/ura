@@ -1,9 +1,9 @@
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/wayland_state.hpp"
 #include "core/lua_state.hpp"
 #include "seat/seat_state.hpp"
 #include "core/runtime_state.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/lua.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
@@ -34,14 +34,17 @@ void Keyboard::init(wlr_input_device* device) {
   // set repeat rate
   wlr_keyboard_set_repeat_info(keyboard, 40, 300);
   // register callbacks
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &keyboard->events.modifiers,
     on_keyboard_modifiers,
     data
   );
-  runtime_state()
-    .runtime->register_callback(&keyboard->events.key, on_keyboard_key, data);
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
+    &keyboard->events.key,
+    on_keyboard_key,
+    data
+  );
+  wl_listeners().register_callback(
     &device->events.destroy,
     on_keyboard_destroy,
     data

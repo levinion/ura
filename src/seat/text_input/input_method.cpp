@@ -11,7 +11,7 @@
 namespace ura {
 
 void UraInputMethodPopup::constrain(wlr_text_input_v3* text_input) {
-  auto client = UraClient::from(text_input->focused_surface);
+  auto client = Client::from(text_input->focused_surface);
   if (client.type != UraSurfaceType::Toplevel)
     return;
   auto parent_entity = client.entity;

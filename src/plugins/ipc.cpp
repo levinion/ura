@@ -1,8 +1,9 @@
 #include "plugins/plugins.hpp"
 
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/ipc_state.hpp"
 #include "core/runtime_state.hpp"
+#include "core/wl_listeners.hpp"
 #include "internal/wlr_headers.hpp"
 #include "core/wayland_state.hpp"
 
@@ -19,14 +20,14 @@ std::vector<hierro::PluginId> IpcPlugin::requires_plugins() const {
 hierro::Status IpcPlugin::build(hierro::App& app) {
   auto* wayland = app.world().try_resource<WaylandState>();
   auto* runtime = app.world().try_resource<RuntimeState>();
-  if (!wayland || !wayland->display || !runtime || !runtime->runtime)
+  if (!wayland || !wayland->display || !runtime)
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = app.world().ensure_resource<IpcState>();
   state.ipc = ura_ipc_create(wayland->display);
   if (!state.ipc)
     return hierro::ResourceExhausted("failed to create ura IPC global");
-  runtime->runtime->register_callback(
+  wl_listeners().register_callback(
     &state.ipc->events.request,
     on_ura_ipc_request,
     nullptr

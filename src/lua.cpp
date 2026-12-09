@@ -184,7 +184,9 @@ Status Lua::load_runtime() {
   );
   api::core::prepend_package_path(std::string(URA_RUNTIME_LUA_DIR) + "/?.lua");
 #endif
-  RETURN_IF_ERROR(this->execute("require('ura')"));
+  auto result = this->execute("require('ura')");
+  if (!result)
+    return std::unexpected(result.error());
   return Ok();
 }
 

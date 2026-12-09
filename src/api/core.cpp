@@ -429,12 +429,16 @@ void add_idle_timeout(
     return;
   }
   auto ms = static_cast<int64_t>(seconds * 1000.0);
-  std::optional<sol::protected_function> idle_callback;
-  std::optional<sol::protected_function> resume_callback;
-  if (on_idle)
-    idle_callback = *on_idle;
-  if (on_resume)
-    resume_callback = *on_resume;
+  std::function<void()> idle_callback;
+  std::function<void()> resume_callback;
+  if (on_idle) {
+    auto callback = *on_idle;
+    idle_callback = [callback]() mutable { callback(); };
+  }
+  if (on_resume) {
+    auto callback = *on_resume;
+    resume_callback = [callback]() mutable { callback(); };
+  }
   seat_state().add_idle_timeout(
     std::move(name),
     std::chrono::milliseconds(ms),

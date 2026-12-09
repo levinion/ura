@@ -1,7 +1,8 @@
 #include "plugins/plugins.hpp"
 
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/runtime_state.hpp"
+#include "core/wl_listeners.hpp"
 #include "internal/wlr_headers.hpp"
 #include "seat/cursor.hpp"
 #include "seat/seat.hpp"
@@ -25,17 +26,14 @@ std::vector<hierro::PluginId> SeatPlugin::requires_plugins() const {
 hierro::Status SeatPlugin::build(hierro::App& app) {
   auto* wayland = app.world().try_resource<WaylandState>();
   auto* runtime = app.world().try_resource<RuntimeState>();
-  if (
-    !wayland || !wayland->display || !wayland->backend || !runtime
-    || !runtime->runtime
-  )
+  if (!wayland || !wayland->display || !wayland->backend || !runtime)
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = app.world().ensure_resource<SeatState>();
   app.world().ensure_resource<CursorState>();
   app.world().ensure_resource<TextInputState>();
   state.init();
-  auto& callbacks = *runtime->runtime;
+  auto& callbacks = wl_listeners();
 
   state.keyboard_shortcuts_inhibit_manager =
     wlr_keyboard_shortcuts_inhibit_v1_create(wayland->display);

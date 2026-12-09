@@ -59,7 +59,6 @@ animation_tests = executable(
   '../src/core/entity.cpp',
   '../src/scene/scene.cpp',
   '../src/scene/animation_system.cpp',
-  '../src/scene/frame_clock.cpp',
   '../src/util/tag.cpp',
   dependencies: test_deps,
   include_directories: test_includes,
@@ -75,7 +74,6 @@ test('ura-animation-transition-move-merge', animation_tests, args: ['transition-
 test('ura-animation-destroy-on-finish', animation_tests, args: ['destroy-on-finish'])
 test('ura-animation-effect-uniform', animation_tests, args: ['effect-uniform'])
 test('ura-animation-rotation', animation_tests, args: ['rotation'])
-test('ura-animation-frame-tick', animation_tests, args: ['frame-tick'])
 
 frame_planner_tests = executable(
   'ura-frame-planner-tests',
@@ -102,7 +100,6 @@ test('ura-core-dispatcher-timeout', util_tests, args: ['dispatcher-timeout'], ti
 hierro_renderer_tests = executable(
   'ura-hierro-renderer-tests',
   'hierro_renderer.cpp',
-  '../src/render/backend.cpp',
   '../src/render/frame_renderer.cpp',
   backend_sources,
   backend_generated,
@@ -114,7 +111,6 @@ test('ura-hierro-renderer', hierro_renderer_tests, timeout: 120)
 frame_renderer_tests = executable(
   'ura-frame-renderer-tests',
   'frame_renderer.cpp',
-  '../src/render/backend.cpp',
   '../src/render/frame_renderer.cpp',
   backend_sources,
   backend_generated,

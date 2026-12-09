@@ -1,5 +1,5 @@
 #include "seat/seat_state.hpp"
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "seat/cursor.hpp"
 #include "seat/seat.hpp"
 #include "internal/wlr_headers.hpp"

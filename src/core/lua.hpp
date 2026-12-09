@@ -2,7 +2,7 @@
 
 #include <sol/forward.hpp>
 #include <sol/sol.hpp>
-#include "core/status.hpp"
+#include "core/hierro_status.hpp"
 #include "util/flexible.hpp"
 
 namespace ura {

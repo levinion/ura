@@ -14,15 +14,15 @@
 #include <chrono>
 #include <string>
 #include <utility>
-#include "core/status.hpp"
+#include "core/hierro_status.hpp"
 
 namespace ura {
 
 template<int MAXEVENTS>
-class UraDispatcher {
+class Dispatcher {
 public:
-  static StatusOr<std::unique_ptr<UraDispatcher<MAXEVENTS>>> init() {
-    auto dispatcher = std::make_unique<UraDispatcher<MAXEVENTS>>();
+  static StatusOr<std::unique_ptr<Dispatcher<MAXEVENTS>>> init() {
+    auto dispatcher = std::make_unique<Dispatcher<MAXEVENTS>>();
     dispatcher->fd = epoll_create1(0);
     if (dispatcher->fd == -1) {
       return IoError(
@@ -32,7 +32,7 @@ public:
     return dispatcher;
   }
 
-  ~UraDispatcher() {
+  ~Dispatcher() {
     this->remove_task(this->wakeup_fd);
     if (this->fd != -1)
       close(this->fd);

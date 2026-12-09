@@ -1,6 +1,6 @@
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/entity.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "seat/seat.hpp"
@@ -14,7 +14,7 @@ namespace ura {
 namespace {
 
   entt::entity entity_from_listener(wl_listener* listener) {
-    auto* data = runtime_state().runtime->fetch<void*>(listener);
+    auto* data = wl_listeners().fetch<void*>(listener);
     return entity_from_userdata(data);
   }
 

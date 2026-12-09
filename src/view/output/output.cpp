@@ -7,11 +7,12 @@
 #include <utility>
 #include <vector>
 
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/entity.hpp"
+#include "core/log.hpp"
 #include "core/lua.hpp"
 #include "core/lua_state.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "core/wayland_state.hpp"
 #include "ext_workspace.hpp"
@@ -55,7 +56,7 @@ namespace {
   std::vector<entt::entity> layer_shells_for_layer(
     hierro::World& world,
     entt::entity output_entity,
-    UraLayerShellLayer layer
+    LayerShellLayer layer
   ) {
     std::vector<entt::entity> result;
     auto& registry = world.registry();
@@ -71,7 +72,7 @@ namespace {
       auto right_order = right ? right->order : 0;
       if (left_order != right_order)
         return left_order < right_order;
-      return UraEntityRegistry::to_id(lhs) < UraEntityRegistry::to_id(rhs);
+      return EntityRegistry::to_id(lhs) < EntityRegistry::to_id(rhs);
     });
     return result;
   }
@@ -191,27 +192,27 @@ namespace output {
       restored_context ? restored_context->logical_geometry : Rect<int> {};
     out.last_notified_scale = scale(world, entity);
 
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &handle->events.frame,
       on_output_frame,
       entity_to_userdata(entity)
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &handle->events.damage,
       on_output_damage,
       entity_to_userdata(entity)
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &handle->events.needs_frame,
       on_output_needs_frame,
       entity_to_userdata(entity)
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &handle->events.request_state,
       on_output_request_state,
       entity_to_userdata(entity)
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &handle->events.destroy,
       on_output_destroy,
       entity_to_userdata(entity)
@@ -292,7 +293,7 @@ namespace output {
   }
 
   entt::entity find_by_id(hierro::World& world, uint64_t id) {
-    auto entity = UraEntityRegistry::from_id(id);
+    auto entity = EntityRegistry::from_id(id);
     return world.registry().valid(entity)
         && world.registry().all_of<Output>(entity)
       ? entity
@@ -457,10 +458,10 @@ namespace output {
     auto full_area = geometry.to_wlr_box();
     auto usable_area = full_area;
     for (auto exclusive : { true, false }) {
-      for (auto layer : { UraLayerShellLayer::Overlay,
-                          UraLayerShellLayer::Top,
-                          UraLayerShellLayer::Bottom,
-                          UraLayerShellLayer::Background }) {
+      for (auto layer : { LayerShellLayer::Overlay,
+                          LayerShellLayer::Top,
+                          LayerShellLayer::Bottom,
+                          LayerShellLayer::Background }) {
         for (auto shell_entity : layer_shells_for_layer(world, entity, layer)) {
           auto* shell = world.registry().try_get<LayerShell>(shell_entity);
           if (!shell || !shell->surface || !shell->surface->initialized)
@@ -599,7 +600,7 @@ namespace output {
     if (auto* state = world.registry().try_get<OutputRenderState>(entity))
       state->cleanup();
     frame_scheduler().remove(entity);
-    runtime_state().runtime->remove(entity_to_userdata(entity));
+    wl_listeners().remove(entity_to_userdata(entity));
     if (wayland_state().ext_workspace)
       wayland_state().ext_workspace->refresh();
     entity_registry().destroy(entity);
@@ -690,7 +691,7 @@ namespace output {
 
   uint64_t id(hierro::World& world, entt::entity entity) {
     (void)world;
-    return UraEntityRegistry::to_id(entity);
+    return EntityRegistry::to_id(entity);
   }
 
   bool enabled(hierro::World& world, entt::entity entity) {
@@ -702,14 +703,14 @@ namespace output {
     auto* out = output_component(world, entity);
     if (!out)
       return;
-    UraOutputContext context;
+    OutputContext context;
     context.tags = world.registry().get<OutputTags>(entity).values;
     context.logical_geometry = out->last_logical_geometry;
     context.scale = scale(world, entity);
     output_context_store().contexts[out->name] = std::move(context);
   }
 
-  std::optional<UraOutputContext>
+  std::optional<OutputContext>
   restore_context(hierro::World& world, entt::entity entity) {
     auto* out = output_component(world, entity);
     if (!out)

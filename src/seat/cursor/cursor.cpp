@@ -3,7 +3,7 @@
 #include <chrono>
 #include "util/keybinding.hpp"
 #include "view/client.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
 #include "core/lua_state.hpp"
@@ -11,7 +11,7 @@
 #include "internal/wlr_headers.hpp"
 #include "view/frame_scheduling.hpp"
 #include "view/view_queries.hpp"
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "seat/seat.hpp"
 #include "core/lua.hpp"
 
@@ -24,34 +24,34 @@ void CursorState::init() {
   this->cursor = cursor;
   this->cursor_mgr = cursor_mgr;
   // register callbacks
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->cursor->events.motion,
     on_cursor_motion,
     this
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->cursor->events.motion_absolute,
     on_cursor_motion_absolute,
     this
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->cursor->events.button,
     on_cursor_button,
     this
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->cursor->events.axis,
     on_cursor_axis,
     this
   );
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &this->cursor->events.frame,
     on_cursor_frame,
     this
   );
   seat_state().cursor_shape_manager =
     wlr_cursor_shape_manager_v1_create(wayland_state().display, 1);
-  runtime_state().runtime->register_callback(
+  wl_listeners().register_callback(
     &seat_state().cursor_shape_manager->events.request_set_shape,
     on_cursor_request_set_shape,
     this
@@ -293,8 +293,7 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
 }
 
 void CursorState::destroy() {
-  if (runtime_state().runtime)
-    runtime_state().runtime->remove(this);
+  wl_listeners().remove(this);
   wlr_xcursor_manager_destroy(this->cursor_mgr);
   wlr_cursor_destroy(this->cursor);
 }

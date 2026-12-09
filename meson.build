@@ -33,7 +33,6 @@ add_project_arguments(
   '-DURA_PROJECT_VERSION="' + meson.project_version() + '"',
   '-DURA_RUNTIME_LUA_DIR="' + meson.current_source_dir() + '/ura/runtime/lua"',
   '-DWLR_USE_UNSTABLE',
-  '-DSPDLOG_NO_EXCEPTIONS',
   '-DCXXOPTS_NO_EXCEPTIONS',
   language: ['c', 'cpp'],
 )
@@ -51,7 +50,6 @@ deps = [
   dependency('xkbcommon'),
   dependency('luajit'),
   dependency('libnotify'),
-  dependency('spdlog'),
   dependency('libinput'),
   dependency('cxxopts'),
   dependency('gbm'),

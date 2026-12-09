@@ -7,7 +7,7 @@
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
 
-#include "geometry_types.hpp"
+#include "util/rect.hpp"
 #include "scene/layer.hpp"
 #include "wlr_fwd.hpp"
 
@@ -17,7 +17,7 @@ struct LayerShell {
   wlr_layer_surface_v1* surface = nullptr;
   std::string output_name;
   entt::entity output = entt::null;
-  UraLayerShellLayer layer = UraLayerShellLayer::Top;
+  LayerShellLayer layer = LayerShellLayer::Top;
   uint64_t lru = 0;
 };
 

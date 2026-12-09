@@ -29,21 +29,21 @@ std::vector<entt::entity> layer_shells(hierro::World& world) {
   return result;
 }
 
-std::optional<UraClient> foreground_client(hierro::World& world) {
+std::optional<Client> foreground_client(hierro::World& world) {
   auto [x, y] = cursor_state().position();
   return client_at(world, x, y);
 }
 
-std::optional<UraClient> client_at(hierro::World& world, double lx, double ly) {
-  auto* scene = world.try_resource<UraScene>();
+std::optional<Client> client_at(hierro::World& world, double lx, double ly) {
+  auto* scene = world.try_resource<Scene>();
   if (!scene)
     return {};
 
   auto make_client =
-    [](wlr_surface* surface, double sx, double sy) -> std::optional<UraClient> {
+    [](wlr_surface* surface, double sx, double sy) -> std::optional<Client> {
     if (!surface)
       return {};
-    auto client = UraClient::from(surface);
+    auto client = Client::from(surface);
     client.sx = sx;
     client.sy = sy;
     return client;
@@ -158,16 +158,16 @@ std::optional<UraClient> client_at(hierro::World& world, double lx, double ly) {
   return {};
 }
 
-int get_z_index_by_type(UraLayerShellLayer type) {
+int get_z_index_by_type(LayerShellLayer type) {
   switch (type) {
-    case UraLayerShellLayer::Background:
-      return UraSceneLayer::Background;
-    case UraLayerShellLayer::Bottom:
-      return UraSceneLayer::Bottom;
-    case UraLayerShellLayer::Overlay:
-      return UraSceneLayer::Overlay;
-    case UraLayerShellLayer::Top:
-      return UraSceneLayer::Top;
+    case LayerShellLayer::Background:
+      return SceneLayer::Background;
+    case LayerShellLayer::Bottom:
+      return SceneLayer::Bottom;
+    case LayerShellLayer::Overlay:
+      return SceneLayer::Overlay;
+    case LayerShellLayer::Top:
+      return SceneLayer::Top;
     default:
       std::unreachable();
   }

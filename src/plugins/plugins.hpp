@@ -8,30 +8,21 @@
 #include <hierro/core/plugin.hpp>
 #include <hierro/core/plugin_group.hpp>
 
-// Hierro and ura use the same convenience macro names. Build plugin code with
-// ura's Status macros; hierro::Status is handled explicitly at the boundary.
-#undef RETURN_IF_ERROR
-#undef ASSIGN_OR_RETURN
-#undef EXIT_IF_ERROR
-
 #include "core/dispatcher.hpp"
-#include "core/status.hpp"
+#include "core/hierro_status.hpp"
 #include "core/teardown.hpp"
 
 namespace ura {
 
 // Startup systems run in this order: Lua prepare hook, Wayland/backend start,
 // then the Lua ready hook.
-struct UraStartupSet {
+struct StartupSet {
   struct PrepareLua {};
 
   struct StartBackend {};
 
   struct ReadyLua {};
 };
-
-hierro::Status to_hierro_status(const ura::Status& status);
-hierro::Status to_hierro_status(const ura::Error& error);
 
 class CorePlugin final: public hierro::Plugin {
 public:
@@ -89,7 +80,7 @@ public:
   std::vector<hierro::PluginId> requires_plugins() const override;
 };
 
-class UraDefaultPlugins final: public hierro::PluginGroup {
+class DefaultPlugins final: public hierro::PluginGroup {
 public:
   std::string_view name() const override;
   hierro::PluginGroupBuilder build() const override;

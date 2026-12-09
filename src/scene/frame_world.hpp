@@ -39,12 +39,12 @@ private:
   collect_surface_cb(wlr_surface* surface, int sx, int sy, void* data);
   void emit_entity(
     FrameScene& out,
-    const UraScene& scene,
+    const Scene& scene,
     entt::entity entity,
     SceneRole role
   );
   void
-  emit_toplevel(FrameScene& out, const UraScene& scene, entt::entity entity);
+  emit_toplevel(FrameScene& out, const Scene& scene, entt::entity entity);
   void emit_toplevel_borders(
     FrameScene& out,
     const Toplevel& toplevel,
@@ -52,15 +52,15 @@ private:
     const EffectInstance& effect
   );
   void
-  emit_layer_shell(FrameScene& out, const UraScene& scene, entt::entity entity);
+  emit_layer_shell(FrameScene& out, const Scene& scene, entt::entity entity);
   void emit_session_lock(
     FrameScene& out,
-    const UraScene& scene,
+    const Scene& scene,
     entt::entity entity
   );
   void emit_frozen(
     FrameScene& out,
-    const UraScene& scene,
+    const Scene& scene,
     entt::entity entity,
     uint64_t resource_id
   );

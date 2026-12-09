@@ -15,23 +15,23 @@ extern "C" {
 
 namespace ura {
 
-UraExtWorkspace::UraExtWorkspace(wl_display* display) {
+ExtWorkspace::ExtWorkspace(wl_display* display) {
   this->manager = wlr_ext_workspace_manager_v1_create(display, 1);
   if (!this->manager)
     return;
 
-  this->commit_listener.notify = UraExtWorkspace::on_commit;
+  this->commit_listener.notify = ExtWorkspace::on_commit;
   wl_signal_add(&this->manager->events.commit, &this->commit_listener);
 }
 
-std::unique_ptr<UraExtWorkspace> UraExtWorkspace::create(wl_display* display) {
-  auto manager = std::unique_ptr<UraExtWorkspace>(new UraExtWorkspace(display));
+std::unique_ptr<ExtWorkspace> ExtWorkspace::create(wl_display* display) {
+  auto manager = std::unique_ptr<ExtWorkspace>(new ExtWorkspace(display));
   if (!manager->manager)
     return {};
   return manager;
 }
 
-UraExtWorkspace::~UraExtWorkspace() {
+ExtWorkspace::~ExtWorkspace() {
   for (auto& group : this->groups) {
     for (auto& [_, workspace] : group->workspaces)
       wlr_ext_workspace_handle_v1_destroy(workspace);
@@ -43,7 +43,7 @@ UraExtWorkspace::~UraExtWorkspace() {
     wl_list_remove(&this->commit_listener.link);
 }
 
-UraExtWorkspace::Group* UraExtWorkspace::find_group(entt::entity output) {
+ExtWorkspace::Group* ExtWorkspace::find_group(entt::entity output) {
   for (auto& group : this->groups) {
     if (group->output == output)
       return group.get();
@@ -51,8 +51,8 @@ UraExtWorkspace::Group* UraExtWorkspace::find_group(entt::entity output) {
   return nullptr;
 }
 
-UraExtWorkspace::Group*
-UraExtWorkspace::find_group(wlr_ext_workspace_group_handle_v1* handle) {
+ExtWorkspace::Group*
+ExtWorkspace::find_group(wlr_ext_workspace_group_handle_v1* handle) {
   for (auto& group : this->groups) {
     if (group->handle == handle)
       return group.get();
@@ -60,7 +60,7 @@ UraExtWorkspace::find_group(wlr_ext_workspace_group_handle_v1* handle) {
   return nullptr;
 }
 
-void UraExtWorkspace::create_workspace(Group& group, const Tag& tag) {
+void ExtWorkspace::create_workspace(Group& group, const Tag& tag) {
   auto& registry = world().registry();
   auto* out = registry.try_get<Output>(group.output);
   if (!out)
@@ -78,7 +78,7 @@ void UraExtWorkspace::create_workspace(Group& group, const Tag& tag) {
   group.tags[workspace] = tag;
 }
 
-void UraExtWorkspace::update_coordinates(Group& group) {
+void ExtWorkspace::update_coordinates(Group& group) {
   for (std::size_t i = 0; i < this->tags.size(); ++i) {
     auto it = group.workspaces.find(this->tags[i]);
     if (it == group.workspaces.end())
@@ -88,7 +88,7 @@ void UraExtWorkspace::update_coordinates(Group& group) {
   }
 }
 
-void UraExtWorkspace::sync_group(hierro::World& world, Group& group) {
+void ExtWorkspace::sync_group(hierro::World& world, Group& group) {
   auto* tags = world.registry().try_get<OutputTags>(group.output);
   if (!tags)
     return;
@@ -98,7 +98,7 @@ void UraExtWorkspace::sync_group(hierro::World& world, Group& group) {
   }
 }
 
-void UraExtWorkspace::add_output(hierro::World& world, entt::entity output) {
+void ExtWorkspace::add_output(hierro::World& world, entt::entity output) {
   auto* out = world.registry().try_get<Output>(output);
   if (!this->manager || !out || !out->handle || this->find_group(output))
     return;
@@ -116,7 +116,7 @@ void UraExtWorkspace::add_output(hierro::World& world, entt::entity output) {
   this->sync_group(world, *raw);
 }
 
-void UraExtWorkspace::remove_output(hierro::World& world, entt::entity output) {
+void ExtWorkspace::remove_output(hierro::World& world, entt::entity output) {
   (void)world;
   auto group = this->find_group(output);
   if (!group)
@@ -130,7 +130,7 @@ void UraExtWorkspace::remove_output(hierro::World& world, entt::entity output) {
   });
 }
 
-void UraExtWorkspace::refresh() {
+void ExtWorkspace::refresh() {
   std::set<Tag, TagLess> current;
   auto& registry = world().registry();
   auto outputs = registry.view<OutputTags>();
@@ -167,18 +167,18 @@ void UraExtWorkspace::refresh() {
   }
 }
 
-void UraExtWorkspace::sync_output(hierro::World& world, entt::entity output) {
+void ExtWorkspace::sync_output(hierro::World& world, entt::entity output) {
   auto group = this->find_group(output);
   if (group)
     this->sync_group(world, *group);
 }
 
-void UraExtWorkspace::sync_all() {
+void ExtWorkspace::sync_all() {
   for (auto& group : this->groups) this->sync_group(world(), *group);
 }
 
-void UraExtWorkspace::on_commit(wl_listener* listener, void* data) {
-  UraExtWorkspace* self = nullptr;
+void ExtWorkspace::on_commit(wl_listener* listener, void* data) {
+  ExtWorkspace* self = nullptr;
   self = wl_container_of(listener, self, commit_listener);
   self->handle_commit(
     world(),
@@ -186,7 +186,7 @@ void UraExtWorkspace::on_commit(wl_listener* listener, void* data) {
   );
 }
 
-void UraExtWorkspace::handle_commit(
+void ExtWorkspace::handle_commit(
   hierro::World& world,
   wlr_ext_workspace_v1_commit_event* event
 ) {

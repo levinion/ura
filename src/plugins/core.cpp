@@ -4,8 +4,8 @@
 #include <sys/wait.h>
 
 #include "core/entity.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/log.hpp"
-#include "core/runtime.hpp"
 #include "core/runtime_state.hpp"
 #include "core/teardown.hpp"
 #include "render/effect_registry.hpp"
@@ -30,9 +30,9 @@ CorePlugin::~CorePlugin() {
   // runs the reverse dependency order while every domain resource is alive.
   if (WorldContext::bound()) {
     auto& world = ura::world();
-    if (auto* teardown = world.try_resource<UraTeardown>()) {
+    if (auto* teardown = world.try_resource<Teardown>()) {
       teardown->shutdown();
-      world.remove_resource<UraTeardown>();
+      world.remove_resource<Teardown>();
     }
   }
 }
@@ -45,25 +45,20 @@ hierro::Status CorePlugin::build(hierro::App& app) {
   setup_signal();
 
   app.world().ensure_resource<RuntimeState>();
-  app.world().ensure_resource<UraEntityRegistry>(app.world());
+  app.world().ensure_resource<WlListeners>();
+  app.world().ensure_resource<EntityRegistry>(app.world());
   app.world().ensure_resource<EffectRegistry>();
 
   // Fetch the reference only after all Core resources have been inserted; the
   // World resource map may relocate its storage during insertion.
   auto& state = app.world().resource<RuntimeState>();
-  state.logger = UraLogger::init();
-  if (!state.logger)
-    return hierro::ResourceExhausted("failed to initialize logger");
-
-  state.runtime = UraRuntime::init();
-
-  auto dispatcher = UraDispatcher<128>::init();
+  auto dispatcher = Dispatcher<128>::init();
   if (!dispatcher)
-    return to_hierro_status(dispatcher.error());
+    return std::unexpected(dispatcher.error());
   state.dispatcher = std::move(*dispatcher);
-  RETURN_IF_ERROR(to_hierro_status(state.dispatcher->init_wakeup()));
+  RETURN_IF_ERROR((state.dispatcher->init_wakeup()));
 
-  app.world().ensure_resource<UraTeardown>(app.world());
+  app.world().ensure_resource<Teardown>(app.world());
   log::info("Ura core plugin initialized");
   return hierro::Ok();
 }

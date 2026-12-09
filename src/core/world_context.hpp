@@ -1,20 +1,11 @@
 #pragma once
 
-#pragma push_macro("RETURN_IF_ERROR")
-#pragma push_macro("ASSIGN_OR_RETURN")
-#pragma push_macro("EXIT_IF_ERROR")
-#undef RETURN_IF_ERROR
-#undef ASSIGN_OR_RETURN
-#undef EXIT_IF_ERROR
 #include <hierro/core/world.hpp>
-#pragma pop_macro("RETURN_IF_ERROR")
-#pragma pop_macro("ASSIGN_OR_RETURN")
-#pragma pop_macro("EXIT_IF_ERROR")
 
 namespace ura {
 
 // Process-wide access point for wlroots and Lua callbacks, which only receive
-// raw C pointers. The binding is owned by UraTeardown and is active for the
+// raw C pointers. The binding is owned by Teardown and is active for the
 // lifetime of one App; it is not a component registry and owns no resources.
 class WorldContext {
 public:

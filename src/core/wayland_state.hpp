@@ -15,7 +15,7 @@ struct WaylandState {
   wlr_backend* backend = nullptr;
   wlr_session* session = nullptr;
   wlr_output_layout* output_layout = nullptr;
-  std::unique_ptr<UraExtWorkspace> ext_workspace;
+  std::unique_ptr<ExtWorkspace> ext_workspace;
 };
 
 inline WaylandState& wayland_state() {

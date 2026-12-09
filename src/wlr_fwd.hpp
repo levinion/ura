@@ -3,7 +3,7 @@
 // Forward declarations for wlroots types used by public Ura headers. Public
 // headers must not pull in <wlr/...>; only .cpp files include the internal
 // wlroots header. Types passed by value (wlr_box / wlr_fbox) and the
-// wl_output_transform enum live in ura/geometry_types.hpp instead.
+// wl_output_transform enum live in util/rect.hpp instead.
 
 struct wlr_allocator;
 struct wlr_backend;

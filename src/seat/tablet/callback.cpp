@@ -1,7 +1,7 @@
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/entity.hpp"
 #include <utility>
-#include "core/runtime.hpp"
+#include "core/wl_listeners.hpp"
 #include "seat/seat.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
@@ -107,8 +107,8 @@ void on_tablet_proximity(wl_listener* listener, void* data) {
 void on_tablet_destroy(wl_listener* listener, void* data) {
   (void)data;
   auto entity =
-    entity_from_userdata(runtime_state().runtime->fetch<void*>(listener));
-  runtime_state().runtime->remove(entity_to_userdata(entity));
+    entity_from_userdata(wl_listeners().fetch<void*>(listener));
+  wl_listeners().remove(entity_to_userdata(entity));
   entity_registry().destroy(entity);
 }
 } // namespace ura

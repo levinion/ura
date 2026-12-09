@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <chrono>
 
-#include "core/callback.hpp"
+#include "core/wl_callbacks.hpp"
 #include "core/entity.hpp"
-#include "core/runtime.hpp"
+#include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "scene/scene.hpp"
@@ -19,8 +19,8 @@
 namespace ura {
 namespace {
 
-  UraScene& scene(hierro::World& world) {
-    return world.resource<UraScene>();
+  Scene& scene(hierro::World& world) {
+    return world.resource<Scene>();
   }
 
   void dismiss_popups(hierro::World& world, entt::entity entity) {
@@ -73,7 +73,7 @@ namespace layer_shell {
         .surface = layer_surface,
         .output_name = out ? out->name : std::string {},
         .output = output_entity,
-        .layer = static_cast<UraLayerShellLayer>(layer_surface->pending.layer),
+        .layer = static_cast<LayerShellLayer>(layer_surface->pending.layer),
       }
     );
     auto data = entity_to_userdata(entity);
@@ -85,7 +85,7 @@ namespace layer_shell {
       Rect<double> {},
       ZOrder {
         get_z_index_by_type(
-          static_cast<UraLayerShellLayer>(layer_surface->pending.layer)
+          static_cast<LayerShellLayer>(layer_surface->pending.layer)
         ),
         0,
       }
@@ -97,22 +97,22 @@ namespace layer_shell {
         layer_surface->output->scale
       );
 
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &layer_surface->surface->events.commit,
       on_layer_shell_surface_commit,
       data
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &layer_surface->surface->events.map,
       on_layer_shell_surface_map,
       data
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &layer_surface->surface->events.unmap,
       on_layer_shell_surface_unmap,
       data
     );
-    runtime_state().runtime->register_callback(
+    wl_listeners().register_callback(
       &layer_surface->events.destroy,
       on_layer_shell_surface_destroy,
       data
@@ -130,7 +130,7 @@ namespace layer_shell {
   }
 
   entt::entity from_id(hierro::World& world, uint64_t id) {
-    auto entity = UraEntityRegistry::from_id(id);
+    auto entity = EntityRegistry::from_id(id);
     return world.registry().valid(entity)
         && world.registry().all_of<LayerShell>(entity)
       ? entity
@@ -226,7 +226,7 @@ namespace layer_shell {
       && shell->surface->current.committed & WLR_LAYER_SURFACE_V1_STATE_LAYER
     ) {
       shell->layer =
-        static_cast<UraLayerShellLayer>(shell->surface->current.layer);
+        static_cast<LayerShellLayer>(shell->surface->current.layer);
       set_scene_layer(world, entity, get_z_index_by_type(shell->layer));
       layer_changed = true;
     }
@@ -375,7 +375,7 @@ namespace layer_shell {
     if (!shell)
       return;
     auto output_entity = output_for(world, entity);
-    runtime_state().runtime->remove(entity_to_userdata(entity));
+    wl_listeners().remove(entity_to_userdata(entity));
     dismiss_popups(world, entity);
     // Remove the role from output queries before reconfiguring the remaining
     // layer surfaces.
@@ -388,7 +388,7 @@ namespace layer_shell {
 
   uint64_t id(hierro::World& world, entt::entity entity) {
     (void)world;
-    return UraEntityRegistry::to_id(entity);
+    return EntityRegistry::to_id(entity);
   }
 
   bool focusable(hierro::World& world, entt::entity entity) {
