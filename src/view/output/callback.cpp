@@ -5,7 +5,8 @@
 #include "internal/wlr_headers.hpp"
 #include "seat/seat.hpp"
 #include "seat/seat_state.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/plan.hpp"
+#include "frame/scheduling.hpp"
 #include "view/output.hpp"
 #include "view/toplevel.hpp"
 #include "view/view_queries.hpp"
@@ -27,7 +28,12 @@ void on_new_output(wl_listener* listener, void* data) {
 
 void on_output_frame(wl_listener* listener, void* data) {
   (void)data;
-  output::commit(world(), entity_from_listener(listener));
+  auto entity = entity_from_listener(listener);
+  if (auto* state = world().registry().try_get<OutputCompositorState>(entity)) {
+    state->needs_render = true;
+    state->damage_dirty = true;
+    state->scene_dirty = true;
+  }
 }
 
 void on_output_request_state(wl_listener* listener, void* data) {
@@ -49,6 +55,10 @@ void on_output_damage(wl_listener* listener, void* data) {
   if (auto* ring = state->damage_ring.get())
     wlr_damage_ring_add(ring, event->damage);
   request_output_frame(world(), entity);
+  if (auto* compositor = registry.try_get<OutputCompositorState>(entity)) {
+    compositor->needs_render = true;
+    compositor->damage_dirty = true;
+  }
 }
 
 void on_output_needs_frame(wl_listener* listener, void* data) {

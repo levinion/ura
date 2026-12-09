@@ -1,5 +1,5 @@
 #include "internal/wlr_headers.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 #include "view/view_queries.hpp"
 #include "util/flexible.hpp"
 #include "core/runtime_state.hpp"
@@ -62,7 +62,7 @@ void SeatState::init() {
 
 Toplevel* SeatState::focused_toplevel() {
   auto client = this->focused_client();
-  if (!client || client.value().type != UraSurfaceType::Toplevel)
+  if (!client || client.value().type != SurfaceType::Toplevel)
     return nullptr;
   return client.value().toplevel();
 }
@@ -84,11 +84,11 @@ std::optional<Client> SeatState::focused_client() {
 void SeatState::unfocus() {
   auto client = this->focused_client();
   if (client) {
-    if (client->type == UraSurfaceType::Toplevel)
+    if (client->type == SurfaceType::Toplevel)
       client->toplevel()->unfocus();
-    else if (client->type == UraSurfaceType::LayerShell)
+    else if (client->type == SurfaceType::LayerShell)
       layer_shell::unfocus(world(), client->entity);
-    else if (client->type == UraSurfaceType::Popup)
+    else if (client->type == SurfaceType::Popup)
       popup::unfocus(world(), client->entity);
     cursor_state().set_xcursor("left_ptr");
   }
@@ -99,10 +99,10 @@ void SeatState::unfocus() {
 
 void SeatState::focus(Client client) {
   if (
-    !client.surface || client.type == UraSurfaceType::Popup
-    || client.type == UraSurfaceType::SessionLock
-    || client.type == UraSurfaceType::Null
-    || client.type == UraSurfaceType::Unknown
+    !client.surface || client.type == SurfaceType::Popup
+    || client.type == SurfaceType::SessionLock
+    || client.type == SurfaceType::Null
+    || client.type == SurfaceType::Unknown
   )
     return;
 
@@ -110,7 +110,7 @@ void SeatState::focus(Client client) {
   if (focused && *focused == client)
     return;
 
-  if (client.type == UraSurfaceType::Toplevel) {
+  if (client.type == SurfaceType::Toplevel) {
     auto* toplevel = client.toplevel();
     if (
       !toplevel || !toplevel->handle->base->initialized || !toplevel->mapped()
@@ -122,7 +122,7 @@ void SeatState::focus(Client client) {
     this->unfocus();
 
   client.focus();
-  if (client.type == UraSurfaceType::Toplevel)
+  if (client.type == SurfaceType::Toplevel)
     this->logical_focused = client.entity;
   else
     this->logical_focused = entt::null;

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "scene/frame_plan.hpp"
+#include <hierro/core/world.hpp>
+
+#include "frame/plan.hpp"
 #include "scene/scene.hpp"
 
 namespace ura {
@@ -12,7 +14,9 @@ struct Toplevel;
 // textures and timelines, and is not safe to parallelize with wlroots. The
 // scene's lazy entity order and the builder's output vectors keep their
 // capacity, so steady-state frames do not allocate.
-class UraFrameWorldBuilder {
+void extract_render_scene(hierro::World& world, FrameScene& out);
+
+class RenderSceneExtractor {
 public:
   void build(FrameScene& out);
 
@@ -43,8 +47,7 @@ private:
     entt::entity entity,
     SceneRole role
   );
-  void
-  emit_toplevel(FrameScene& out, const Scene& scene, entt::entity entity);
+  void emit_toplevel(FrameScene& out, const Scene& scene, entt::entity entity);
   void emit_toplevel_borders(
     FrameScene& out,
     const Toplevel& toplevel,
@@ -53,11 +56,8 @@ private:
   );
   void
   emit_layer_shell(FrameScene& out, const Scene& scene, entt::entity entity);
-  void emit_session_lock(
-    FrameScene& out,
-    const Scene& scene,
-    entt::entity entity
-  );
+  void
+  emit_session_lock(FrameScene& out, const Scene& scene, entt::entity entity);
   void emit_frozen(
     FrameScene& out,
     const Scene& scene,

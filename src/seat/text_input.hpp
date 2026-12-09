@@ -10,7 +10,7 @@
 
 namespace ura {
 
-struct UraInputMethodPopup {
+struct InputMethodPopup {
   wlr_input_popup_surface_v2* popup_surface = nullptr;
   entt::entity parent = entt::null;
   Rect<int> geometry = { 0, 0, 0, 0 };
@@ -20,7 +20,7 @@ struct UraInputMethodPopup {
 struct TextInputState {
   std::vector<wlr_text_input_v3*> text_inputs;
   wlr_input_method_v2* input_method = nullptr;
-  std::vector<UraInputMethodPopup*> popups;
+  std::vector<InputMethodPopup*> popups;
 
   void focus_text_input(wlr_surface* surface);
   wlr_text_input_v3* get_active_text_input();

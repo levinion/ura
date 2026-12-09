@@ -1,4 +1,4 @@
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -7,7 +7,8 @@
 #include "core/world_context.hpp"
 #include "internal/wlr_headers.hpp"
 #include "scene/events.hpp"
-#include "scene/frame_scheduler.hpp"
+#include "frame/scheduler.hpp"
+#include "frame/plan.hpp"
 #include "view/output.hpp"
 
 namespace ura {
@@ -16,14 +17,21 @@ void request_output_frame(hierro::World& world, entt::entity output) {
   auto* out = world.registry().try_get<Output>(output);
   if (!out || !out->handle || !out->handle->enabled)
     return;
-  if (auto* scheduler = world.try_resource<UraFrameScheduler>())
+  if (
+    auto* compositor = world.registry().try_get<OutputCompositorState>(output)
+  ) {
+    compositor->needs_render = true;
+    compositor->damage_dirty = true;
+    compositor->scene_dirty = true;
+  }
+  if (auto* scheduler = world.try_resource<FrameScheduler>())
     scheduler->mark_output_dirty(output);
   world.send_event(OutputFrameRequestedEvent { .output = output });
 }
 
 void request_all_output_frames(hierro::World& world, bool invalidate_world) {
   if (invalidate_world) {
-    if (auto* scheduler = world.try_resource<UraFrameScheduler>())
+    if (auto* scheduler = world.try_resource<FrameScheduler>())
       scheduler->invalidate();
   }
   for (auto entity : world.registry().view<Output>())

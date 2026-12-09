@@ -7,11 +7,11 @@
 
 namespace ura {
 
-class UraFrameProfiler {
+class FrameProfiler {
 public:
   using Clock = std::chrono::steady_clock;
 
-  UraFrameProfiler();
+  FrameProfiler();
 
   bool enabled() const;
   void record_frame(
@@ -68,8 +68,8 @@ private:
   void reset();
 };
 
-inline UraFrameProfiler& frame_profiler() {
-  return resource<UraFrameProfiler>();
+inline FrameProfiler& frame_profiler() {
+  return resource<FrameProfiler>();
 }
 
 } // namespace ura

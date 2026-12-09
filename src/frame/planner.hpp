@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-#include "scene/frame_plan.hpp"
+#include "frame/plan.hpp"
 
 namespace ura {
 
@@ -30,7 +30,7 @@ inline EffectStamp make_effect_stamp(const EffectInstance& effect) {
   };
 }
 
-class UraFramePlanner {
+class FramePlanner {
 public:
   struct OutputState;
 

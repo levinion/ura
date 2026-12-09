@@ -10,7 +10,7 @@
 
 namespace ura {
 
-enum class UraSurfaceType {
+enum class SurfaceType {
   Toplevel,
   LayerShell,
   Popup,
@@ -19,11 +19,11 @@ enum class UraSurfaceType {
   Null
 };
 
-UraSurfaceType get_surface_type(wlr_surface* surface);
+SurfaceType get_surface_type(wlr_surface* surface);
 
 class Client {
 public:
-  UraSurfaceType type = UraSurfaceType::Null;
+  SurfaceType type = SurfaceType::Null;
   wlr_surface* surface = nullptr;
   entt::entity entity = entt::null;
   std::optional<double> sx; // offset from cursor to left-up corner

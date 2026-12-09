@@ -9,7 +9,7 @@
 #include "seat/seat.hpp"
 #include "seat/cursor.hpp"
 #include "seat/seat_state.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 #include "view/output.hpp"
 #include "view/session_lock.hpp"
 
@@ -22,7 +22,7 @@ namespace {
     );
   }
 
-  void restore_session_after_unlock(UraSessionLock* lock) {
+  void restore_session_after_unlock(SessionLock* lock) {
     (void)lock;
     auto was_locked = seat_state().locked;
     seat_state().locked = false;
@@ -46,7 +46,7 @@ namespace {
 void on_new_session_lock(wl_listener* listener, void* data) {
   (void)listener;
   auto session_lock = static_cast<wlr_session_lock_v1*>(data);
-  auto lock = new UraSessionLock;
+  auto lock = new SessionLock;
   lock->lock = session_lock;
   wl_listeners().register_callback(
     &session_lock->events.new_surface,
@@ -68,7 +68,7 @@ void on_new_session_lock(wl_listener* listener, void* data) {
 
 void on_session_lock_destroy(wl_listener* listener, void* data) {
   (void)data;
-  auto lock = wl_listeners().fetch<UraSessionLock*>(listener);
+  auto lock = wl_listeners().fetch<SessionLock*>(listener);
   if (seat_state().locked)
     restore_session_after_unlock(lock);
   wl_listeners().remove(lock);
@@ -77,7 +77,7 @@ void on_session_lock_destroy(wl_listener* listener, void* data) {
 
 void on_session_lock_unlock(wl_listener* listener, void* data) {
   (void)data;
-  auto lock = wl_listeners().fetch<UraSessionLock*>(listener);
+  auto lock = wl_listeners().fetch<SessionLock*>(listener);
   restore_session_after_unlock(lock);
 }
 

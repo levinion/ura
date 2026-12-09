@@ -6,7 +6,7 @@
 
 #include "render/backend.hpp"
 #include "render/effect.hpp"
-#include "render/frame_renderer.hpp"
+#include "frame/renderer.hpp"
 #include "internal/wlr_headers.hpp"
 
 extern "C" {

@@ -9,18 +9,18 @@
 
 namespace ura {
 
-UraSurfaceType get_surface_type(wlr_surface* surface) {
+SurfaceType get_surface_type(wlr_surface* surface) {
   if (!surface)
-    return UraSurfaceType::Null;
+    return SurfaceType::Null;
   if (wlr_xdg_toplevel_try_from_wlr_surface(surface))
-    return UraSurfaceType::Toplevel;
+    return SurfaceType::Toplevel;
   if (wlr_layer_surface_v1_try_from_wlr_surface(surface))
-    return UraSurfaceType::LayerShell;
+    return SurfaceType::LayerShell;
   if (wlr_xdg_popup_try_from_wlr_surface(surface))
-    return UraSurfaceType::Popup;
+    return SurfaceType::Popup;
   if (wlr_session_lock_surface_v1_try_from_wlr_surface(surface))
-    return UraSurfaceType::SessionLock;
-  return UraSurfaceType::Unknown;
+    return SurfaceType::SessionLock;
+  return SurfaceType::Unknown;
 }
 
 Toplevel* Client::toplevel() const {
@@ -31,14 +31,14 @@ Toplevel* Client::toplevel() const {
 
 void Client::focus() {
   switch (this->type) {
-    case UraSurfaceType::Toplevel:
+    case SurfaceType::Toplevel:
       if (auto* toplevel = this->toplevel())
         toplevel->focus();
       break;
-    case UraSurfaceType::LayerShell:
+    case SurfaceType::LayerShell:
       layer_shell::focus(world(), this->entity);
       break;
-    case UraSurfaceType::SessionLock:
+    case SurfaceType::SessionLock:
       session_lock::focus(world(), this->entity);
       break;
     default:
@@ -51,23 +51,23 @@ Client Client::from(entt::entity entity) {
   client.entity = entity;
   auto& registry = world().registry();
   if (auto* toplevel = registry.try_get<Toplevel>(entity)) {
-    client.type = UraSurfaceType::Toplevel;
+    client.type = SurfaceType::Toplevel;
     client.surface = toplevel->handle->base->surface;
     return client;
   }
   if (auto* shell = registry.try_get<LayerShell>(entity)) {
-    client.type = UraSurfaceType::LayerShell;
+    client.type = SurfaceType::LayerShell;
     client.surface = shell->surface ? shell->surface->surface : nullptr;
     return client;
   }
   if (auto* popup = registry.try_get<Popup>(entity)) {
-    client.type = UraSurfaceType::Popup;
+    client.type = SurfaceType::Popup;
     client.surface =
       popup->xdg_popup ? popup->xdg_popup->base->surface : nullptr;
     return client;
   }
   if (auto* lock = registry.try_get<SessionLockSurface>(entity)) {
-    client.type = UraSurfaceType::SessionLock;
+    client.type = SurfaceType::SessionLock;
     client.surface = lock->surface ? lock->surface->surface : nullptr;
     return client;
   }
@@ -81,17 +81,17 @@ Client Client::from(wlr_surface* surface) {
   if (!surface)
     return client;
   switch (client.type) {
-    case UraSurfaceType::Toplevel:
+    case SurfaceType::Toplevel:
       if (auto* toplevel = Toplevel::from(surface))
         client.entity = toplevel->entity;
       break;
-    case UraSurfaceType::LayerShell:
+    case SurfaceType::LayerShell:
       client.entity = layer_shell::from_surface(world(), surface);
       break;
-    case UraSurfaceType::Popup:
+    case SurfaceType::Popup:
       client.entity = popup::from_surface(world(), surface);
       break;
-    case UraSurfaceType::SessionLock:
+    case SurfaceType::SessionLock:
       client.entity = session_lock::from_surface(world(), surface);
       break;
     default:

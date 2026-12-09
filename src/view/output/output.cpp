@@ -17,11 +17,11 @@
 #include "core/wayland_state.hpp"
 #include "ext_workspace.hpp"
 #include "internal/wlr_headers.hpp"
-#include "render/frame_renderer.hpp"
+#include "frame/renderer.hpp"
 #include "render/render_state.hpp"
-#include "scene/frame_planner.hpp"
-#include "scene/frame_profile.hpp"
-#include "scene/frame_scheduler.hpp"
+#include "frame/planner.hpp"
+#include "frame/profiler.hpp"
+#include "frame/scheduler.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
 #include "seat/cursor.hpp"
@@ -29,7 +29,7 @@
 #include "util/flexible.hpp"
 #include "util/rgb.hpp"
 #include "util/tag.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/layer_shell.hpp"
 #include "view/session_lock.hpp"
@@ -503,7 +503,7 @@ namespace output {
     }
 
     struct RecycleGuard {
-      UraFrameScheduler* scheduler;
+      FrameScheduler* scheduler;
       entt::entity output;
       FramePlan* plan;
 
@@ -533,10 +533,10 @@ namespace output {
       return;
     }
 
-    auto render_start = UraFrameProfiler::Clock::now();
+    auto render_start = FrameProfiler::Clock::now();
     bool rendered = render_frame(render_state().renderer, plan);
     profiler->record_render(
-      UraFrameProfiler::Clock::now() - render_start,
+      FrameProfiler::Clock::now() - render_start,
       plan.surfaces.size(),
       plan.damage.size(),
       plan.operations.size(),

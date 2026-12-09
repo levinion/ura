@@ -8,7 +8,7 @@
 #include "seat/tablet.hpp"
 #include "view/client.hpp"
 #include "internal/wlr_headers.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 #include "view/view_queries.hpp"
 
 namespace ura {

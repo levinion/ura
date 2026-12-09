@@ -10,7 +10,7 @@
 #include "internal/wlr_headers.hpp"
 #include "scene/scene.hpp"
 #include "view/client.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 #include "view/layer_shell.hpp"
 #include "view/output.hpp"
 #include "view/session_lock.hpp"
@@ -23,15 +23,15 @@ namespace {
     if (!surface)
       return entt::null;
     switch (get_surface_type(surface)) {
-      case UraSurfaceType::Toplevel:
+      case SurfaceType::Toplevel:
         if (auto* toplevel = toplevel::from_surface(world, surface))
           return toplevel->entity;
         break;
-      case UraSurfaceType::LayerShell:
+      case SurfaceType::LayerShell:
         return layer_shell::from_surface(world, surface);
-      case UraSurfaceType::Popup:
+      case SurfaceType::Popup:
         return popup::from_surface(world, surface);
-      case UraSurfaceType::SessionLock:
+      case SurfaceType::SessionLock:
         return session_lock::from_surface(world, surface);
       default:
         break;

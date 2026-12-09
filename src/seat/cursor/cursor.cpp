@@ -9,7 +9,7 @@
 #include "core/lua_state.hpp"
 #include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 #include "view/view_queries.hpp"
 #include "core/wl_callbacks.hpp"
 #include "seat/seat.hpp"
@@ -239,7 +239,7 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
   auto modifiers = seat_state().get_modifiers();
   auto id = util::construct_keybinding_id(
     modifiers,
-    util::UraKeybindingDeviceType::Mouse | event->button
+    util::KeybindingDeviceType::Mouse | event->button
   );
 
   auto args = flexible::create_table();
@@ -321,15 +321,15 @@ void CursorState::process_axis(wlr_pointer_axis_event* event) {
   uint32_t keycode = 0;
   if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
     if (event->delta < 0) {
-      keycode = util::UraKeyCodeExtra::WheelUp;
+      keycode = util::KeyCodeExtra::WheelUp;
     } else if (event->delta > 0) {
-      keycode = util::UraKeyCodeExtra::WheelDown;
+      keycode = util::KeyCodeExtra::WheelDown;
     }
   } else if (event->orientation == WL_POINTER_AXIS_HORIZONTAL_SCROLL) {
     if (event->delta < 0) {
-      keycode = util::UraKeyCodeExtra::WheelLeft;
+      keycode = util::KeyCodeExtra::WheelLeft;
     } else if (event->delta > 0) {
-      keycode = util::UraKeyCodeExtra::WheelRight;
+      keycode = util::KeyCodeExtra::WheelRight;
     }
   }
 
@@ -337,7 +337,7 @@ void CursorState::process_axis(wlr_pointer_axis_event* event) {
     auto modifiers = seat_state().get_modifiers();
     auto id = util::construct_keybinding_id(
       modifiers,
-      util::UraKeybindingDeviceType::Mouse | keycode
+      util::KeybindingDeviceType::Mouse | keycode
     );
 
     auto args = flexible::create_table();

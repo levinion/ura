@@ -247,7 +247,7 @@ namespace {
     uint32_t offset = 0;
     std::string block =
       "layout(std140, set = 0, binding = 0) uniform "
-      "UraEffectUniforms {\n";
+      "EffectUniforms {\n";
     block += "  vec2 texelSize;\n";
     offset = 8;
     std::unordered_map<std::string, uint32_t> uniform_offsets;

@@ -5,6 +5,8 @@
 
 #include <hierro/core/log.hpp>
 
+#include "frame/plugin.hpp"
+
 namespace ura {
 
 std::string_view DefaultPlugins::name() const {
@@ -35,6 +37,7 @@ hierro::PluginGroupBuilder DefaultPlugins::build() const {
     .add<WaylandPlugin>()
     .add<HierroRenderPlugin>()
     .add<ScenePlugin>()
+    .add<FramePlugin>()
     .add<ShellPlugin>()
     .add<SeatPlugin>()
     .add<IpcPlugin>()

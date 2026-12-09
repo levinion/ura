@@ -8,7 +8,7 @@
 #include "seat/seat.hpp"
 #include "view/client.hpp"
 #include "internal/wlr_headers.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 #include "view/view_queries.hpp"
 
 // TEXT INPUT V3
@@ -176,13 +176,13 @@ void on_input_method_grab_keyboard_destroy(wl_listener* listener, void* data) {
 
 void on_input_method_new_popup_surface(wl_listener* listener, void* data) {
   auto popup_surface = static_cast<wlr_input_popup_surface_v2*>(data);
-  auto popup = new UraInputMethodPopup {};
+  auto popup = new InputMethodPopup {};
 
   popup->popup_surface = popup_surface;
   popup->popup_surface->data = popup;
 
   auto focused = foreground_client(world());
-  if (!focused || focused->type != UraSurfaceType::Toplevel) {
+  if (!focused || focused->type != SurfaceType::Toplevel) {
     delete popup;
     return;
   }
@@ -214,7 +214,7 @@ void on_input_method_new_popup_surface(wl_listener* listener, void* data) {
 
 void on_input_method_popup_surface_destroy(wl_listener* listener, void* data) {
   auto input_popup =
-    wl_listeners().fetch<UraInputMethodPopup*>(listener);
+    wl_listeners().fetch<InputMethodPopup*>(listener);
   wl_listeners().remove(input_popup);
   std::erase(text_input_state().popups, input_popup);
   delete input_popup;
@@ -223,7 +223,7 @@ void on_input_method_popup_surface_destroy(wl_listener* listener, void* data) {
 
 void on_input_method_popup_surface_map(wl_listener* listener, void* data) {
   auto input_popup =
-    wl_listeners().fetch<UraInputMethodPopup*>(listener);
+    wl_listeners().fetch<InputMethodPopup*>(listener);
   auto active_text_input = text_input_state().get_active_text_input();
   if (!active_text_input)
     return;
@@ -237,7 +237,7 @@ void on_input_method_popup_surface_unmap(wl_listener* listener, void* data) {
 
 void on_input_method_popup_surface_commit(wl_listener* listener, void* data) {
   auto input_popup =
-    wl_listeners().fetch<UraInputMethodPopup*>(listener);
+    wl_listeners().fetch<InputMethodPopup*>(listener);
   if (!input_popup->popup_surface->surface->mapped)
     return;
   auto active_text_input = text_input_state().get_active_text_input();

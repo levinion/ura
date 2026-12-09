@@ -8,7 +8,7 @@
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
 #include "seat/seat_state.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 #include "view/output.hpp"
 
 namespace ura {

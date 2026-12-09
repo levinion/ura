@@ -5,6 +5,7 @@
 // wlroots header. Types passed by value (wlr_box / wlr_fbox) and the
 // wl_output_transform enum live in util/rect.hpp instead.
 
+struct wl_event_source;
 struct wlr_allocator;
 struct wlr_backend;
 struct wlr_buffer;

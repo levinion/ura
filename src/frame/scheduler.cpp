@@ -1,4 +1,4 @@
-#include "scene/frame_scheduler.hpp"
+#include "frame/scheduler.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -6,8 +6,8 @@
 
 #include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
-#include "scene/frame_profile.hpp"
-#include "scene/frame_world.hpp"
+#include "frame/profiler.hpp"
+#include "frame/extract.hpp"
 #include "view/output.hpp"
 
 namespace ura {
@@ -52,18 +52,15 @@ namespace {
 
 } // namespace
 
-UraFrameScheduler::UraFrameScheduler(
-  UraFramePlanner& planner,
-  UraFrameProfiler& profiler
-) :
+FrameScheduler::FrameScheduler(FramePlanner& planner, FrameProfiler& profiler) :
   planner(planner),
   profiler(profiler) {}
 
-UraFrameScheduler::~UraFrameScheduler() {
+FrameScheduler::~FrameScheduler() {
   this->shutdown();
 }
 
-void UraFrameScheduler::shutdown() {
+void FrameScheduler::shutdown() {
   for (auto& [output, retry] : this->retries) {
     (void)output;
     if (retry->source)
@@ -73,7 +70,7 @@ void UraFrameScheduler::shutdown() {
   this->retries.clear();
 }
 
-int UraFrameScheduler::handle_retry(void* data) {
+int FrameScheduler::handle_retry(void* data) {
   auto* retry = static_cast<RetryState*>(data);
   auto* out = ura::world().registry().try_get<Output>(retry->output);
   if (out && out->handle && out->handle->enabled)
@@ -81,7 +78,7 @@ int UraFrameScheduler::handle_retry(void* data) {
   return 0;
 }
 
-void UraFrameScheduler::schedule_retry(entt::entity output) {
+void FrameScheduler::schedule_retry(entt::entity output) {
   auto* out = ura::world().registry().try_get<Output>(output);
   if (!out || !out->handle || !out->handle->enabled)
     return;
@@ -112,7 +109,7 @@ void UraFrameScheduler::schedule_retry(entt::entity output) {
   wl_event_source_timer_update(retry.source, static_cast<int>(delay));
 }
 
-void UraFrameScheduler::cancel_retry(entt::entity output) {
+void FrameScheduler::cancel_retry(entt::entity output) {
   auto it = this->retries.find(output);
   if (it == this->retries.end())
     return;
@@ -121,46 +118,46 @@ void UraFrameScheduler::cancel_retry(entt::entity output) {
   this->retries.erase(it);
 }
 
-void UraFrameScheduler::invalidate() {
+void FrameScheduler::invalidate() {
   this->all_dirty = true;
   this->world_dirty = true;
 }
 
-void UraFrameScheduler::mark_output_dirty(entt::entity output) {
+void FrameScheduler::mark_output_dirty(entt::entity output) {
   (void)output;
   this->world_dirty = true;
 }
 
-void UraFrameScheduler::mark_output_damage(entt::entity output) {
+void FrameScheduler::mark_output_damage(entt::entity output) {
   (void)output;
 }
 
-void UraFrameScheduler::invalidate_output(entt::entity output) {
+void FrameScheduler::invalidate_output(entt::entity output) {
   this->cancel_retry(output);
-  this->pending_states.erase(output);
-  this->spare_plans.erase(output);
+  this->pending_outputs.erase(output);
+  this->spare_frames.erase(output);
   this->planner.reset_output(output);
   this->all_dirty = true;
   this->world_dirty = true;
 }
 
-void UraFrameScheduler::ensure_world() {
+void FrameScheduler::ensure_world() {
   if (!this->world_dirty)
     return;
   this->world_builder.build(this->world);
   this->world_dirty = false;
 }
 
-FramePlan UraFrameScheduler::take_spare(entt::entity output) {
-  auto it = this->spare_plans.find(output);
-  if (it == this->spare_plans.end())
+FramePlan FrameScheduler::take_spare(entt::entity output) {
+  auto it = this->spare_frames.find(output);
+  if (it == this->spare_frames.end())
     return {};
   auto plan = std::move(it->second);
-  this->spare_plans.erase(it);
+  this->spare_frames.erase(it);
   return plan;
 }
 
-void UraFrameScheduler::recycle(entt::entity output, FramePlan&& plan) {
+void FrameScheduler::recycle(entt::entity output, FramePlan&& plan) {
   if (output == entt::null)
     return;
   plan.output = nullptr;
@@ -176,34 +173,34 @@ void UraFrameScheduler::recycle(entt::entity output, FramePlan&& plan) {
   plan.full_redraw = false;
   plan.retained_buffers = nullptr;
   plan.allow_direct_scanout = false;
-  this->spare_plans[output] = std::move(plan);
+  this->spare_frames[output] = std::move(plan);
 }
 
-FramePlan UraFrameScheduler::take(entt::entity output) {
-  auto start = UraFrameProfiler::Clock::now();
+FramePlan FrameScheduler::take(entt::entity output) {
+  auto start = FrameProfiler::Clock::now();
   if (this->all_dirty || this->world_dirty) {
     this->ensure_world();
     this->all_dirty = false;
   }
-  auto after_world = UraFrameProfiler::Clock::now();
+  auto after_world = FrameProfiler::Clock::now();
 
   auto state = make_output_state(ura::world(), output);
   if (!state || !state->enabled) {
     this->planner.reset_output(output);
-    this->spare_plans.erase(output);
+    this->spare_frames.erase(output);
     return {};
   }
 
   auto* previous = this->planner.prepare_output(output);
-  UraFramePlanner::OutputState next;
+  FramePlanner::OutputState next;
   auto plan =
     this->planner
       .build(*state, *previous, next, this->world, this->take_spare(output));
-  auto after_plan = UraFrameProfiler::Clock::now();
+  auto after_plan = FrameProfiler::Clock::now();
   this->planner.finish_plan(output, plan);
-  auto after_merge = UraFrameProfiler::Clock::now();
+  auto after_merge = FrameProfiler::Clock::now();
 
-  this->pending_states[output] = std::move(next);
+  this->pending_outputs[output] = std::move(next);
 
   this->profiler.record_frame(
     after_world - start,
@@ -218,31 +215,31 @@ FramePlan UraFrameScheduler::take(entt::entity output) {
   return plan;
 }
 
-void UraFrameScheduler::commit(entt::entity output) {
+void FrameScheduler::commit(entt::entity output) {
   this->cancel_retry(output);
-  auto it = this->pending_states.find(output);
-  if (it == this->pending_states.end())
+  auto it = this->pending_outputs.find(output);
+  if (it == this->pending_outputs.end())
     return;
   this->planner.commit_state(output, std::move(it->second));
-  this->pending_states.erase(it);
+  this->pending_outputs.erase(it);
 }
 
-void UraFrameScheduler::abort_frame(entt::entity output) {
+void FrameScheduler::abort_frame(entt::entity output) {
   auto* out = ura::world().registry().try_get<Output>(output);
   if (!out || !out->handle || !out->handle->enabled) {
     this->invalidate_output(output);
     return;
   }
 
-  this->pending_states.erase(output);
+  this->pending_outputs.erase(output);
   this->planner.abort_frame(output);
   this->schedule_retry(output);
 }
 
-void UraFrameScheduler::remove(entt::entity output) {
+void FrameScheduler::remove(entt::entity output) {
   this->cancel_retry(output);
-  this->pending_states.erase(output);
-  this->spare_plans.erase(output);
+  this->pending_outputs.erase(output);
+  this->spare_frames.erase(output);
   this->planner.remove(output);
   this->all_dirty = true;
   this->world_dirty = true;

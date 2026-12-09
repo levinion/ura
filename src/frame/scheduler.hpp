@@ -4,23 +4,23 @@
 #include <unordered_map>
 
 #include "core/world_context.hpp"
-#include "scene/frame_plan.hpp"
-#include "scene/frame_world.hpp"
-#include "scene/frame_planner.hpp"
+#include "frame/plan.hpp"
+#include "frame/extract.hpp"
+#include "frame/planner.hpp"
 
 namespace ura {
 
-class UraFrameProfiler;
+class FrameProfiler;
 
 // Single-threaded frame stages:
 //   main: build the world snapshot when the scene is dirty
 //   main: lazily build one FramePlan per output on demand
 //   main: enter/leave, primary-output and frame-done bookkeeping
 //   main/GPU: render and commit one output plan
-class UraFrameScheduler {
+class FrameScheduler {
 public:
-  UraFrameScheduler(UraFramePlanner& planner, UraFrameProfiler& profiler);
-  ~UraFrameScheduler();
+  FrameScheduler(FramePlanner& planner, FrameProfiler& profiler);
+  ~FrameScheduler();
 
   FramePlan take(entt::entity output);
   void commit(entt::entity output);
@@ -47,15 +47,15 @@ private:
     uint32_t failures = 0;
   };
 
-  UraFramePlanner& planner;
-  UraFrameProfiler& profiler;
-  UraFrameWorldBuilder world_builder;
+  FramePlanner& planner;
+  FrameProfiler& profiler;
+  RenderSceneExtractor world_builder;
   FrameScene world;
 
   bool all_dirty = true;
   bool world_dirty = true;
-  std::unordered_map<entt::entity, FramePlan> spare_plans;
-  std::unordered_map<entt::entity, UraFramePlanner::OutputState> pending_states;
+  std::unordered_map<entt::entity, FramePlan> spare_frames;
+  std::unordered_map<entt::entity, FramePlanner::OutputState> pending_outputs;
   std::unordered_map<entt::entity, std::shared_ptr<RetryState>> retries;
 
   void ensure_world();
@@ -65,8 +65,8 @@ private:
   static int handle_retry(void* data);
 };
 
-inline UraFrameScheduler& frame_scheduler() {
-  return resource<UraFrameScheduler>();
+inline FrameScheduler& frame_scheduler() {
+  return resource<FrameScheduler>();
 }
 
 } // namespace ura

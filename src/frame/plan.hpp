@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <string_view>
 #include <utility>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <entt/entt.hpp>
@@ -146,6 +148,40 @@ struct FramePlan {
   // Set only for scene trees that have no additional compositor drawing
   // (borders, future scene rects, ...) outside the surface list.
   bool allow_direct_scanout = false;
+};
+
+using RenderSurface = FrameSurface;
+using RenderRect = FrameRect;
+using RenderOp = FrameOperation;
+using RenderScene = FrameScene;
+
+// Per-output compositor state. It lives on the Output entity so despawn and
+// teardown cannot leave cached plans, damage history or retry timers behind.
+struct OutputCompositorState {
+  bool needs_render = false;
+  bool damage_dirty = true;
+  bool scene_dirty = true;
+  bool force_full_redraw = true;
+
+  bool initialized = false;
+  wlr_box logical_box {};
+  float scale = 1.f;
+  enum wl_output_transform transform = WL_OUTPUT_TRANSFORM_NORMAL;
+  bool software_cursor = false;
+  std::unordered_set<wlr_surface*> entered_surfaces;
+  std::unordered_map<wlr_surface*, float> notified_scales;
+  std::vector<FrameSurface> previous_surfaces;
+  std::vector<FrameRect> previous_rects;
+  std::vector<wlr_box> orphan_damage;
+
+  std::vector<FrameSurface> scratch_surfaces;
+  std::vector<FrameRect> scratch_rects;
+  FramePlan plan;
+
+  wl_event_source* retry_source = nullptr;
+  uint32_t retry_failures = 0;
+
+  ~OutputCompositorState();
 };
 
 } // namespace ura

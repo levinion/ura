@@ -30,7 +30,7 @@ namespace session_lock {
 
 } // namespace session_lock
 
-class UraSessionLock {
+class SessionLock {
 public:
   wlr_session_lock_v1* lock = nullptr;
 };

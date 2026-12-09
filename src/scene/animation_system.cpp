@@ -471,6 +471,12 @@ void AnimationSystem::flush_pending_destroys() {
   }
 }
 
+std::vector<entt::entity> AnimationSystem::take_pending_destroys() {
+  auto pending = std::move(this->pending_destroy);
+  this->pending_destroy.clear();
+  return pending;
+}
+
 void AnimationSystem::set_destroy_callback(
   std::function<void(entt::entity)> callback
 ) {

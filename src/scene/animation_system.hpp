@@ -76,6 +76,7 @@ public:
   // Executes queued destroy_on_finish work. Must run outside the lifetime of
   // the FramePlan that is currently being committed.
   void flush_pending_destroys();
+  std::vector<entt::entity> take_pending_destroys();
 
 private:
   Scene& scene;

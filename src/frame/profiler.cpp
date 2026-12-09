@@ -1,4 +1,4 @@
-#include "scene/frame_profile.hpp"
+#include "frame/profiler.hpp"
 #include "core/log.hpp"
 
 #include <cstdlib>
@@ -7,18 +7,16 @@
 
 namespace ura {
 
-UraFrameProfiler::UraFrameProfiler() :
-  tracing(false),
-  last_report(Clock::now()) {
+FrameProfiler::FrameProfiler() : tracing(false), last_report(Clock::now()) {
   const char* value = getenv("URA_FRAME_PROFILE");
   this->tracing = value && std::strcmp(value, "0") != 0;
 }
 
-bool UraFrameProfiler::enabled() const {
+bool FrameProfiler::enabled() const {
   return this->tracing;
 }
 
-void UraFrameProfiler::add(Stat& stat, Clock::duration duration) {
+void FrameProfiler::add(Stat& stat, Clock::duration duration) {
   auto ns = static_cast<std::uint64_t>(
     std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count()
   );
@@ -28,17 +26,17 @@ void UraFrameProfiler::add(Stat& stat, Clock::duration duration) {
     stat.max_ns = ns;
 }
 
-double UraFrameProfiler::avg_ms(const Stat& stat) {
+double FrameProfiler::avg_ms(const Stat& stat) {
   if (stat.count == 0)
     return 0.0;
   return static_cast<double>(stat.total_ns) / stat.count / 1e6;
 }
 
-double UraFrameProfiler::max_ms(const Stat& stat) {
+double FrameProfiler::max_ms(const Stat& stat) {
   return static_cast<double>(stat.max_ns) / 1e6;
 }
 
-void UraFrameProfiler::record_frame(
+void FrameProfiler::record_frame(
   Clock::duration world,
   Clock::duration plan,
   Clock::duration merge,
@@ -61,7 +59,7 @@ void UraFrameProfiler::record_frame(
   this->operations += operations;
 }
 
-void UraFrameProfiler::record_render(
+void FrameProfiler::record_render(
   Clock::duration render,
   std::size_t surfaces,
   std::size_t damage_boxes,
@@ -82,12 +80,12 @@ void UraFrameProfiler::record_render(
     ++this->render_failures;
 }
 
-void UraFrameProfiler::record_skip() {
+void FrameProfiler::record_skip() {
   if (this->tracing)
     ++this->skipped;
 }
 
-void UraFrameProfiler::maybe_report() {
+void FrameProfiler::maybe_report() {
   if (!this->tracing)
     return;
   auto now = Clock::now();
@@ -137,7 +135,7 @@ void UraFrameProfiler::maybe_report() {
   this->reset();
 }
 
-void UraFrameProfiler::reset() {
+void FrameProfiler::reset() {
   this->world = {};
   this->plan = {};
   this->merge = {};

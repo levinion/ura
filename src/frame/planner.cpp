@@ -1,4 +1,4 @@
-#include "scene/frame_planner.hpp"
+#include "frame/planner.hpp"
 
 #include <algorithm>
 #include <unordered_map>
@@ -91,13 +91,12 @@ namespace {
 
 } // namespace
 
-UraFramePlanner::OutputState*
-UraFramePlanner::prepare_output(entt::entity output) {
+FramePlanner::OutputState* FramePlanner::prepare_output(entt::entity output) {
   this->scratches.try_emplace(output);
   return &this->outputs.try_emplace(output).first->second;
 }
 
-FramePlan UraFramePlanner::build(
+FramePlan FramePlanner::build(
   const OutputFrameState& output,
   const OutputState& previous,
   OutputState& next,
@@ -384,7 +383,7 @@ FramePlan UraFramePlanner::build(
   return plan;
 }
 
-void UraFramePlanner::commit_state(entt::entity output, OutputState&& next) {
+void FramePlanner::commit_state(entt::entity output, OutputState&& next) {
   auto it = this->outputs.find(output);
   if (it == this->outputs.end())
     return;
@@ -403,7 +402,7 @@ void UraFramePlanner::commit_state(entt::entity output, OutputState&& next) {
   it->second.notified_scales = std::move(scales);
 }
 
-void UraFramePlanner::abort_frame(entt::entity output) {
+void FramePlanner::abort_frame(entt::entity output) {
   auto it = this->outputs.find(output);
   if (it == this->outputs.end())
     return;

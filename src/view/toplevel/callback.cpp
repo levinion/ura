@@ -114,7 +114,7 @@ void on_activation_request_activate(wl_listener* listener, void* data) {
   auto event = static_cast<wlr_xdg_activation_v1_request_activate_event*>(data);
   auto surface = event->surface;
   auto client = Client::from(surface);
-  if (client.type == UraSurfaceType::Toplevel) {
+  if (client.type == SurfaceType::Toplevel) {
     auto toplevel = client.toplevel();
     toplevel->activate();
   }

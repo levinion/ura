@@ -1,4 +1,4 @@
-#include "scene/frame_world.hpp"
+#include "frame/extract.hpp"
 
 #include <array>
 #include <cmath>
@@ -21,6 +21,12 @@
 
 namespace ura {
 
+void extract_render_scene(hierro::World& world, FrameScene& out) {
+  (void)world;
+  RenderSceneExtractor extractor;
+  extractor.build(out);
+}
+
 namespace {
 
   int scaled_edge(double origin, double local, double scale) {
@@ -39,7 +45,7 @@ namespace {
 
 } // namespace
 
-void UraFrameWorldBuilder::collect_surface_cb(
+void RenderSceneExtractor::collect_surface_cb(
   wlr_surface* surface,
   int sx,
   int sy,
@@ -103,7 +109,7 @@ void UraFrameWorldBuilder::collect_surface_cb(
   context->scene->append_surface(std::move(item));
 }
 
-void UraFrameWorldBuilder::emit_toplevel_borders(
+void RenderSceneExtractor::emit_toplevel_borders(
   FrameScene& out,
   const Toplevel& toplevel,
   const SceneNode& node,
@@ -143,7 +149,7 @@ void UraFrameWorldBuilder::emit_toplevel_borders(
   add(-width, -width, width, h + 2 * width, 3);
 }
 
-void UraFrameWorldBuilder::emit_toplevel(
+void RenderSceneExtractor::emit_toplevel(
   FrameScene& out,
   const Scene& scene,
   entt::entity entity
@@ -219,7 +225,7 @@ void UraFrameWorldBuilder::emit_toplevel(
     out.surfaces[i].allow_direct_scanout = fullscreen;
 }
 
-void UraFrameWorldBuilder::emit_layer_shell(
+void RenderSceneExtractor::emit_layer_shell(
   FrameScene& out,
   const Scene& scene,
   entt::entity entity
@@ -264,7 +270,7 @@ void UraFrameWorldBuilder::emit_layer_shell(
   }
 }
 
-void UraFrameWorldBuilder::emit_session_lock(
+void RenderSceneExtractor::emit_session_lock(
   FrameScene& out,
   const Scene& scene,
   entt::entity entity
@@ -298,7 +304,7 @@ void UraFrameWorldBuilder::emit_session_lock(
   }
 }
 
-void UraFrameWorldBuilder::emit_frozen(
+void RenderSceneExtractor::emit_frozen(
   FrameScene& out,
   const Scene& scene,
   entt::entity entity,
@@ -362,7 +368,7 @@ void UraFrameWorldBuilder::emit_frozen(
   }
 }
 
-void UraFrameWorldBuilder::emit_entity(
+void RenderSceneExtractor::emit_entity(
   FrameScene& out,
   const Scene& scene,
   entt::entity entity,
@@ -382,7 +388,7 @@ void UraFrameWorldBuilder::emit_entity(
     emit_session_lock(out, scene, entity);
 }
 
-void UraFrameWorldBuilder::build(FrameScene& out) {
+void RenderSceneExtractor::build(FrameScene& out) {
   out.clear();
 
   out.locked = seat_state().locked;

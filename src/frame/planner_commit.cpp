@@ -1,4 +1,4 @@
-#include "scene/frame_planner.hpp"
+#include "frame/planner.hpp"
 
 #include <unordered_set>
 #include <vector>
@@ -10,7 +10,7 @@
 
 namespace ura {
 
-void UraFramePlanner::finish_plan(entt::entity output, FramePlan& plan) {
+void FramePlanner::finish_plan(entt::entity output, FramePlan& plan) {
   auto state_it = this->outputs.find(output);
   if (state_it == this->outputs.end())
     return;
@@ -97,7 +97,7 @@ void UraFramePlanner::finish_plan(entt::entity output, FramePlan& plan) {
   state.entered_surfaces = std::move(entered_surfaces);
 }
 
-void UraFramePlanner::reset_output(entt::entity output) {
+void FramePlanner::reset_output(entt::entity output) {
   auto it = this->outputs.find(output);
   if (it == this->outputs.end())
     return;
@@ -109,7 +109,7 @@ void UraFramePlanner::reset_output(entt::entity output) {
   it->second = OutputState {};
 }
 
-void UraFramePlanner::forget_surface(wlr_surface* surface) {
+void FramePlanner::forget_surface(wlr_surface* surface) {
   for (auto& [output, state] : this->outputs) {
     (void)output;
     state.entered_surfaces.erase(surface);
@@ -126,7 +126,7 @@ void UraFramePlanner::forget_surface(wlr_surface* surface) {
   }
 }
 
-void UraFramePlanner::remove(entt::entity output) {
+void FramePlanner::remove(entt::entity output) {
   auto it = this->outputs.find(output);
   if (it == this->outputs.end())
     return;

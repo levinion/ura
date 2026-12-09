@@ -1,4 +1,4 @@
-#include "render/frame_renderer.hpp"
+#include "frame/renderer.hpp"
 #include "render/backend.hpp"
 
 #include <cmath>
@@ -385,8 +385,7 @@ namespace {
         if (options) {
           group_textures.push_back(*options);
           group_items.push_back(
-            render::EffectGroupItem { .texture =
-                                                &group_textures.back() }
+            render::EffectGroupItem { .texture = &group_textures.back() }
           );
           group_surfaces.push_back(&item);
         }

@@ -13,12 +13,12 @@
 
 namespace ura::util {
 
-enum UraKeybindingDeviceType : uint32_t {
+enum KeybindingDeviceType : uint32_t {
   Keyboard = 0u,
   Mouse = 1u << 31,
 };
 
-enum UraKeyCodeExtra : uint32_t {
+enum KeyCodeExtra : uint32_t {
   WheelUp = 0x1001u,
   WheelDown = 0x1002u,
   WheelLeft = 0x1003u,
@@ -77,26 +77,26 @@ inline std::optional<uint64_t> get_keybinding_id(std::string_view pattern) {
     auto key = keys.back();
     // TODO: add more key event
     if (key == "mouseleft")
-      sym = UraKeybindingDeviceType::Mouse | BTN_LEFT;
+      sym = KeybindingDeviceType::Mouse | BTN_LEFT;
     else if (key == "mouseright")
-      sym = UraKeybindingDeviceType::Mouse | BTN_RIGHT;
+      sym = KeybindingDeviceType::Mouse | BTN_RIGHT;
     else if (key == "mousemiddle")
-      sym = UraKeybindingDeviceType::Mouse | BTN_MIDDLE;
+      sym = KeybindingDeviceType::Mouse | BTN_MIDDLE;
     else if (key == "mouseside")
-      sym = UraKeybindingDeviceType::Mouse | BTN_SIDE;
+      sym = KeybindingDeviceType::Mouse | BTN_SIDE;
     else if (key == "mouseextra")
-      sym = UraKeybindingDeviceType::Mouse | BTN_EXTRA;
+      sym = KeybindingDeviceType::Mouse | BTN_EXTRA;
     else if (key == "wheelup")
-      sym = UraKeybindingDeviceType::Mouse | (uint32_t)UraKeyCodeExtra::WheelUp;
+      sym = KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelUp;
     else if (key == "wheeldown")
       sym =
-        UraKeybindingDeviceType::Mouse | (uint32_t)UraKeyCodeExtra::WheelDown;
+        KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelDown;
     else if (key == "wheelleft")
       sym =
-        UraKeybindingDeviceType::Mouse | (uint32_t)UraKeyCodeExtra::WheelLeft;
+        KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelLeft;
     else if (key == "wheelright")
       sym =
-        UraKeybindingDeviceType::Mouse | (uint32_t)UraKeyCodeExtra::WheelRight;
+        KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelRight;
     else
       return {};
   }

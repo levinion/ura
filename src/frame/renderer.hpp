@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scene/frame_plan.hpp"
+#include "frame/plan.hpp"
 #include "wlr_fwd.hpp"
 
 namespace ura {

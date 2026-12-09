@@ -7,7 +7,7 @@ namespace ura::util {
 // Stable modifier bits used by the keybinding parser. The numeric values match
 // enum wlr_keyboard_modifier; keeping them here avoids exposing
 // <wlr/types/wlr_keyboard.h> through a public header.
-enum UraModifier : uint32_t {
+enum Modifier : uint32_t {
   ModifierShift = 1u << 0,
   ModifierCaps = 1u << 1,
   ModifierCtrl = 1u << 2,

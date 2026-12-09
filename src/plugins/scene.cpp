@@ -3,11 +3,11 @@
 #include "core/entity.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/events.hpp"
-#include "scene/frame_planner.hpp"
-#include "scene/frame_profile.hpp"
-#include "scene/frame_scheduler.hpp"
+#include "frame/planner.hpp"
+#include "frame/profiler.hpp"
+#include "frame/scheduler.hpp"
 #include "scene/scene.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/layer_shell.hpp"
 #include "view/output.hpp"
@@ -58,17 +58,13 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   app.add_event<SurfaceCommittedEvent>();
 
   auto& scene = world.ensure_resource<Scene>(world);
-  auto& animations = world.ensure_resource<AnimationSystem>(scene);
-  auto& planner = world.ensure_resource<UraFramePlanner>();
-  auto& profiler = world.ensure_resource<UraFrameProfiler>();
-  world.ensure_resource<UraFrameScheduler>(planner, profiler);
+  world.ensure_resource<AnimationSystem>(scene);
+  auto& planner = world.ensure_resource<FramePlanner>();
+  auto& profiler = world.ensure_resource<FrameProfiler>();
+  world.ensure_resource<FrameScheduler>(planner, profiler);
   world.ensure_resource<FrozenSurfaceStore>();
   world.ensure_resource<SurfaceTracker>(world);
   world.ensure_resource<OutputContextStore>();
-
-  animations.set_destroy_callback([world = &world](entt::entity entity) {
-    world->resource<FrozenSurfaceStore>().destroy_scene_entity(*world, entity);
-  });
 
   world.observe<SceneDirtyEvent>([](hierro::World& w, const SceneDirtyEvent&) {
     request_all_output_frames(w, true);
@@ -115,37 +111,11 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::PostUpdate,
       [](hierro::World& w) -> hierro::Status {
-        auto* events =
-          w.try_resource<hierro::Events<CloseAnimationFinishedEvent>>();
-        if (!events)
-          return hierro::Ok();
-
-        // previous() is the event buffer from the frame that already rendered
-        // the final sampled state. current() events wait for the next frame.
-        bool finished = false;
-        for (auto& event : events->previous()) {
-          (void)event;
-          finished = true;
-        }
-        if (finished) {
-          if (auto* animations = w.try_resource<AnimationSystem>())
-            animations->flush_pending_destroys();
-        }
-        return hierro::Ok();
-      }
-    )
-    .named("cleanup_closed_nodes_system");
-
-  app
-    .add_system(
-      hierro::Stage::PostUpdate,
-      [](hierro::World& w) -> hierro::Status {
         drain_output_frame_requests(w);
         return hierro::Ok();
       }
     )
-    .named("wake_dirty_outputs_system")
-    .after_system("cleanup_closed_nodes_system");
+    .named("wake_dirty_outputs_system");
 
   return hierro::Ok();
 }

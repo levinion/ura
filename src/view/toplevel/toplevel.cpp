@@ -22,7 +22,7 @@
 #include "seat/text_input.hpp"
 #include "core/lua.hpp"
 #include "view/frozen_surface_store.hpp"
-#include "view/frame_scheduling.hpp"
+#include "frame/scheduling.hpp"
 #include "view/surface_tracker.hpp"
 #include "view/view_queries.hpp"
 

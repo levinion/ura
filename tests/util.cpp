@@ -57,8 +57,8 @@ bool test_keybinding_parser() {
     && wheel
     == construct_keybinding_id(
          0,
-         UraKeybindingDeviceType::Mouse
-           | static_cast<uint32_t>(UraKeyCodeExtra::WheelUp)
+         KeybindingDeviceType::Mouse
+           | static_cast<uint32_t>(KeyCodeExtra::WheelUp)
     )
     && !get_keybinding_id("ctrl+not-a-key")
     && !get_keybinding_id("super+unknown-mod+a");

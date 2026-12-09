@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "render/frame_renderer.hpp"
+#include "frame/renderer.hpp"
 #include "render/backend.hpp"
 #include "internal/wlr_headers.hpp"
 

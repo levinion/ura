@@ -78,7 +78,7 @@ test('ura-animation-rotation', animation_tests, args: ['rotation'])
 frame_planner_tests = executable(
   'ura-frame-planner-tests',
   'frame_planner.cpp',
-  '../src/scene/frame_planner.cpp',
+  '../src/frame/planner.cpp',
   dependencies: test_deps,
   include_directories: test_includes,
 )
@@ -100,7 +100,7 @@ test('ura-core-dispatcher-timeout', util_tests, args: ['dispatcher-timeout'], ti
 hierro_renderer_tests = executable(
   'ura-hierro-renderer-tests',
   'hierro_renderer.cpp',
-  '../src/render/frame_renderer.cpp',
+  '../src/frame/renderer.cpp',
   backend_sources,
   backend_generated,
   dependencies: test_deps,
@@ -111,7 +111,7 @@ test('ura-hierro-renderer', hierro_renderer_tests, timeout: 120)
 frame_renderer_tests = executable(
   'ura-frame-renderer-tests',
   'frame_renderer.cpp',
-  '../src/render/frame_renderer.cpp',
+  '../src/frame/renderer.cpp',
   backend_sources,
   backend_generated,
   dependencies: test_deps,
