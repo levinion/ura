@@ -16,6 +16,7 @@ extern "C" {
 #include <wlr/types/wlr_damage_ring.h>
 }
 
+#include "core/entity_view.hpp"
 #include "core/world_context.hpp"
 #include "frame/plan.hpp"
 #include "util/rect.hpp"
@@ -23,7 +24,7 @@ extern "C" {
 #include "scene/layer.hpp"
 #include "util/tag.hpp"
 #include "wlr_fwd.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 
 namespace ura {
 
@@ -34,7 +35,7 @@ struct OutputContext {
 };
 
 struct Output {
-  WlListenerGroup listeners;
+  wlr::SignalGroup listeners;
   wlr_output* handle = nullptr;
   std::string name;
   std::array<float, 4> background_color { { 0.f, 0.f, 0.f, 1.f } };
@@ -109,5 +110,62 @@ namespace output {
   restore_context(hierro::World& world, entt::entity entity);
 
 } // namespace output
+
+class OutputView: public EntityView {
+public:
+  using EntityView::EntityView;
+
+  static OutputView spawn(hierro::World& world, wlr_output* output) {
+    return OutputView(world, output::spawn(world, output));
+  }
+
+  static OutputView from_wlr(hierro::World& world, wlr_output* output) {
+    return OutputView(world, output::find_by_wlr(world, output));
+  }
+
+  static OutputView from_name(hierro::World& world, std::string_view name) {
+    return OutputView(world, output::find_by_name(world, name));
+  }
+
+  static OutputView from_id(hierro::World& world, uint64_t id) {
+    return OutputView(world, output::find_by_id(world, id));
+  }
+
+  static OutputView current(hierro::World& world) {
+    return OutputView(world, output::current(world));
+  }
+
+  void set_scale(float scale) const {
+    output::set_scale(this->world(), this->entity(), scale);
+  }
+
+  float scale() const {
+    return output::scale(this->world(), this->entity());
+  }
+
+  Rect<int> logical_geometry() const {
+    return output::logical_geometry(this->world(), this->entity());
+  }
+
+  Rect<int> usable_geometry() const {
+    return this->get<Output>().usable_area;
+  }
+
+  void commit(const RenderScene& scene) const {
+    output::commit(this->world(), this->entity(), scene);
+  }
+
+  void set_dpms(bool enabled) const {
+    output::set_dpms_mode(this->world(), this->entity(), enabled);
+  }
+
+  void set_tags(std::vector<Tag> tags) const {
+    output::set_tags(this->world(), this->entity(), std::move(tags));
+  }
+
+  void destroy() const {
+    output::destroy(this->world(), this->entity());
+  }
+};
 
 } // namespace ura

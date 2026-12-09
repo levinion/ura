@@ -1,3 +1,4 @@
+#include "core/wlr.hpp"
 #include "render/internal/renderer.hpp"
 #include "core/log.hpp"
 
@@ -303,7 +304,7 @@ RenderPass* RenderPass::begin(
       : nullptr;
     pass->signal_point = options->signal_point;
     if (options->timer)
-      pass->timer = wl_container_of(options->timer, pass->timer, base);
+      pass->timer = URA_WL_CONTAINER_OF(options->timer, RenderTimer, base);
   }
 
   pass->target = renderer.get_or_create_buffer(buffer);

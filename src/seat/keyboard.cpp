@@ -1,9 +1,9 @@
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/wayland_state.hpp"
 #include "core/lua.hpp"
 #include "seat/seat.hpp"
 #include "core/runtime_state.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/lua.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
@@ -12,7 +12,7 @@
 #include "seat/keyboard.hpp"
 #include <wayland-server-protocol.h>
 #include "internal/wlr_headers.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 
@@ -35,15 +35,10 @@ void Keyboard::init(wlr_input_device* device) {
   // set repeat rate
   wlr_keyboard_set_repeat_info(keyboard, 40, 300);
   // register callbacks
-  this->listeners.register_callback(
-    &keyboard->events.modifiers,
-    on_keyboard_modifiers,
-    data
-  );
   this->listeners
-    .register_callback(&keyboard->events.key, on_keyboard_key, data);
-  this->listeners
-    .register_callback(&device->events.destroy, on_keyboard_destroy, data);
+    .connect(&keyboard->events.modifiers, on_keyboard_modifiers, data);
+  this->listeners.connect(&keyboard->events.key, on_keyboard_key, data);
+  this->listeners.connect(&device->events.destroy, on_keyboard_destroy, data);
   // attach this keyboard to seat
   wlr_seat_set_keyboard(seat_state().seat, keyboard);
 }
@@ -223,8 +218,8 @@ namespace keyboard {
 #include "core/entity.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat.hpp"
-#include "protocols/callbacks.hpp"
-#include "core/wl_listeners.hpp"
+#include "protocols/protocols.hpp"
+#include "core/wlr.hpp"
 #include "seat/seat.hpp"
 #include "seat/keyboard.hpp"
 #include "internal/wlr_headers.hpp"
@@ -233,7 +228,7 @@ namespace ura {
 
 namespace {
   entt::entity keyboard_entity(wl_listener* listener) {
-    return entity_from_userdata(wl_listeners().fetch<void*>(listener));
+    return entity_from_userdata(wlr::signals().fetch<void*>(listener));
   }
 } // namespace
 
@@ -255,7 +250,7 @@ void on_keyboard_destroy(struct wl_listener* listener, void* data) {
   (void)data;
   auto entity = keyboard_entity(listener);
   if (auto* keyboard = world().registry().try_get<Keyboard>(entity))
-    keyboard->listeners = WlListenerGroup {};
+    keyboard->listeners = wlr::SignalGroup {};
   destroy_entity(world(), entity);
   seat_state().update_capability();
 }
@@ -274,7 +269,7 @@ void on_new_virtual_keyboard(wl_listener* listener, void* data) {
 
 void on_new_keyboard_shortcuts_inhibitor(wl_listener* listener, void* data) {
   auto inhibitor = static_cast<wlr_keyboard_shortcuts_inhibitor_v1*>(data);
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &inhibitor->events.destroy,
     on_keyboard_shortcuts_inhibitor_destroy,
     inhibitor
@@ -288,10 +283,10 @@ void on_keyboard_shortcuts_inhibitor_destroy(
   void* data
 ) {
   auto inhibitor =
-    wl_listeners().fetch<wlr_keyboard_shortcuts_inhibitor_v1*>(listener);
+    wlr::signals().fetch<wlr_keyboard_shortcuts_inhibitor_v1*>(listener);
   wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
   seat_state().keyboard_shortcuts_inhibited = false;
-  wl_listeners().remove(inhibitor);
+  wlr::signals().remove(inhibitor);
 }
 
 } // namespace ura

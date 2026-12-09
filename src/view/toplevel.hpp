@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/entity.hpp"
+#include "core/entity_view.hpp"
 #include "scene/components.hpp"
 #include "wlr_fwd.hpp"
 #include "util/rect.hpp"
@@ -8,7 +9,7 @@
 #include <array>
 #include <string>
 #include <string_view>
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 
 namespace ura {
 
@@ -40,7 +41,7 @@ struct PendingCloseAnimation {
 };
 
 struct Toplevel {
-  WlListenerGroup listeners;
+  wlr::SignalGroup listeners;
 
 public:
   entt::entity entity { entt::null };
@@ -278,4 +279,101 @@ namespace toplevel {
   );
 } // namespace toplevel
 
+class ToplevelView: public EntityView {
+public:
+  using EntityView::EntityView;
+
+  static ToplevelView spawn(hierro::World& world, wlr_xdg_toplevel* handle) {
+    return ToplevelView(world, toplevel::spawn(world, handle));
+  }
+
+  static ToplevelView from_id(hierro::World& world, uint64_t id) {
+    auto* result = toplevel::from_id(world, id);
+    return result ? ToplevelView(world, result->entity) : ToplevelView {};
+  }
+
+  void commit() const {
+    toplevel::commit(this->world(), this->entity());
+  }
+
+  void focus() const {
+    toplevel::focus(this->world(), this->entity());
+  }
+
+  void unfocus() const {
+    toplevel::unfocus(this->world(), this->entity());
+  }
+
+  void close() const {
+    toplevel::close(this->world(), this->entity());
+  }
+
+  void map() const {
+    toplevel::map(this->world(), this->entity());
+  }
+
+  void unmap() const {
+    toplevel::unmap(this->world(), this->entity());
+  }
+
+  void activate() const {
+    toplevel::activate(this->world(), this->entity());
+  }
+
+  void destroy() const {
+    toplevel::destroy(this->world(), this->entity());
+  }
+
+  std::string title() const {
+    return toplevel::title(this->world(), this->entity());
+  }
+
+  std::string app_id() const {
+    return toplevel::app_id(this->world(), this->entity());
+  }
+
+  void set_title(std::string value) const {
+    toplevel::set_title(this->world(), this->entity(), std::move(value));
+  }
+
+  void set_app_id(std::string value) const {
+    toplevel::set_app_id(this->world(), this->entity(), std::move(value));
+  }
+
+  bool mapped() const {
+    return toplevel::mapped(this->world(), this->entity());
+  }
+
+  bool is_focused() const {
+    return toplevel::is_focused(this->world(), this->entity());
+  }
+
+  void set_z_index(int z) const {
+    toplevel::set_z_index(this->world(), this->entity(), z);
+  }
+
+  void set_fullscreen(bool flag) const {
+    toplevel::set_fullscreen(this->world(), this->entity(), flag);
+  }
+
+  bool is_fullscreen() const {
+    return toplevel::is_fullscreen(this->world(), this->entity());
+  }
+
+  void set_maximized(bool flag) const {
+    toplevel::set_maximized(this->world(), this->entity(), flag);
+  }
+
+  bool is_maximized() const {
+    return toplevel::is_maximized(this->world(), this->entity());
+  }
+
+  entt::entity output_entity() const {
+    return toplevel::output_entity(this->world(), this->entity());
+  }
+
+  void update_output() const {
+    toplevel::update_output(this->world(), this->entity());
+  }
+};
 } // namespace ura

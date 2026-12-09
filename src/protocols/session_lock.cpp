@@ -1,10 +1,10 @@
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "protocols/protocols.hpp"
 
 #include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "plugins/plugins.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "seat/seat.hpp"
 
 namespace ura {
@@ -26,10 +26,10 @@ hierro::Status SessionLockPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = app.world().ensure_resource<SessionLockProtocolState>();
-  auto& listeners = wl_listeners();
+  auto& listeners = wlr::signals();
   state.session_lock_manager =
     wlr_session_lock_manager_v1_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.session_lock_manager->events.new_lock,
     on_new_session_lock,
     nullptr
@@ -37,7 +37,7 @@ hierro::Status SessionLockPlugin::build(hierro::App& app) {
 
   state.idle_notifier = wlr_idle_notifier_v1_create(wayland->display);
   state.idle_inhibit_manager = wlr_idle_inhibit_v1_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.idle_inhibit_manager->events.new_inhibitor,
     on_new_idle_inhibitor,
     nullptr

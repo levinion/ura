@@ -1,7 +1,7 @@
 #include "plugins/plugins.hpp"
 
 #include "core/entity.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "seat/cursor.hpp"

@@ -9,7 +9,7 @@
 #include "util/flexible.hpp"
 #include "internal/wlr_headers.hpp"
 #include "util/rgb.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat.hpp"
 #include "core/lua.hpp"
@@ -17,7 +17,7 @@
 #include "core/entity.hpp"
 #include "view/output.hpp"
 #include "ext_workspace.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
 #include "core/lua.hpp"
@@ -25,7 +25,7 @@
 #include "frame/plugin.hpp"
 #include "protocols/surface_extensions.hpp"
 #include "view/view_queries.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 
@@ -120,47 +120,44 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
 
   // register callback
   {
-    this->listeners.register_callback(
+    this->listeners.connect(
       &xdg_toplevel->base->surface->events.map,
       on_toplevel_map,
       entity_data
     );
-    this->listeners.register_callback(
+    this->listeners.connect(
       &xdg_toplevel->base->surface->events.unmap,
       on_toplevel_unmap,
       entity_data
     );
-    this->listeners.register_callback(
+    this->listeners.connect(
       &xdg_toplevel->base->surface->events.commit,
       on_toplevel_commit,
       entity_data
     );
-    this->listeners.register_callback(
-      &xdg_toplevel->events.destroy,
-      on_toplevel_destroy,
-      entity_data
-    );
-    // this->listeners.register_callback(
+    this->listeners
+      .connect(&xdg_toplevel->events.destroy, on_toplevel_destroy, entity_data);
+    // this->listeners.connect(
     //   &xdg_toplevel->events.request_resize,
     //   on_toplevel_request_resize,
     //   toplevel
     // );
-    this->listeners.register_callback(
+    this->listeners.connect(
       &xdg_toplevel->events.request_maximize,
       on_toplevel_request_maximize,
       entity_data
     );
-    this->listeners.register_callback(
+    this->listeners.connect(
       &xdg_toplevel->events.request_fullscreen,
       on_toplevel_request_fullscreen,
       entity_data
     );
-    this->listeners.register_callback(
+    this->listeners.connect(
       &xdg_toplevel->events.set_app_id,
       on_toplevel_set_app_id,
       entity_data
     );
-    this->listeners.register_callback(
+    this->listeners.connect(
       &xdg_toplevel->events.set_title,
       on_toplevel_set_title,
       entity_data
@@ -173,12 +170,12 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
   );
   this->foreign_handle->data = entity_to_userdata(this->entity);
 
-  this->listeners.register_callback(
+  this->listeners.connect(
     &this->foreign_handle->events.request_fullscreen,
     on_foreign_toplevel_handle_request_fullscreen,
     entity_data
   );
-  this->listeners.register_callback(
+  this->listeners.connect(
     &this->foreign_handle->events.request_activate,
     on_foreign_toplevel_handle_request_activate,
     entity_data
@@ -187,7 +184,7 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
 
 void Toplevel::destroy() {
   this->destroying = true;
-  this->listeners = WlListenerGroup {};
+  this->listeners = wlr::SignalGroup {};
   this->cancel_transition_timer();
   if (this->icon) {
     wlr_xdg_toplevel_icon_v1_unref(this->icon);
@@ -918,18 +915,21 @@ std::vector<std::array<int, 3>> Toplevel::icon_buffers() {
   if (!this->icon)
     return buffers;
 
-  wlr_xdg_toplevel_icon_v1_buffer* buffer = nullptr;
-  wl_list_for_each(buffer, &this->icon->buffers, link) {
-    if (!buffer->buffer)
-      continue;
-    buffers.push_back(
-      std::array<int, 3> {
-        buffer->buffer->width,
-        buffer->buffer->height,
-        buffer->scale,
-      }
-    );
-  }
+  wlr::for_each<wlr_xdg_toplevel_icon_v1_buffer>(
+    &this->icon->buffers,
+    &wlr_xdg_toplevel_icon_v1_buffer::link,
+    [&](wlr_xdg_toplevel_icon_v1_buffer& buffer) {
+      if (!buffer.buffer)
+        return;
+      buffers.push_back(
+        std::array<int, 3> {
+          buffer.buffer->width,
+          buffer.buffer->height,
+          buffer.scale,
+        }
+      );
+    }
+  );
   return buffers;
 }
 
@@ -1108,10 +1108,11 @@ void Toplevel::schedule_transition_timeout(uint64_t generation) {
 }
 
 void Toplevel::dismiss_popups() {
-  wlr_xdg_popup *_popup, *tmp;
-  wl_list_for_each_safe(_popup, tmp, &this->handle->base->popups, link) {
-    wlr_xdg_popup_destroy(_popup);
-  }
+  wlr::for_each_safe<wlr_xdg_popup>(
+    &this->handle->base->popups,
+    &wlr_xdg_popup::link,
+    [](wlr_xdg_popup& popup) { wlr_xdg_popup_destroy(&popup); }
+  );
 }
 
 uint64_t Toplevel::id() const {
@@ -1639,11 +1640,11 @@ namespace toplevel {
 
 } // namespace ura
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/entity.hpp"
 #include "core/lua.hpp"
 #include "core/lua.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "util/flexible.hpp"
@@ -1654,7 +1655,7 @@ namespace ura {
 namespace {
 
   Toplevel* toplevel_from_listener(wl_listener* listener) {
-    auto entity = entity_from_userdata(wl_listeners().fetch<void*>(listener));
+    auto entity = entity_from_userdata(wlr::signals().fetch<void*>(listener));
     return world().registry().try_get<Toplevel>(entity);
   }
 
@@ -1745,7 +1746,7 @@ void on_toplevel_set_title(wl_listener* listener, void* data) {
 
 } // namespace ura
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "view/client.hpp"
 #include "view/toplevel.hpp"
 #include "internal/wlr_headers.hpp"
@@ -1763,8 +1764,8 @@ void on_activation_request_activate(wl_listener* listener, void* data) {
 } // namespace ura
 
 #include "core/runtime_state.hpp"
-#include "protocols/callbacks.hpp"
-#include "core/wl_listeners.hpp"
+#include "protocols/protocols.hpp"
+#include "core/wlr.hpp"
 #include "view/toplevel.hpp"
 #include "internal/wlr_headers.hpp"
 
@@ -1775,12 +1776,12 @@ void on_new_toplevel_decoration(wl_listener* listener, void* data) {
   auto toplevel = Toplevel::from(toplevel_decoration->toplevel->base->surface);
   toplevel->decoration = toplevel_decoration;
 
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &toplevel_decoration->events.request_mode,
     on_toplevel_decoration_request_mode,
     toplevel_decoration
   );
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &toplevel_decoration->events.destroy,
     on_toplevel_decoration_destroy,
     toplevel_decoration
@@ -1796,13 +1797,13 @@ void on_new_toplevel_decoration(wl_listener* listener, void* data) {
 
 void on_toplevel_decoration_destroy(wl_listener* listener, void* data) {
   auto toplevel_decoration =
-    wl_listeners().fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
-  wl_listeners().remove(toplevel_decoration);
+    wlr::signals().fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
+  wlr::signals().remove(toplevel_decoration);
 }
 
 void on_toplevel_decoration_request_mode(wl_listener* listener, void* data) {
   auto toplevel_decoration =
-    wl_listeners().fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
+    wlr::signals().fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
   auto toplevel = Toplevel::from(toplevel_decoration->toplevel->base->surface);
   if (toplevel->handle->base->initialized) {
     wlr_xdg_toplevel_decoration_v1_set_mode(
@@ -1814,12 +1815,12 @@ void on_toplevel_decoration_request_mode(wl_listener* listener, void* data) {
 
 void on_new_server_decoration(wl_listener* listener, void* data) {
   auto server_decoration = static_cast<wlr_server_decoration*>(data);
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &server_decoration->events.mode,
     on_server_decoration_mode,
     server_decoration
   );
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &server_decoration->events.destroy,
     on_server_decoration_destroy,
     server_decoration
@@ -1832,8 +1833,8 @@ void on_server_decoration_mode(wl_listener* listener, void* data) {
 
 void on_server_decoration_destroy(wl_listener* listener, void* data) {
   auto server_decoration =
-    wl_listeners().fetch<wlr_server_decoration*>(listener);
-  wl_listeners().remove(server_decoration);
+    wlr::signals().fetch<wlr_server_decoration*>(listener);
+  wlr::signals().remove(server_decoration);
 }
 
 } // namespace ura
@@ -1844,7 +1845,7 @@ void on_server_decoration_destroy(wl_listener* listener, void* data) {
 #include "core/world_context.hpp"
 #include "core/lua.hpp"
 #include "internal/wlr_headers.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/lua.hpp"
 
 namespace ura {

@@ -1,11 +1,11 @@
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "protocols/protocols.hpp"
 
 #include "core/schedules.hpp"
 #include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "plugins/plugins.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "scene/events.hpp"
 #include "view/output.hpp"
 
@@ -31,13 +31,10 @@ hierro::Status OutputProtocolPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = app.world().ensure_resource<OutputProtocolState>();
-  auto& listeners = wl_listeners();
-  listeners.register_callback(
-    &wayland->backend->events.new_output,
-    on_new_output,
-    nullptr
-  );
-  listeners.register_callback(
+  auto& listeners = wlr::signals();
+  listeners
+    .connect(&wayland->backend->events.new_output, on_new_output, nullptr);
+  listeners.connect(
     &wayland->output_layout->events.change,
     on_output_layout_change,
     nullptr
@@ -45,14 +42,14 @@ hierro::Status OutputProtocolPlugin::build(hierro::App& app) {
 
   wlr_xdg_output_manager_v1_create(wayland->display, wayland->output_layout);
   state.output_manager = wlr_output_manager_v1_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.output_manager->events.apply,
     on_output_manager_apply,
     nullptr
   );
   state.output_power_manager =
     wlr_output_power_manager_v1_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.output_power_manager->events.set_mode,
     on_output_power_manager_set_mode,
     nullptr

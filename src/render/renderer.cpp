@@ -1,3 +1,4 @@
+#include "core/wlr.hpp"
 #include "render/internal/renderer.hpp"
 #include "core/log.hpp"
 #include "ura_quad_shaders.hpp"
@@ -184,7 +185,7 @@ namespace {
   }
 
   int timer_get_duration_ns(wlr_render_timer* timer) {
-    RenderTimer* render_timer = wl_container_of(timer, render_timer, base);
+    auto* render_timer = URA_WL_CONTAINER_OF(timer, RenderTimer, base);
     if (render_timer->end.tv_sec == 0 && render_timer->end.tv_nsec == 0)
       return -1;
     time_t sec = render_timer->end.tv_sec - render_timer->start.tv_sec;
@@ -193,7 +194,7 @@ namespace {
   }
 
   void timer_destroy(wlr_render_timer* timer) {
-    RenderTimer* render_timer = wl_container_of(timer, render_timer, base);
+    auto* render_timer = URA_WL_CONTAINER_OF(timer, RenderTimer, base);
     delete render_timer;
   }
 
@@ -270,17 +271,15 @@ Renderer::Renderer() {
 }
 
 Renderer::~Renderer() {
-  Texture* texture;
-  Texture* texture_tmp;
-  wl_list_for_each_safe(texture, texture_tmp, &this->textures, link) {
-    delete texture;
-  }
+  wlr::for_each_safe<Texture>(
+    &this->textures,
+    &Texture::link,
+    [](Texture& texture) { delete &texture; }
+  );
 
-  Buffer* buffer;
-  Buffer* buffer_tmp;
-  wl_list_for_each_safe(buffer, buffer_tmp, &this->buffers, link) {
-    delete buffer;
-  }
+  wlr::for_each_safe<Buffer>(&this->buffers, &Buffer::link, [](Buffer& buffer) {
+    delete &buffer;
+  });
 
   this->effects.reset();
 

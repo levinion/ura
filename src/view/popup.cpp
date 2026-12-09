@@ -3,9 +3,9 @@
 #include <cmath>
 #include <string>
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/entity.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "scene/scene.hpp"
@@ -15,7 +15,7 @@
 #include "view/output.hpp"
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 namespace {
@@ -60,10 +60,11 @@ namespace {
     auto* popup = world.registry().try_get<Popup>(entity);
     if (!popup || !popup->xdg_popup)
       return;
-    wlr_xdg_popup* child;
-    wlr_xdg_popup* tmp;
-    wl_list_for_each_safe(child, tmp, &popup->xdg_popup->base->popups, link)
-      wlr_xdg_popup_destroy(child);
+    wlr::for_each_safe<wlr_xdg_popup>(
+      &popup->xdg_popup->base->popups,
+      &wlr_xdg_popup::link,
+      [](wlr_xdg_popup& child) { wlr_xdg_popup_destroy(&child); }
+    );
     (void)world;
   }
 
@@ -86,12 +87,12 @@ namespace popup {
     if (xdg_popup->base->surface)
       xdg_popup->base->surface->data = data;
 
-    world.registry().get<Popup>(entity).listeners.register_callback(
+    world.registry().get<Popup>(entity).listeners.connect(
       &xdg_popup->base->surface->events.commit,
       on_popup_commit,
       data
     );
-    world.registry().get<Popup>(entity).listeners.register_callback(
+    world.registry().get<Popup>(entity).listeners.connect(
       &xdg_popup->events.destroy,
       on_popup_destroy,
       data
@@ -196,7 +197,7 @@ namespace popup {
     auto* popup = world.registry().try_get<Popup>(entity);
     if (!popup)
       return;
-    popup->listeners = WlListenerGroup {};
+    popup->listeners = wlr::SignalGroup {};
     dismiss_popups(world, entity);
     destroy_entity(world, entity);
     request_all_output_frames(world, true);
@@ -210,9 +211,9 @@ namespace popup {
 } // namespace popup
 } // namespace ura
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/entity.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "view/popup.hpp"
@@ -221,7 +222,7 @@ namespace ura {
 namespace {
 
   entt::entity entity_from_listener(wl_listener* listener) {
-    return entity_from_userdata(wl_listeners().fetch<void*>(listener));
+    return entity_from_userdata(wlr::signals().fetch<void*>(listener));
   }
 
 } // namespace

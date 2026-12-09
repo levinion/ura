@@ -1,3 +1,4 @@
+#include "core/wlr.hpp"
 #include "core/ipc.hpp"
 #include "ura-ipc-protocol.h"
 #include "core/lua.hpp"
@@ -42,7 +43,8 @@ void ura_ipc_bind(
 }
 
 void handle_display_destroy(wl_listener* listener, void* data) {
-  ura_ipc* ipc = wl_container_of(listener, ipc, WLR_PRIVATE.display_destroy);
+  auto* ipc =
+    URA_WL_CONTAINER_OF(listener, ura_ipc, WLR_PRIVATE.display_destroy);
   wl_signal_emit(&ipc->events.destroy, ipc);
   wl_global_destroy(ipc->global);
   delete ipc;

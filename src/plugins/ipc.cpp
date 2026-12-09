@@ -1,9 +1,9 @@
 #include "plugins/plugins.hpp"
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/ipc.hpp"
 #include "core/runtime_state.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "internal/wlr_headers.hpp"
 #include "core/wayland_state.hpp"
 
@@ -27,8 +27,8 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
   state.ipc = ura_ipc_create(wayland->display);
   if (!state.ipc)
     return hierro::ResourceExhausted("failed to create ura IPC global");
-  wl_listeners()
-    .register_callback(&state.ipc->events.request, on_ura_ipc_request, nullptr);
+  wlr::signals()
+    .connect(&state.ipc->events.request, on_ura_ipc_request, nullptr);
   app
     .add_system(
       hierro::Stage::Shutdown,

@@ -1,3 +1,4 @@
+#include "core/wlr.hpp"
 #include "render/internal/renderer.hpp"
 #include "core/log.hpp"
 
@@ -9,7 +10,7 @@ namespace ura::render::hierro_backend {
 namespace {
 
   void destroy_buffer(wlr_addon* addon) {
-    Buffer* buffer = wl_container_of(addon, buffer, addon);
+    auto* buffer = URA_WL_CONTAINER_OF(addon, Buffer, addon);
     delete buffer;
   }
 
@@ -487,7 +488,7 @@ Buffer* Renderer::get_or_create_buffer(wlr_buffer* buffer) {
 
   wlr_addon* addon = wlr_addon_find(&buffer->addons, this, &buffer_addon_impl);
   if (addon) {
-    Buffer* existing = wl_container_of(addon, existing, addon);
+    auto* existing = URA_WL_CONTAINER_OF(addon, Buffer, addon);
     return existing;
   }
 

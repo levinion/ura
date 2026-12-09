@@ -7,12 +7,12 @@
 #include <utility>
 #include <vector>
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/entity.hpp"
 #include "core/log.hpp"
 #include "core/lua.hpp"
 #include "core/lua.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "core/wayland_state.hpp"
 #include "ext_workspace.hpp"
@@ -38,20 +38,24 @@
 #include "protocols/surface_extensions.hpp"
 #include "view/toplevel.hpp"
 #include "view/view_queries.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 namespace {
 
   bool has_software_cursor(wlr_output* output) {
-    wlr_output_cursor* cursor;
-    wl_list_for_each(cursor, &output->cursors, link) {
-      if (
-        cursor->enabled && cursor->visible && cursor != output->hardware_cursor
-      )
-        return true;
-    }
-    return false;
+    bool found = false;
+    wlr::for_each<wlr_output_cursor>(
+      &output->cursors,
+      &wlr_output_cursor::link,
+      [&](wlr_output_cursor& cursor) {
+        if (
+          cursor.enabled && cursor.visible && &cursor != output->hardware_cursor
+        )
+          found = true;
+      }
+    );
+    return found;
   }
 
   std::optional<OutputFrameState>
@@ -230,27 +234,27 @@ namespace output {
       restored_context ? restored_context->logical_geometry : Rect<int> {};
     out.last_notified_scale = scale(world, entity);
 
-    registry.get<Output>(entity).listeners.register_callback(
+    registry.get<Output>(entity).listeners.connect(
       &handle->events.frame,
       on_output_frame,
       entity_to_userdata(entity)
     );
-    registry.get<Output>(entity).listeners.register_callback(
+    registry.get<Output>(entity).listeners.connect(
       &handle->events.damage,
       on_output_damage,
       entity_to_userdata(entity)
     );
-    registry.get<Output>(entity).listeners.register_callback(
+    registry.get<Output>(entity).listeners.connect(
       &handle->events.needs_frame,
       on_output_needs_frame,
       entity_to_userdata(entity)
     );
-    registry.get<Output>(entity).listeners.register_callback(
+    registry.get<Output>(entity).listeners.connect(
       &handle->events.request_state,
       on_output_request_state,
       entity_to_userdata(entity)
     );
-    registry.get<Output>(entity).listeners.register_callback(
+    registry.get<Output>(entity).listeners.connect(
       &handle->events.destroy,
       on_output_destroy,
       entity_to_userdata(entity)
@@ -632,7 +636,7 @@ namespace output {
     auto* out = output_component(world, entity);
     if (!out)
       return;
-    out->listeners = WlListenerGroup {};
+    out->listeners = wlr::SignalGroup {};
     if (out->handle)
       out->handle->data = nullptr;
     if (wayland_state().ext_workspace)
@@ -680,22 +684,25 @@ namespace output {
       return;
     }
     if (wlr_backend_commit(wayland_state().backend, states, states_len)) {
-      wlr_output_configuration_head_v1* head;
-      wl_list_for_each(head, &config->heads, link) {
-        if (!head->state.enabled) {
-          wlr_output_layout_remove(
+      wlr::for_each<wlr_output_configuration_head_v1>(
+        &config->heads,
+        &wlr_output_configuration_head_v1::link,
+        [&](wlr_output_configuration_head_v1& head) {
+          if (!head.state.enabled) {
+            wlr_output_layout_remove(
+              wayland_state().output_layout,
+              head.state.output
+            );
+            return;
+          }
+          wlr_output_layout_add(
             wayland_state().output_layout,
-            head->state.output
+            head.state.output,
+            head.state.x,
+            head.state.y
           );
-          continue;
         }
-        wlr_output_layout_add(
-          wayland_state().output_layout,
-          head->state.output,
-          head->state.x,
-          head->state.y
-        );
-      }
+      );
       wlr_output_configuration_v1_send_succeeded(config);
       wlr_output_manager_v1_set_configuration(
         output_protocol_state().output_manager,
@@ -785,9 +792,9 @@ namespace output {
 
 } // namespace ura
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/entity.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "protocols/protocols.hpp"
@@ -804,7 +811,7 @@ namespace ura {
 namespace {
 
   entt::entity entity_from_listener(wl_listener* listener) {
-    auto* data = wl_listeners().fetch<void*>(listener);
+    auto* data = wlr::signals().fetch<void*>(listener);
     return entity_from_userdata(data);
   }
 

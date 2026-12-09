@@ -1,3 +1,4 @@
+#include "core/wlr.hpp"
 #include "frame/renderer.hpp"
 #include "render/renderer.hpp"
 
@@ -36,14 +37,18 @@ namespace {
   }
 
   bool has_software_cursor(wlr_output* output) {
-    wlr_output_cursor* cursor;
-    wl_list_for_each(cursor, &output->cursors, link) {
-      if (
-        cursor->enabled && cursor->visible && cursor != output->hardware_cursor
-      )
-        return true;
-    }
-    return false;
+    bool found = false;
+    wlr::for_each<wlr_output_cursor>(
+      &output->cursors,
+      &wlr_output_cursor::link,
+      [&](wlr_output_cursor& cursor) {
+        if (
+          cursor.enabled && cursor.visible && &cursor != output->hardware_cursor
+        )
+          found = true;
+      }
+    );
+    return found;
   }
 
   bool should_composite_cursor(wlr_output* output) {

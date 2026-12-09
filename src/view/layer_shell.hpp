@@ -10,12 +10,13 @@
 #include "util/rect.hpp"
 #include "scene/layer.hpp"
 #include "wlr_fwd.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/entity_view.hpp"
+#include "core/wlr.hpp"
 
 namespace ura {
 
 struct LayerShell {
-  WlListenerGroup listeners;
+  wlr::SignalGroup listeners;
   wlr_layer_surface_v1* surface = nullptr;
   std::string output_name;
   entt::entity output = entt::null;
@@ -54,4 +55,63 @@ namespace layer_shell {
 
 } // namespace layer_shell
 
+class LayerShellView: public EntityView {
+public:
+  using EntityView::EntityView;
+
+  static LayerShellView
+  spawn(hierro::World& world, wlr_layer_surface_v1* surface) {
+    return LayerShellView(world, layer_shell::spawn(world, surface));
+  }
+
+  static LayerShellView
+  from_surface(hierro::World& world, wlr_surface* surface) {
+    return LayerShellView(world, layer_shell::from_surface(world, surface));
+  }
+
+  static LayerShellView from_id(hierro::World& world, uint64_t id) {
+    return LayerShellView(world, layer_shell::from_id(world, id));
+  }
+
+  void focus() const {
+    layer_shell::focus(this->world(), this->entity());
+  }
+
+  void unfocus() const {
+    layer_shell::unfocus(this->world(), this->entity());
+  }
+
+  void map() const {
+    layer_shell::map(this->world(), this->entity());
+  }
+
+  void unmap() const {
+    layer_shell::unmap(this->world(), this->entity());
+  }
+
+  void commit() const {
+    layer_shell::commit(this->world(), this->entity());
+  }
+
+  void configure(wlr_box* full_area, wlr_box* usable_area) const {
+    layer_shell::configure(
+      this->world(),
+      this->entity(),
+      full_area,
+      usable_area
+    );
+  }
+
+  void refresh_visibility(bool output_enabled) const {
+    layer_shell::refresh_visibility(
+      this->world(),
+      this->entity(),
+      output_enabled
+    );
+  }
+
+  void destroy() const {
+    layer_shell::destroy(this->world(), this->entity());
+  }
+};
 } // namespace ura

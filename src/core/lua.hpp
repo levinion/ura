@@ -1,5 +1,5 @@
-#include "core/world_context.hpp"
 #pragma once
+#include "core/world_context.hpp"
 
 #include <sol/forward.hpp>
 #include <sol/sol.hpp>

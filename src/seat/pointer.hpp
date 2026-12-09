@@ -8,12 +8,12 @@ struct libinput_device;
 #include "core/entity.hpp"
 #include "core/world_context.hpp"
 #include "wlr_fwd.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 
 namespace ura {
 
 struct Pointer {
-  WlListenerGroup listeners;
+  wlr::SignalGroup listeners;
   entt::entity entity = entt::null;
   wlr_pointer* handle = nullptr;
   bool virt = false;

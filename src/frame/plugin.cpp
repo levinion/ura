@@ -1,3 +1,4 @@
+#include "core/wlr.hpp"
 #include "frame/extract.hpp"
 
 #include <algorithm>
@@ -153,14 +154,17 @@ void schedule_surface(hierro::World& world, wlr_surface* surface) {
     return;
 
   bool scheduled = false;
-  wlr_surface_output* surface_output;
-  wl_list_for_each(surface_output, &surface->current_outputs, link) {
-    auto entity = output::find_by_wlr(world, surface_output->output);
-    if (entity == entt::null)
-      continue;
-    request_output_frame(world, entity);
-    scheduled = true;
-  }
+  wlr::for_each<wlr_surface_output>(
+    &surface->current_outputs,
+    &wlr_surface_output::link,
+    [&](wlr_surface_output& surface_output) {
+      auto entity = output::find_by_wlr(world, surface_output.output);
+      if (entity == entt::null)
+        return;
+      request_output_frame(world, entity);
+      scheduled = true;
+    }
+  );
 
   if (!scheduled) {
     // A newly created surface has no current_outputs until its first frame is

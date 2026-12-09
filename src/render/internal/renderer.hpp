@@ -1,4 +1,5 @@
 #pragma once
+#include "core/wlr.hpp"
 
 #include <drm_fourcc.h>
 #include <pixman.h>
@@ -242,8 +243,7 @@ struct Texture {
   bool upload_shm_pixels();
 
   static Texture* from(wlr_texture* texture) {
-    Texture* sample = nullptr;
-    return wl_container_of(texture, sample, base);
+    return URA_WL_CONTAINER_OF(texture, Texture, base);
   }
 };
 
@@ -541,8 +541,7 @@ struct Renderer {
   bool import_white_texture();
 
   static Renderer* from(wlr_renderer* renderer) {
-    Renderer* sample = nullptr;
-    return wl_container_of(renderer, sample, base);
+    return URA_WL_CONTAINER_OF(renderer, Renderer, base);
   }
 };
 

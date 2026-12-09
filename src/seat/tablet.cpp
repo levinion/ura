@@ -1,12 +1,12 @@
 #include "protocols/protocols.hpp"
 #include "seat/tablet.hpp"
 #include "seat/seat.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "internal/wlr_headers.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 
@@ -20,20 +20,14 @@ void Tablet::init(wlr_input_device* device) {
   auto data = entity_to_userdata(this->entity);
   if (this->handle) {
     this->handle->data = data;
+    this->listeners.connect(&this->handle->events.tip, on_tablet_tip, data);
+    this->listeners.connect(&this->handle->events.axis, on_tablet_axis, data);
     this->listeners
-      .register_callback(&this->handle->events.tip, on_tablet_tip, data);
+      .connect(&this->handle->events.button, on_tablet_button, data);
     this->listeners
-      .register_callback(&this->handle->events.axis, on_tablet_axis, data);
-    this->listeners
-      .register_callback(&this->handle->events.button, on_tablet_button, data);
-    this->listeners.register_callback(
-      &this->handle->events.proximity,
-      on_tablet_proximity,
-      data
-    );
+      .connect(&this->handle->events.proximity, on_tablet_proximity, data);
   }
-  this->listeners
-    .register_callback(&device->events.destroy, on_tablet_destroy, data);
+  this->listeners.connect(&device->events.destroy, on_tablet_destroy, data);
 }
 
 namespace tablet {
@@ -45,10 +39,10 @@ namespace tablet {
 
 } // namespace ura
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/entity.hpp"
 #include <utility>
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "seat/seat.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat.hpp"
@@ -154,9 +148,9 @@ void on_tablet_proximity(wl_listener* listener, void* data) {
 
 void on_tablet_destroy(wl_listener* listener, void* data) {
   (void)data;
-  auto entity = entity_from_userdata(wl_listeners().fetch<void*>(listener));
+  auto entity = entity_from_userdata(wlr::signals().fetch<void*>(listener));
   if (auto* tablet = world().registry().try_get<Tablet>(entity))
-    tablet->listeners = WlListenerGroup {};
+    tablet->listeners = wlr::SignalGroup {};
   destroy_entity(world(), entity);
 }
 } // namespace ura

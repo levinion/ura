@@ -6,12 +6,13 @@
 #include <hierro/core/world.hpp>
 
 #include "wlr_fwd.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/entity_view.hpp"
+#include "core/wlr.hpp"
 
 namespace ura {
 
 struct SessionLockSurface {
-  WlListenerGroup listeners;
+  wlr::SignalGroup listeners;
   wlr_session_lock_surface_v1* surface = nullptr;
   entt::entity output = entt::null;
 };
@@ -37,4 +38,38 @@ public:
   wlr_session_lock_v1* lock = nullptr;
 };
 
+class SessionLockView: public EntityView {
+public:
+  using EntityView::EntityView;
+
+  static SessionLockView
+  spawn(hierro::World& world, wlr_session_lock_surface_v1* surface) {
+    return SessionLockView(world, session_lock::spawn(world, surface));
+  }
+
+  static SessionLockView
+  from_surface(hierro::World& world, wlr_surface* surface) {
+    return SessionLockView(world, session_lock::from_surface(world, surface));
+  }
+
+  static SessionLockView from_id(hierro::World& world, uint64_t id) {
+    return SessionLockView(world, session_lock::from_id(world, id));
+  }
+
+  void focus() const {
+    session_lock::focus(this->world(), this->entity());
+  }
+
+  void update_scene_geometry() const {
+    session_lock::update_scene_geometry(this->world(), this->entity());
+  }
+
+  void update_visibility() const {
+    session_lock::update_visibility(this->world(), this->entity());
+  }
+
+  void destroy() const {
+    session_lock::destroy(this->world(), this->entity());
+  }
+};
 } // namespace ura

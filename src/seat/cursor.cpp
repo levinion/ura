@@ -4,7 +4,7 @@
 #include <chrono>
 #include "util/keybinding.hpp"
 #include "view/client.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat.hpp"
 #include "core/lua.hpp"
@@ -12,10 +12,10 @@
 #include "internal/wlr_headers.hpp"
 #include "frame/plugin.hpp"
 #include "view/view_queries.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "seat/seat.hpp"
 #include "core/lua.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 
@@ -26,22 +26,20 @@ void CursorState::init() {
   this->cursor = cursor;
   this->cursor_mgr = cursor_mgr;
   // register callbacks
-  wl_listeners()
-    .register_callback(&this->cursor->events.motion, on_cursor_motion, nullptr);
-  wl_listeners().register_callback(
+  wlr::signals()
+    .connect(&this->cursor->events.motion, on_cursor_motion, nullptr);
+  wlr::signals().connect(
     &this->cursor->events.motion_absolute,
     on_cursor_motion_absolute,
     nullptr
   );
-  wl_listeners()
-    .register_callback(&this->cursor->events.button, on_cursor_button, nullptr);
-  wl_listeners()
-    .register_callback(&this->cursor->events.axis, on_cursor_axis, nullptr);
-  wl_listeners()
-    .register_callback(&this->cursor->events.frame, on_cursor_frame, nullptr);
+  wlr::signals()
+    .connect(&this->cursor->events.button, on_cursor_button, nullptr);
+  wlr::signals().connect(&this->cursor->events.axis, on_cursor_axis, nullptr);
+  wlr::signals().connect(&this->cursor->events.frame, on_cursor_frame, nullptr);
   input_protocols_state().cursor_shape_manager =
     wlr_cursor_shape_manager_v1_create(wayland_state().display, 1);
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &input_protocols_state().cursor_shape_manager->events.request_set_shape,
     on_cursor_request_set_shape,
     nullptr
@@ -401,7 +399,7 @@ namespace cursor {
 } // namespace ura
 
 #include "seat/seat.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "seat/cursor.hpp"
 #include "seat/seat.hpp"
 #include "internal/wlr_headers.hpp"

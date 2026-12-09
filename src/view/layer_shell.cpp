@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <chrono>
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/entity.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "protocols/protocols.hpp"
@@ -16,7 +16,7 @@
 #include "view/output.hpp"
 #include "protocols/surface_extensions.hpp"
 #include "view/view_queries.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 namespace {
@@ -29,10 +29,11 @@ namespace {
     auto* shell = world.registry().try_get<LayerShell>(entity);
     if (!shell || !shell->surface)
       return;
-    wlr_xdg_popup* popup;
-    wlr_xdg_popup* tmp;
-    wl_list_for_each_safe(popup, tmp, &shell->surface->popups, link)
-      wlr_xdg_popup_destroy(popup);
+    wlr::for_each_safe<wlr_xdg_popup>(
+      &shell->surface->popups,
+      &wlr_xdg_popup::link,
+      [](wlr_xdg_popup& popup) { wlr_xdg_popup_destroy(&popup); }
+    );
     (void)world;
   }
 
@@ -99,22 +100,22 @@ namespace layer_shell {
         layer_surface->output->scale
       );
 
-    world.registry().get<LayerShell>(entity).listeners.register_callback(
+    world.registry().get<LayerShell>(entity).listeners.connect(
       &layer_surface->surface->events.commit,
       on_layer_shell_surface_commit,
       data
     );
-    world.registry().get<LayerShell>(entity).listeners.register_callback(
+    world.registry().get<LayerShell>(entity).listeners.connect(
       &layer_surface->surface->events.map,
       on_layer_shell_surface_map,
       data
     );
-    world.registry().get<LayerShell>(entity).listeners.register_callback(
+    world.registry().get<LayerShell>(entity).listeners.connect(
       &layer_surface->surface->events.unmap,
       on_layer_shell_surface_unmap,
       data
     );
-    world.registry().get<LayerShell>(entity).listeners.register_callback(
+    world.registry().get<LayerShell>(entity).listeners.connect(
       &layer_surface->events.destroy,
       on_layer_shell_surface_destroy,
       data
@@ -376,7 +377,7 @@ namespace layer_shell {
     auto* shell = world.registry().try_get<LayerShell>(entity);
     if (!shell)
       return;
-    shell->listeners = WlListenerGroup {};
+    shell->listeners = wlr::SignalGroup {};
     auto output_entity = output_for(world, entity);
     dismiss_popups(world, entity);
     // Remove the role from output queries before reconfiguring the remaining
@@ -410,9 +411,9 @@ namespace layer_shell {
 } // namespace layer_shell
 } // namespace ura
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/entity.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "protocols/protocols.hpp"
@@ -423,7 +424,7 @@ namespace ura {
 namespace {
 
   entt::entity entity_from_listener(wl_listener* listener) {
-    return entity_from_userdata(wl_listeners().fetch<void*>(listener));
+    return entity_from_userdata(wlr::signals().fetch<void*>(listener));
   }
 
 } // namespace

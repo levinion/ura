@@ -4,7 +4,7 @@
 #include <sys/wait.h>
 
 #include "core/entity.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/log.hpp"
 #include "core/runtime_state.hpp"
 #include "render/effect_registry.hpp"
@@ -34,7 +34,7 @@ hierro::Status CorePlugin::build(hierro::App& app) {
   setup_signal();
 
   app.world().ensure_resource<RuntimeState>();
-  app.world().ensure_resource<WlListenerGroup>();
+  app.world().ensure_resource<wlr::SignalGroup>();
   app.world().ensure_resource<EffectRegistry>();
 
   // Fetch the reference only after all Core resources have been inserted; the
@@ -56,7 +56,7 @@ hierro::Status CorePlugin::build(hierro::App& app) {
       [](hierro::World& world) -> hierro::Status {
         if (auto* effects = world.try_resource<EffectRegistry>())
           effects->clear();
-        wl_listeners().remove(nullptr);
+        wlr::signals().remove(nullptr);
         return hierro::Ok();
       }
     )

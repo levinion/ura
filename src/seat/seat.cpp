@@ -7,8 +7,8 @@
 #include "seat/seat.hpp"
 #include "core/lua.hpp"
 #include "core/wayland_state.hpp"
-#include "core/wl_listeners.hpp"
-#include "protocols/callbacks.hpp"
+#include "core/wlr.hpp"
+#include "protocols/protocols.hpp"
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
 #include "view/popup.hpp"
@@ -23,41 +23,35 @@
 #include <ranges>
 #include "seat/text_input.hpp"
 #include "core/lua.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 void SeatState::init() {
   this->seat = wlr_seat_create(wayland_state().display, "seat0");
-  wl_listeners().register_callback(
-    &wayland_state().backend->events.new_input,
-    on_new_input,
-    nullptr
-  );
-  wl_listeners().register_callback(
+  wlr::signals()
+    .connect(&wayland_state().backend->events.new_input, on_new_input, nullptr);
+  wlr::signals().connect(
     &this->seat->events.request_set_cursor,
     on_seat_request_cursor,
     nullptr
   );
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &this->seat->events.request_set_selection,
     on_seat_request_set_selection,
     nullptr
   );
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &this->seat->events.request_set_primary_selection,
     on_seat_request_set_primary_selection,
     nullptr
   );
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &this->seat->events.request_start_drag,
     on_seat_request_start_drag,
     nullptr
   );
-  wl_listeners().register_callback(
-    &this->seat->events.start_drag,
-    on_seat_start_drag,
-    nullptr
-  );
+  wlr::signals()
+    .connect(&this->seat->events.start_drag, on_seat_start_drag, nullptr);
   cursor_state().init();
 }
 
@@ -449,10 +443,10 @@ void on_new_input(wl_listener* listener, void* data) {
 
 } // namespace ura
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "seat/seat.hpp"
 #include "internal/wlr_headers.hpp"
 
@@ -460,17 +454,14 @@ namespace ura {
 
 void on_new_idle_inhibitor(wl_listener* listener, void* data) {
   auto inhibitor = static_cast<wlr_idle_inhibitor_v1*>(data);
-  wl_listeners().register_callback(
-    &inhibitor->events.destroy,
-    on_idle_inhibitor_destroy,
-    inhibitor
-  );
+  wlr::signals()
+    .connect(&inhibitor->events.destroy, on_idle_inhibitor_destroy, inhibitor);
   seat_state().set_idle_inhibitor(true);
 }
 
 void on_idle_inhibitor_destroy(wl_listener* listener, void* data) {
   seat_state().set_idle_inhibitor(false);
-  auto inhibitor = wl_listeners().fetch<wlr_idle_inhibitor_v1*>(listener);
-  wl_listeners().remove(inhibitor);
+  auto inhibitor = wlr::signals().fetch<wlr_idle_inhibitor_v1*>(listener);
+  wlr::signals().remove(inhibitor);
 }
 } // namespace ura

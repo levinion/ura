@@ -1,10 +1,10 @@
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "protocols/protocols.hpp"
 
 #include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "plugins/plugins.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "scene/events.hpp"
 #include "seat/seat.hpp"
 #include "seat/seat.hpp"
@@ -30,19 +30,12 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = app.world().ensure_resource<XdgShellProtocolState>();
-  auto& listeners = wl_listeners();
+  auto& listeners = wlr::signals();
 
   state.xdg_shell = wlr_xdg_shell_create(wayland->display, 6);
-  listeners.register_callback(
-    &state.xdg_shell->events.new_toplevel,
-    on_new_toplevel,
-    nullptr
-  );
-  listeners.register_callback(
-    &state.xdg_shell->events.new_popup,
-    on_new_popup,
-    nullptr
-  );
+  listeners
+    .connect(&state.xdg_shell->events.new_toplevel, on_new_toplevel, nullptr);
+  listeners.connect(&state.xdg_shell->events.new_popup, on_new_popup, nullptr);
 
   state.toplevel_icon_manager =
     wlr_xdg_toplevel_icon_manager_v1_create(wayland->display, 1);
@@ -53,7 +46,7 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
       sizes,
       std::size(sizes)
     );
-    listeners.register_callback(
+    listeners.connect(
       &state.toplevel_icon_manager->events.set_icon,
       on_toplevel_set_icon,
       nullptr
@@ -66,21 +59,21 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
     state.server_decoration_manager,
     WLR_SERVER_DECORATION_MANAGER_MODE_SERVER
   );
-  listeners.register_callback(
+  listeners.connect(
     &state.server_decoration_manager->events.new_decoration,
     on_new_server_decoration,
     nullptr
   );
   state.decoration_manager =
     wlr_xdg_decoration_manager_v1_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.decoration_manager->events.new_toplevel_decoration,
     on_new_toplevel_decoration,
     nullptr
   );
 
   state.activation = wlr_xdg_activation_v1_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.activation->events.request_activate,
     on_activation_request_activate,
     nullptr

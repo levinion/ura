@@ -1,3 +1,4 @@
+#include "core/wlr.hpp"
 #include "ext_workspace.hpp"
 
 #include <algorithm>
@@ -178,8 +179,7 @@ void ExtWorkspace::sync_all() {
 }
 
 void ExtWorkspace::on_commit(wl_listener* listener, void* data) {
-  ExtWorkspace* self = nullptr;
-  self = wl_container_of(listener, self, commit_listener);
+  auto* self = URA_WL_CONTAINER_OF(listener, ExtWorkspace, commit_listener);
   self->handle_commit(
     world(),
     static_cast<wlr_ext_workspace_v1_commit_event*>(data)
@@ -210,41 +210,44 @@ void ExtWorkspace::handle_commit(
     return desired.back();
   };
 
-  wlr_ext_workspace_v1_request* request = nullptr;
-  wl_list_for_each(request, event->requests, link) {
-    if (
-      request->type != WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE
-      && request->type != WLR_EXT_WORKSPACE_V1_REQUEST_DEACTIVATE
-    )
-      continue;
-    auto* workspace = request->type == WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE
-      ? request->activate.workspace
-      : request->deactivate.workspace;
-    if (!workspace || !workspace->group)
-      continue;
-    auto* group = this->find_group(workspace->group);
-    if (!group)
-      continue;
-    auto tag_it = group->tags.find(workspace);
-    if (tag_it == group->tags.end())
-      continue;
+  wlr::for_each<wlr_ext_workspace_v1_request>(
+    event->requests,
+    &wlr_ext_workspace_v1_request::link,
+    [&](wlr_ext_workspace_v1_request& request) {
+      if (
+        request.type != WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE
+        && request.type != WLR_EXT_WORKSPACE_V1_REQUEST_DEACTIVATE
+      )
+        return;
+      auto* workspace = request.type == WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE
+        ? request.activate.workspace
+        : request.deactivate.workspace;
+      if (!workspace || !workspace->group)
+        return;
+      auto* group = this->find_group(workspace->group);
+      if (!group)
+        return;
+      auto tag_it = group->tags.find(workspace);
+      if (tag_it == group->tags.end())
+        return;
 
-    auto& next = find_desired(group);
-    if (request->type == WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE) {
-      if (!next.has_activate) {
-        next.tags.clear();
-        next.has_activate = true;
+      auto& next = find_desired(group);
+      if (request.type == WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE) {
+        if (!next.has_activate) {
+          next.tags.clear();
+          next.has_activate = true;
+        }
+        next.tags.insert(tag_it->second);
+      } else {
+        if (!next.has_activate && !next.initialized) {
+          if (auto* tags = world.registry().try_get<OutputTags>(group->output))
+            next.tags.insert(tags->values.begin(), tags->values.end());
+        }
+        next.tags.erase(tag_it->second);
       }
-      next.tags.insert(tag_it->second);
-    } else {
-      if (!next.has_activate && !next.initialized) {
-        if (auto* tags = world.registry().try_get<OutputTags>(group->output))
-          next.tags.insert(tags->values.begin(), tags->values.end());
-      }
-      next.tags.erase(tag_it->second);
+      next.initialized = true;
     }
-    next.initialized = true;
-  }
+  );
 
   for (auto& item : desired) {
     if (!item.group)

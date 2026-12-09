@@ -1,3 +1,4 @@
+#include "core/wlr.hpp"
 #include "protocols/surface_extensions.hpp"
 
 #include <cmath>
@@ -9,7 +10,7 @@
 #include "scene/scene.hpp"
 #include "core/wayland_state.hpp"
 #include "plugins/plugins.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 
@@ -32,8 +33,8 @@ void SurfaceExtensionsState::handle_surface_commit(
   void* data
 ) {
   (void)data;
-  SurfaceListener* surface_listener = nullptr;
-  surface_listener = wl_container_of(listener, surface_listener, commit);
+  auto* surface_listener =
+    URA_WL_CONTAINER_OF(listener, SurfaceListener, commit);
   surface_listener->tracker->world->send_event(
     SurfaceCommittedEvent { .surface = surface_listener->surface }
   );
@@ -44,8 +45,8 @@ void SurfaceExtensionsState::handle_surface_destroy(
   void* data
 ) {
   (void)data;
-  SurfaceListener* surface_listener = nullptr;
-  surface_listener = wl_container_of(listener, surface_listener, destroy);
+  auto* surface_listener =
+    URA_WL_CONTAINER_OF(listener, SurfaceListener, destroy);
   auto* tracker = surface_listener->tracker;
   auto* surface = surface_listener->surface;
   forget_surface(*tracker->world, surface);

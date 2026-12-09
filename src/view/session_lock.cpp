@@ -1,8 +1,8 @@
 #include "view/session_lock.hpp"
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/entity.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "scene/scene.hpp"
@@ -10,7 +10,7 @@
 #include "seat/seat.hpp"
 #include "frame/plugin.hpp"
 #include "view/output.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 namespace session_lock {
@@ -46,34 +46,26 @@ namespace session_lock {
     );
     wlr_session_lock_surface_v1_configure(surface, geo.width, geo.height);
 
-    world.registry()
-      .get<SessionLockSurface>(entity)
-      .listeners.register_callback(
-        &surface->events.destroy,
-        on_session_lock_surface_destroy,
-        data
-      );
-    world.registry()
-      .get<SessionLockSurface>(entity)
-      .listeners.register_callback(
-        &surface->surface->events.commit,
-        on_session_lock_surface_commit,
-        data
-      );
-    world.registry()
-      .get<SessionLockSurface>(entity)
-      .listeners.register_callback(
-        &surface->surface->events.map,
-        on_session_lock_surface_commit,
-        data
-      );
-    world.registry()
-      .get<SessionLockSurface>(entity)
-      .listeners.register_callback(
-        &surface->surface->events.unmap,
-        on_session_lock_surface_commit,
-        data
-      );
+    world.registry().get<SessionLockSurface>(entity).listeners.connect(
+      &surface->events.destroy,
+      on_session_lock_surface_destroy,
+      data
+    );
+    world.registry().get<SessionLockSurface>(entity).listeners.connect(
+      &surface->surface->events.commit,
+      on_session_lock_surface_commit,
+      data
+    );
+    world.registry().get<SessionLockSurface>(entity).listeners.connect(
+      &surface->surface->events.map,
+      on_session_lock_surface_commit,
+      data
+    );
+    world.registry().get<SessionLockSurface>(entity).listeners.connect(
+      &surface->surface->events.unmap,
+      on_session_lock_surface_commit,
+      data
+    );
     return entity;
   }
 
@@ -162,7 +154,7 @@ namespace session_lock {
     auto* lock = world.registry().try_get<SessionLockSurface>(entity);
     if (!lock)
       return;
-    lock->listeners = WlListenerGroup {};
+    lock->listeners = wlr::SignalGroup {};
     if (lock->output != entt::null) {
       auto* out = world.registry().try_get<Output>(lock->output);
       if (out && out->session_lock_surface == entity)
@@ -180,11 +172,11 @@ namespace session_lock {
 } // namespace session_lock
 } // namespace ura
 
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "core/entity.hpp"
 #include "core/lua.hpp"
 #include "core/lua.hpp"
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "scene/scene.hpp"
@@ -199,7 +191,7 @@ namespace ura {
 namespace {
 
   entt::entity entity_from_listener(wl_listener* listener) {
-    return entity_from_userdata(wl_listeners().fetch<void*>(listener));
+    return entity_from_userdata(wlr::signals().fetch<void*>(listener));
   }
 
   void restore_session_after_unlock(SessionLock* lock) {
@@ -228,36 +220,30 @@ void on_new_session_lock(wl_listener* listener, void* data) {
   auto session_lock = static_cast<wlr_session_lock_v1*>(data);
   auto lock = new SessionLock;
   lock->lock = session_lock;
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &session_lock->events.new_surface,
     on_session_lock_new_surface,
     lock
   );
-  wl_listeners().register_callback(
-    &session_lock->events.unlock,
-    on_session_lock_unlock,
-    lock
-  );
-  wl_listeners().register_callback(
-    &session_lock->events.destroy,
-    on_session_lock_destroy,
-    lock
-  );
+  wlr::signals()
+    .connect(&session_lock->events.unlock, on_session_lock_unlock, lock);
+  wlr::signals()
+    .connect(&session_lock->events.destroy, on_session_lock_destroy, lock);
   wlr_session_lock_v1_send_locked(session_lock);
 }
 
 void on_session_lock_destroy(wl_listener* listener, void* data) {
   (void)data;
-  auto lock = wl_listeners().fetch<SessionLock*>(listener);
+  auto lock = wlr::signals().fetch<SessionLock*>(listener);
   if (seat_state().locked)
     restore_session_after_unlock(lock);
-  wl_listeners().remove(lock);
+  wlr::signals().remove(lock);
   delete lock;
 }
 
 void on_session_lock_unlock(wl_listener* listener, void* data) {
   (void)data;
-  auto lock = wl_listeners().fetch<SessionLock*>(listener);
+  auto lock = wlr::signals().fetch<SessionLock*>(listener);
   restore_session_after_unlock(lock);
 }
 

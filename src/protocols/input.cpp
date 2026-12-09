@@ -1,10 +1,10 @@
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "protocols/protocols.hpp"
 
 #include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "plugins/plugins.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 #include "seat/seat.hpp"
 
 namespace ura {
@@ -23,11 +23,11 @@ hierro::Status InputProtocolsPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = app.world().ensure_resource<InputProtocolsState>();
-  auto& listeners = wl_listeners();
+  auto& listeners = wlr::signals();
 
   state.keyboard_shortcuts_inhibit_manager =
     wlr_keyboard_shortcuts_inhibit_v1_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.keyboard_shortcuts_inhibit_manager->events.new_inhibitor,
     on_new_keyboard_shortcuts_inhibitor,
     nullptr
@@ -38,7 +38,7 @@ hierro::Status InputProtocolsPlugin::build(hierro::App& app) {
 
   state.pointer_constraints =
     wlr_pointer_constraints_v1_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.pointer_constraints->events.new_constraint,
     on_pointer_constraints_new_constraint,
     nullptr
@@ -48,14 +48,14 @@ hierro::Status InputProtocolsPlugin::build(hierro::App& app) {
 
   state.virtual_pointer_manager =
     wlr_virtual_pointer_manager_v1_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.virtual_pointer_manager->events.new_virtual_pointer,
     on_new_virtual_pointer,
     nullptr
   );
 
   state.text_input_manager = wlr_text_input_manager_v3_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.text_input_manager->events.new_text_input,
     on_new_text_input,
     nullptr
@@ -63,7 +63,7 @@ hierro::Status InputProtocolsPlugin::build(hierro::App& app) {
 
   state.input_method_manager =
     wlr_input_method_manager_v2_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.input_method_manager->events.new_input_method,
     on_new_input_method,
     nullptr
@@ -71,7 +71,7 @@ hierro::Status InputProtocolsPlugin::build(hierro::App& app) {
 
   state.virtual_keyboard_manager =
     wlr_virtual_keyboard_manager_v1_create(wayland->display);
-  listeners.register_callback(
+  listeners.connect(
     &state.virtual_keyboard_manager->events.new_virtual_keyboard,
     on_new_virtual_keyboard,
     nullptr

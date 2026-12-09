@@ -1,10 +1,10 @@
-#include "core/wl_listeners.hpp"
+#include "core/wlr.hpp"
 #include "protocols/protocols.hpp"
 
 #include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "plugins/plugins.hpp"
-#include "protocols/callbacks.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 
@@ -23,7 +23,7 @@ hierro::Status LayerShellPlugin::build(hierro::App& app) {
 
   auto& state = app.world().ensure_resource<LayerShellProtocolState>();
   state.layer_shell = wlr_layer_shell_v1_create(wayland->display, 4);
-  wl_listeners().register_callback(
+  wlr::signals().connect(
     &state.layer_shell->events.new_surface,
     on_layer_shell_new_surface,
     nullptr
