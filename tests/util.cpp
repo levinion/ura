@@ -78,12 +78,12 @@ ura::Status status_or_error(bool fail) {
 
 ura::StatusOr<int> add_one(bool fail) {
   int value = 0;
-  ASSIGN_OR_RETURN(value, value_or_error(fail));
+  HIERRO_ASSIGN_OR_RETURN(value, value_or_error(fail));
   return value + 1;
 }
 
 ura::Status propagate_status(bool fail) {
-  RETURN_IF_ERROR(status_or_error(fail));
+  HIERRO_RETURN_IF_ERROR(status_or_error(fail));
   return ura::Ok();
 }
 

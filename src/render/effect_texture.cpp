@@ -1,4 +1,4 @@
-#include "render/hierro/internal/renderer.hpp"
+#include "render/internal/renderer.hpp"
 #include "core/log.hpp"
 
 #include <cstring>
@@ -72,8 +72,7 @@ bool EffectManager::upload_image(
     );
 
     vk::ImageMemoryBarrier2 to_sampled;
-    to_sampled
-      .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+    to_sampled.setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
       .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
       .setDstStageMask(vk::PipelineStageFlagBits2::eFragmentShader)
       .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
@@ -101,21 +100,14 @@ bool EffectManager::create_white_texture() {
         vk::Format::eR8G8B8A8Unorm,
         1,
         1,
-        vk::ImageUsageFlagBits::eSampled
-          | vk::ImageUsageFlagBits::eTransferDst,
+        vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
         this->white_image,
         this->white_memory,
         this->white_view
       )) {
     return false;
   }
-  if (!this->upload_image(
-        this->white_image,
-        this->white_layout,
-        white,
-        1,
-        1
-      )) {
+  if (!this->upload_image(this->white_image, this->white_layout, white, 1, 1)) {
     return false;
   }
   return true;
@@ -136,9 +128,8 @@ bool EffectManager::ensure_texture(
   }
   if (
     shared->width <= 0 || shared->height <= 0
-    || shared->pixels.size()
-      < static_cast<size_t>(shared->width) * static_cast<size_t>(shared->height)
-        * 4
+    || shared->pixels.size() < static_cast<size_t>(shared->width)
+        * static_cast<size_t>(shared->height) * 4
   ) {
     return false;
   }
@@ -149,8 +140,7 @@ bool EffectManager::ensure_texture(
         vk::Format::eR8G8B8A8Unorm,
         static_cast<uint32_t>(shared->width),
         static_cast<uint32_t>(shared->height),
-        vk::ImageUsageFlagBits::eSampled
-          | vk::ImageUsageFlagBits::eTransferDst,
+        vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
         texture.image,
         texture.memory,
         texture.view

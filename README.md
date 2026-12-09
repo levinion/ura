@@ -104,7 +104,7 @@ paru/yay -S ura-git
 
 Ura uses the [Hierro](https://github.com/levinion/hierro) Vulkan renderer
 through a native `wlr_renderer` implementation in
-[`src/render/hierro`](src/render/hierro). The compositor owns effect pipelines,
+[`src/render`](src/render). The compositor owns effect pipelines,
 output frame planning and damage tracking; Hierro handles Vulkan resources,
 render passes, buffer import and explicit timeline synchronization.
 

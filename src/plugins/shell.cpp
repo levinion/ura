@@ -153,6 +153,18 @@ hierro::Status ShellPlugin::build(hierro::App& app) {
   wlr_ext_data_control_manager_v1_create(wayland->display, 1);
   wlr_alpha_modifier_v1_create(wayland->display);
 
+  app
+    .add_system(
+      hierro::Stage::Shutdown,
+      [](hierro::World& world) -> hierro::Status {
+        if (auto* shell = world.try_resource<ShellState>())
+          *shell = ShellState {};
+        return hierro::Ok();
+      }
+    )
+    .named("shell_shutdown")
+    .after_system("wayland_destroy_clients");
+
   return hierro::Ok();
 }
 

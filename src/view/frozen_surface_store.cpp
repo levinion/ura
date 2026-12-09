@@ -1,7 +1,7 @@
 #include "view/frozen_surface_store.hpp"
 
 #include "core/entity.hpp"
-#include "render/render_state.hpp"
+#include "render/renderer.hpp"
 #include "scene/scene.hpp"
 #include "scene/events.hpp"
 #include "internal/wlr_headers.hpp"

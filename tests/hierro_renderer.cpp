@@ -4,7 +4,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "render/backend.hpp"
+#include "render/renderer.hpp"
 #include "render/effect.hpp"
 #include "frame/renderer.hpp"
 #include "internal/wlr_headers.hpp"

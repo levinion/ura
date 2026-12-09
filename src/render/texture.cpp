@@ -1,4 +1,4 @@
-#include "render/hierro/internal/renderer.hpp"
+#include "render/internal/renderer.hpp"
 #include "core/log.hpp"
 
 #include <cstring>
@@ -249,9 +249,7 @@ bool Texture::upload_shm_pixels() {
       .setOldLayout(old_layout)
       .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
       .setImage(this->image)
-      .setSubresourceRange(
-        { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }
-      );
+      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
     command.pipelineBarrier2(
       vk::DependencyInfo {}.setImageMemoryBarriers(to_transfer)
     );
@@ -262,9 +260,7 @@ bool Texture::upload_shm_pixels() {
       .setBufferImageHeight(0)
       .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
       .setImageOffset({ 0, 0, 0 })
-      .setImageExtent(
-        { this->base.width, this->base.height, 1 }
-      );
+      .setImageExtent({ this->base.width, this->base.height, 1 });
     command.copyBufferToImage(
       staging,
       this->image,
@@ -273,8 +269,7 @@ bool Texture::upload_shm_pixels() {
     );
 
     vk::ImageMemoryBarrier2 to_sampled;
-    to_sampled
-      .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+    to_sampled.setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
       .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
       .setDstStageMask(
         vk::PipelineStageFlagBits2::eVertexShader
@@ -284,9 +279,7 @@ bool Texture::upload_shm_pixels() {
       .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
       .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
       .setImage(this->image)
-      .setSubresourceRange(
-        { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }
-      );
+      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
     command.pipelineBarrier2(
       vk::DependencyInfo {}.setImageMemoryBarriers(to_sampled)
     );

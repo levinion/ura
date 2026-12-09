@@ -35,7 +35,7 @@ hierro::Status LuaPlugin::build(hierro::App& app) {
         auto* state = world.try_resource<LuaState>();
         if (!state || !state->lua)
           return hierro::NotInitialized("Lua plugin is not initialized");
-        RETURN_IF_ERROR((state->lua->load_runtime()));
+        HIERRO_RETURN_IF_ERROR((state->lua->load_runtime()));
         state->lua->emit_hook("prepare", {});
         return hierro::Ok();
       }
@@ -54,6 +54,18 @@ hierro::Status LuaPlugin::build(hierro::App& app) {
       }
     )
     .in_set<StartupSet::ReadyLua>();
+
+  app
+    .add_system(
+      hierro::Stage::Shutdown,
+      [](hierro::World& world) -> hierro::Status {
+        if (auto* state = world.try_resource<LuaState>())
+          state->lua.reset();
+        return hierro::Ok();
+      }
+    )
+    .named("lua_shutdown")
+    .after_system("scene_shutdown");
 
   return hierro::Ok();
 }

@@ -7,7 +7,6 @@
 #include "core/wl_listeners.hpp"
 #include "core/log.hpp"
 #include "core/runtime_state.hpp"
-#include "core/teardown.hpp"
 #include "render/effect_registry.hpp"
 
 namespace ura {
@@ -25,17 +24,7 @@ namespace {
 
 } // namespace
 
-CorePlugin::~CorePlugin() {
-  // App destroys plugins before World. Removing the teardown resource here
-  // runs the reverse dependency order while every domain resource is alive.
-  if (WorldContext::bound()) {
-    auto& world = ura::world();
-    if (auto* teardown = world.try_resource<Teardown>()) {
-      teardown->shutdown();
-      world.remove_resource<Teardown>();
-    }
-  }
-}
+CorePlugin::~CorePlugin() = default;
 
 std::string_view CorePlugin::name() const {
   return "ura_core";
@@ -56,9 +45,40 @@ hierro::Status CorePlugin::build(hierro::App& app) {
   if (!dispatcher)
     return std::unexpected(dispatcher.error());
   state.dispatcher = std::move(*dispatcher);
-  RETURN_IF_ERROR((state.dispatcher->init_wakeup()));
+  HIERRO_RETURN_IF_ERROR((state.dispatcher->init_wakeup()));
 
-  app.world().ensure_resource<Teardown>(app.world());
+  // Keep the C-callback world binding alive for the full App lifetime. The
+  // scope is released with the plugin, after every Shutdown system has run.
+  this->scope = std::make_unique<WorldScope>(app.world());
+
+  app
+    .add_system(
+      hierro::Stage::Shutdown,
+      [](hierro::World& world) -> hierro::Status {
+        if (auto* effects = world.try_resource<EffectRegistry>())
+          effects->clear();
+        if (auto* entities = world.try_resource<EntityRegistry>())
+          entities->clear();
+        wl_listeners().remove(nullptr);
+        return hierro::Ok();
+      }
+    )
+    .named("core_clear_state")
+    .after_system("scene_shutdown")
+    .after_system("wayland_reset_workspace");
+
+  app
+    .add_system(
+      hierro::Stage::Shutdown,
+      [](hierro::World& world) -> hierro::Status {
+        if (auto* runtime = world.try_resource<RuntimeState>())
+          runtime->dispatcher.reset();
+        return hierro::Ok();
+      }
+    )
+    .named("core_reset_dispatcher")
+    .after_system("wayland_destroy_display");
+
   log::info("Ura core plugin initialized");
   return hierro::Ok();
 }

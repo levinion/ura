@@ -1,4 +1,4 @@
-#include "render/hierro/internal/renderer.hpp"
+#include "render/internal/renderer.hpp"
 #include "core/log.hpp"
 #include "ura_quad_shaders.hpp"
 
@@ -284,11 +284,6 @@ Renderer::~Renderer() {
 
   this->effects.reset();
 
-  if (this->engine && this->immediate_pool != vk::CommandPool {}) {
-    this->device().destroyCommandPool(this->immediate_pool);
-    this->immediate_pool = nullptr;
-  }
-
   this->engine.reset();
 
   wlr_drm_format_set_finish(&this->texture_formats);
@@ -386,18 +381,6 @@ bool Renderer::init(wlr_backend* backend) {
   this->timeline_supported =
     has_extension(vk::KHRExternalSemaphoreFdExtensionName)
     && supports_sync_file(physical);
-
-  vk::CommandPoolCreateInfo pool_info;
-  pool_info.setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
-    .setQueueFamilyIndex(
-      hierro::native::vulkan::queue_family_index(*this->engine)
-    );
-  auto pool_result = device.createCommandPool(pool_info);
-  if (pool_result.result != vk::Result::eSuccess) {
-    ura::log::error("Failed to create hierro command pool");
-    return false;
-  }
-  this->immediate_pool = pool_result.value;
 
   // SHM is always available: it is the fallback for headless and nested
   // backends and the readback path for screencopy.
@@ -553,53 +536,17 @@ uint32_t Renderer::find_memory_type(
   return UINT32_MAX;
 }
 
-bool Renderer::immediate(
-  const std::function<void(vk::CommandBuffer)>& record,
-  std::span<const vk::SemaphoreSubmitInfo> waits
-) {
-  if (!this->engine || this->immediate_pool == vk::CommandPool {})
+bool Renderer::immediate(const std::function<void(vk::CommandBuffer)>& record) {
+  if (!this->engine || !record)
     return false;
-  auto device = this->device();
-  vk::CommandBufferAllocateInfo allocate;
-  allocate.setCommandPool(this->immediate_pool)
-    .setLevel(vk::CommandBufferLevel::ePrimary)
-    .setCommandBufferCount(1);
-  auto allocated = device.allocateCommandBuffers(allocate);
-  if (allocated.result != vk::Result::eSuccess)
-    return false;
-  auto command = allocated.value.front();
-
-  vk::CommandBufferBeginInfo begin;
-  begin.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit);
-  if (command.begin(begin) != vk::Result::eSuccess) {
-    device.freeCommandBuffers(this->immediate_pool, command);
-    return false;
-  }
-  record(command);
-  if (command.end() != vk::Result::eSuccess) {
-    device.freeCommandBuffers(this->immediate_pool, command);
-    return false;
-  }
-
-  auto fence_result = device.createFence({});
-  if (fence_result.result != vk::Result::eSuccess) {
-    device.freeCommandBuffers(this->immediate_pool, command);
-    return false;
-  }
-  auto fence = fence_result.value;
-  vk::CommandBufferSubmitInfo command_info;
-  command_info.setCommandBuffer(command);
-  vk::SubmitInfo2 submit;
-  submit.setCommandBufferInfos(command_info)
-    .setWaitSemaphoreInfoCount(static_cast<uint32_t>(waits.size()))
-    .setPWaitSemaphoreInfos(waits.data());
-  auto result = this->queue().submit2(submit, fence);
-  if (result == vk::Result::eSuccess) {
-    result = device.waitForFences(fence, vk::True, UINT64_MAX);
-  }
-  device.destroyFence(fence);
-  device.freeCommandBuffers(this->immediate_pool, command);
-  return result == vk::Result::eSuccess;
+  auto status = hierro::native::vulkan::immediate_submit(
+    *this->engine,
+    [&](vk::CommandBuffer command) -> hierro::Status {
+      record(command);
+      return hierro::Ok();
+    }
+  );
+  return status.has_value();
 }
 
 bool Renderer::transition_image(
@@ -711,9 +658,9 @@ bool Renderer::create_host_buffer(
 ) const {
   auto device = this->device();
   vk::BufferCreateInfo info;
-  info.setSize(size)
-    .setUsage(usage)
-    .setSharingMode(vk::SharingMode::eExclusive);
+  info.setSize(size).setUsage(usage).setSharingMode(
+    vk::SharingMode::eExclusive
+  );
   auto buffer_result = device.createBuffer(info);
   if (buffer_result.result != vk::Result::eSuccess)
     return false;

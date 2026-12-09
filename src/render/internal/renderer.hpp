@@ -19,7 +19,7 @@
 #include <hierro/native/vulkan.hpp>
 #include <vulkan/vulkan.hpp>
 
-#include "render/backend.hpp"
+#include "render/renderer.hpp"
 #include "render/effect.hpp"
 
 extern "C" {
@@ -113,7 +113,7 @@ enum QuadFlags : uint32_t {
   QuadFlagNearest = 1u << 2,
 };
 
-// Must stay in sync with src/render/hierro/shaders/ura_quad.slang.
+// Must stay in sync with src/render/shaders/ura_quad.slang.
 struct alignas(16) QuadInstance {
   float dst[4] = {};
   float color[4] = {};
@@ -306,8 +306,7 @@ public:
     double rotation_center_x,
     double rotation_center_y
   );
-  bool
-  execute(RenderPass& pass, std::span<const vk::SemaphoreSubmitInfo> waits);
+  bool record(RenderPass& pass, vk::CommandBuffer command);
   void prune();
   void release(RenderPass& pass);
 
@@ -367,11 +366,7 @@ private:
     vk::Buffer uniform,
     vk::DeviceSize range
   );
-  bool execute_job(
-    EffectJob& job,
-    vk::CommandBuffer command,
-    vk::DescriptorSet source_set_default
-  );
+  bool execute_job(EffectJob& job, vk::CommandBuffer command);
 };
 
 struct RenderTimer {
@@ -425,7 +420,7 @@ struct RenderPass {
   bool submit();
 
 private:
-  bool execute_effects();
+  hierro::Status record_effects(vk::CommandBuffer command);
   bool signal_render_timeline();
   bool readback_shm();
   bool render_dmabuf();
@@ -471,8 +466,6 @@ struct Renderer {
   wl_list textures {}; // Texture::link
   uint64_t next_texture_name = 1;
 
-  vk::CommandPool immediate_pool = nullptr;
-
   // Fallback 1x1 white texture used by solid rectangles.
   hierro::TextureHandle white_texture {};
   hierro::TextureHandles white_handles {};
@@ -509,10 +502,7 @@ struct Renderer {
 
   uint32_t
   find_memory_type(uint32_t type_bits, vk::MemoryPropertyFlags required) const;
-  bool immediate(
-    const std::function<void(vk::CommandBuffer)>& record,
-    std::span<const vk::SemaphoreSubmitInfo> waits = {}
-  );
+  bool immediate(const std::function<void(vk::CommandBuffer)>& record);
   bool transition_image(
     vk::Image image,
     vk::ImageLayout old_layout,

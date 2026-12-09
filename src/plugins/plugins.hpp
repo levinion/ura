@@ -10,7 +10,8 @@
 
 #include "core/dispatcher.hpp"
 #include "core/hierro_status.hpp"
-#include "core/teardown.hpp"
+#include "core/schedules.hpp"
+#include "core/world_context.hpp"
 
 namespace ura {
 
@@ -29,6 +30,9 @@ public:
   ~CorePlugin() override;
   std::string_view name() const override;
   hierro::Status build(hierro::App& app) override;
+
+private:
+  std::unique_ptr<WorldScope> scope;
 };
 
 class WaylandPlugin final: public hierro::Plugin {

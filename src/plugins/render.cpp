@@ -2,8 +2,7 @@
 
 #include "core/log.hpp"
 #include "internal/wlr_headers.hpp"
-#include "render/backend.hpp"
-#include "render/render_state.hpp"
+#include "render/renderer.hpp"
 #include "core/wayland_state.hpp"
 
 namespace ura {
@@ -40,6 +39,27 @@ hierro::Status HierroRenderPlugin::build(hierro::App& app) {
   wlr_linux_dmabuf_v1_create_with_renderer(wayland->display, 4, state.renderer);
   wlr_shm_create_with_renderer(wayland->display, 2, state.renderer);
   wlr_presentation_create(wayland->display, wayland->backend, 2);
+
+  app
+    .add_system(
+      hierro::Stage::Shutdown,
+      [](hierro::World& world) -> hierro::Status {
+        auto* state = world.try_resource<RenderState>();
+        if (!state)
+          return hierro::Ok();
+        if (state->allocator) {
+          wlr_allocator_destroy(state->allocator);
+          state->allocator = nullptr;
+        }
+        if (state->renderer) {
+          wlr_renderer_destroy(state->renderer);
+          state->renderer = nullptr;
+        }
+        return hierro::Ok();
+      }
+    )
+    .named("render_destroy_resources")
+    .after_system("core_clear_state");
 
   log::info("Using hierro/Vulkan renderer backend");
   return hierro::Ok();

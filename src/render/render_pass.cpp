@@ -1,4 +1,4 @@
-#include "render/hierro/internal/renderer.hpp"
+#include "render/internal/renderer.hpp"
 #include "core/log.hpp"
 
 #include <algorithm>
@@ -546,12 +546,6 @@ bool RenderPass::submit() {
     return false;
   }
 
-  if (!this->execute_effects()) {
-    if (this->renderer->effects)
-      this->renderer->effects->release(*this);
-    delete this;
-    return false;
-  }
   if (this->renderer->effects)
     this->renderer->effects->prune();
 
@@ -572,19 +566,15 @@ bool RenderPass::submit() {
   return ok;
 }
 
-bool RenderPass::execute_effects() {
+hierro::Status RenderPass::record_effects(vk::CommandBuffer command) {
   if (this->effect_jobs.empty())
-    return true;
-  if (!this->renderer->effects)
-    return false;
-  ImportedWaits waits;
-  if (!import_waits(*this->renderer, this->effect_waits, waits))
-    return false;
-  bool ok = this->renderer->effects->execute(*this, waits.infos);
-  auto device = this->renderer->device();
-  (void)device.waitIdle();
-  destroy_waits(*this->renderer, waits);
-  return ok;
+    return hierro::Ok();
+  if (
+    !this->renderer->effects || !this->renderer->effects->record(*this, command)
+  ) {
+    return hierro::Internal("failed to record Lua effect passes");
+  }
+  return hierro::Ok();
 }
 
 bool RenderPass::render_dmabuf() {
@@ -598,8 +588,14 @@ bool RenderPass::render_dmabuf() {
     command.pipeline =
       renderer.pipeline_for(this->target->vk_format, command.blend_none);
 
+  std::vector<WaitPoint> all_waits = this->waits;
+  all_waits.insert(
+    all_waits.end(),
+    this->effect_waits.begin(),
+    this->effect_waits.end()
+  );
   ImportedWaits waits;
-  if (!import_waits(renderer, this->waits, waits))
+  if (!import_waits(renderer, all_waits, waits))
     return false;
 
   auto device = renderer.device();
@@ -641,6 +637,9 @@ bool RenderPass::render_dmabuf() {
   sync.wait_semaphores = waits.infos;
   sync.signal_semaphores = signal_infos;
   sync.wait_idle = false;
+  sync.pre_render = [this](vk::CommandBuffer command) {
+    return this->record_effects(command);
+  };
 
   auto status = hierro::native::vulkan::render_frame_to_external(
     *renderer.engine,
@@ -698,8 +697,14 @@ bool RenderPass::render_shm() {
     command.pipeline =
       renderer.pipeline_for(this->target->vk_format, command.blend_none);
 
+  std::vector<WaitPoint> all_waits = this->waits;
+  all_waits.insert(
+    all_waits.end(),
+    this->effect_waits.begin(),
+    this->effect_waits.end()
+  );
   ImportedWaits waits;
-  if (!import_waits(renderer, this->waits, waits))
+  if (!import_waits(renderer, all_waits, waits))
     return false;
 
   renderer.current_commands = &this->commands;
@@ -720,6 +725,9 @@ bool RenderPass::render_shm() {
   hierro::native::vulkan::ExternalSyncDesc sync;
   sync.wait_semaphores = waits.infos;
   sync.wait_idle = false;
+  sync.pre_render = [this](vk::CommandBuffer command) {
+    return this->record_effects(command);
+  };
 
   auto status = hierro::native::vulkan::render_frame_to_external(
     *renderer.engine,

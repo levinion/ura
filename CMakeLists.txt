@@ -152,6 +152,7 @@ function(ura_apply_common_options target)
     "URA_PROJECT_VERSION=\"${PROJECT_VERSION}\""
     "URA_RUNTIME_LUA_DIR=\"${PROJECT_SOURCE_DIR}/ura/runtime/lua\""
     "WLR_USE_UNSTABLE"
+    "HIERRO_NO_SHORT_MACROS"
     "CXXOPTS_NO_EXCEPTIONS"
     "VULKAN_HPP_NO_EXCEPTIONS"
   )
@@ -171,7 +172,7 @@ function(ura_apply_common_options target)
   target_link_libraries(${target} PRIVATE ${URA_LINK_LIBRARIES})
 endfunction()
 
-set(URA_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/hierro/shaders)
+set(URA_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders)
 set(URA_SHADER_HEADER ${CMAKE_CURRENT_BINARY_DIR}/ura_quad_shaders.hpp)
 set(URA_SHADER_SPV ${CMAKE_CURRENT_BINARY_DIR}/ura_quad.spv)
 set(URA_SHADER_BINDLESS_SPV ${CMAKE_CURRENT_BINARY_DIR}/ura_quad.bindless.spv)
@@ -225,9 +226,8 @@ add_custom_command(
 file(GLOB_RECURSE URA_APP_SOURCES CONFIGURE_DEPENDS
   ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
 )
-list(FILTER URA_APP_SOURCES EXCLUDE REGEX "/src/render/hierro/")
-file(GLOB_RECURSE URA_HIERRO_SOURCES CONFIGURE_DEPENDS
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/render/hierro/*.cpp
+file(GLOB_RECURSE URA_RENDER_SOURCES CONFIGURE_DEPENDS
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/render/*.cpp
 )
 
 set(URA_PLUGIN_SOURCES ${URA_APP_SOURCES})
@@ -242,7 +242,6 @@ add_custom_target(ura-generated-headers DEPENDS ${URA_GENERATED_SOURCES})
 
 add_executable(ura
   ${URA_APP_SOURCES}
-  ${URA_HIERRO_SOURCES}
   ${URA_GENERATED_SOURCES}
 )
 ura_apply_common_options(ura)

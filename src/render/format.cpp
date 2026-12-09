@@ -1,4 +1,4 @@
-#include "render/hierro/internal/renderer.hpp"
+#include "render/internal/renderer.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -29,14 +29,24 @@ static const DrmFormat formats[] = {
     hierro::Format::eR8G8B8A8Unorm,
     false,
     4 },
+  { DRM_FORMAT_ARGB2101010,
+    vk::Format::eA2R10G10B10UnormPack32,
+    hierro::Format::eA2R10G10B10UnormPack32,
+    true,
+    4 },
+  { DRM_FORMAT_XRGB2101010,
+    vk::Format::eA2R10G10B10UnormPack32,
+    hierro::Format::eA2R10G10B10UnormPack32,
+    false,
+    4 },
   { DRM_FORMAT_ABGR2101010,
     vk::Format::eA2B10G10R10UnormPack32,
-    hierro::Format::eUndefined,
+    hierro::Format::eA2B10G10R10UnormPack32,
     true,
     4 },
   { DRM_FORMAT_XBGR2101010,
     vk::Format::eA2B10G10R10UnormPack32,
-    hierro::Format::eUndefined,
+    hierro::Format::eA2B10G10R10UnormPack32,
     false,
     4 },
 };
@@ -101,6 +111,18 @@ bool drm_convert_to_rgba(
           dst[2] = pixel[2];
           dst[3] = format == DRM_FORMAT_ABGR8888 ? pixel[3] : 255;
           break;
+        case DRM_FORMAT_ARGB2101010:
+        case DRM_FORMAT_XRGB2101010: {
+          uint32_t value = 0;
+          memcpy(&value, pixel, sizeof(value));
+          dst[0] = expand_10_to_8((value >> 20u) & 0x3ffu);
+          dst[1] = expand_10_to_8((value >> 10u) & 0x3ffu);
+          dst[2] = expand_10_to_8(value & 0x3ffu);
+          dst[3] = format == DRM_FORMAT_ARGB2101010
+            ? static_cast<uint8_t>(((value >> 30u) & 0x3u) * 85u)
+            : 255;
+          break;
+        }
         case DRM_FORMAT_ABGR2101010:
         case DRM_FORMAT_XBGR2101010: {
           uint32_t value = 0;
@@ -156,6 +178,19 @@ bool rgba_convert_to_drm(
           dst[2] = pixel[2];
           dst[3] = format == DRM_FORMAT_ABGR8888 ? pixel[3] : 255;
           break;
+        case DRM_FORMAT_ARGB2101010:
+        case DRM_FORMAT_XRGB2101010: {
+          uint32_t value = (static_cast<uint32_t>(pixel[2]) >> 2u)
+            | ((static_cast<uint32_t>(pixel[1]) >> 2u) << 10u)
+            | ((static_cast<uint32_t>(pixel[0]) >> 2u) << 20u);
+          if (format == DRM_FORMAT_ARGB2101010) {
+            value |= (static_cast<uint32_t>(pixel[3]) >> 6u) << 30u;
+          } else {
+            value |= 0x3u << 30u;
+          }
+          memcpy(dst, &value, sizeof(value));
+          break;
+        }
         case DRM_FORMAT_ABGR2101010:
         case DRM_FORMAT_XBGR2101010: {
           uint32_t value = (static_cast<uint32_t>(pixel[0]) >> 2u)

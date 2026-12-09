@@ -1,6 +1,7 @@
 #include "plugins/plugins.hpp"
 
 #include "core/entity.hpp"
+#include "core/wl_listeners.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/events.hpp"
 #include "scene/scene.hpp"
@@ -110,6 +111,29 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
       }
     )
     .named("wake_dirty_outputs_system");
+
+  app
+    .add_system(
+      hierro::Stage::Shutdown,
+      [](hierro::World& world) -> hierro::Status {
+        std::vector<entt::entity> toplevels;
+        for (auto entity : world.registry().view<Toplevel>())
+          toplevels.push_back(entity);
+        for (auto entity : toplevels) {
+          wl_listeners().remove(entity_to_userdata(entity));
+          if (world.registry().valid(entity))
+            world.registry().destroy(entity);
+        }
+        if (auto* frozen = world.try_resource<FrozenSurfaceStore>())
+          frozen->clear();
+        if (auto* tracker = world.try_resource<SurfaceTracker>())
+          tracker->clear();
+        output_context_store().contexts.clear();
+        return hierro::Ok();
+      }
+    )
+    .named("scene_shutdown")
+    .after_system("frame_destroy_outputs");
 
   return hierro::Ok();
 }

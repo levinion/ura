@@ -5,7 +5,7 @@
 namespace ura {
 
 // Process-wide access point for wlroots and Lua callbacks, which only receive
-// raw C pointers. The binding is owned by Teardown and is active for the
+// raw C pointers. The binding is owned by CorePlugin and is active for the
 // lifetime of one App; it is not a component registry and owns no resources.
 class WorldContext {
 public:

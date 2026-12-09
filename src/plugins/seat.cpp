@@ -1,5 +1,6 @@
 #include "plugins/plugins.hpp"
 
+#include "core/entity.hpp"
 #include "core/wl_callbacks.hpp"
 #include "core/runtime_state.hpp"
 #include "core/wl_listeners.hpp"
@@ -7,6 +8,9 @@
 #include "seat/cursor.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
+#include "seat/keyboard.hpp"
+#include "seat/pointer.hpp"
+#include "seat/tablet.hpp"
 #include "seat/seat_state.hpp"
 #include "core/wayland_state.hpp"
 
@@ -86,6 +90,36 @@ hierro::Status SeatPlugin::build(hierro::App& app) {
     on_new_virtual_keyboard,
     nullptr
   );
+
+  app
+    .add_system(
+      hierro::Stage::Shutdown,
+      [](hierro::World& world) -> hierro::Status {
+        if (auto* seat = world.try_resource<SeatState>())
+          seat->clear_idle_timeouts();
+
+        std::vector<entt::entity> devices;
+        for (auto entity : world.registry().view<Keyboard>())
+          devices.push_back(entity);
+        for (auto entity : world.registry().view<Pointer>())
+          devices.push_back(entity);
+        for (auto entity : world.registry().view<Tablet>())
+          devices.push_back(entity);
+        for (auto entity : devices) {
+          wl_listeners().remove(entity_to_userdata(entity));
+          if (world.registry().valid(entity))
+            world.registry().destroy(entity);
+        }
+
+        if (auto* cursor = world.try_resource<CursorState>())
+          cursor->destroy();
+        if (auto* seat = world.try_resource<SeatState>())
+          seat->seat = nullptr;
+        return hierro::Ok();
+      }
+    )
+    .named("seat_shutdown")
+    .after_system("wayland_destroy_clients");
 
   return hierro::Ok();
 }

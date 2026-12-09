@@ -18,7 +18,7 @@
 #include "ext_workspace.hpp"
 #include "internal/wlr_headers.hpp"
 #include "frame/renderer.hpp"
-#include "render/render_state.hpp"
+#include "render/renderer.hpp"
 #include "frame/planner.hpp"
 #include "frame/plan.hpp"
 #include "frame/profiler.hpp"

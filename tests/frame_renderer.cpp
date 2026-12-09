@@ -1,7 +1,7 @@
 #include <cstdio>
 
 #include "frame/renderer.hpp"
-#include "render/backend.hpp"
+#include "render/renderer.hpp"
 #include "internal/wlr_headers.hpp"
 
 extern "C" {
