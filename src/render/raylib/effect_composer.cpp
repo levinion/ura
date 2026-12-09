@@ -106,7 +106,7 @@ static void draw_effect_copy(
   const wlr_box& dst,
   float alpha
 ) {
-  auto matrix = set_tex_matrix(options, source);
+  auto matrix = RenderPass::texture_matrix(*options, *source);
   auto uv0 = Vector2Transform({ 0.0f, 0.0f }, matrix);
   auto uv1 = Vector2Transform({ 1.0f, 0.0f }, matrix);
   auto uv2 = Vector2Transform({ 1.0f, 1.0f }, matrix);
@@ -121,10 +121,10 @@ static void draw_effect_copy(
     x1, y1, uv0.x, uv0.y, x2, y2, uv2.x, uv2.y, x1, y2, uv3.x, uv3.y,
   };
 
-  auto& shader = renderer->effect_copy;
-  reset_vertex_attributes();
+  auto& shader = renderer->shaders.effect_copy;
+  RenderPass::reset_vertex_attributes();
   glUseProgram(shader.id);
-  shader_set_projection(shader.mvp, target_width, target_height);
+  shader.set_projection(target_width, target_height);
   glUniform1i(shader.texture, 0);
   glUniform4f(shader.color, 1.0f, 1.0f, 1.0f, alpha);
   glUniform4f(shader.tint, 1.0f, 1.0f, 1.0f, 1.0f);
@@ -154,7 +154,7 @@ static void draw_effect_rect(
   const wlr_box& dst,
   const wlr_render_color& color
 ) {
-  auto& shader = renderer->rect;
+  auto& shader = renderer->shaders.rect;
   if (!shader.valid)
     return;
 
@@ -166,9 +166,9 @@ static void draw_effect_rect(
     x1, y1, x2, y1, x2, y2, x1, y1, x2, y2, x1, y2,
   };
 
-  reset_vertex_attributes();
+  RenderPass::reset_vertex_attributes();
   glUseProgram(shader.id);
-  shader_set_projection(shader.mvp, target_width, target_height);
+  shader.set_projection(target_width, target_height);
   glUniform4f(shader.color, color.r, color.g, color.b, color.a);
   glEnableVertexAttribArray(shader.pos_attrib);
   glVertexAttribPointer(shader.pos_attrib, 2, GL_FLOAT, GL_FALSE, 0, vertices);
@@ -198,9 +198,9 @@ static void draw_effect_pass(
   };
 
   auto& shader = pass_program.shader;
-  reset_vertex_attributes();
+  RenderPass::reset_vertex_attributes();
   glUseProgram(shader.id);
-  shader_set_projection(shader.mvp, width, height);
+  shader.set_projection(width, height);
   if (shader.texture >= 0)
     glUniform1i(shader.texture, 0);
 
@@ -266,7 +266,7 @@ static void draw_effect_pass(
 }
 
 static void draw_effect_composite(
-  RenderPass* pass,
+  RenderPass& pass,
   GLuint texture,
   const wlr_box& dst,
   const wlr_render_texture_options* options,
@@ -274,16 +274,16 @@ static void draw_effect_composite(
   double rotation_center_x,
   double rotation_center_y
 ) {
-  Renderer* renderer = pass->renderer;
-  auto& shader = renderer->tex_rgba;
+  Renderer* renderer = pass.renderer;
+  auto& shader = renderer->shaders.tex_rgba;
   float alpha = wlr_render_texture_options_get_alpha(options);
   // The offscreen target may contain transparent padding (especially for
   // blur), so alpha == 1 does not imply that opaque overwrite is safe.
   bool blend_none = options->blend_mode == WLR_RENDER_BLEND_MODE_NONE;
-  setup_blend(pass, blend_none);
+  pass.set_blend(blend_none);
 
-  glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
-  glViewport(0, 0, pass->width, pass->height);
+  glBindFramebuffer(GL_FRAMEBUFFER, pass.fbo);
+  glViewport(0, 0, pass.width, pass.height);
   glDisable(GL_SCISSOR_TEST);
 
   auto corner = [&](double x, double y) {
@@ -339,9 +339,9 @@ static void draw_effect_composite(
   int rects_len = 0;
   const pixman_box32_t* rects = pixman_region32_rectangles(&region, &rects_len);
 
-  reset_vertex_attributes();
+  RenderPass::reset_vertex_attributes();
   glUseProgram(shader.id);
-  shader_set_projection(shader.mvp, pass->width, pass->height);
+  shader.set_projection(pass.width, pass.height);
   glUniform1i(shader.texture, 0);
   glUniform4f(shader.color, 1.0f, 1.0f, 1.0f, alpha);
   glActiveTexture(GL_TEXTURE0);
@@ -357,7 +357,7 @@ static void draw_effect_composite(
   );
 
   for (int i = 0; i < rects_len; i++) {
-    if (!scissor_rect(pass, &rects[i]))
+    if (!pass.apply_scissor(rects[i]))
       continue;
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glDisable(GL_SCISSOR_TEST);
@@ -367,11 +367,11 @@ static void draw_effect_composite(
   glBindTexture(GL_TEXTURE_2D, 0);
   glUseProgram(0);
   pixman_region32_fini(&region);
-  damage_add_box(pass, &damage_box);
+  pass.add_damage(damage_box);
 }
 
-bool render_pass_add_group_effect(
-  wlr_render_pass* base,
+bool EffectManager::compose(
+  RenderPass& pass,
   const EffectGroupItem* items,
   std::size_t count,
   const EffectInstance& effect,
@@ -382,11 +382,8 @@ bool render_pass_add_group_effect(
 ) {
   if (!items || count == 0 || (!effect.active() && rotation == 0.f))
     return false;
-  RenderPass* pass = render_pass_from_wlr(base);
-  if (!pass)
-    return false;
 
-  Renderer* renderer = pass->renderer;
+  Renderer* renderer = pass.renderer;
 
   wlr_box union_box {};
   bool has_box = false;
@@ -461,14 +458,14 @@ bool render_pass_add_group_effect(
     return false;
 
   auto restore = [&] {
-    glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
-    glViewport(0, 0, pass->width, pass->height);
+    glBindFramebuffer(GL_FRAMEBUFFER, pass.fbo);
+    glViewport(0, 0, pass.width, pass.height);
   };
 
   auto target_count = effect.active() ? effect.pipeline->passes.size() + 1 : 2;
   target_count = std::max<std::size_t>(target_count, 2);
   for (std::size_t i = 0; i < target_count; ++i) {
-    if (!renderer->effects->ensure_target(
+    if (!this->ensure_target(
           static_cast<int>(i),
           target_box.width,
           target_box.height
@@ -477,7 +474,7 @@ bool render_pass_add_group_effect(
       return false;
     }
   }
-  auto* target0 = &renderer->effects->targets[0];
+  auto* target0 = &this->targets[0];
 
   effect_pass_begin(target_box.width, target_box.height, target0->fbo);
   glEnable(GL_BLEND);
@@ -491,11 +488,8 @@ bool render_pass_add_group_effect(
     if (texture) {
       if (!texture->texture)
         continue;
-      if (!wait_for_timeline(
-            renderer,
-            texture->wait_timeline,
-            texture->wait_point
-          ))
+      if (!renderer->egl
+             .wait_timeline(texture->wait_timeline, texture->wait_point))
         continue;
       wlr_render_texture_options_get_dst_box(texture, &dst);
       if (dst.width <= 0 || dst.height <= 0)
@@ -548,20 +542,19 @@ bool render_pass_add_group_effect(
   glDisable(GL_BLEND);
   GLuint final_texture = target0->texture;
   if (effect.active()) {
-    auto* program = renderer->effects->get_program(*renderer, effect);
+    auto* program = this->get_program(*renderer, effect);
     if (program) {
       GLuint source = target0->texture;
       for (std::size_t i = 0; i < program->passes.size(); ++i) {
         auto& pass_program = program->passes[i];
-        auto& pass = effect.pipeline->passes[i];
-        auto& destination = renderer->effects->targets[i + 1];
+        auto& effect_pass = effect.pipeline->passes[i];
+        auto& destination = this->targets[i + 1];
 
         std::vector<GLuint> inputs;
-        inputs.reserve(pass.inputs.size());
-        for (auto& input : pass.inputs) {
+        inputs.reserve(effect_pass.inputs.size());
+        for (auto& input : effect_pass.inputs) {
           if (input.texture) {
-            auto texture =
-              renderer->effects->get_texture(*renderer, *input.texture);
+            auto texture = this->get_texture(*renderer, *input.texture);
             inputs.push_back(texture ? texture : target0->texture);
             continue;
           }
@@ -577,7 +570,7 @@ bool render_pass_add_group_effect(
           GLuint texture = target0->texture;
           for (std::size_t previous = 0; previous < i; ++previous) {
             if (effect.pipeline->passes[previous].id == input.source) {
-              texture = renderer->effects->targets[previous + 1].texture;
+              texture = this->targets[previous + 1].texture;
               break;
             }
           }
@@ -587,7 +580,7 @@ bool render_pass_add_group_effect(
         draw_effect_pass(
           renderer,
           pass_program,
-          pass,
+          effect_pass,
           effect,
           inputs,
           source,
@@ -616,6 +609,31 @@ bool render_pass_add_group_effect(
   );
   restore();
   return true;
+}
+
+bool render_pass_add_group_effect(
+  wlr_render_pass* base,
+  const EffectGroupItem* items,
+  std::size_t count,
+  const EffectInstance& effect,
+  float scale,
+  float rotation,
+  double rotation_center_x,
+  double rotation_center_y
+) {
+  auto* pass = RenderPass::try_from(base);
+  if (!pass)
+    return false;
+  return pass->renderer->effects->compose(
+    *pass,
+    items,
+    count,
+    effect,
+    scale,
+    rotation,
+    rotation_center_x,
+    rotation_center_y
+  );
 }
 
 bool render_pass_add_texture_group_effect(

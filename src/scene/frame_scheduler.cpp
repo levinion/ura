@@ -135,6 +135,10 @@ void UraFrameScheduler::mark_output_dirty(UraOutput* output) {
   this->world_dirty = true;
 }
 
+void UraFrameScheduler::mark_output_damage(UraOutput* output) {
+  (void)output;
+}
+
 void UraFrameScheduler::invalidate_output(UraOutput* output) {
   this->cancel_retry(output);
   this->pending_states.erase(output);
@@ -210,7 +214,7 @@ FramePlan UraFrameScheduler::take(UraOutput* output) {
     after_plan - after_world,
     after_merge - after_plan,
     1,
-    this->world.tasks,
+    this->world.items,
     this->world.surfaces.size(),
     this->world.rects.size(),
     this->world.operations.size()

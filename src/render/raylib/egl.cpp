@@ -13,7 +13,7 @@
 
 namespace ura::render::raylib {
 
-bool egl_has_extension(const char* extensions, const char* name) {
+bool EglContext::has_extension(const char* extensions, const char* name) {
   if (!extensions || !name)
     return false;
   size_t name_len = strlen(name);
@@ -156,17 +156,17 @@ static bool load_egl_extensions(EglContext* egl) {
     return false;
   }
 
-  egl->has_image_base = egl_has_extension(exts, "EGL_KHR_image_base");
+  egl->has_image_base = EglContext::has_extension(exts, "EGL_KHR_image_base");
   egl->has_dmabuf_import =
-    egl_has_extension(exts, "EGL_EXT_image_dma_buf_import");
+    EglContext::has_extension(exts, "EGL_EXT_image_dma_buf_import");
   egl->has_dmabuf_modifiers =
-    egl_has_extension(exts, "EGL_EXT_image_dma_buf_import_modifiers");
+    EglContext::has_extension(exts, "EGL_EXT_image_dma_buf_import_modifiers");
   egl->has_surfaceless_context =
-    egl_has_extension(exts, "EGL_KHR_surfaceless_context");
+    EglContext::has_extension(exts, "EGL_KHR_surfaceless_context");
   egl->has_native_fence =
-    egl_has_extension(exts, "EGL_ANDROID_native_fence_sync");
-  egl->has_fence_sync = egl_has_extension(exts, "EGL_KHR_fence_sync");
-  egl->has_wait_sync = egl_has_extension(exts, "EGL_KHR_wait_sync");
+    EglContext::has_extension(exts, "EGL_ANDROID_native_fence_sync");
+  egl->has_fence_sync = EglContext::has_extension(exts, "EGL_KHR_fence_sync");
+  egl->has_wait_sync = EglContext::has_extension(exts, "EGL_KHR_wait_sync");
 
   if (egl->has_image_base) {
     egl->create_image = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(
@@ -239,9 +239,10 @@ static bool load_egl_extensions(EglContext* egl) {
 
   const char* gl_exts =
     reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
-  egl->has_bgra = egl_has_extension(gl_exts, "GL_EXT_texture_format_BGRA8888");
+  egl->has_bgra =
+    EglContext::has_extension(gl_exts, "GL_EXT_texture_format_BGRA8888");
   egl->has_egl_image_external =
-    egl_has_extension(gl_exts, "GL_OES_EGL_image_external")
+    EglContext::has_extension(gl_exts, "GL_OES_EGL_image_external")
     && egl->image_target_texture;
 
   if (!egl->has_bgra) {
@@ -297,19 +298,19 @@ static void drop_gbm_for_surfaceless(EglContext* egl) {
   egl->owns_drm_fd = false;
 }
 
-bool egl_context_init(EglContext* egl, wlr_backend* backend) {
-  egl->display = EGL_NO_DISPLAY;
-  egl->context = EGL_NO_CONTEXT;
-  egl->surface = EGL_NO_SURFACE;
-  egl->config = nullptr;
-  egl->drm_fd = -1;
-  egl->gbm_device = nullptr;
-  egl->owns_drm_fd = false;
-  egl->owns_gbm_device = false;
-  egl->surfaceless = false;
-  egl->display_backend = nullptr;
+bool EglContext::init(wlr_backend* backend) {
+  this->display = EGL_NO_DISPLAY;
+  this->context = EGL_NO_CONTEXT;
+  this->surface = EGL_NO_SURFACE;
+  this->config = nullptr;
+  this->drm_fd = -1;
+  this->gbm_device = nullptr;
+  this->owns_drm_fd = false;
+  this->owns_gbm_device = false;
+  this->surfaceless = false;
+  this->display_backend = nullptr;
 
-  resolve_drm_fd(egl, backend);
+  resolve_drm_fd(this, backend);
 
   const char* client_exts = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
   if (!client_exts) {
@@ -321,28 +322,28 @@ bool egl_context_init(EglContext* egl, wlr_backend* backend) {
     eglGetProcAddress("eglGetPlatformDisplayEXT")
   );
 
-  if (egl->drm_fd >= 0) {
-    egl->gbm_device = gbm_create_device(egl->drm_fd);
-    if (!egl->gbm_device) {
+  if (this->drm_fd >= 0) {
+    this->gbm_device = gbm_create_device(this->drm_fd);
+    if (!this->gbm_device) {
       log::error("Failed to create GBM device");
       return false;
     }
-    egl->owns_gbm_device = true;
+    this->owns_gbm_device = true;
   }
 
   EGLint major = 0, minor = 0;
   bool initialized = false;
 
-  if (!initialized && egl->gbm_device) {
+  if (!initialized && this->gbm_device) {
     EGLDisplay display = EGL_NO_DISPLAY;
     if (get_platform_display) {
       display =
-        get_platform_display(EGL_PLATFORM_GBM_KHR, egl->gbm_device, nullptr);
+        get_platform_display(EGL_PLATFORM_GBM_KHR, this->gbm_device, nullptr);
     } else {
       display =
-        eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(egl->gbm_device));
+        eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(this->gbm_device));
     }
-    initialized = try_egl_display(egl, display, false, "gbm", &major, &minor);
+    initialized = try_egl_display(this, display, false, "gbm", &major, &minor);
   }
 
   if (!initialized) {
@@ -357,22 +358,22 @@ bool egl_context_init(EglContext* egl, wlr_backend* backend) {
       display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     }
     initialized =
-      try_egl_display(egl, display, true, "surfaceless", &major, &minor);
+      try_egl_display(this, display, true, "surfaceless", &major, &minor);
   }
 
-  if (!initialized || egl->display == EGL_NO_DISPLAY) {
+  if (!initialized || this->display == EGL_NO_DISPLAY) {
     log::error("Failed to create or initialize EGL display");
     return false;
   }
 
-  if (egl->surfaceless)
-    drop_gbm_for_surfaceless(egl);
+  if (this->surfaceless)
+    drop_gbm_for_surfaceless(this);
 
   log::info(
     "Initialized EGL {}.{} for raylib renderer ({})",
     major,
     minor,
-    egl->display_backend ? egl->display_backend : "unknown"
+    this->display_backend ? this->display_backend : "unknown"
   );
 
   if (!eglBindAPI(EGL_OPENGL_ES_API)) {
@@ -380,7 +381,7 @@ bool egl_context_init(EglContext* egl, wlr_backend* backend) {
     return false;
   }
 
-  if (!choose_config(egl))
+  if (!choose_config(this))
     return false;
 
   const EGLint context_attrs[] = {
@@ -388,98 +389,107 @@ bool egl_context_init(EglContext* egl, wlr_backend* backend) {
     2,
     EGL_NONE,
   };
-  egl->context =
-    eglCreateContext(egl->display, egl->config, EGL_NO_CONTEXT, context_attrs);
-  if (egl->context == EGL_NO_CONTEXT) {
+  this->context = eglCreateContext(
+    this->display,
+    this->config,
+    EGL_NO_CONTEXT,
+    context_attrs
+  );
+  if (this->context == EGL_NO_CONTEXT) {
     log::error("Failed to create EGL ES2 context");
     return false;
   }
 
   EglSavedContext saved {};
-  if (!egl_make_current(egl, &saved)) {
+  if (!this->make_current_raw(saved)) {
     log::error("Failed to make EGL context current");
     return false;
   }
 
-  if (!load_egl_extensions(egl)) {
-    egl_restore_context(&saved);
+  if (!load_egl_extensions(this)) {
+    restore_context(saved);
     return false;
   }
-  egl_restore_context(&saved);
+  restore_context(saved);
 
   return true;
 }
 
-void egl_context_finish(EglContext* egl) {
-  if (egl->display != EGL_NO_DISPLAY) {
+void EglContext::finish() {
+  wlr_drm_format_set_finish(&this->texture_formats);
+  wlr_drm_format_set_finish(&this->render_formats);
+  wlr_drm_format_set_finish(&this->shm_formats);
+
+  if (this->display != EGL_NO_DISPLAY) {
     eglMakeCurrent(
-      egl->display,
+      this->display,
       EGL_NO_SURFACE,
       EGL_NO_SURFACE,
       EGL_NO_CONTEXT
     );
-    if (egl->surface != EGL_NO_SURFACE)
-      eglDestroySurface(egl->display, egl->surface);
-    if (egl->context != EGL_NO_CONTEXT)
-      eglDestroyContext(egl->display, egl->context);
-    eglTerminate(egl->display);
+    if (this->surface != EGL_NO_SURFACE)
+      eglDestroySurface(this->display, this->surface);
+    if (this->context != EGL_NO_CONTEXT)
+      eglDestroyContext(this->display, this->context);
+    eglTerminate(this->display);
   }
 
-  if (egl->gbm_device)
-    gbm_device_destroy(egl->gbm_device);
-  if (egl->drm_fd >= 0 && egl->owns_drm_fd)
-    close(egl->drm_fd);
+  if (this->gbm_device)
+    gbm_device_destroy(this->gbm_device);
+  if (this->drm_fd >= 0 && this->owns_drm_fd)
+    close(this->drm_fd);
 
-  egl->display = EGL_NO_DISPLAY;
-  egl->context = EGL_NO_CONTEXT;
-  egl->surface = EGL_NO_SURFACE;
-  egl->gbm_device = nullptr;
-  egl->drm_fd = -1;
+  this->display = EGL_NO_DISPLAY;
+  this->context = EGL_NO_CONTEXT;
+  this->surface = EGL_NO_SURFACE;
+  this->gbm_device = nullptr;
+  this->drm_fd = -1;
 }
 
-bool egl_make_current(EglContext* egl, EglSavedContext* saved) {
-  saved->display = eglGetCurrentDisplay();
-  saved->context = eglGetCurrentContext();
-  saved->draw_surface = eglGetCurrentSurface(EGL_DRAW);
-  saved->read_surface = eglGetCurrentSurface(EGL_READ);
+bool EglContext::make_current_raw(EglSavedContext& saved) {
+  saved.display = eglGetCurrentDisplay();
+  saved.context = eglGetCurrentContext();
+  saved.draw_surface = eglGetCurrentSurface(EGL_DRAW);
+  saved.read_surface = eglGetCurrentSurface(EGL_READ);
 
-  if (!egl->surfaceless && egl->surface == EGL_NO_SURFACE) {
+  if (!this->surfaceless && this->surface == EGL_NO_SURFACE) {
     const EGLint attrs[] = {
       EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE,
     };
-    egl->surface = eglCreatePbufferSurface(egl->display, egl->config, attrs);
-    if (egl->surface == EGL_NO_SURFACE) {
+    this->surface = eglCreatePbufferSurface(this->display, this->config, attrs);
+    if (this->surface == EGL_NO_SURFACE) {
       log::error("Failed to create EGL pbuffer");
       return false;
     }
   }
 
-  EGLSurface draw = egl->surfaceless ? EGL_NO_SURFACE : egl->surface;
+  EGLSurface draw = this->surfaceless ? EGL_NO_SURFACE : this->surface;
   EGLSurface read = draw;
-  if (egl->surfaceless && !egl->has_surfaceless_context) {
-    if (egl->surface == EGL_NO_SURFACE) {
+  if (this->surfaceless && !this->has_surfaceless_context) {
+    if (this->surface == EGL_NO_SURFACE) {
       const EGLint attrs[] = {
         EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE,
       };
-      egl->surface = eglCreatePbufferSurface(egl->display, egl->config, attrs);
-      if (egl->surface == EGL_NO_SURFACE) {
+      this->surface =
+        eglCreatePbufferSurface(this->display, this->config, attrs);
+      if (this->surface == EGL_NO_SURFACE) {
         log::error("Failed to create EGL pbuffer");
         return false;
       }
     }
-    draw = egl->surface;
-    read = egl->surface;
+    draw = this->surface;
+    read = this->surface;
   }
 
-  if (!eglMakeCurrent(egl->display, draw, read, egl->context)) {
+  if (!eglMakeCurrent(this->display, draw, read, this->context)) {
     log::error("eglMakeCurrent failed: 0x{:x}", eglGetError());
     return false;
   }
   return true;
 }
 
-void egl_restore_context(const EglSavedContext* saved) {
-  if (saved->display == EGL_NO_DISPLAY) {
+void EglContext::restore_context(const EglSavedContext& saved) {
+  if (saved.display == EGL_NO_DISPLAY) {
     eglMakeCurrent(
       EGL_NO_DISPLAY,
       EGL_NO_SURFACE,
@@ -489,10 +499,10 @@ void egl_restore_context(const EglSavedContext* saved) {
     return;
   }
   eglMakeCurrent(
-    saved->display,
-    saved->draw_surface,
-    saved->read_surface,
-    saved->context
+    saved.display,
+    saved.draw_surface,
+    saved.read_surface,
+    saved.context
   );
 }
 
@@ -500,17 +510,6 @@ EglContext::EglContext() = default;
 
 EglContext::~EglContext() {
   this->finish();
-}
-
-bool EglContext::init(wlr_backend* backend) {
-  return egl_context_init(this, backend);
-}
-
-void EglContext::finish() {
-  wlr_drm_format_set_finish(&this->texture_formats);
-  wlr_drm_format_set_finish(&this->render_formats);
-  wlr_drm_format_set_finish(&this->shm_formats);
-  egl_context_finish(this);
 }
 
 bool EglContext::valid() const noexcept {
@@ -522,12 +521,12 @@ EglContext::ScopedCurrent EglContext::make_current() noexcept {
 }
 
 EglContext::ScopedCurrent::ScopedCurrent(EglContext& egl) noexcept {
-  this->active_ = egl_make_current(&egl, &this->saved_);
+  this->active_ = egl.make_current_raw(this->saved_);
 }
 
 EglContext::ScopedCurrent::~ScopedCurrent() noexcept {
   if (this->active_)
-    egl_restore_context(&this->saved_);
+    EglContext::restore_context(this->saved_);
 }
 
 } // namespace ura::render::raylib

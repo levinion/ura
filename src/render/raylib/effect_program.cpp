@@ -21,7 +21,7 @@ namespace {
     const EffectPipeline& pipeline
   ) {
     for (auto& source : pipeline.passes) {
-      auto shader = shader_load_fragment(source.fragment_shader.c_str());
+      auto shader = Shader::load_fragment(source.fragment_shader.c_str());
       if (!shader.valid)
         return false;
 
@@ -52,10 +52,8 @@ namespace {
 
 } // namespace
 
-EffectProgram* EffectManager::get_program(
-  Renderer&,
-  const EffectInstance& instance
-) {
+EffectProgram*
+EffectManager::get_program(Renderer&, const EffectInstance& instance) {
   if (!instance.active())
     return nullptr;
 
@@ -104,8 +102,7 @@ void EffectManager::prune_programs() {
 }
 
 void EffectManager::finish_programs() {
-  for (auto& [_, program] : this->programs)
-    effect_program_delete(program);
+  for (auto& [_, program] : this->programs) effect_program_delete(program);
   this->programs.clear();
 }
 

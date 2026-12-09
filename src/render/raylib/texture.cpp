@@ -228,7 +228,7 @@ static Texture* texture_from_dmabuf(Renderer* renderer, wlr_buffer* buffer) {
     attributes.width,
     attributes.height,
     target,
-    gl_format_has_alpha(attributes.format),
+    GlFormat::has_alpha(attributes.format),
     false
   );
   if (!texture)
@@ -256,7 +256,6 @@ static Texture* texture_from_dmabuf(Renderer* renderer, wlr_buffer* buffer) {
     return nullptr;
   }
 
-
   texture->buffer = imported;
   wlr_buffer_lock(buffer);
   return texture;
@@ -269,7 +268,7 @@ static Texture* texture_from_pixels(
   uint32_t format,
   size_t stride
 ) {
-  const GlFormat* gl_format = gl_format_from_drm(format);
+  const GlFormat* gl_format = GlFormat::from_drm(format);
   if (!gl_format) {
     log::error("Unsupported SHM pixel format 0x{:x}", format);
     return nullptr;
@@ -280,7 +279,7 @@ static Texture* texture_from_pixels(
     buffer->width,
     buffer->height,
     GL_TEXTURE_2D,
-    gl_format->has_alpha,
+    gl_format->alpha,
     true
   );
   if (!texture)
@@ -301,7 +300,6 @@ static Texture* texture_from_pixels(
     data,
     stride
   );
-
 
   if (!texture->tex) {
     delete texture;
@@ -365,7 +363,7 @@ static bool texture_update_from_buffer(
     return false;
   }
 
-  const GlFormat* gl_format = gl_format_from_drm(format);
+  const GlFormat* gl_format = GlFormat::from_drm(format);
   if (!gl_format) {
     wlr_buffer_end_data_ptr_access(buffer);
     return false;
@@ -394,7 +392,7 @@ static bool texture_update_from_buffer(
     );
     if (!row) {
       glBindTexture(GL_TEXTURE_2D, 0);
-        wlr_buffer_end_data_ptr_access(buffer);
+      wlr_buffer_end_data_ptr_access(buffer);
       return false;
     }
   }
@@ -478,7 +476,7 @@ static bool texture_read_pixels(
   if (texture->target != GL_TEXTURE_2D)
     return false;
 
-  const GlFormat* gl_format = gl_format_from_drm(options->format);
+  const GlFormat* gl_format = GlFormat::from_drm(options->format);
   if (!gl_format) {
     log::error("Unsupported read format 0x{:x}", options->format);
     return false;
@@ -570,7 +568,7 @@ static uint32_t texture_preferred_read_format(wlr_texture* wlr_texture) {
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDeleteFramebuffers(1, &fbo);
 
-  const GlFormat* fmt = gl_format_from_gl(
+  const GlFormat* fmt = GlFormat::from_gl(
     static_cast<GLenum>(gl_format),
     static_cast<GLenum>(gl_type),
     alpha_bits > 0

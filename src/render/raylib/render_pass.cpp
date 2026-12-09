@@ -28,7 +28,7 @@ static const wlr_render_pass_impl render_pass_impl = {
   .add_rect = render_pass_add_rect_cb,
 };
 
-RenderPass* render_pass_from_wlr(wlr_render_pass* base) {
+RenderPass* RenderPass::try_from(wlr_render_pass* base) {
   if (!base || base->impl != &render_pass_impl)
     return nullptr;
   return RenderPass::from(base);
@@ -37,7 +37,7 @@ RenderPass* render_pass_from_wlr(wlr_render_pass* base) {
 // raymath stores matrices in row-major order, but MatrixMultiply(A, B)
 // returns B * A for that layout. Callers below therefore put the new factor
 // on the left to append it to the current transform.
-Matrix transform_matrix(enum wl_output_transform transform) {
+Matrix RenderPass::transform_matrix(enum wl_output_transform transform) {
   switch (transform) {
     case WL_OUTPUT_TRANSFORM_NORMAL:
       return MatrixIdentity();
@@ -68,16 +68,18 @@ Matrix transform_matrix(enum wl_output_transform transform) {
   return MatrixIdentity();
 }
 
-Matrix
-set_tex_matrix(const wlr_render_texture_options* options, Texture* texture) {
+Matrix RenderPass::texture_matrix(
+  const wlr_render_texture_options& options,
+  const Texture& texture
+) {
   wlr_fbox src {};
-  wlr_render_texture_options_get_src_box(options, &src);
-  src.x /= texture->base.width;
-  src.y /= texture->base.height;
-  src.width /= texture->base.width;
-  src.height /= texture->base.height;
+  wlr_render_texture_options_get_src_box(&options, &src);
+  src.x /= texture.base.width;
+  src.y /= texture.base.height;
+  src.width /= texture.base.width;
+  src.height /= texture.base.height;
 
-  auto transform = options->transform;
+  auto transform = options.transform;
   if (transform & WL_OUTPUT_TRANSFORM_90)
     transform = wlr_output_transform_invert(transform);
 
@@ -100,21 +102,21 @@ set_tex_matrix(const wlr_render_texture_options* options, Texture* texture) {
   return matrix;
 }
 
-void damage_add_box(RenderPass* pass, const wlr_box* box) {
+void RenderPass::add_damage(const wlr_box& box) {
   wlr_box clipped {};
   wlr_box bounds = {
     .x = 0,
     .y = 0,
-    .width = pass->width,
-    .height = pass->height,
+    .width = this->width,
+    .height = this->height,
   };
-  if (!wlr_box_intersection(&clipped, box, &bounds))
+  if (!wlr_box_intersection(&clipped, &box, &bounds))
     return;
   if (clipped.width <= 0 || clipped.height <= 0)
     return;
   pixman_region32_union_rect(
-    &pass->damage,
-    &pass->damage,
+    &this->damage,
+    &this->damage,
     clipped.x,
     clipped.y,
     clipped.width,
@@ -122,14 +124,13 @@ void damage_add_box(RenderPass* pass, const wlr_box* box) {
   );
 }
 
-void reset_vertex_attributes() {
+void RenderPass::reset_vertex_attributes() {
   for (GLuint i = 0; i < 8; i++) glDisableVertexAttribArray(i);
   glBindBuffer(GL_ARRAY_BUFFER, 0);
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
 
-void setup_blend(RenderPass* pass, bool none) {
-  (void)pass;
+void RenderPass::set_blend(bool none) {
   if (none) {
     glDisable(GL_BLEND);
   } else {
@@ -138,11 +139,11 @@ void setup_blend(RenderPass* pass, bool none) {
   }
 }
 
-bool scissor_rect(RenderPass* pass, const pixman_box32_t* rect) {
-  int x = rect->x1;
-  int y = rect->y1;
-  int width = rect->x2 - rect->x1;
-  int height = rect->y2 - rect->y1;
+bool RenderPass::apply_scissor(const pixman_box32_t& rect) {
+  int x = rect.x1;
+  int y = rect.y1;
+  int width = rect.x2 - rect.x1;
+  int height = rect.y2 - rect.y1;
   if (x < 0) {
     width += x;
     x = 0;
@@ -151,10 +152,10 @@ bool scissor_rect(RenderPass* pass, const pixman_box32_t* rect) {
     height += y;
     y = 0;
   }
-  if (x + width > pass->width)
-    width = pass->width - x;
-  if (y + height > pass->height)
-    height = pass->height - y;
+  if (x + width > this->width)
+    width = this->width - x;
+  if (y + height > this->height)
+    height = this->height - y;
   if (width <= 0 || height <= 0)
     return false;
 
@@ -163,66 +164,57 @@ bool scissor_rect(RenderPass* pass, const pixman_box32_t* rect) {
   return true;
 }
 
-static void draw_rect_region(
-  RenderPass* pass,
-  const pixman_box32_t* rect,
-  const wlr_render_color* color
+void RenderPass::draw_rect_region(
+  const pixman_box32_t& rect,
+  const wlr_render_color& color
 ) {
-  Renderer* renderer = pass->renderer;
-  if (!renderer->rect.valid)
+  auto& shader = this->renderer->shaders.rect;
+  if (!shader.valid)
     return;
 
-  if (!scissor_rect(pass, rect))
+  if (!this->apply_scissor(rect))
     return;
 
-  float x1 = static_cast<float>(rect->x1);
-  float y1 = static_cast<float>(rect->y1);
-  float x2 = static_cast<float>(rect->x2);
-  float y2 = static_cast<float>(rect->y2);
+  float x1 = static_cast<float>(rect.x1);
+  float y1 = static_cast<float>(rect.y1);
+  float x2 = static_cast<float>(rect.x2);
+  float y2 = static_cast<float>(rect.y2);
   const float positions[] = {
     x1, y1, x2, y1, x2, y2, x1, y1, x2, y2, x1, y2,
   };
 
   reset_vertex_attributes();
-  glUseProgram(renderer->rect.id);
-  shader_set_projection(renderer->rect.mvp, pass->width, pass->height);
-  glUniform4f(renderer->rect.color, color->r, color->g, color->b, color->a);
-  glEnableVertexAttribArray(renderer->rect.pos_attrib);
-  glVertexAttribPointer(
-    renderer->rect.pos_attrib,
-    2,
-    GL_FLOAT,
-    GL_FALSE,
-    0,
-    positions
-  );
+  glUseProgram(shader.id);
+  shader.set_projection(this->width, this->height);
+  glUniform4f(shader.color, color.r, color.g, color.b, color.a);
+  glEnableVertexAttribArray(shader.pos_attrib);
+  glVertexAttribPointer(shader.pos_attrib, 2, GL_FLOAT, GL_FALSE, 0, positions);
   glDrawArrays(GL_TRIANGLES, 0, 6);
-  glDisableVertexAttribArray(renderer->rect.pos_attrib);
+  glDisableVertexAttribArray(shader.pos_attrib);
   glUseProgram(0);
 
   glDisable(GL_SCISSOR_TEST);
 }
 
-void draw_rect(
-  RenderPass* pass,
-  const wlr_box* box,
-  const wlr_render_color* color,
+void RenderPass::draw_rect(
+  const wlr_box& box,
+  const wlr_render_color& color,
   const pixman_region32_t* clip,
   bool blend_none
 ) {
-  setup_blend(pass, blend_none);
+  this->set_blend(blend_none);
 
   pixman_region32_t region;
-  pixman_region32_init_rect(&region, box->x, box->y, box->width, box->height);
+  pixman_region32_init_rect(&region, box.x, box.y, box.width, box.height);
   if (clip)
     pixman_region32_intersect(&region, &region, clip);
 
   int rects_len = 0;
   const pixman_box32_t* rects = pixman_region32_rectangles(&region, &rects_len);
-  for (int i = 0; i < rects_len; i++) draw_rect_region(pass, &rects[i], color);
+  for (int i = 0; i < rects_len; i++) this->draw_rect_region(rects[i], color);
 
   pixman_region32_fini(&region);
-  damage_add_box(pass, box);
+  this->add_damage(box);
 }
 
 RenderPass* RenderPass::begin(
@@ -257,7 +249,7 @@ RenderPass* RenderPass::begin(
       pass->timer = wl_container_of(options->timer, pass->timer, base);
   }
 
-  if (!egl_make_current(&renderer->egl, &pass->saved)) {
+  if (!renderer->egl.make_current_raw(pass->saved)) {
     delete pass;
     return nullptr;
   }
@@ -304,8 +296,8 @@ RenderPass* RenderPass::begin(
     pass->shm_format = format;
     pass->shm_stride = stride;
 
-    const GlFormat* gl_format = gl_format_from_drm(format);
-    if (!gl_format || !create_shm_target(pass, gl_format)) {
+    const GlFormat* gl_format = GlFormat::from_drm(format);
+    if (!gl_format || !pass->init_shm_target(*gl_format)) {
       delete pass;
       return nullptr;
     }
@@ -338,7 +330,7 @@ RenderPass::~RenderPass() {
     wlr_drm_syncobj_timeline_unref(this->signal_timeline);
 
   if (this->saved_context)
-    egl_restore_context(&this->saved);
+    EglContext::restore_context(this->saved);
 
   if (this->buffer_locked)
     wlr_buffer_unlock(this->buffer);
@@ -347,57 +339,63 @@ RenderPass::~RenderPass() {
     pixman_region32_fini(&this->damage);
 }
 
+bool RenderPass::signal_render_timeline() {
+  if (!this->signal_timeline)
+    return false;
+  return this->renderer->egl.signal_timeline(
+    this->signal_timeline,
+    this->signal_point
+  );
+}
+
 bool RenderPass::submit() {
-  RenderPass* pass = this;
-  glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
-  effects_apply(pass->renderer, pass);
+  glBindFramebuffer(GL_FRAMEBUFFER, this->fbo);
+  this->apply_debug_tint();
 
   bool ok = true;
-  if (pass->shm_texture) {
-    if (!readback_shm(pass)) {
+  if (this->shm_texture) {
+    if (!this->readback_shm()) {
       log::error("Failed to read back SHM render target");
       ok = false;
     }
   }
 
-  if (pass->signal_timeline) {
-    if (!ura::render::raylib::signal_timeline(pass)) {
+  if (this->signal_timeline) {
+    if (!this->signal_render_timeline()) {
       log::error("Failed to signal render timeline");
       ok = false;
     }
-  } else if (!pass->shm_texture) {
+  } else if (!this->shm_texture) {
     // No explicit synchronization was supplied by the caller. Keep the
     // legacy GPU-completion barrier only for this fallback path.
     glFinish();
   }
 
-  if (pass->timer && pass->timer->started) {
-    clock_gettime(CLOCK_MONOTONIC, &pass->timer->end);
-    pass->timer->started = false;
+  if (this->timer && this->timer->started) {
+    clock_gettime(CLOCK_MONOTONIC, &this->timer->end);
+    this->timer->started = false;
   }
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  delete pass;
+  delete this;
   return ok;
 }
 
 void RenderPass::add_rect(const wlr_render_rect_options* options) {
-  RenderPass* pass = this;
   if (!options)
     return;
 
   wlr_box box {};
-  wlr_render_rect_options_get_box(options, pass->buffer, &box);
+  wlr_render_rect_options_get_box(options, this->buffer, &box);
   if (box.width <= 0 || box.height <= 0)
     return;
 
   bool blend_none = options->color.a == 1.0f
     || options->blend_mode == WLR_RENDER_BLEND_MODE_NONE;
-  draw_rect(pass, &box, &options->color, options->clip, blend_none);
+  this->draw_rect(box, options->color, options->clip, blend_none);
 }
 
 void RenderPass::add_texture(const wlr_render_texture_options* options) {
-  RenderPass* pass = this;
   if (!options || !options->texture)
     return;
 
@@ -410,14 +408,15 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
   float alpha = wlr_render_texture_options_get_alpha(options);
   bool blend_none = (!texture->has_alpha && alpha == 1.0f)
     || options->blend_mode == WLR_RENDER_BLEND_MODE_NONE;
-  setup_blend(pass, blend_none);
+  this->set_blend(blend_none);
 
-  Renderer* renderer = pass->renderer;
+  Renderer* renderer = this->renderer;
   Shader* shader = nullptr;
   if (texture->target == GL_TEXTURE_EXTERNAL_OES)
-    shader = &renderer->external;
+    shader = &renderer->shaders.external;
   else
-    shader = texture->has_alpha ? &renderer->tex_rgba : &renderer->tex_rgbx;
+    shader = texture->has_alpha ? &renderer->shaders.tex_rgba
+                                : &renderer->shaders.tex_rgbx;
   if (!shader->valid)
     return;
 
@@ -425,7 +424,7 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
   if (!current.ok())
     return;
 
-  if (!wait_for_timeline(renderer, options->wait_timeline, options->wait_point))
+  if (!renderer->egl.wait_timeline(options->wait_timeline, options->wait_point))
     return;
 
   glBindTexture(texture->target, texture->tex);
@@ -441,7 +440,7 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
   }
   glBindTexture(texture->target, 0);
 
-  auto tex_matrix = set_tex_matrix(options, texture);
+  auto tex_matrix = texture_matrix(*options, *texture);
   auto uv0 = Vector2Transform({ 0.0f, 0.0f }, tex_matrix);
   auto uv1 = Vector2Transform({ 1.0f, 0.0f }, tex_matrix);
   auto uv2 = Vector2Transform({ 1.0f, 1.0f }, tex_matrix);
@@ -466,7 +465,7 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
 
   reset_vertex_attributes();
   glUseProgram(shader->id);
-  shader_set_projection(shader->mvp, pass->width, pass->height);
+  shader->set_projection(this->width, this->height);
   if (shader->texture >= 0)
     glUniform1i(shader->texture, 0);
   glUniform4f(shader->color, 1.0f, 1.0f, 1.0f, alpha);
@@ -484,7 +483,7 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
   );
 
   for (int i = 0; i < rects_len; i++) {
-    if (!scissor_rect(pass, &rects[i]))
+    if (!this->apply_scissor(rects[i]))
       continue;
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glDisable(GL_SCISSOR_TEST);
@@ -495,7 +494,7 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
   glUseProgram(0);
 
   pixman_region32_fini(&region);
-  damage_add_box(pass, &dst);
+  this->add_damage(dst);
 }
 
 static bool render_pass_submit_cb(wlr_render_pass* pass) {

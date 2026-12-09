@@ -1076,7 +1076,7 @@ void UraToplevel::dismiss_popups() {
   }
 }
 
-uint64_t UraToplevel::id() {
+uint64_t UraToplevel::id() const {
   return UraEntityRegistry::to_id(this->entity);
 }
 
@@ -1304,7 +1304,7 @@ void UraToplevel::set_effect(const EffectInstance& effect) {
   this->scene_model().set_effect(this->entity, effect);
 }
 
-unsigned int UraToplevel::border_width() {
+unsigned int UraToplevel::border_width() const {
   return this->get_userdata<unsigned int>("border_width").value_or(1);
 }
 

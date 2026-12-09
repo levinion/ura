@@ -6,14 +6,14 @@
 
 namespace ura::render::raylib {
 
-bool create_shm_target(RenderPass* pass, const GlFormat* format) {
+bool RenderPass::init_shm_target(const GlFormat& format) {
   while (glGetError() != GL_NO_ERROR) {}
-  auto bpp = format->bytes_per_pixel();
+  auto bpp = format.bytes_per_pixel();
   if (bpp == 0)
     return false;
 
-  glGenTextures(1, &pass->shm_texture);
-  glBindTexture(GL_TEXTURE_2D, pass->shm_texture);
+  glGenTextures(1, &this->shm_texture);
+  glBindTexture(GL_TEXTURE_2D, this->shm_texture);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -21,31 +21,31 @@ bool create_shm_target(RenderPass* pass, const GlFormat* format) {
   glTexImage2D(
     GL_TEXTURE_2D,
     0,
-    format->internal_format ? format->internal_format : format->format,
-    pass->width,
-    pass->height,
+    format.internal_format ? format.internal_format : format.format,
+    this->width,
+    this->height,
     0,
-    format->format,
-    format->type,
+    format.format,
+    format.type,
     nullptr
   );
 
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  auto bytes = static_cast<const uint8_t*>(pass->shm_data);
-  bool swizzle = format->needs_swizzle();
+  auto bytes = static_cast<const uint8_t*>(this->shm_data);
+  bool swizzle = format.needs_swizzle();
   uint8_t* row = nullptr;
   if (swizzle) {
-    row = static_cast<uint8_t*>(malloc(static_cast<size_t>(pass->width) * 4));
+    row = static_cast<uint8_t*>(malloc(static_cast<size_t>(this->width) * 4));
     if (!row) {
-      glDeleteTextures(1, &pass->shm_texture);
-      pass->shm_texture = 0;
+      glDeleteTextures(1, &this->shm_texture);
+      this->shm_texture = 0;
       return false;
     }
   }
-  for (int y = 0; y < pass->height; y++) {
-    const void* src = bytes + static_cast<size_t>(y) * pass->shm_stride;
+  for (int y = 0; y < this->height; y++) {
+    const void* src = bytes + static_cast<size_t>(y) * this->shm_stride;
     if (swizzle) {
-      format->swizzle_row(static_cast<const uint8_t*>(src), row, pass->width);
+      format.swizzle_row(static_cast<const uint8_t*>(src), row, this->width);
       src = row;
     }
     glTexSubImage2D(
@@ -53,33 +53,33 @@ bool create_shm_target(RenderPass* pass, const GlFormat* format) {
       0,
       0,
       y,
-      pass->width,
+      this->width,
       1,
-      format->format,
-      format->type,
+      format.format,
+      format.type,
       src
     );
   }
   free(row);
   glBindTexture(GL_TEXTURE_2D, 0);
 
-  glGenFramebuffers(1, &pass->fbo);
-  glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
+  glGenFramebuffers(1, &this->fbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, this->fbo);
   glFramebufferTexture2D(
     GL_FRAMEBUFFER,
     GL_COLOR_ATTACHMENT0,
     GL_TEXTURE_2D,
-    pass->shm_texture,
+    this->shm_texture,
     0
   );
   GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   if (status != GL_FRAMEBUFFER_COMPLETE) {
     log::error("SHM framebuffer is incomplete: 0x{:x}", status);
-    glDeleteFramebuffers(1, &pass->fbo);
-    glDeleteTextures(1, &pass->shm_texture);
-    pass->fbo = 0;
-    pass->shm_texture = 0;
+    glDeleteFramebuffers(1, &this->fbo);
+    glDeleteTextures(1, &this->shm_texture);
+    this->fbo = 0;
+    this->shm_texture = 0;
     return false;
   }
   return true;
@@ -150,37 +150,37 @@ static bool convert_readback_row(
   }
 }
 
-bool readback_shm(RenderPass* pass) {
-  if (!pass->shm_access || !pass->shm_writable)
+bool RenderPass::readback_shm() {
+  if (!this->shm_access || !this->shm_writable)
     return false;
 
-  auto* format = gl_format_from_drm(pass->shm_format);
+  auto* format = GlFormat::from_drm(this->shm_format);
   if (!format)
     return false;
   auto bpp = format->bytes_per_pixel();
   if (bpp == 0)
     return false;
-  if (pass->shm_stride < static_cast<size_t>(pass->width) * bpp)
+  if (this->shm_stride < static_cast<size_t>(this->width) * bpp)
     return false;
 
-  glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, this->fbo);
   glFinish();
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
 
   auto row =
-    static_cast<uint8_t*>(malloc(static_cast<size_t>(pass->width) * 4));
+    static_cast<uint8_t*>(malloc(static_cast<size_t>(this->width) * 4));
   if (!row)
     return false;
 
-  auto dst = static_cast<uint8_t*>(pass->shm_data);
+  auto dst = static_cast<uint8_t*>(this->shm_data);
   bool ok = true;
-  for (int y = 0; y < pass->height; y++) {
-    glReadPixels(0, y, pass->width, 1, GL_RGBA, GL_UNSIGNED_BYTE, row);
+  for (int y = 0; y < this->height; y++) {
+    glReadPixels(0, y, this->width, 1, GL_RGBA, GL_UNSIGNED_BYTE, row);
     if (!convert_readback_row(
           row,
-          dst + static_cast<size_t>(y) * pass->shm_stride,
-          pass->width,
-          pass->shm_format
+          dst + static_cast<size_t>(y) * this->shm_stride,
+          this->width,
+          this->shm_format
         )) {
       ok = false;
       break;

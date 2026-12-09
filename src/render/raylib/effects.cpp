@@ -4,12 +4,12 @@
 #include <cstdlib>
 
 #include "ura/util/rgb.hpp"
-#include "src/internal/wlr_headers.hpp"
 
 namespace ura::render::raylib {
 
-void effects_apply(Renderer* renderer, RenderPass* pass) {
-  if (!renderer || !pass || !renderer->rect.valid)
+void RenderPass::apply_debug_tint() {
+  auto* renderer = this->renderer;
+  if (!renderer || !renderer->shaders.rect.valid)
     return;
 
   const char* value = getenv("URA_RAYLIB_EFFECT_TINT");
@@ -32,10 +32,10 @@ void effects_apply(Renderer* renderer, RenderPass* pass) {
   wlr_box box {
     .x = 0,
     .y = 0,
-    .width = pass->width,
-    .height = pass->height,
+    .width = this->width,
+    .height = this->height,
   };
-  draw_rect(pass, &box, &color, nullptr, false);
+  this->draw_rect(box, color, nullptr, false);
   glDisable(GL_BLEND);
   log::debug("Applied raylib tint effect {}", value);
 }

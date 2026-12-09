@@ -10,11 +10,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "ura/render/effect.hpp"
+#include "ura/render/raylib/effect_renderer.hpp"
 
 extern "C" {
 #include <wayland-server-core.h>
@@ -56,13 +58,19 @@ struct GlFormat {
   GLint internal_format;
   GLenum format;
   GLenum type;
-  bool has_alpha;
+  // Whether the format carries an alpha channel.
+  bool alpha;
   // Byte indices (R,G,B,A) used to convert DRM memory order to GL_RGBA.
   uint8_t upload_swizzle[4];
 
   size_t bytes_per_pixel() const;
   bool needs_swizzle() const;
   void swizzle_row(const uint8_t* src, uint8_t* dst, int width) const;
+
+  static const GlFormat* from_drm(uint32_t format);
+  static const GlFormat* from_gl(GLenum format, GLenum type, bool alpha);
+  static bool has_alpha(uint32_t format);
+  static bool is_ycbcr(uint32_t format);
 };
 
 struct Shader {
@@ -76,6 +84,27 @@ struct Shader {
   int direction;
   int opaque;
   bool valid;
+
+  static Shader compile(
+    const char* vert,
+    const char* frag,
+    bool require_texture,
+    bool require_color = true
+  );
+  static Shader load_fragment(const char* fragment_source);
+  void destroy();
+  void set_projection(int width, int height) const;
+};
+
+struct ShaderLibrary {
+  Shader rect {};
+  Shader tex_rgba {};
+  Shader tex_rgbx {};
+  Shader external {};
+  Shader effect_copy {};
+
+  bool init(bool has_external_oes);
+  void finish();
 };
 
 struct EglSavedContext {
@@ -110,8 +139,14 @@ public:
 
   bool init(wlr_backend* backend);
   void finish();
+  bool init_surface_formats();
+  [[nodiscard]] bool
+  wait_timeline(wlr_drm_syncobj_timeline* timeline, uint64_t point) const;
+  [[nodiscard]] bool
+  signal_timeline(wlr_drm_syncobj_timeline* timeline, uint64_t point) const;
   [[nodiscard]] ScopedCurrent make_current() noexcept;
   [[nodiscard]] bool valid() const noexcept;
+  static bool has_extension(const char* extensions, const char* name);
 
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
@@ -150,6 +185,12 @@ public:
   wlr_drm_format_set texture_formats {};
   wlr_drm_format_set render_formats {};
   wlr_drm_format_set shm_formats {};
+
+private:
+  friend struct RenderPass;
+
+  bool make_current_raw(EglSavedContext& saved);
+  static void restore_context(const EglSavedContext& saved);
 };
 
 struct EffectTarget {
@@ -194,6 +235,17 @@ struct EffectManager {
   get_program(Renderer& renderer, const EffectInstance& instance);
   GLuint get_texture(Renderer& renderer, const EffectTexture& texture);
 
+  bool compose(
+    RenderPass& pass,
+    const EffectGroupItem* items,
+    std::size_t count,
+    const EffectInstance& effect,
+    float scale,
+    float rotation,
+    double rotation_center_x,
+    double rotation_center_y
+  );
+
   EffectTarget* ensure_target(int index, int width, int height);
   void prune_programs();
   void prune_textures();
@@ -206,11 +258,7 @@ struct Renderer {
   wlr_renderer base {};
   EglContext egl;
   int drm_fd = -1;
-  Shader rect {};
-  Shader tex_rgba {};
-  Shader tex_rgbx {};
-  Shader external {};
-  Shader effect_copy {};
+  ShaderLibrary shaders;
   std::unique_ptr<EffectManager> effects;
   wl_list buffers {}; // Buffer::link
   wl_list textures {}; // Texture::link
@@ -302,6 +350,8 @@ struct RenderPass {
     return reinterpret_cast<RenderPass*>(pass);
   }
 
+  static RenderPass* try_from(wlr_render_pass* base);
+
   RenderPass() = default;
   ~RenderPass();
 
@@ -317,6 +367,30 @@ struct RenderPass {
   bool submit();
   void add_texture(const wlr_render_texture_options* options);
   void add_rect(const wlr_render_rect_options* options);
+
+  void add_damage(const wlr_box& box);
+  void set_blend(bool none);
+  bool apply_scissor(const pixman_box32_t& rect);
+  void draw_rect(
+    const wlr_box& box,
+    const wlr_render_color& color,
+    const pixman_region32_t* clip,
+    bool blend_none
+  );
+  bool init_shm_target(const GlFormat& format);
+  bool readback_shm();
+  bool signal_render_timeline();
+  void apply_debug_tint();
+  static void reset_vertex_attributes();
+  static Matrix transform_matrix(enum wl_output_transform transform);
+  static Matrix texture_matrix(
+    const wlr_render_texture_options& options,
+    const Texture& texture
+  );
+
+private:
+  void
+  draw_rect_region(const pixman_box32_t& rect, const wlr_render_color& color);
 };
 
 struct RenderTimer {
@@ -325,57 +399,5 @@ struct RenderTimer {
   timespec end {};
   bool started = false;
 };
-
-// egl.cpp
-bool egl_context_init(EglContext* egl, wlr_backend* backend);
-void egl_context_finish(EglContext* egl);
-bool egl_make_current(EglContext* egl, EglSavedContext* saved);
-void egl_restore_context(const EglSavedContext* saved);
-bool egl_has_extension(const char* extensions, const char* name);
-
-// resources.cpp
-const GlFormat* gl_format_from_drm(uint32_t format);
-const GlFormat* gl_format_from_gl(GLenum format, GLenum type, bool alpha);
-bool gl_format_has_alpha(uint32_t format);
-bool gl_format_is_ycbcr(uint32_t format);
-bool renderer_init_surface_formats(Renderer* renderer);
-
-// shader.cpp
-bool shader_init(Renderer* renderer);
-void shader_finish(Renderer* renderer);
-void shader_set_projection(int location, int width, int height);
-Shader shader_load_fragment(const char* fragment_source);
-
-// render_pass.cpp
-RenderPass* render_pass_from_wlr(wlr_render_pass* base);
-Matrix transform_matrix(enum wl_output_transform transform);
-Matrix
-set_tex_matrix(const wlr_render_texture_options* options, Texture* texture);
-void damage_add_box(RenderPass* pass, const wlr_box* box);
-void reset_vertex_attributes();
-void setup_blend(RenderPass* pass, bool none);
-bool scissor_rect(RenderPass* pass, const pixman_box32_t* rect);
-void draw_rect(
-  RenderPass* pass,
-  const wlr_box* box,
-  const wlr_render_color* color,
-  const pixman_region32_t* clip,
-  bool blend_none
-);
-
-// shm_target.cpp
-bool create_shm_target(RenderPass* pass, const GlFormat* format);
-bool readback_shm(RenderPass* pass);
-
-// sync_timeline.cpp
-bool wait_for_timeline(
-  Renderer* renderer,
-  wlr_drm_syncobj_timeline* timeline,
-  uint64_t point
-);
-bool signal_timeline(RenderPass* pass);
-
-// effects.cpp
-void effects_apply(Renderer* renderer, RenderPass* pass);
 
 } // namespace ura::render::raylib

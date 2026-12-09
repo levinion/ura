@@ -319,7 +319,7 @@ Status UraServer::run() {
     this->dispatcher->add_task(wl_event_loop_get_fd(event_loop), [=, this]() {
       // All output frame callbacks handled by this dispatch share one
       // animation sample. This prevents a second output from moving
-      // SceneNode bounds again and rebuilding FrameWorldSnapshot.
+      // SceneNode bounds again and rebuilding FrameScene.
       this->view->advance_frame_epoch();
       if (wl_event_loop_dispatch(event_loop, 0) == -1)
         return false;

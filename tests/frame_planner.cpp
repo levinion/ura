@@ -9,20 +9,20 @@ ura::UraOutput* fake_output(uintptr_t value) {
   return reinterpret_cast<ura::UraOutput*>(value);
 }
 
-ura::FrameSurfaceSnapshot
+ura::FrameSurface
 frozen_at(uint64_t content_id, int x, int y, int width, int height) {
-  return ura::FrameSurfaceSnapshot {
+  return ura::FrameSurface {
     .surface = nullptr,
     .texture = reinterpret_cast<wlr_texture*>(content_id + 0x1000),
     .dst_box = { x, y, width, height },
     .seq = 0,
-    .output_name = {},
     .content_id = content_id,
     .effect = {},
+    .output_name = {},
   };
 }
 
-ura::FrameSurfaceSnapshot surface_at(
+ura::FrameSurface surface_at(
   uintptr_t surface,
   int x,
   int y,
@@ -30,13 +30,13 @@ ura::FrameSurfaceSnapshot surface_at(
   int height,
   uint32_t seq
 ) {
-  return ura::FrameSurfaceSnapshot {
+  return ura::FrameSurface {
     .surface = reinterpret_cast<wlr_surface*>(surface),
     .texture = reinterpret_cast<wlr_texture*>(surface + 0x1000),
     .dst_box = { x, y, width, height },
     .seq = seq,
-    .output_name = {},
     .effect = {},
+    .output_name = {},
   };
 }
 
@@ -52,7 +52,7 @@ bool test_damage_and_commit_state() {
     .logical_box = { 0, 0, 100, 100 },
   };
 
-  ura::FrameWorldSnapshot world;
+  ura::FrameScene world;
   world.surfaces.push_back(surface_at(0x2000, 10, 10, 40, 40, 1));
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
 
@@ -92,7 +92,6 @@ bool test_damage_and_commit_state() {
     && filtered.surfaces[0].surface == world.surfaces[0].surface;
 }
 
-
 bool test_capture_forces_full_redraw() {
   ura::UraFramePlanner planner;
   auto* output = fake_output(0x5000);
@@ -105,7 +104,7 @@ bool test_capture_forces_full_redraw() {
     .logical_box = { 0, 0, 100, 100 },
   };
 
-  ura::FrameWorldSnapshot world;
+  ura::FrameScene world;
   world.surfaces.push_back(surface_at(0x6000, 10, 10, 40, 40, 1));
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
 
@@ -141,7 +140,7 @@ bool test_frozen_surface_identity() {
     .logical_box = { 0, 0, 200, 200 },
   };
 
-  ura::FrameWorldSnapshot world;
+  ura::FrameScene world;
   world.surfaces.push_back(frozen_at(1, 10, 10, 40, 40));
   world.surfaces.push_back(frozen_at(2, 80, 10, 40, 40));
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
@@ -208,7 +207,7 @@ bool test_locked_world_filters_scene_surfaces() {
     .logical_box = { 0, 0, 100, 100 },
   };
 
-  ura::FrameWorldSnapshot world;
+  ura::FrameScene world;
   world.locked = true;
   world.surfaces.push_back(surface_at(0x16000, 0, 0, 100, 100, 1));
   world.surfaces.push_back(surface_at(0x17000, 0, 0, 100, 100, 1));
@@ -235,20 +234,17 @@ bool test_rect_damage() {
     .logical_box = { 0, 0, 100, 100 },
   };
 
-  ura::FrameWorldSnapshot world;
-  world.rects.push_back(
-    ura::FrameRectSnapshot {
-      .rect = {
-        .dst_box = { 4, 4, 10, 10 },
-        .color = { 1.f, 0.f, 0.f, 1.f },
-        .owner = 1,
-        .index = 0,
-        .effect = {},
-      },
+  ura::FrameScene world;
+  world.append_rect(
+    ura::FrameRect {
+      .dst_box = { 4, 4, 10, 10 },
+      .color = { 1.f, 0.f, 0.f, 1.f },
+      .owner = 1,
+      .index = 0,
+      .effect = {},
       .output_name = {},
     }
   );
-  world.operations.push_back({ ura::FrameOperationKind::Rect, 0 });
 
   ura::UraFramePlanner::OutputState next;
   auto first = planner.build(output_state, *state, next, world);
@@ -256,7 +252,7 @@ bool test_rect_damage() {
     return false;
   planner.commit_state(output, std::move(next));
 
-  world.rects[0].rect.color = { 0.f, 0.f, 1.f, 1.f };
+  world.rects[0].color = { 0.f, 0.f, 1.f, 1.f };
   state = planner.prepare_output(output);
   ura::UraFramePlanner::OutputState next_color;
   auto color = planner.build(output_state, *state, next_color, world);
@@ -284,7 +280,7 @@ bool test_effect_outset_damage() {
   instance.version = 1;
   instance.outset = { .left = 10, .top = 0, .right = 5, .bottom = 0 };
 
-  ura::FrameWorldSnapshot world;
+  ura::FrameScene world;
   world.surfaces.push_back(frozen_at(1, 50, 50, 20, 20));
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
 
@@ -334,7 +330,7 @@ bool test_abort_frame_retry() {
     .logical_box = { 0, 0, 100, 100 },
   };
 
-  ura::FrameWorldSnapshot world;
+  ura::FrameScene world;
   world.surfaces.push_back(surface_at(0xA000, 10, 10, 40, 40, 1));
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
 

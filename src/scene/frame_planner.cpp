@@ -101,7 +101,7 @@ FramePlan UraFramePlanner::build(
   const OutputFrameState& output,
   const OutputState& previous,
   OutputState& next,
-  const FrameWorldSnapshot& world,
+  const FrameScene& scene,
   FramePlan&& reuse
 ) {
   FramePlan plan = std::move(reuse);
@@ -112,7 +112,7 @@ FramePlan UraFramePlanner::build(
   plan.logical_box = output.logical_box;
   // Never flash the desktop background color while a lock surface is waiting
   // for its first commit.
-  plan.background_color = world.locked
+  plan.background_color = scene.locked
     ? std::array<float, 4> { { 0.f, 0.f, 0.f, 1.f } }
     : output.background_color;
   plan.surfaces.clear();
@@ -141,62 +141,45 @@ FramePlan UraFramePlanner::build(
 
   for (auto& box : previous.orphan_damage) add_damage(plan, box);
 
-  for (auto& operation : world.operations) {
+  for (auto& operation : scene.operations) {
     if (operation.kind == FrameOperationKind::Surface) {
-      auto& surface = world.surfaces[operation.index];
-      if (world.locked && !surface.lock_surface)
+      auto& source = scene.surfaces[operation.index];
+      if (scene.locked && !source.lock_surface)
         continue;
-      if (!surface.output_name.empty() && surface.output_name != output.name)
+      if (!source.output_name.empty() && source.output_name != output.name)
         continue;
 
       auto cull_box = rotated_box(
-        surface.dst_box,
-        surface.rotation,
-        surface.rotation_center_x,
-        surface.rotation_center_y
+        source.dst_box,
+        source.rotation,
+        source.rotation_center_x,
+        source.rotation_center_y
       );
-      cull_box = surface.effect.outset.apply(cull_box);
+      cull_box = source.effect.outset.apply(cull_box);
       wlr_box intersection;
       if (!wlr_box_intersection(&intersection, &cull_box, &plan.logical_box))
         continue;
 
-      plan.allow_direct_scanout |= surface.allow_direct_scanout;
-      append_surface(
-        plan,
-        FrameSurface {
-          .surface = surface.surface,
-          .texture = surface.texture,
-          .src_box = surface.src_box,
-          .dst_box = surface.dst_box,
-          .transform = surface.transform,
-          .opacity = surface.opacity,
-          .wait_timeline = surface.wait_timeline,
-          .wait_point = surface.wait_point,
-          .seq = surface.seq,
-          .content_id = surface.content_id,
-          .effect = surface.effect,
-          .rotation = surface.rotation,
-          .rotation_center_x = surface.rotation_center_x,
-          .rotation_center_y = surface.rotation_center_y,
-          .owner = surface.owner,
-        }
-      );
+      plan.allow_direct_scanout |= source.allow_direct_scanout;
+      auto surface = source;
+      surface.primary_output = false;
+      append_surface(plan, std::move(surface));
     } else {
-      auto& rect = world.rects[operation.index];
-      if (!rect.output_name.empty() && rect.output_name != output.name)
+      auto& source = scene.rects[operation.index];
+      if (!source.output_name.empty() && source.output_name != output.name)
         continue;
 
       auto rect_box = rotated_box(
-        rect.rect.dst_box,
-        rect.rect.rotation,
-        rect.rect.rotation_center_x,
-        rect.rect.rotation_center_y
+        source.dst_box,
+        source.rotation,
+        source.rotation_center_x,
+        source.rotation_center_y
       );
       wlr_box intersection;
       if (!wlr_box_intersection(&intersection, &rect_box, &plan.logical_box))
         continue;
 
-      append_rect(plan, rect.rect);
+      append_rect(plan, source);
     }
   }
 

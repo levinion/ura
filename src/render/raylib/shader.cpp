@@ -143,11 +143,11 @@ static GLuint compile_shader(GLenum type, const char* source) {
   return shader;
 }
 
-static Shader load_shader(
+Shader Shader::compile(
   const char* vs,
   const char* fs,
   bool require_texture,
-  bool require_color = true
+  bool require_color
 ) {
   Shader shader {};
   init_shader_locations(&shader);
@@ -216,61 +216,64 @@ static Shader load_shader(
   return shader;
 }
 
-bool shader_init(Renderer* renderer) {
-  memset(&renderer->rect, 0, sizeof(renderer->rect));
-  memset(&renderer->tex_rgba, 0, sizeof(renderer->tex_rgba));
-  memset(&renderer->tex_rgbx, 0, sizeof(renderer->tex_rgbx));
-  memset(&renderer->external, 0, sizeof(renderer->external));
-  memset(&renderer->effect_copy, 0, sizeof(renderer->effect_copy));
+bool ShaderLibrary::init(bool has_external_oes) {
+  memset(&this->rect, 0, sizeof(this->rect));
+  memset(&this->tex_rgba, 0, sizeof(this->tex_rgba));
+  memset(&this->tex_rgbx, 0, sizeof(this->tex_rgbx));
+  memset(&this->external, 0, sizeof(this->external));
+  memset(&this->effect_copy, 0, sizeof(this->effect_copy));
 
-  renderer->rect =
-    load_shader(vertex_shader_source, rect_fragment_source, false);
-  renderer->effect_copy =
-    load_shader(texture_vertex_source, effect_copy_fragment_source, true);
-  renderer->tex_rgba =
-    load_shader(texture_vertex_source, texture_fragment_source, true);
-  renderer->tex_rgbx =
-    load_shader(texture_vertex_source, texture_rgbx_fragment_source, true);
+  this->rect =
+    Shader::compile(vertex_shader_source, rect_fragment_source, false);
+  this->effect_copy =
+    Shader::compile(texture_vertex_source, effect_copy_fragment_source, true);
+  this->tex_rgba =
+    Shader::compile(texture_vertex_source, texture_fragment_source, true);
+  this->tex_rgbx =
+    Shader::compile(texture_vertex_source, texture_rgbx_fragment_source, true);
 
   if (
-    !renderer->rect.valid || !renderer->tex_rgba.valid
-    || !renderer->tex_rgbx.valid || !renderer->effect_copy.valid
-    || renderer->effect_copy.tint < 0
+    !this->rect.valid || !this->tex_rgba.valid || !this->tex_rgbx.valid
+    || !this->effect_copy.valid || this->effect_copy.tint < 0
   ) {
     log::error("Failed to load raylib renderer shaders");
-    shader_finish(renderer);
+    this->finish();
     return false;
   }
 
-  if (renderer->egl.has_egl_image_external) {
-    renderer->external =
-      load_shader(external_vertex_source, external_fragment_source, true);
-    if (!renderer->external.valid)
+  if (has_external_oes) {
+    this->external =
+      Shader::compile(external_vertex_source, external_fragment_source, true);
+    if (!this->external.valid)
       log::info("External OES textures will not be available");
   }
 
   return true;
 }
 
-void shader_finish(Renderer* renderer) {
-  for (Shader* shader : { &renderer->rect,
-                          &renderer->effect_copy,
-                          &renderer->tex_rgba,
-                          &renderer->tex_rgbx,
-                          &renderer->external }) {
-    if (shader->id) {
-      glDeleteProgram(shader->id);
-      shader->id = 0;
-      shader->valid = false;
-    }
+void Shader::destroy() {
+  if (this->id) {
+    glDeleteProgram(this->id);
+    this->id = 0;
+    this->valid = false;
   }
 }
 
-Shader shader_load_fragment(const char* fragment_source) {
-  return load_shader(texture_vertex_source, fragment_source, false, false);
+void ShaderLibrary::finish() {
+  for (Shader* shader : { &this->rect,
+                          &this->effect_copy,
+                          &this->tex_rgba,
+                          &this->tex_rgbx,
+                          &this->external }) {
+    shader->destroy();
+  }
 }
 
-void shader_set_projection(int location, int width, int height) {
+Shader Shader::load_fragment(const char* fragment_source) {
+  return Shader::compile(texture_vertex_source, fragment_source, false, false);
+}
+
+void Shader::set_projection(int width, int height) const {
   Matrix matrix = MatrixOrtho(
     0.0,
     static_cast<double>(width),
@@ -279,7 +282,7 @@ void shader_set_projection(int location, int width, int height) {
     1.0,
     -1.0
   );
-  glUniformMatrix4fv(location, 1, GL_FALSE, MatrixToFloat(matrix));
+  glUniformMatrix4fv(this->mvp, 1, GL_FALSE, MatrixToFloat(matrix));
 }
 
 } // namespace ura::render::raylib

@@ -76,7 +76,7 @@ public:
   void activate();
   void set_z_index(int z);
   bool is_focused();
-  uint64_t id();
+  uint64_t id() const;
   void set_fullscreen(bool flag);
   void set_fullscreen_output(UraOutput* output);
   bool is_fullscreen();
@@ -95,7 +95,7 @@ public:
   const EffectInstance& effect();
   void set_effect(const EffectInstance& effect);
 
-  unsigned int border_width();
+  unsigned int border_width() const;
   std::string border_color = "#00000000";
   void set_border_color(std::string_view color);
 
@@ -132,7 +132,7 @@ private:
   float pending_close_opacity = 0.f;
 
   template<typename T>
-  std::optional<T> get_userdata(std::string_view name) {
+  std::optional<T> get_userdata(std::string_view name) const {
     auto server = UraServer::get_instance();
     return server->entities->get_userdata<T>(this->id(), name);
   }

@@ -41,7 +41,7 @@ public:
     const OutputFrameState& output,
     const OutputState& previous,
     OutputState& next,
-    const FrameWorldSnapshot& world,
+    const FrameScene& scene,
     FramePlan&& reuse = {}
   );
   void finish_plan(UraOutput* output, FramePlan& plan);

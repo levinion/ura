@@ -42,7 +42,7 @@ Renderer::~Renderer() {
       this->effects->finish_programs();
       this->effects->finish_textures();
       this->effects->finish_targets();
-      shader_finish(this);
+      this->shaders.finish();
     }
   }
 
@@ -157,10 +157,10 @@ bool Renderer::init(wlr_backend* backend) {
     gl_version ? gl_version : "unknown"
   );
 
-  if (!shader_init(this))
+  if (!this->shaders.init(this->egl.has_egl_image_external))
     return false;
 
-  if (!renderer_init_surface_formats(this)) {
+  if (!this->egl.init_surface_formats()) {
     ura::log::error("Raylib renderer has no usable surface formats");
     return false;
   }

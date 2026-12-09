@@ -126,7 +126,7 @@ void GlFormat::swizzle_row(const uint8_t* src, uint8_t* dst, int width) const {
   }
 }
 
-const GlFormat* gl_format_from_drm(uint32_t format) {
+const GlFormat* GlFormat::from_drm(uint32_t format) {
   for (const auto& fmt : formats) {
     if (fmt.drm_format == format)
       return &fmt;
@@ -134,18 +134,18 @@ const GlFormat* gl_format_from_drm(uint32_t format) {
   return nullptr;
 }
 
-const GlFormat* gl_format_from_gl(GLenum format, GLenum type, bool alpha) {
+const GlFormat* GlFormat::from_gl(GLenum format, GLenum type, bool alpha) {
   for (const auto& fmt : formats) {
     if (fmt.format != format || fmt.type != type)
       continue;
-    if (fmt.has_alpha != alpha)
+    if (fmt.alpha != alpha)
       continue;
     return &fmt;
   }
   return nullptr;
 }
 
-bool gl_format_is_ycbcr(uint32_t format) {
+bool GlFormat::is_ycbcr(uint32_t format) {
   switch (format) {
     case DRM_FORMAT_NV12:
     case DRM_FORMAT_NV21:
@@ -172,10 +172,10 @@ bool gl_format_is_ycbcr(uint32_t format) {
   }
 }
 
-bool gl_format_has_alpha(uint32_t format) {
-  if (const auto* fmt = gl_format_from_drm(format))
-    return fmt->has_alpha;
-  if (gl_format_is_ycbcr(format))
+bool GlFormat::has_alpha(uint32_t format) {
+  if (const auto* fmt = GlFormat::from_drm(format))
+    return fmt->alpha;
+  if (GlFormat::is_ycbcr(format))
     return false;
   // Unknown formats are treated as transparent to force blending.
   return true;
@@ -199,7 +199,7 @@ static void init_shm_formats(EglContext* egl) {
   };
 
   for (uint32_t format : shm_formats) {
-    if (!gl_format_from_drm(format))
+    if (!GlFormat::from_drm(format))
       continue;
     add_simple_format(&egl->shm_formats, format);
   }
@@ -326,10 +326,10 @@ static void init_dmabuf_formats(EglContext* egl) {
   );
 }
 
-bool renderer_init_surface_formats(Renderer* renderer) {
-  init_shm_formats(&renderer->egl);
-  init_dmabuf_formats(&renderer->egl);
-  return renderer->egl.shm_formats.len > 0;
+bool EglContext::init_surface_formats() {
+  init_shm_formats(this);
+  init_dmabuf_formats(this);
+  return this->shm_formats.len > 0;
 }
 
 } // namespace ura::render::raylib

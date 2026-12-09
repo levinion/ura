@@ -32,6 +32,9 @@ public:
   void abort_frame(UraOutput* output);
   void invalidate();
   void mark_output_dirty(UraOutput* output);
+  // Kept for callers that only want a repaint without rebuilding the scene
+  // world. The output is already scheduled by the caller.
+  void mark_output_damage(UraOutput* output);
   void invalidate_output(UraOutput* output);
   void remove(UraOutput* output);
   // Stops retry timers before the Wayland event loop is destroyed.
@@ -43,7 +46,7 @@ private:
   UraFramePlanner& planner;
   UraFrameProfiler& profiler;
   UraFrameWorldBuilder world_builder;
-  FrameWorldSnapshot world;
+  FrameScene world;
 
   bool all_dirty = true;
   bool world_dirty = true;
