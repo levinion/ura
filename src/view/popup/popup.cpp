@@ -1,15 +1,15 @@
-#include "ura/core/runtime.hpp"
-#include "ura/core/server.hpp"
-#include "ura/core/callback.hpp"
-#include "ura/view/popup.hpp"
+#include "core/runtime.hpp"
+#include "core/server.hpp"
+#include "core/callback.hpp"
+#include "view/popup.hpp"
 #include <cmath>
 #include <memory>
-#include "src/internal/wlr_headers.hpp"
-#include "ura/view/layer_shell.hpp"
-#include "ura/view/toplevel.hpp"
-#include "ura/view/output.hpp"
-#include "ura/view/client.hpp"
-#include "ura/view/view.hpp"
+#include "internal/wlr_headers.hpp"
+#include "view/layer_shell.hpp"
+#include "view/toplevel.hpp"
+#include "view/output.hpp"
+#include "view/client.hpp"
+#include "view/view.hpp"
 
 namespace ura {
 

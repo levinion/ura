@@ -1,9 +1,9 @@
-#include "ura/util/tag.hpp"
+#include "util/tag.hpp"
 
 #include <charconv>
 #include <cctype>
 #include <string>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

@@ -1,7 +1,7 @@
-#include "ura/scene/frame_planner.hpp"
+#include "scene/frame_planner.hpp"
 
 #include <iostream>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace {
 

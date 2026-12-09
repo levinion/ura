@@ -1,21 +1,21 @@
-#include "ura/view/toplevel.hpp"
+#include "view/toplevel.hpp"
 
 #include <cmath>
 
-#include "ura/scene/animation_system.hpp"
-#include "ura/scene/layer.hpp"
-#include "ura/util/flexible.hpp"
-#include "src/internal/wlr_headers.hpp"
-#include "ura/util/rgb.hpp"
-#include "ura/util/vec.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/core/server.hpp"
-#include "ura/view/output.hpp"
-#include "ura/ext_workspace.hpp"
-#include "ura/core/callback.hpp"
-#include "ura/seat/seat.hpp"
-#include "ura/core/lua.hpp"
-#include "ura/view/view.hpp"
+#include "scene/animation_system.hpp"
+#include "scene/layer.hpp"
+#include "util/flexible.hpp"
+#include "internal/wlr_headers.hpp"
+#include "util/rgb.hpp"
+#include "util/vec.hpp"
+#include "core/runtime.hpp"
+#include "core/server.hpp"
+#include "view/output.hpp"
+#include "ext_workspace.hpp"
+#include "core/callback.hpp"
+#include "seat/seat.hpp"
+#include "core/lua.hpp"
+#include "view/view.hpp"
 
 namespace ura {
 

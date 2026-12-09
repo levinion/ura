@@ -1,9 +1,9 @@
-#include "ura/util/json.hpp"
+#include "util/json.hpp"
 #include <cstdint>
 #include <iostream>
 #include <limits>
 #include <string_view>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 using ura::util::json;
 using ura::util::parse_json;

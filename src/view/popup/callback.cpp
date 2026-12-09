@@ -1,9 +1,9 @@
-#include "ura/core/server.hpp"
-#include "ura/view/popup.hpp"
-#include "ura/core/callback.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/view/client.hpp" // IWYU pragma: keep
-#include "src/internal/wlr_headers.hpp"
+#include "core/server.hpp"
+#include "view/popup.hpp"
+#include "core/callback.hpp"
+#include "core/runtime.hpp"
+#include "view/client.hpp" // IWYU pragma: keep
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 void on_new_popup(wl_listener* listener, void* data) {

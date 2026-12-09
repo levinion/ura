@@ -1,7 +1,7 @@
-#include "ura/plugins/plugins.hpp"
+#include "plugins/plugins.hpp"
 
-#include "ura/core/server.hpp"
-#include "ura/view/view.hpp"
+#include "core/server.hpp"
+#include "view/view.hpp"
 
 namespace ura {
 

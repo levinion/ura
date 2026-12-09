@@ -19,8 +19,8 @@
 #include <hierro/native/vulkan.hpp>
 #include <vulkan/vulkan.hpp>
 
-#include "ura/render/backend.hpp"
-#include "ura/render/effect.hpp"
+#include "render/backend.hpp"
+#include "render/effect.hpp"
 
 extern "C" {
 #include <wayland-server-core.h>

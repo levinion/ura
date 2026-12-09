@@ -4,10 +4,10 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "ura/render/backend.hpp"
-#include "ura/render/effect.hpp"
-#include "ura/render/frame_renderer.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "render/backend.hpp"
+#include "render/effect.hpp"
+#include "render/frame_renderer.hpp"
+#include "internal/wlr_headers.hpp"
 
 extern "C" {
 #include <drm_fourcc.h>
@@ -869,6 +869,62 @@ void main() { gl_FragColor = color; }
         "unexpected multi-group pixels: 0x%08x 0x%08x\n",
         pixel_at(target, 0, 48),
         pixel_at(target, 56, 48)
+      );
+      return 1;
+    }
+  }
+
+  // texelSize must be rewritten exactly once into the uniform block.
+  {
+    auto pipeline = std::make_shared<ura::EffectPipeline>();
+    pipeline->handle = ura::EffectHandle { .id = 105, .generation = 1 };
+    pipeline->name = "test-texel-size";
+    pipeline->passes.push_back(
+      ura::EffectPass {
+        .id = {},
+        .fragment_shader = R"(
+#version 100
+precision mediump float;
+varying vec2 fragTexCoord;
+uniform vec2 texelSize;
+void main() {
+  gl_FragColor = vec4(texelSize, 0.0, 1.0);
+}
+)",
+        .inputs = {},
+        .uniforms = {},
+      }
+    );
+    ura::EffectInstance instance;
+    instance.pipeline = pipeline;
+    wlr_render_pass* effect_pass =
+      wlr_renderer_begin_buffer_pass(renderer, &target->base, nullptr);
+    if (!effect_pass) {
+      fprintf(stderr, "failed to begin texelSize pass\n");
+      return 1;
+    }
+    wlr_render_texture_options effect_options {};
+    effect_options.texture = texture;
+    effect_options.dst_box = { .x = 48, .y = 48, .width = 8, .height = 8 };
+    effect_options.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    effect_options.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+    if (!ura::render::render_pass_add_texture_effect(
+          effect_pass,
+          &effect_options,
+          instance
+        )) {
+      fprintf(stderr, "texelSize effect failed\n");
+      return 1;
+    }
+    if (!wlr_render_pass_submit(effect_pass)) {
+      fprintf(stderr, "failed to submit texelSize effect\n");
+      return 1;
+    }
+    if (pixel_at(target, 48, 48) != 0xFF202000u) {
+      fprintf(
+        stderr,
+        "unexpected texelSize pixel: 0x%08x\n",
+        pixel_at(target, 48, 48)
       );
       return 1;
     }

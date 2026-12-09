@@ -1,11 +1,11 @@
-#include "ura/core/callback.hpp"
+#include "core/callback.hpp"
 #include <utility>
-#include "ura/core/runtime.hpp"
-#include "ura/seat/seat.hpp"
-#include "ura/core/server.hpp"
-#include "ura/view/client.hpp"
-#include "ura/view/view.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/runtime.hpp"
+#include "seat/seat.hpp"
+#include "core/server.hpp"
+#include "view/client.hpp"
+#include "view/view.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

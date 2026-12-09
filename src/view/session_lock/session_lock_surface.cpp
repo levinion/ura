@@ -1,8 +1,8 @@
-#include "ura/view/session_lock.hpp"
-#include "ura/core/server.hpp"
-#include "ura/seat/seat.hpp"
-#include "ura/view/view.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "view/session_lock.hpp"
+#include "core/server.hpp"
+#include "seat/seat.hpp"
+#include "view/view.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

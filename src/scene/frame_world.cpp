@@ -1,21 +1,21 @@
-#include "ura/scene/frame_world.hpp"
+#include "scene/frame_world.hpp"
 
 #include <array>
 #include <cmath>
 #include <string_view>
 #include <vector>
 
-#include "ura/core/server.hpp"
-#include "ura/scene/scene.hpp"
-#include "ura/seat/seat.hpp"
-#include "ura/seat/text_input.hpp"
-#include "ura/util/rgb.hpp"
-#include "ura/view/layer_shell.hpp"
-#include "ura/view/output.hpp"
-#include "ura/view/session_lock.hpp"
-#include "ura/view/toplevel.hpp"
-#include "ura/view/view.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/server.hpp"
+#include "scene/scene.hpp"
+#include "seat/seat.hpp"
+#include "seat/text_input.hpp"
+#include "util/rgb.hpp"
+#include "view/layer_shell.hpp"
+#include "view/output.hpp"
+#include "view/session_lock.hpp"
+#include "view/toplevel.hpp"
+#include "view/view.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

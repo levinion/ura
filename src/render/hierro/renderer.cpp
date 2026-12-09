@@ -1,5 +1,5 @@
-#include "src/render/hierro/internal/renderer.hpp"
-#include "ura/core/log.hpp"
+#include "render/hierro/internal/renderer.hpp"
+#include "core/log.hpp"
 #include "ura_quad_shaders.hpp"
 
 #include <algorithm>

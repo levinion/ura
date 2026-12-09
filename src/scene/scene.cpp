@@ -1,9 +1,9 @@
-#include "ura/scene/scene.hpp"
+#include "scene/scene.hpp"
 
 #include <algorithm>
 
-#include "ura/scene/layer.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "scene/layer.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

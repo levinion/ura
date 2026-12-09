@@ -3,13 +3,13 @@
 #include <iostream>
 #include <string>
 
-#include "ura/core/entity.hpp"
-#include "ura/scene/animation.hpp"
-#include "ura/scene/animation_system.hpp"
-#include "ura/scene/frame_clock.hpp"
-#include "ura/scene/layer.hpp"
-#include "ura/scene/scene.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/entity.hpp"
+#include "scene/animation.hpp"
+#include "scene/animation_system.hpp"
+#include "scene/frame_clock.hpp"
+#include "scene/layer.hpp"
+#include "scene/scene.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace {
 

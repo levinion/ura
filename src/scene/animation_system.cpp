@@ -1,11 +1,11 @@
-#include "ura/scene/animation_system.hpp"
+#include "scene/animation_system.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
-#include "ura/scene/scene.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "scene/scene.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

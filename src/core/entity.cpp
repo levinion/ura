@@ -1,6 +1,6 @@
-#include "ura/core/entity.hpp"
+#include "core/entity.hpp"
 #include <limits>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

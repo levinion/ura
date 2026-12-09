@@ -1,9 +1,9 @@
-#include "ura/scene/frame_profile.hpp"
-#include "ura/core/log.hpp"
+#include "scene/frame_profile.hpp"
+#include "core/log.hpp"
 
 #include <cstdlib>
 #include <cstring>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

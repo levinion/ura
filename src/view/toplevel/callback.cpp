@@ -1,11 +1,11 @@
-#include "ura/util/flexible.hpp"
-#include "ura/view/toplevel.hpp"
-#include "ura/view/output.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/core/server.hpp"
-#include "ura/core/callback.hpp"
-#include "ura/core/lua.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "util/flexible.hpp"
+#include "view/toplevel.hpp"
+#include "view/output.hpp"
+#include "core/runtime.hpp"
+#include "core/server.hpp"
+#include "core/callback.hpp"
+#include "core/lua.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 // create a new toplevel

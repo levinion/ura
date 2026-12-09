@@ -1,17 +1,17 @@
-#include "src/internal/wlr_headers.hpp"
-#include "ura/util/flexible.hpp"
-#include "ura/core/server.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/core/callback.hpp"
-#include "ura/view/client.hpp"
-#include "ura/view/layer_shell.hpp"
-#include "ura/view/toplevel.hpp"
-#include "ura/seat/seat.hpp"
+#include "internal/wlr_headers.hpp"
+#include "util/flexible.hpp"
+#include "core/server.hpp"
+#include "core/runtime.hpp"
+#include "core/callback.hpp"
+#include "view/client.hpp"
+#include "view/layer_shell.hpp"
+#include "view/toplevel.hpp"
+#include "seat/seat.hpp"
 #include <algorithm>
 #include <ranges>
-#include "ura/seat/text_input.hpp"
-#include "ura/core/lua.hpp"
-#include "ura/view/view.hpp"
+#include "seat/text_input.hpp"
+#include "core/lua.hpp"
+#include "view/view.hpp"
 
 namespace ura {
 void UraSeat::init() {

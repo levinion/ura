@@ -1,13 +1,13 @@
-#include "ura/core/dispatcher.hpp"
-#include "ura/core/lua.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/ext_workspace.hpp"
-#include "ura/core/server.hpp"
-#include "ura/render/effect_registry.hpp"
-#include "ura/seat/cursor.hpp"
-#include "ura/seat/seat.hpp"
-#include "ura/view/view.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/dispatcher.hpp"
+#include "core/lua.hpp"
+#include "core/runtime.hpp"
+#include "ext_workspace.hpp"
+#include "core/server.hpp"
+#include "render/effect_registry.hpp"
+#include "seat/cursor.hpp"
+#include "seat/seat.hpp"
+#include "view/view.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

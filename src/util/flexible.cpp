@@ -1,8 +1,8 @@
-#include "ura/util/flexible.hpp"
+#include "util/flexible.hpp"
 #include <glaze/json/generic.hpp>
-#include "ura/core/server.hpp"
-#include "ura/core/lua.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/server.hpp"
+#include "core/lua.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace flexible {
 

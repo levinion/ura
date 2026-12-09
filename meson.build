@@ -196,7 +196,7 @@ source_paths = run_command(
 
 sources = files(source_paths) + backend_sources + backend_generated
 
-include_dirs = include_directories('include', '.')
+include_dirs = include_directories('src', '.')
 
 ura = executable(
   'ura',

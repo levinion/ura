@@ -1,8 +1,8 @@
 #include <cstdio>
 
-#include "ura/render/frame_renderer.hpp"
-#include "ura/render/backend.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "render/frame_renderer.hpp"
+#include "render/backend.hpp"
+#include "internal/wlr_headers.hpp"
 
 extern "C" {
 #include <drm_fourcc.h>

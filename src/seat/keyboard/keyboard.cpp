@@ -1,12 +1,12 @@
-#include "ura/core/callback.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/core/lua.hpp"
-#include "ura/seat/seat.hpp"
-#include "ura/util/flexible.hpp"
-#include "ura/util/keybinding.hpp"
-#include "ura/seat/keyboard.hpp"
+#include "core/callback.hpp"
+#include "core/runtime.hpp"
+#include "core/lua.hpp"
+#include "seat/seat.hpp"
+#include "util/flexible.hpp"
+#include "util/keybinding.hpp"
+#include "seat/keyboard.hpp"
 #include <wayland-server-protocol.h>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

@@ -1,4 +1,4 @@
-test_includes = include_directories('../include', '..')
+test_includes = include_directories('../src', '..')
 test_deps = deps
 
 json_tests = executable(

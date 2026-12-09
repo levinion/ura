@@ -1,8 +1,8 @@
-#include "ura/core/dispatcher.hpp"
-#include "ura/core/status.hpp"
-#include "ura/util/keybinding.hpp"
-#include "ura/util/rgb.hpp"
-#include "ura/util/string.hpp"
+#include "core/dispatcher.hpp"
+#include "core/status.hpp"
+#include "util/keybinding.hpp"
+#include "util/rgb.hpp"
+#include "util/string.hpp"
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 #include <unistd.h>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace {
 

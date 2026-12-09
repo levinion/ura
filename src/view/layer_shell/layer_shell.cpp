@@ -1,12 +1,12 @@
 #include <algorithm>
-#include "ura/core/runtime.hpp"
-#include "ura/core/callback.hpp"
-#include "ura/core/server.hpp"
-#include "ura/view/layer_shell.hpp"
-#include "src/internal/wlr_headers.hpp"
-#include "ura/view/output.hpp"
-#include "ura/view/view.hpp"
-#include "ura/seat/seat.hpp"
+#include "core/runtime.hpp"
+#include "core/callback.hpp"
+#include "core/server.hpp"
+#include "view/layer_shell.hpp"
+#include "internal/wlr_headers.hpp"
+#include "view/output.hpp"
+#include "view/view.hpp"
+#include "seat/seat.hpp"
 
 namespace ura {
 

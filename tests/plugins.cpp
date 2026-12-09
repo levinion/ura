@@ -3,8 +3,8 @@
 #include <string>
 #include <sys/stat.h>
 
-#include "ura/plugins/plugins.hpp"
-#include "ura/core/server.hpp"
+#include "plugins/plugins.hpp"
+#include "core/server.hpp"
 
 #include <hierro/core/app.hpp>
 

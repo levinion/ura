@@ -1,12 +1,12 @@
-#include "ura/plugins/plugins.hpp"
+#include "plugins/plugins.hpp"
 
 #include <signal.h>
 #include <sys/wait.h>
 
-#include "ura/core/log.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/core/server.hpp"
-#include "ura/render/effect_registry.hpp"
+#include "core/log.hpp"
+#include "core/runtime.hpp"
+#include "core/server.hpp"
+#include "render/effect_registry.hpp"
 
 namespace ura {
 namespace {

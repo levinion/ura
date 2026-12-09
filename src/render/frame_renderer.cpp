@@ -1,12 +1,12 @@
-#include "ura/render/frame_renderer.hpp"
-#include "ura/render/backend.hpp"
+#include "render/frame_renderer.hpp"
+#include "render/backend.hpp"
 
 #include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <vector>
 
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 extern "C" {
 #include <wlr/render/swapchain.h>

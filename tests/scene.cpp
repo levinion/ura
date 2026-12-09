@@ -1,11 +1,11 @@
-#include "ura/core/entity.hpp"
-#include "ura/scene/layer.hpp"
-#include "ura/scene/scene.hpp"
+#include "core/entity.hpp"
+#include "scene/layer.hpp"
+#include "scene/scene.hpp"
 
 #include <iostream>
 #include <string_view>
 #include <vector>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace {
 

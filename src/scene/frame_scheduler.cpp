@@ -1,15 +1,15 @@
-#include "ura/scene/frame_scheduler.hpp"
+#include "scene/frame_scheduler.hpp"
 
 #include <algorithm>
 #include <optional>
 #include <utility>
 
-#include "ura/core/server.hpp"
-#include "ura/scene/frame_profile.hpp"
-#include "ura/scene/frame_world.hpp"
-#include "ura/view/output.hpp"
-#include "ura/view/view.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/server.hpp"
+#include "scene/frame_profile.hpp"
+#include "scene/frame_world.hpp"
+#include "view/output.hpp"
+#include "view/view.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

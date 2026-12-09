@@ -1,8 +1,8 @@
-#include "ura/core/lua.hpp"
-#include "ura/api.hpp"
-#include "ura/core/log.hpp"
-#include "ura/core/server.hpp"
-#include "ura/util/string.hpp"
+#include "core/lua.hpp"
+#include "api.hpp"
+#include "core/log.hpp"
+#include "core/server.hpp"
+#include "util/string.hpp"
 #include <filesystem>
 #include <format>
 #include <memory>
@@ -10,7 +10,7 @@
 #include <sol/property.hpp>
 #include <sol/state_handling.hpp>
 #include <string>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

@@ -1,5 +1,5 @@
-#include "ura/view/client.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "view/client.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

@@ -1,9 +1,9 @@
-#include "ura/ext_workspace.hpp"
+#include "ext_workspace.hpp"
 
-#include "ura/core/server.hpp"
-#include "ura/view/output.hpp"
-#include "ura/view/toplevel.hpp"
-#include "ura/view/view.hpp"
+#include "core/server.hpp"
+#include "view/output.hpp"
+#include "view/toplevel.hpp"
+#include "view/view.hpp"
 
 extern "C" {
 #include <wlr/types/wlr_ext_workspace_v1.h>
@@ -11,7 +11,7 @@ extern "C" {
 
 #include <algorithm>
 #include <utility>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

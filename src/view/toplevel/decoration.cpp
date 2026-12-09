@@ -1,8 +1,8 @@
-#include "ura/core/server.hpp"
-#include "ura/core/callback.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/view/toplevel.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/server.hpp"
+#include "core/callback.hpp"
+#include "core/runtime.hpp"
+#include "view/toplevel.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

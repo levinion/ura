@@ -1,12 +1,12 @@
-#include "ura/plugins/plugins.hpp"
+#include "plugins/plugins.hpp"
 
 #include <cstdlib>
 
-#include "ura/core/server.hpp"
-#include "ura/core/log.hpp"
-#include "ura/ext_workspace.hpp"
-#include "ura/view/view.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/server.hpp"
+#include "core/log.hpp"
+#include "ext_workspace.hpp"
+#include "view/view.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 namespace {

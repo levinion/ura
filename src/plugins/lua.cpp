@@ -1,8 +1,8 @@
-#include "ura/plugins/plugins.hpp"
+#include "plugins/plugins.hpp"
 
 #include "hierro/core/schedule.hpp"
-#include "ura/core/lua.hpp"
-#include "ura/core/server.hpp"
+#include "core/lua.hpp"
+#include "core/server.hpp"
 
 namespace ura {
 namespace {

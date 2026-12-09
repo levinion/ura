@@ -1,8 +1,8 @@
-#include "ura/core/ipc.hpp"
+#include "core/ipc.hpp"
 #include "ura-ipc-protocol.h"
-#include "ura/core/server.hpp"
-#include "ura/core/lua.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/server.hpp"
+#include "core/lua.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

@@ -1,6 +1,6 @@
-#include "ura/util/json.hpp"
+#include "util/json.hpp"
 #include <glaze/json/generic.hpp>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura::util {
 

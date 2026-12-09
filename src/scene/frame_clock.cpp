@@ -1,5 +1,5 @@
-#include "ura/scene/frame_clock.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "scene/frame_clock.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

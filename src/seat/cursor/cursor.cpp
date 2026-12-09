@@ -1,16 +1,16 @@
-#include "ura/seat/cursor.hpp"
+#include "seat/cursor.hpp"
 #include <wayland-server-protocol.h>
 #include <chrono>
-#include "ura/util/keybinding.hpp"
-#include "ura/view/client.hpp"
-#include "ura/view/view.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/core/server.hpp"
-#include "src/internal/wlr_headers.hpp"
-#include "ura/core/callback.hpp"
-#include "ura/seat/seat.hpp"
-#include "ura/view/view.hpp"
-#include "ura/core/lua.hpp"
+#include "util/keybinding.hpp"
+#include "view/client.hpp"
+#include "view/view.hpp"
+#include "core/runtime.hpp"
+#include "core/server.hpp"
+#include "internal/wlr_headers.hpp"
+#include "core/callback.hpp"
+#include "seat/seat.hpp"
+#include "view/view.hpp"
+#include "core/lua.hpp"
 
 namespace ura {
 

@@ -1,4 +1,4 @@
-#include "ura/core/log.hpp"
+#include "core/log.hpp"
 
 #include <libnotify/notification.h>
 #include <libnotify/notify.h>
@@ -13,9 +13,9 @@
 #include <string>
 #include <unistd.h>
 
-#include "ura/util/string.hpp"
+#include "util/string.hpp"
 
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 extern "C" {
 #include <wlr/util/log.h>

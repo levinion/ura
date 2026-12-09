@@ -1,4 +1,4 @@
-#include "ura/api.hpp"
+#include "api.hpp"
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -7,29 +7,29 @@
 #include <regex>
 #include <sol/forward.hpp>
 #include <unordered_set>
-#include "ura/core/log.hpp"
-#include "ura/core/lua.hpp"
-#include "ura/core/server.hpp"
-#include "ura/view/output.hpp"
-#include "ura/view/view.hpp"
-#include "ura/view/toplevel.hpp"
-#include "ura/util/keybinding.hpp"
-#include "ura/util/string.hpp"
-#include "ura/seat/seat.hpp"
+#include "core/log.hpp"
+#include "core/lua.hpp"
+#include "core/server.hpp"
+#include "view/output.hpp"
+#include "view/view.hpp"
+#include "view/toplevel.hpp"
+#include "util/keybinding.hpp"
+#include "util/string.hpp"
+#include "seat/seat.hpp"
 #include <fcntl.h>
 #include <libinput.h>
 #include <sys/types.h>
 #include <pwd.h>
 #include <unistd.h>
 #include <sys/prctl.h>
-#include "ura/util/flexible.hpp"
-#include "ura/render/effect_registry.hpp"
-#include "ura/util/image.hpp"
-#include "ura/ext_workspace.hpp"
+#include "util/flexible.hpp"
+#include "render/effect_registry.hpp"
+#include "util/image.hpp"
+#include "ext_workspace.hpp"
 
-#include "ura/scene/animation_system.hpp"
+#include "scene/animation_system.hpp"
 #include <fnmatch.h>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura::api::core {
 

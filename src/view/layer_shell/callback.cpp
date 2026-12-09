@@ -1,9 +1,9 @@
-#include "ura/core/callback.hpp"
-#include "ura/core/server.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/view/layer_shell.hpp"
-#include "ura/view/output.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/callback.hpp"
+#include "core/server.hpp"
+#include "core/runtime.hpp"
+#include "view/layer_shell.hpp"
+#include "view/output.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 void on_layer_shell_new_surface(wl_listener* listener, void* data) {

@@ -1,5 +1,5 @@
-#include "src/render/hierro/internal/renderer.hpp"
-#include "ura/core/log.hpp"
+#include "render/hierro/internal/renderer.hpp"
+#include "core/log.hpp"
 
 #include <algorithm>
 #include <array>
@@ -88,8 +88,11 @@ namespace {
     std::size_t offset = 0;
     while ((offset = value.find(name, offset)) != std::string::npos) {
       const bool left_ok = offset == 0
-        || !(std::isalnum(static_cast<unsigned char>(value[offset - 1]))
-             || value[offset - 1] == '_');
+        || (value[offset - 1] != '.'
+            && !(
+              std::isalnum(static_cast<unsigned char>(value[offset - 1]))
+              || value[offset - 1] == '_'
+            ));
       const std::size_t end = offset + name.size();
       const bool right_ok = end >= value.size()
         || !(std::isalnum(static_cast<unsigned char>(value[end]))
@@ -282,12 +285,15 @@ namespace {
     }
     block += "} ura_uniforms;\n";
 
-    for (const auto& field : fields)
+    for (const auto& field : fields) {
+      if (field.name == "texelSize")
+        continue;
       body = replace_identifier(
         std::move(body),
         field.name,
         "ura_uniforms." + field.name
       );
+    }
     body = replace_identifier(
       std::move(body),
       "texelSize",

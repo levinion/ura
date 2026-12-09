@@ -1,9 +1,9 @@
-#include "ura/plugins/plugins.hpp"
+#include "plugins/plugins.hpp"
 
-#include "ura/core/log.hpp"
-#include "ura/core/server.hpp"
-#include "ura/render/backend.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/log.hpp"
+#include "core/server.hpp"
+#include "render/backend.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

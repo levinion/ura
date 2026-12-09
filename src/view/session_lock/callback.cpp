@@ -1,12 +1,12 @@
-#include "ura/core/callback.hpp"
-#include "ura/core/server.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/view/session_lock.hpp"
-#include "ura/view/output.hpp"
-#include "ura/view/view.hpp"
-#include "ura/seat/seat.hpp"
-#include "ura/core/lua.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/callback.hpp"
+#include "core/server.hpp"
+#include "core/runtime.hpp"
+#include "view/session_lock.hpp"
+#include "view/output.hpp"
+#include "view/view.hpp"
+#include "seat/seat.hpp"
+#include "core/lua.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 namespace {

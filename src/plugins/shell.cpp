@@ -1,11 +1,11 @@
-#include "ura/plugins/plugins.hpp"
+#include "plugins/plugins.hpp"
 
 #include <iterator>
 
-#include "ura/core/callback.hpp"
-#include "ura/core/runtime.hpp"
-#include "ura/core/server.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/callback.hpp"
+#include "core/runtime.hpp"
+#include "core/server.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

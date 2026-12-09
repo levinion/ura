@@ -1,16 +1,16 @@
-#include "ura/view/view.hpp"
+#include "view/view.hpp"
 #include <utility>
-#include "ura/scene/animation_system.hpp"
-#include "ura/scene/layer.hpp"
-#include "ura/view/client.hpp"
-#include "ura/view/layer_shell.hpp"
-#include "ura/view/session_lock.hpp"
-#include "ura/view/toplevel.hpp"
-#include "ura/seat/cursor.hpp"
-#include "ura/seat/seat.hpp"
-#include "ura/seat/text_input.hpp"
-#include "ura/core/server.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "scene/animation_system.hpp"
+#include "scene/layer.hpp"
+#include "view/client.hpp"
+#include "view/layer_shell.hpp"
+#include "view/session_lock.hpp"
+#include "view/toplevel.hpp"
+#include "seat/cursor.hpp"
+#include "seat/seat.hpp"
+#include "seat/text_input.hpp"
+#include "core/server.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

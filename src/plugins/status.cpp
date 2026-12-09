@@ -1,4 +1,4 @@
-#include "ura/plugins/plugins.hpp"
+#include "plugins/plugins.hpp"
 
 namespace ura {
 

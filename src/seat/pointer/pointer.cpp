@@ -1,5 +1,5 @@
-#include "ura/seat/pointer.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "seat/pointer.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 

@@ -1,6 +1,6 @@
-#include "ura/plugins/plugins.hpp"
-#include "ura/core/log.hpp"
-#include "ura/core/server.hpp"
+#include "plugins/plugins.hpp"
+#include "core/log.hpp"
+#include "core/server.hpp"
 
 #include <cstdint>
 #include <print>
@@ -9,7 +9,7 @@
 #include <cxxopts.hpp>
 #include <hierro/core/app.hpp>
 
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 int main(int argc, char** argv) {
   if (argc > 1 && !std::string(argv[1]).starts_with('-')) {

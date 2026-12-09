@@ -1,9 +1,9 @@
-#include "ura/view/toplevel.hpp"
-#include "ura/view/output.hpp"
-#include "ura/core/server.hpp"
-#include "src/internal/wlr_headers.hpp"
-#include "ura/core/callback.hpp"
-#include "ura/core/lua.hpp"
+#include "view/toplevel.hpp"
+#include "view/output.hpp"
+#include "core/server.hpp"
+#include "internal/wlr_headers.hpp"
+#include "core/callback.hpp"
+#include "core/lua.hpp"
 
 namespace ura {
 // toplevel/foreign.cpp

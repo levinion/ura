@@ -1,8 +1,8 @@
-#include "ura/core/entity.hpp"
+#include "core/entity.hpp"
 #include <iostream>
 #include <string_view>
 #include <sol/sol.hpp>
-#include "src/internal/wlr_headers.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace {
 

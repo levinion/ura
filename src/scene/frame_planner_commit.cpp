@@ -1,12 +1,12 @@
-#include "ura/scene/frame_planner.hpp"
+#include "scene/frame_planner.hpp"
 
 #include <unordered_set>
 #include <vector>
 
-#include "ura/core/server.hpp"
-#include "ura/view/output.hpp"
-#include "ura/view/view.hpp"
-#include "src/internal/wlr_headers.hpp"
+#include "core/server.hpp"
+#include "view/output.hpp"
+#include "view/view.hpp"
+#include "internal/wlr_headers.hpp"
 
 namespace ura {
 
