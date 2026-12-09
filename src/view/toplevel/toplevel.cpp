@@ -20,6 +20,7 @@
 #include "ext_workspace.hpp"
 #include "core/callback.hpp"
 #include "seat/seat.hpp"
+#include "seat/text_input.hpp"
 #include "core/lua.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/frame_scheduling.hpp"
@@ -46,40 +47,40 @@ namespace {
 
 } // namespace
 
-UraScene& UraToplevel::scene_model() {
+UraScene& Toplevel::scene_model() {
   return scene_resource();
 }
 
-const WindowLayout& UraToplevel::layout() {
+const WindowLayout& Toplevel::layout() {
   return this->scene_model().get<WindowLayout>(this->entity);
 }
 
-const SurfaceContent& UraToplevel::content() {
+const SurfaceContent& Toplevel::content() {
   return this->scene_model().get<SurfaceContent>(this->entity);
 }
 
-const SceneNode& UraToplevel::node() {
+const SceneNode& Toplevel::node() {
   return this->scene_model().get<SceneNode>(this->entity);
 }
 
-const Visibility& UraToplevel::visibility() {
+const Visibility& Toplevel::visibility() {
   return this->scene_model().get<Visibility>(this->entity);
 }
 
-const ZOrder& UraToplevel::z_order() {
+const ZOrder& Toplevel::z_order() {
   return this->scene_model().get<ZOrder>(this->entity);
 }
 
-const WindowTags& UraToplevel::tags() {
+const WindowTags& Toplevel::tags() {
   return this->scene_model().get<WindowTags>(this->entity);
 }
 
-const Opacity& UraToplevel::opacity() {
+const Opacity& Toplevel::opacity() {
   return this->scene_model().get<Opacity>(this->entity);
 }
 
-void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
-  this->xdg_toplevel = xdg_toplevel;
+void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
+  this->handle = xdg_toplevel;
   this->cached_title = xdg_toplevel->title ? xdg_toplevel->title : "";
   this->cached_app_id = xdg_toplevel->app_id ? xdg_toplevel->app_id : "";
   if (auto* resource = xdg_toplevel->base->surface->resource) {
@@ -91,7 +92,12 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
       this->client_pid = static_cast<int>(client_pid);
     }
   }
-  this->entity = entity_registry().create_toplevel(this);
+
+  if (auto* meta = world().registry().try_get<ToplevelMeta>(this->entity)) {
+    meta->title = this->cached_title;
+    meta->app_id = this->cached_app_id;
+    meta->client_pid = this->client_pid;
+  }
 
   auto output = output::current(world());
   WindowTags tags;
@@ -104,7 +110,9 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
     std::move(tags),
     ZOrder { UraSceneLayer::Normal, 0 }
   );
-  xdg_toplevel->base->surface->data = this;
+  auto entity_data = entity_to_userdata(this->entity);
+  xdg_toplevel->base->data = entity_data;
+  xdg_toplevel->base->surface->data = entity_data;
   this->set_scale(this->scale());
 
   if (wayland_state().ext_workspace)
@@ -115,22 +123,22 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
     runtime_state().runtime->register_callback(
       &xdg_toplevel->base->surface->events.map,
       on_toplevel_map,
-      this
+      entity_data
     );
     runtime_state().runtime->register_callback(
       &xdg_toplevel->base->surface->events.unmap,
       on_toplevel_unmap,
-      this
+      entity_data
     );
     runtime_state().runtime->register_callback(
       &xdg_toplevel->base->surface->events.commit,
       on_toplevel_commit,
-      this
+      entity_data
     );
     runtime_state().runtime->register_callback(
       &xdg_toplevel->events.destroy,
       on_toplevel_destroy,
-      this
+      entity_data
     );
     // runtime_state().runtime->register_callback(
     //   &xdg_toplevel->events.request_resize,
@@ -140,59 +148,59 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
     runtime_state().runtime->register_callback(
       &xdg_toplevel->events.request_maximize,
       on_toplevel_request_maximize,
-      this
+      entity_data
     );
     runtime_state().runtime->register_callback(
       &xdg_toplevel->events.request_fullscreen,
       on_toplevel_request_fullscreen,
-      this
+      entity_data
     );
     runtime_state().runtime->register_callback(
       &xdg_toplevel->events.set_app_id,
       on_toplevel_set_app_id,
-      this
+      entity_data
     );
     runtime_state().runtime->register_callback(
       &xdg_toplevel->events.set_title,
       on_toplevel_set_title,
-      this
+      entity_data
     );
   }
 
   // forign toplevel handle
   this->foreign_handle =
     wlr_foreign_toplevel_handle_v1_create(shell_state().foreign_manager);
-  this->foreign_handle->data = this;
+  this->foreign_handle->data = entity_to_userdata(this->entity);
 
   runtime_state().runtime->register_callback(
     &this->foreign_handle->events.request_fullscreen,
     on_foreign_toplevel_handle_request_fullscreen,
-    this
+    entity_data
   );
   runtime_state().runtime->register_callback(
     &this->foreign_handle->events.request_activate,
     on_foreign_toplevel_handle_request_activate,
-    this
+    entity_data
   );
 }
 
-void UraToplevel::destroy() {
+void Toplevel::destroy() {
   this->destroying = true;
   this->cancel_transition_timer();
   if (this->icon) {
     wlr_xdg_toplevel_icon_v1_unref(this->icon);
     this->icon = nullptr;
   }
-  for (auto* popup : seat_state().seat->text_input->popups) {
-    if (popup->parent == this)
-      popup->parent = nullptr;
+  for (auto* popup : text_input_state().popups) {
+    if (popup->parent == this->entity)
+      popup->parent = entt::null;
   }
   if (wayland_state().ext_workspace)
     wayland_state().ext_workspace->refresh();
   if (this->is_focused()) {
-    seat_state().seat->focus_lru();
+    seat_state().focus_lru();
   }
-  runtime_state().runtime->remove(this);
+  runtime_state().runtime->remove(entity_to_userdata(this->entity));
   wlr_foreign_toplevel_handle_v1_destroy(this->foreign_handle);
   this->dismiss_popups();
 
@@ -266,27 +274,26 @@ void UraToplevel::destroy() {
   this->pending_close_target = 0;
 
   // Keep the entity resolvable while window-close runs, then invalidate it.
-  entity_registry().destroy(this->entity);
+  auto entity = this->entity;
   this->entity = entt::null;
+  entity_registry().destroy(entity);
   request_all_output_frames(world(), true);
 }
 
-void UraToplevel::commit() {
+void Toplevel::commit() {
   entt::entity output = entt::null;
   if (
-    this->xdg_toplevel->requested.fullscreen
-    && this->xdg_toplevel->requested.fullscreen_output
+    this->handle->requested.fullscreen
+    && this->handle->requested.fullscreen_output
   ) {
-    output = output::find_by_wlr(
-      world(),
-      this->xdg_toplevel->requested.fullscreen_output
-    );
+    output =
+      output::find_by_wlr(world(), this->handle->requested.fullscreen_output);
   }
   if (output == entt::null)
     output = this->output_entity();
   if (output == entt::null)
     output = output::current(world());
-  if (output == entt::null || !this->xdg_toplevel->base->initialized) {
+  if (output == entt::null || !this->handle->base->initialized) {
     return;
   }
   this->set_output(output);
@@ -294,7 +301,7 @@ void UraToplevel::commit() {
   this->update_surface_content_from_surface();
   auto content_changed = previous_content != this->content();
   // first commit
-  if (this->xdg_toplevel->base->initial_commit) {
+  if (this->handle->base->initial_commit) {
     if (this->decoration)
       wlr_xdg_toplevel_decoration_v1_set_mode(
         this->decoration,
@@ -302,10 +309,10 @@ void UraToplevel::commit() {
       );
     // let the client to decide its size
     if (
-      this->xdg_toplevel->base->current.geometry.width == 0
-      || this->xdg_toplevel->base->current.geometry.height == 0
+      this->handle->base->current.geometry.width == 0
+      || this->handle->base->current.geometry.height == 0
     ) {
-      wlr_xdg_toplevel_set_size(this->xdg_toplevel, 0, 0);
+      wlr_xdg_toplevel_set_size(this->handle, 0, 0);
       return;
     }
   }
@@ -314,8 +321,8 @@ void UraToplevel::commit() {
   if (!this->prepared) {
     // set a default size if the given size is invalid
     if (
-      this->xdg_toplevel->base->current.geometry.width == 0
-      || this->xdg_toplevel->base->current.geometry.height == 0
+      this->handle->base->current.geometry.width == 0
+      || this->handle->base->current.geometry.height == 0
     ) {
       this->resize(800, 600);
     } else {
@@ -326,18 +333,17 @@ void UraToplevel::commit() {
         target.height = static_cast<double>(content.geometry.height);
       } else {
         target.width =
-          static_cast<double>(this->xdg_toplevel->base->current.geometry.width);
-        target.height = static_cast<double>(
-          this->xdg_toplevel->base->current.geometry.height
-        );
+          static_cast<double>(this->handle->base->current.geometry.width);
+        target.height =
+          static_cast<double>(this->handle->base->current.geometry.height);
       }
       scene_resource().set_layout_target(this->entity, target);
     }
-    if (this->xdg_toplevel->requested.fullscreen) {
+    if (this->handle->requested.fullscreen) {
       auto geo = output::logical_geometry(world(), output);
       this->resize(geo.width, geo.height);
       this->move(geo.x, geo.y);
-    } else if (this->xdg_toplevel->requested.maximized) {
+    } else if (this->handle->requested.maximized) {
       auto geo = world().registry().get<Output>(output).usable_area;
       this->resize(geo.width, geo.height);
       this->move(geo.x, geo.y);
@@ -391,18 +397,15 @@ void UraToplevel::commit() {
   this->set_opacity(this->opacity().value);
 }
 
-void UraToplevel::focus() {
-  if (
-    !this->xdg_toplevel->base->initialized || this->is_focused()
-    || !this->mapped()
-  )
+void Toplevel::focus() {
+  if (!this->handle->base->initialized || this->is_focused() || !this->mapped())
     return;
 
-  auto seat = seat_state().seat->seat;
-  auto surface = this->xdg_toplevel->base->surface;
+  auto seat = seat_state().seat;
+  auto surface = this->handle->base->surface;
 
   scene_resource().raise(this->entity);
-  wlr_xdg_toplevel_set_activated(this->xdg_toplevel, true);
+  wlr_xdg_toplevel_set_activated(this->handle, true);
   wlr_foreign_toplevel_handle_v1_set_activated(this->foreign_handle, true);
   auto keyboard = wlr_seat_get_keyboard(seat);
   if (keyboard) {
@@ -414,7 +417,7 @@ void UraToplevel::focus() {
       &keyboard->modifiers
     );
   }
-  seat_state().seat->text_input->focus_text_input(surface);
+  text_input_state().focus_text_input(surface);
   this->lru = std::chrono::steady_clock::now().time_since_epoch().count();
 
   auto args = flexible::create_table();
@@ -422,19 +425,19 @@ void UraToplevel::focus() {
   lua_state().lua->emit_hook("window-focus", args);
 }
 
-void UraToplevel::unfocus() {
-  if (!this->xdg_toplevel->base->initialized)
+void Toplevel::unfocus() {
+  if (!this->handle->base->initialized)
     return;
 
   auto focused = this->is_focused();
   if (!this->destroying) {
-    wlr_xdg_toplevel_set_activated(this->xdg_toplevel, false);
+    wlr_xdg_toplevel_set_activated(this->handle, false);
     wlr_foreign_toplevel_handle_v1_set_activated(this->foreign_handle, false);
   }
   if (!focused)
     return;
 
-  seat_state().seat->text_input->unfocus_active_text_input();
+  text_input_state().unfocus_active_text_input();
 
   this->dismiss_popups();
 
@@ -444,15 +447,55 @@ void UraToplevel::unfocus() {
 }
 
 // get toplevel instance from wlr_surface, it asserts the surface's role is xdg_toplevel
-UraToplevel* UraToplevel::from(wlr_surface* surface) {
-  return static_cast<UraToplevel*>(surface->data);
+Toplevel* Toplevel::from(wlr_surface* surface) {
+  if (!surface)
+    return nullptr;
+  auto entity = entity_from_userdata(surface->data);
+  if (entity == entt::null) {
+    auto* xdg_surface = wlr_xdg_surface_try_from_wlr_surface(surface);
+    if (xdg_surface)
+      entity = entity_from_userdata(xdg_surface->data);
+  }
+  auto* toplevel = world().registry().try_get<Toplevel>(entity);
+  return toplevel;
 }
 
-UraToplevel* UraToplevel::from(uint64_t id) {
-  return entity_registry().toplevel(id);
+Toplevel* Toplevel::from(uint64_t id) {
+  auto entity = UraEntityRegistry::from_id(id);
+  return world().registry().try_get<Toplevel>(entity);
 }
 
-void UraToplevel::activate() {
+namespace toplevel {
+  Toplevel* from_surface(hierro::World& world, wlr_surface* surface) {
+    if (!surface)
+      return nullptr;
+    auto entity = entity_from_userdata(surface->data);
+    if (entity == entt::null) {
+      if (auto* xdg_surface = wlr_xdg_surface_try_from_wlr_surface(surface))
+        entity = entity_from_userdata(xdg_surface->data);
+    }
+    return world.registry().try_get<Toplevel>(entity);
+  }
+
+  Toplevel* from_id(hierro::World& world, uint64_t id) {
+    auto entity = UraEntityRegistry::from_id(id);
+    return world.registry().try_get<Toplevel>(entity);
+  }
+
+  entt::entity spawn(hierro::World& world, wlr_xdg_toplevel* handle) {
+    if (!handle)
+      return entt::null;
+    auto entity = world.spawn();
+    auto& registry = world.registry();
+    registry.emplace<LuaUserdata>(entity);
+    auto& toplevel = registry.emplace<Toplevel>(entity);
+    toplevel.entity = entity;
+    toplevel.init(handle);
+    return entity;
+  }
+} // namespace toplevel
+
+void Toplevel::activate() {
   auto args = flexible::create_table();
   args.set("id", this->id());
 
@@ -469,15 +512,15 @@ void UraToplevel::activate() {
     return;
   auto tags = this->tags().values;
   output::set_tags(world(), output, std::move(tags));
-  seat_state().seat->focus(this);
+  seat_state().focus_toplevel(this->entity);
   lua_state().lua->emit_hook("window-activate", args);
 }
 
-bool UraToplevel::move(int x, int y) {
+bool Toplevel::move(int x, int y) {
   return this->move(x, y, AnimationOptions {});
 }
 
-bool UraToplevel::move(int x, int y, const AnimationOptions& options) {
+bool Toplevel::move(int x, int y, const AnimationOptions& options) {
   auto target = this->layout().target;
   if (x == target.x && y == target.y)
     return false;
@@ -496,7 +539,7 @@ bool UraToplevel::move(int x, int y, const AnimationOptions& options) {
         auto refocus = this->is_focused();
         this->unmap();
         if (refocus)
-          seat_state().seat->focus_lru();
+          seat_state().focus_lru();
       }
     }
   }
@@ -544,32 +587,28 @@ bool UraToplevel::move(int x, int y, const AnimationOptions& options) {
   return true;
 }
 
-bool UraToplevel::resize(int width, int height) {
+bool Toplevel::resize(int width, int height) {
   return this->resize(width, height, AnimationOptions {});
 }
 
-bool UraToplevel::resize(
-  int width,
-  int height,
-  const AnimationOptions& options
-) {
-  if (!this->xdg_toplevel->base->initialized)
+bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
+  if (!this->handle->base->initialized)
     return false;
 
   if (width <= 0 || height <= 0)
     return false;
 
-  // if (this->xdg_toplevel->current.max_width > 0) {
-  //   width = std::min(width, this->xdg_toplevel->current.max_width);
+  // if (this->handle->current.max_width > 0) {
+  //   width = std::min(width, this->handle->current.max_width);
   // }
-  if (this->xdg_toplevel->current.min_width > 0) {
-    width = std::max(width, this->xdg_toplevel->current.min_width);
+  if (this->handle->current.min_width > 0) {
+    width = std::max(width, this->handle->current.min_width);
   }
-  // if (this->xdg_toplevel->current.max_height > 0) {
-  //   height = std::min(height, this->xdg_toplevel->current.max_height);
+  // if (this->handle->current.max_height > 0) {
+  //   height = std::min(height, this->handle->current.max_height);
   // }
-  if (this->xdg_toplevel->current.min_height > 0) {
-    height = std::max(height, this->xdg_toplevel->current.min_height);
+  if (this->handle->current.min_height > 0) {
+    height = std::max(height, this->handle->current.min_height);
   }
 
   auto target = this->layout().target;
@@ -599,7 +638,7 @@ bool UraToplevel::resize(
       transition->phase = WindowTransitionPhase::Idle;
       transition->generation++;
     }
-    wlr_xdg_toplevel_set_size(this->xdg_toplevel, width, height);
+    wlr_xdg_toplevel_set_size(this->handle, width, height);
     scene->sync_scene_node(this->entity);
 
     auto args = flexible::create_table();
@@ -656,10 +695,10 @@ bool UraToplevel::resize(
     transition->phase = WindowTransitionPhase::WaitingForCommit;
     if (!same_pending_size) {
       transition->base_configure_serial =
-        this->xdg_toplevel->base->current.configure_serial;
-      transition->base_seq = this->xdg_toplevel->base->surface->current.seq;
+        this->handle->base->current.configure_serial;
+      transition->base_seq = this->handle->base->surface->current.seq;
       transition->configure_serial =
-        wlr_xdg_toplevel_set_size(this->xdg_toplevel, width, height);
+        wlr_xdg_toplevel_set_size(this->handle, width, height);
     }
     transition->deadline =
       AnimationClock::now() + std::chrono::milliseconds(250);
@@ -672,10 +711,7 @@ bool UraToplevel::resize(
   return true;
 }
 
-void UraToplevel::animate_opacity(
-  float opacity,
-  const AnimationOptions& options
-) {
+void Toplevel::animate_opacity(float opacity, const AnimationOptions& options) {
   auto opacity_value = std::clamp(opacity, 0.f, 1.f);
   auto* scene = &this->scene_model();
   if (!this->prepared || !this->visibility().visible) {
@@ -700,7 +736,7 @@ void UraToplevel::animate_opacity(
   animations->animate_from(this->entity, bounds, bounds, animation_options);
 }
 
-void UraToplevel::animate_open(
+void Toplevel::animate_open(
   const AnimationOptions& options,
   float from_scale,
   float from_opacity,
@@ -731,13 +767,13 @@ void UraToplevel::animate_open(
   animations->animate_from(this->entity, from, to, animation_options);
 }
 
-void UraToplevel::request_close_animation(
+void Toplevel::request_close_animation(
   const AnimationOptions& options,
   float to_scale,
   float to_opacity
 ) {
   if (
-    !this->prepared || !this->xdg_toplevel->base->surface
+    !this->prepared || !this->handle->base->surface
     || options.duration.count() <= 0
   )
     return;
@@ -747,7 +783,7 @@ void UraToplevel::request_close_animation(
 
   auto content = this->content();
   auto handle = frozen_surface_store().capture_surface(
-    this->xdg_toplevel->base->surface,
+    this->handle->base->surface,
     content.geometry.x,
     content.geometry.y
   );
@@ -759,16 +795,26 @@ void UraToplevel::request_close_animation(
   this->pending_close_options = options;
   this->pending_close_scale = to_scale;
   this->pending_close_opacity = std::clamp(to_opacity, 0.f, 1.f);
+  world().registry().emplace_or_replace<PendingCloseAnimation>(
+    this->entity,
+    PendingCloseAnimation {
+      .target = this->pending_close_target,
+      .options = this->pending_close_options,
+      .bounds = this->pending_close_bounds,
+      .scale = this->pending_close_scale,
+      .opacity = this->pending_close_opacity,
+    }
+  );
 }
 
-void UraToplevel::close() {
-  wlr_xdg_toplevel_send_close(this->xdg_toplevel);
+void Toplevel::close() {
+  wlr_xdg_toplevel_send_close(this->handle);
   this->set_output(entt::null);
 }
 
-void UraToplevel::map() {
+void Toplevel::map() {
   if (
-    this->mapped() || !this->xdg_toplevel->base->surface->mapped
+    this->mapped() || !this->handle->base->surface->mapped
     || !this->is_tag_matched()
   )
     return;
@@ -794,7 +840,7 @@ void UraToplevel::map() {
   this->initial_map = false;
 }
 
-void UraToplevel::unmap() {
+void Toplevel::unmap() {
   // Keep the foreign-toplevel state in sync even if the scene visibility was
   // already cleared by another path.
   wlr_foreign_toplevel_handle_v1_set_activated(this->foreign_handle, false);
@@ -802,9 +848,9 @@ void UraToplevel::unmap() {
   // The surface's mapped flag may already be false when the unmap signal is
   // emitted, so use our scene visibility as the source of truth here.
   if (!this->visibility().visible) {
-    if (seat_state().seat->focused_toplevel() == this) {
-      seat_state().seat->unfocus();
-      seat_state().seat->focus_lru();
+    if (seat_state().focused_toplevel() == this) {
+      seat_state().unfocus();
+      seat_state().focus_lru();
     }
     return;
   }
@@ -828,30 +874,30 @@ void UraToplevel::unmap() {
 
   this->scene_model().set_visible(this->entity, false);
 
-  if (seat_state().seat->focused_toplevel() == this) {
-    seat_state().seat->unfocus();
+  if (seat_state().focused_toplevel() == this) {
+    seat_state().unfocus();
     // The client may unmap as part of surface destruction before the
     // xdg_toplevel destroy event. Move keyboard focus immediately so a
     // closing/hidden window does not leave the seat without a focus.
-    seat_state().seat->focus_lru();
+    seat_state().focus_lru();
   }
 
   lua_state().lua->emit_hook("window-unmap", args);
 }
 
-std::string UraToplevel::title() {
+std::string Toplevel::title() {
   return this->cached_title;
 }
 
-std::string UraToplevel::app_id() {
+std::string Toplevel::app_id() {
   return this->cached_app_id;
 }
 
-int UraToplevel::pid() const {
+int Toplevel::pid() const {
   return this->client_pid;
 }
 
-void UraToplevel::set_icon(wlr_xdg_toplevel_icon_v1* next) {
+void Toplevel::set_icon(wlr_xdg_toplevel_icon_v1* next) {
   if (next)
     wlr_xdg_toplevel_icon_v1_ref(next);
   if (this->icon)
@@ -862,11 +908,11 @@ void UraToplevel::set_icon(wlr_xdg_toplevel_icon_v1* next) {
   lua_state().lua->emit_hook("window-icon-change", args);
 }
 
-std::string UraToplevel::icon_name() {
+std::string Toplevel::icon_name() {
   return this->icon && this->icon->name ? this->icon->name : "";
 }
 
-std::vector<std::array<int, 3>> UraToplevel::icon_buffers() {
+std::vector<std::array<int, 3>> Toplevel::icon_buffers() {
   std::vector<std::array<int, 3>> buffers;
   if (!this->icon)
     return buffers;
@@ -886,16 +932,20 @@ std::vector<std::array<int, 3>> UraToplevel::icon_buffers() {
   return buffers;
 }
 
-void UraToplevel::set_title(std::string title) {
+void Toplevel::set_title(std::string title) {
   this->cached_title = title;
+  if (auto* meta = world().registry().try_get<ToplevelMeta>(this->entity))
+    meta->title = title;
   wlr_foreign_toplevel_handle_v1_set_title(this->foreign_handle, title.data());
   auto args = flexible::create_table();
   args.set("id", this->id());
   lua_state().lua->emit_hook("window-title-change", args);
 }
 
-void UraToplevel::set_app_id(std::string app_id) {
+void Toplevel::set_app_id(std::string app_id) {
   this->cached_app_id = app_id;
+  if (auto* meta = world().registry().try_get<ToplevelMeta>(this->entity))
+    meta->app_id = app_id;
   wlr_foreign_toplevel_handle_v1_set_app_id(
     this->foreign_handle,
     app_id.data()
@@ -905,17 +955,17 @@ void UraToplevel::set_app_id(std::string app_id) {
   lua_state().lua->emit_hook("window-app_id-change", args);
 }
 
-void UraToplevel::set_z_index(int z_index) {
+void Toplevel::set_z_index(int z_index) {
   if (this->z_order().layer == z_index)
     return;
   this->scene_model().set_layer(this->entity, z_index);
 }
 
-bool UraToplevel::is_focused() {
-  return seat_state().seat->focused_toplevel() == this;
+bool Toplevel::is_focused() {
+  return seat_state().focused_toplevel() == this;
 }
 
-void UraToplevel::center() {
+void Toplevel::center() {
   auto output = this->output_entity();
   if (output == entt::null)
     return;
@@ -931,12 +981,12 @@ void UraToplevel::center() {
   this->move(geo.x, geo.y);
 }
 
-Rect<double> UraToplevel::layout_target_rect() {
+Rect<double> Toplevel::layout_target_rect() {
   return this->layout().resolve(this->content());
 }
 
-void UraToplevel::update_surface_content_from_surface() {
-  auto* base = this->xdg_toplevel->base;
+void Toplevel::update_surface_content_from_surface() {
+  auto* base = this->handle->base;
   auto geometry = base->geometry;
   if (geometry.width <= 0 || geometry.height <= 0)
     geometry = base->current.geometry;
@@ -963,7 +1013,7 @@ void UraToplevel::update_surface_content_from_surface() {
   );
 }
 
-bool UraToplevel::check_transition_commit() {
+bool Toplevel::check_transition_commit() {
   auto* transition =
     this->scene_model().try_get<WindowTransition>(this->entity);
   if (
@@ -972,7 +1022,7 @@ bool UraToplevel::check_transition_commit() {
   )
     return false;
 
-  auto* base = this->xdg_toplevel->base;
+  auto* base = this->handle->base;
   auto acked = base->current.configure_serial;
   auto requested = transition->configure_serial;
   if (acked == 0 || requested == 0)
@@ -995,7 +1045,7 @@ bool UraToplevel::check_transition_commit() {
   return true;
 }
 
-void UraToplevel::start_window_animation(bool timed_out) {
+void Toplevel::start_window_animation(bool timed_out) {
   (void)timed_out;
   auto* transition =
     this->scene_model().try_get<WindowTransition>(this->entity);
@@ -1022,7 +1072,7 @@ void UraToplevel::start_window_animation(bool timed_out) {
   }
 }
 
-void UraToplevel::cancel_transition_timer() {
+void Toplevel::cancel_transition_timer() {
   if (this->transition_timer < 0)
     return;
   if (runtime_state().dispatcher)
@@ -1030,7 +1080,7 @@ void UraToplevel::cancel_transition_timer() {
   this->transition_timer = -1;
 }
 
-void UraToplevel::schedule_transition_timeout(uint64_t generation) {
+void Toplevel::schedule_transition_timeout(uint64_t generation) {
   this->cancel_transition_timer();
   if (!runtime_state().dispatcher)
     return;
@@ -1056,30 +1106,30 @@ void UraToplevel::schedule_transition_timeout(uint64_t generation) {
   );
 }
 
-void UraToplevel::dismiss_popups() {
+void Toplevel::dismiss_popups() {
   wlr_xdg_popup *_popup, *tmp;
-  wl_list_for_each_safe(_popup, tmp, &this->xdg_toplevel->base->popups, link) {
+  wl_list_for_each_safe(_popup, tmp, &this->handle->base->popups, link) {
     wlr_xdg_popup_destroy(_popup);
   }
 }
 
-uint64_t UraToplevel::id() const {
+uint64_t Toplevel::id() const {
   return UraEntityRegistry::to_id(this->entity);
 }
 
-void UraToplevel::set_fullscreen(bool flag) {
+void Toplevel::set_fullscreen(bool flag) {
   if (!flag) {
     this->pending_fullscreen_output.clear();
     this->restore_fullscreen_output();
   }
-  if (!this->xdg_toplevel->base->initialized)
+  if (!this->handle->base->initialized)
     return;
-  wlr_xdg_toplevel_set_fullscreen(this->xdg_toplevel, flag);
+  wlr_xdg_toplevel_set_fullscreen(this->handle, flag);
   if (this->foreign_handle)
     wlr_foreign_toplevel_handle_v1_set_fullscreen(this->foreign_handle, flag);
 }
 
-void UraToplevel::set_fullscreen_output(entt::entity output) {
+void Toplevel::set_fullscreen_output(entt::entity output) {
   if (output == entt::null)
     return;
   auto* out = world().registry().try_get<Output>(output);
@@ -1087,6 +1137,10 @@ void UraToplevel::set_fullscreen_output(entt::entity output) {
     return;
   if (!this->prepared) {
     this->pending_fullscreen_output = out->name;
+    if (
+      auto* full = world().registry().try_get<ToplevelFullscreen>(this->entity)
+    )
+      full->pending_output = out->name;
     return;
   }
   if (this->output_entity() == output)
@@ -1094,10 +1148,7 @@ void UraToplevel::set_fullscreen_output(entt::entity output) {
   this->apply_fullscreen_output(output, true);
 }
 
-void UraToplevel::apply_fullscreen_output(
-  entt::entity output,
-  bool save_restore
-) {
+void Toplevel::apply_fullscreen_output(entt::entity output, bool save_restore) {
   auto geometry = output::logical_geometry(world(), output);
   if (geometry.width <= 0 || geometry.height <= 0)
     return;
@@ -1112,25 +1163,36 @@ void UraToplevel::apply_fullscreen_output(
     auto tags = this->tags().values;
     this->fullscreen_output_restore_tags = tags;
     this->fullscreen_output_restore_valid = true;
+    if (
+      auto* full = world().registry().try_get<ToplevelFullscreen>(this->entity)
+    ) {
+      full->restore_valid = true;
+      full->restore_geometry = this->fullscreen_output_restore_geometry;
+      full->restore_tags = this->fullscreen_output_restore_tags;
+    }
   }
   this->move(geometry.x, geometry.y);
   auto tags = world().registry().get<OutputTags>(output).values;
   this->set_tags(std::move(tags));
 }
 
-void UraToplevel::apply_pending_fullscreen_output() {
+void Toplevel::apply_pending_fullscreen_output() {
   if (this->pending_fullscreen_output.empty())
     return;
   auto output = output::find_by_name(world(), this->pending_fullscreen_output);
   this->pending_fullscreen_output.clear();
+  if (auto* full = world().registry().try_get<ToplevelFullscreen>(this->entity))
+    full->pending_output.clear();
   if (output != entt::null)
     this->apply_fullscreen_output(output, false);
 }
 
-void UraToplevel::restore_fullscreen_output() {
+void Toplevel::restore_fullscreen_output() {
   if (!this->fullscreen_output_restore_valid)
     return;
   this->fullscreen_output_restore_valid = false;
+  if (auto* full = world().registry().try_get<ToplevelFullscreen>(this->entity))
+    full->restore_valid = false;
   auto geometry = this->fullscreen_output_restore_geometry;
   auto tags = std::move(this->fullscreen_output_restore_tags);
   this->move(geometry.x, geometry.y);
@@ -1138,38 +1200,37 @@ void UraToplevel::restore_fullscreen_output() {
   this->set_tags(std::move(tags));
 }
 
-bool UraToplevel::is_fullscreen() {
-  return this->xdg_toplevel->current.fullscreen;
+bool Toplevel::is_fullscreen() {
+  return this->handle->current.fullscreen;
 }
 
-void UraToplevel::set_resizing(bool flag) {
-  if (!this->xdg_toplevel->base->initialized)
+void Toplevel::set_resizing(bool flag) {
+  if (!this->handle->base->initialized)
     return;
-  wlr_xdg_toplevel_set_resizing(this->xdg_toplevel, flag);
+  wlr_xdg_toplevel_set_resizing(this->handle, flag);
 }
 
-bool UraToplevel::is_resizing() {
-  return this->xdg_toplevel->current.resizing;
+bool Toplevel::is_resizing() {
+  return this->handle->current.resizing;
 }
 
-void UraToplevel::set_maximized(bool flag) {
-  if (!this->xdg_toplevel->base->initialized)
+void Toplevel::set_maximized(bool flag) {
+  if (!this->handle->base->initialized)
     return;
-  wlr_xdg_toplevel_set_maximized(this->xdg_toplevel, flag);
+  wlr_xdg_toplevel_set_maximized(this->handle, flag);
 }
 
-bool UraToplevel::is_maximized() {
-  return this->xdg_toplevel->current.maximized;
+bool Toplevel::is_maximized() {
+  return this->handle->current.maximized;
 }
 
-bool UraToplevel::mapped() {
-  if (!this->xdg_toplevel->base->initialized)
+bool Toplevel::mapped() {
+  if (!this->handle->base->initialized)
     return false;
-  return this->xdg_toplevel->base->surface->mapped
-    && this->visibility().visible;
+  return this->handle->base->surface->mapped && this->visibility().visible;
 }
 
-entt::entity UraToplevel::output_entity() {
+entt::entity Toplevel::output_entity() {
   auto target = this->layout().target;
   if (target.width <= 0 || target.height <= 0)
     return output::current(world());
@@ -1195,7 +1256,7 @@ entt::entity UraToplevel::output_entity() {
   return output::current(world());
 }
 
-void UraToplevel::set_output(entt::entity output) {
+void Toplevel::set_output(entt::entity output) {
   auto& registry = world().registry();
   auto* previous = registry.try_get<Output>(this->foreign_output);
   auto* next = registry.try_get<Output>(output);
@@ -1217,30 +1278,30 @@ void UraToplevel::set_output(entt::entity output) {
   this->set_scale(next ? next->handle->scale : 1.0);
 }
 
-void UraToplevel::update_output() {
+void Toplevel::update_output() {
   this->set_output(this->output_entity());
 }
 
-void UraToplevel::output_destroyed(entt::entity output) {
+void Toplevel::output_destroyed(entt::entity output) {
   if (this->foreign_output == output)
     this->set_output(entt::null);
 }
 
-double UraToplevel::scale() {
+double Toplevel::scale() {
   auto output = this->output_entity();
   if (output != entt::null)
     return output::scale(world(), output);
   return 1.;
 }
 
-void UraToplevel::set_scale(double scale) {
+void Toplevel::set_scale(double scale) {
   if (this->preferred_scale == scale)
     return;
   this->preferred_scale = scale;
-  surface_tracker().notify_scale(this->xdg_toplevel->base->surface, scale);
+  surface_tracker().notify_scale(this->handle->base->surface, scale);
 }
 
-void UraToplevel::set_tags(std::vector<Tag>&& tags) {
+void Toplevel::set_tags(std::vector<Tag>&& tags) {
   auto old_tags = this->tags().values;
   WindowTags next_tags;
   next_tags.values.assign(tags.begin(), tags.end());
@@ -1252,10 +1313,10 @@ void UraToplevel::set_tags(std::vector<Tag>&& tags) {
 
   if (this->is_tag_matched()) {
     this->map();
-    seat_state().seat->focus(this);
+    seat_state().focus_toplevel(this->entity);
   } else {
     this->unmap();
-    seat_state().seat->focus_lru();
+    seat_state().focus_lru();
   }
 
   auto args = flexible::create_table();
@@ -1271,7 +1332,7 @@ void UraToplevel::set_tags(std::vector<Tag>&& tags) {
   lua_state().lua->emit_hook("window-tags-change", args);
 }
 
-bool UraToplevel::is_tag_matched() {
+bool Toplevel::is_tag_matched() {
   auto output = this->output_entity();
   if (output == entt::null)
     return false;
@@ -1285,27 +1346,294 @@ bool UraToplevel::is_tag_matched() {
   return false;
 }
 
-void UraToplevel::set_opacity(float opacity) {
+void Toplevel::set_opacity(float opacity) {
   this->scene_model().set_opacity(this->entity, opacity);
 }
 
-const EffectInstance& UraToplevel::effect() {
+const EffectInstance& Toplevel::effect() {
   return this->scene_model().get<ShaderEffect>(this->entity).effect;
 }
 
-void UraToplevel::set_effect(const EffectInstance& effect) {
+void Toplevel::set_effect(const EffectInstance& effect) {
   this->scene_model().set_effect(this->entity, effect);
 }
 
-unsigned int UraToplevel::border_width() const {
+unsigned int Toplevel::border_width() const {
   return this->get_userdata<unsigned int>("border_width").value_or(1);
 }
 
-void UraToplevel::set_border_color(std::string_view color) {
+void Toplevel::set_border_color(std::string_view color) {
   if (!util::hex2rgba(color))
     return;
   this->border_color = color;
   request_all_output_frames(world(), true);
 }
+
+namespace toplevel {
+  void
+  init(hierro::World& world, entt::entity entity, wlr_xdg_toplevel* handle) {
+    world.registry().get<Toplevel>(entity).init(handle);
+  }
+
+  void destroy(hierro::World& world, entt::entity entity) {
+    world.registry().get<Toplevel>(entity).destroy();
+  }
+
+  void commit(hierro::World& world, entt::entity entity) {
+    world.registry().get<Toplevel>(entity).commit();
+  }
+
+  void focus(hierro::World& world, entt::entity entity) {
+    world.registry().get<Toplevel>(entity).focus();
+  }
+
+  void unfocus(hierro::World& world, entt::entity entity) {
+    world.registry().get<Toplevel>(entity).unfocus();
+  }
+
+  bool move(hierro::World& world, entt::entity entity, int x, int y) {
+    return world.registry().get<Toplevel>(entity).move(x, y);
+  }
+
+  bool move(
+    hierro::World& world,
+    entt::entity entity,
+    int x,
+    int y,
+    const AnimationOptions& options
+  ) {
+    return world.registry().get<Toplevel>(entity).move(x, y, options);
+  }
+
+  bool
+  resize(hierro::World& world, entt::entity entity, int width, int height) {
+    return world.registry().get<Toplevel>(entity).resize(width, height);
+  }
+
+  bool resize(
+    hierro::World& world,
+    entt::entity entity,
+    int width,
+    int height,
+    const AnimationOptions& options
+  ) {
+    return world.registry().get<Toplevel>(entity).resize(
+      width,
+      height,
+      options
+    );
+  }
+
+  void animate_opacity(
+    hierro::World& world,
+    entt::entity entity,
+    float opacity,
+    const AnimationOptions& options
+  ) {
+    world.registry().get<Toplevel>(entity).animate_opacity(opacity, options);
+  }
+
+  void animate_open(
+    hierro::World& world,
+    entt::entity entity,
+    const AnimationOptions& options,
+    float from_scale,
+    float from_opacity,
+    float from_rotation,
+    float to_scale,
+    float to_opacity,
+    float to_rotation
+  ) {
+    world.registry().get<Toplevel>(entity).animate_open(
+      options,
+      from_scale,
+      from_opacity,
+      from_rotation,
+      to_scale,
+      to_opacity,
+      to_rotation
+    );
+  }
+
+  void request_close_animation(
+    hierro::World& world,
+    entt::entity entity,
+    const AnimationOptions& options,
+    float to_scale,
+    float to_opacity
+  ) {
+    world.registry().get<Toplevel>(entity).request_close_animation(
+      options,
+      to_scale,
+      to_opacity
+    );
+  }
+
+  void center(hierro::World& world, entt::entity entity) {
+    world.registry().get<Toplevel>(entity).center();
+  }
+
+  void close(hierro::World& world, entt::entity entity) {
+    world.registry().get<Toplevel>(entity).close();
+  }
+
+  bool mapped(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).mapped();
+  }
+
+  void map(hierro::World& world, entt::entity entity) {
+    world.registry().get<Toplevel>(entity).map();
+  }
+
+  void unmap(hierro::World& world, entt::entity entity) {
+    world.registry().get<Toplevel>(entity).unmap();
+  }
+
+  std::string title(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).title();
+  }
+
+  std::string app_id(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).app_id();
+  }
+
+  void set_title(hierro::World& world, entt::entity entity, std::string title) {
+    world.registry().get<Toplevel>(entity).set_title(std::move(title));
+  }
+
+  void set_app_id(hierro::World& world, entt::entity entity, std::string id) {
+    world.registry().get<Toplevel>(entity).set_app_id(std::move(id));
+  }
+
+  void set_icon(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_xdg_toplevel_icon_v1* icon
+  ) {
+    world.registry().get<Toplevel>(entity).set_icon(icon);
+  }
+
+  int pid(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).pid();
+  }
+
+  std::string icon_name(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).icon_name();
+  }
+
+  std::vector<std::array<int, 3>>
+  icon_buffers(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).icon_buffers();
+  }
+
+  void activate(hierro::World& world, entt::entity entity) {
+    world.registry().get<Toplevel>(entity).activate();
+  }
+
+  void set_z_index(hierro::World& world, entt::entity entity, int z) {
+    world.registry().get<Toplevel>(entity).set_z_index(z);
+  }
+
+  bool is_focused(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).is_focused();
+  }
+
+  uint64_t id(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).id();
+  }
+
+  void set_fullscreen(hierro::World& world, entt::entity entity, bool flag) {
+    world.registry().get<Toplevel>(entity).set_fullscreen(flag);
+  }
+
+  void set_fullscreen_output(
+    hierro::World& world,
+    entt::entity entity,
+    entt::entity output
+  ) {
+    world.registry().get<Toplevel>(entity).set_fullscreen_output(output);
+  }
+
+  bool is_fullscreen(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).is_fullscreen();
+  }
+
+  void set_resizing(hierro::World& world, entt::entity entity, bool flag) {
+    world.registry().get<Toplevel>(entity).set_resizing(flag);
+  }
+
+  bool is_resizing(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).is_resizing();
+  }
+
+  void set_maximized(hierro::World& world, entt::entity entity, bool flag) {
+    world.registry().get<Toplevel>(entity).set_maximized(flag);
+  }
+
+  bool is_maximized(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).is_maximized();
+  }
+
+  entt::entity output_entity(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).output_entity();
+  }
+
+  void update_output(hierro::World& world, entt::entity entity) {
+    world.registry().get<Toplevel>(entity).update_output();
+  }
+
+  void output_destroyed(
+    hierro::World& world,
+    entt::entity entity,
+    entt::entity output
+  ) {
+    world.registry().get<Toplevel>(entity).output_destroyed(output);
+  }
+
+  double scale(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).scale();
+  }
+
+  void set_scale(hierro::World& world, entt::entity entity, double scale) {
+    world.registry().get<Toplevel>(entity).set_scale(scale);
+  }
+
+  void
+  set_tags(hierro::World& world, entt::entity entity, std::vector<Tag>&& tags) {
+    world.registry().get<Toplevel>(entity).set_tags(std::move(tags));
+  }
+
+  bool is_tag_matched(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).is_tag_matched();
+  }
+
+  void set_opacity(hierro::World& world, entt::entity entity, float opacity) {
+    world.registry().get<Toplevel>(entity).set_opacity(opacity);
+  }
+
+  const EffectInstance& effect(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).effect();
+  }
+
+  void set_effect(
+    hierro::World& world,
+    entt::entity entity,
+    const EffectInstance& value
+  ) {
+    world.registry().get<Toplevel>(entity).set_effect(value);
+  }
+
+  unsigned int border_width(hierro::World& world, entt::entity entity) {
+    return world.registry().get<Toplevel>(entity).border_width();
+  }
+
+  void set_border_color(
+    hierro::World& world,
+    entt::entity entity,
+    std::string_view color
+  ) {
+    world.registry().get<Toplevel>(entity).set_border_color(color);
+  }
+} // namespace toplevel
 
 } // namespace ura

@@ -24,7 +24,7 @@ namespace {
       return entt::null;
     switch (get_surface_type(surface)) {
       case UraSurfaceType::Toplevel:
-        if (auto* toplevel = UraToplevel::from(surface))
+        if (auto* toplevel = toplevel::from_surface(world, surface))
           return toplevel->entity;
         break;
       case UraSurfaceType::LayerShell:
@@ -43,7 +43,7 @@ namespace {
     auto& registry = world.registry();
     if (parent == entt::null || !registry.valid(parent))
       return entt::null;
-    if (auto* toplevel = entity_registry().toplevel(parent))
+    if (auto* toplevel = world.registry().try_get<Toplevel>(parent))
       return toplevel->output_entity();
     if (auto* shell = registry.try_get<LayerShell>(parent)) {
       if (shell->output != entt::null && registry.all_of<Output>(shell->output))
@@ -139,7 +139,7 @@ namespace popup {
     auto current = popup->parent;
     while (current != entt::null) {
       auto& registry = world.registry();
-      if (auto* toplevel = entity_registry().toplevel(current)) {
+      if (auto* toplevel = world.registry().try_get<Toplevel>(current)) {
         auto bounds = toplevel->node().bounds;
         box.x -= static_cast<int>(std::lround(bounds.x));
         box.y -= static_cast<int>(std::lround(bounds.y));
@@ -171,7 +171,7 @@ namespace popup {
       return;
     auto parent = popup->parent;
     auto& registry = world.registry();
-    if (auto* toplevel = entity_registry().toplevel(parent)) {
+    if (auto* toplevel = world.registry().try_get<Toplevel>(parent)) {
       toplevel->unfocus();
       return;
     }

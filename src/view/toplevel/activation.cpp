@@ -9,7 +9,7 @@ void on_activation_request_activate(wl_listener* listener, void* data) {
   auto surface = event->surface;
   auto client = UraClient::from(surface);
   if (client.type == UraSurfaceType::Toplevel) {
-    auto toplevel = client.transform<UraToplevel>();
+    auto toplevel = client.toplevel();
     toplevel->activate();
   }
 }

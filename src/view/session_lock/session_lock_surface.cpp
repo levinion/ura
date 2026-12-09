@@ -106,10 +106,10 @@ namespace session_lock {
     auto* lock = world.registry().try_get<SessionLockSurface>(entity);
     if (!lock || !lock->surface)
       return;
-    auto keyboard = wlr_seat_get_keyboard(seat_state().seat->seat);
+    auto keyboard = wlr_seat_get_keyboard(seat_state().seat);
     if (keyboard) {
       wlr_seat_keyboard_notify_enter(
-        seat_state().seat->seat,
+        seat_state().seat,
         lock->surface->surface,
         keyboard->keycodes,
         keyboard->num_keycodes,

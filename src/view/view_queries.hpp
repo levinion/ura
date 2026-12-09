@@ -7,12 +7,13 @@
 #include "scene/layer.hpp"
 #include <vector>
 
+#include "view/toplevel.hpp"
+
 namespace ura {
 
 class UraClient;
-class UraToplevel;
 
-std::vector<UraToplevel*> toplevels(hierro::World& world);
+std::vector<Toplevel*> toplevels(hierro::World& world);
 std::vector<entt::entity> layer_shells(hierro::World& world);
 std::optional<UraClient> foreground_client(hierro::World& world);
 std::optional<UraClient> client_at(hierro::World& world, double lx, double ly);

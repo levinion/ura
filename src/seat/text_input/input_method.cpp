@@ -2,6 +2,7 @@
 #include <cmath>
 #include "seat/text_input.hpp"
 #include "view/client.hpp"
+#include "view/toplevel.hpp"
 #include "internal/wlr_headers.hpp"
 #include "view/frame_scheduling.hpp"
 #include "view/view_queries.hpp"
@@ -13,7 +14,10 @@ void UraInputMethodPopup::constrain(wlr_text_input_v3* text_input) {
   auto client = UraClient::from(text_input->focused_surface);
   if (client.type != UraSurfaceType::Toplevel)
     return;
-  auto parent = client.transform<UraToplevel>();
+  auto parent_entity = client.entity;
+  auto* parent = world().registry().try_get<Toplevel>(parent_entity);
+  if (!parent)
+    return;
   auto cursor_rect = text_input->current.cursor_rectangle;
 
   auto popup_rect = Rect<int>();

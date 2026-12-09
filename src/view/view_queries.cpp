@@ -3,7 +3,9 @@
 #include "core/entity.hpp"
 #include "core/world_context.hpp"
 #include "seat/seat.hpp"
+#include "seat/cursor.hpp"
 #include "seat/seat_state.hpp"
+#include "seat/text_input.hpp"
 #include "scene/scene.hpp"
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
@@ -13,13 +15,10 @@
 
 namespace ura {
 
-std::vector<UraToplevel*> toplevels(hierro::World& world) {
-  std::vector<UraToplevel*> result;
-  auto view = world.registry().view<ToplevelRef>();
-  for (auto entity : view) {
-    if (auto* toplevel = view.get<ToplevelRef>(entity).object)
-      result.push_back(toplevel);
-  }
+std::vector<Toplevel*> toplevels(hierro::World& world) {
+  std::vector<Toplevel*> result;
+  auto view = world.registry().view<Toplevel>();
+  for (auto entity : view) result.push_back(&view.get<Toplevel>(entity));
   return result;
 }
 
@@ -31,7 +30,7 @@ std::vector<entt::entity> layer_shells(hierro::World& world) {
 }
 
 std::optional<UraClient> foreground_client(hierro::World& world) {
-  auto [x, y] = seat_state().seat->cursor->position();
+  auto [x, y] = cursor_state().position();
   return client_at(world, x, y);
 }
 
@@ -58,7 +57,7 @@ std::optional<UraClient> client_at(hierro::World& world, double lx, double ly) {
 
     auto role = scene->role_of(*entity);
     auto is_lock = role == SceneRole::SessionLock;
-    if (seat_state().seat->locked != is_lock)
+    if (seat_state().locked != is_lock)
       continue;
 
     auto* node = scene->try_get<SceneNode>(*entity);
@@ -79,7 +78,7 @@ std::optional<UraClient> client_at(hierro::World& world, double lx, double ly) {
       : 1.0;
 
     if (role == SceneRole::Toplevel) {
-      auto* toplevel = entity_registry().toplevel(*entity);
+      auto* toplevel = world.registry().try_get<Toplevel>(*entity);
       if (!toplevel || !toplevel->mapped())
         continue;
 
@@ -87,11 +86,11 @@ std::optional<UraClient> client_at(hierro::World& world, double lx, double ly) {
       auto local_y = (ly - bounds.y) / scale_y;
 
       // Input method popups sit above the regular xdg surface tree.
-      auto* text_input = seat_state().seat->text_input.get();
-      for (auto popup = text_input->popups.rbegin();
-           popup != text_input->popups.rend();
+      auto& text_input = text_input_state();
+      for (auto popup = text_input.popups.rbegin();
+           popup != text_input.popups.rend();
            ++popup) {
-        if ((*popup)->parent != toplevel)
+        if ((*popup)->parent != toplevel->entity)
           continue;
         auto* popup_surface = (*popup)->popup_surface->surface;
         if (!popup_surface->mapped)
@@ -108,7 +107,7 @@ std::optional<UraClient> client_at(hierro::World& world, double lx, double ly) {
           return make_client(surface, sx, sy);
       }
 
-      auto* xdg_surface = toplevel->xdg_toplevel->base;
+      auto* xdg_surface = toplevel->handle->base;
       auto* surface = wlr_xdg_surface_surface_at(
         xdg_surface,
         local_x + content->geometry.x,

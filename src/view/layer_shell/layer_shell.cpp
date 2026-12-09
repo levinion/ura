@@ -152,10 +152,10 @@ namespace layer_shell {
     auto* shell = world.registry().try_get<LayerShell>(entity);
     if (!shell || !shell->surface)
       return;
-    auto keyboard = wlr_seat_get_keyboard(seat_state().seat->seat);
+    auto keyboard = wlr_seat_get_keyboard(seat_state().seat);
     if (keyboard) {
       wlr_seat_keyboard_notify_enter(
-        seat_state().seat->seat,
+        seat_state().seat,
         shell->surface->surface,
         keyboard->keycodes,
         keyboard->num_keycodes,
@@ -251,7 +251,7 @@ namespace layer_shell {
     }
 
     if (shell->surface->initial_commit && focusable(world, entity))
-      seat_state().seat->focus(entity);
+      seat_state().focus_layer_shell(entity);
   }
 
   void configure(

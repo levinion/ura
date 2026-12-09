@@ -7,6 +7,7 @@
 #include "view/layer_shell.hpp"
 #include "view/popup.hpp"
 #include "view/session_lock.hpp"
+#include "view/toplevel.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
@@ -356,7 +357,7 @@ const std::vector<entt::entity>& UraScene::ordered_entities() const {
 
 SceneRole UraScene::role_of(entt::entity entity) const {
   auto& registry = this->world_.registry();
-  if (registry.all_of<ToplevelRef>(entity))
+  if (registry.all_of<Toplevel>(entity))
     return SceneRole::Toplevel;
   if (registry.all_of<LayerShell>(entity))
     return SceneRole::LayerShell;

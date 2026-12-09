@@ -1,5 +1,7 @@
 #include "view/toplevel.hpp"
 #include "view/output.hpp"
+#include "core/entity.hpp"
+#include "core/world_context.hpp"
 #include "core/lua_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "core/callback.hpp"
@@ -13,8 +15,10 @@ void on_foreign_toplevel_handle_request_activate(
 ) {
   auto event =
     static_cast<wlr_foreign_toplevel_handle_v1_activated_event*>(data);
-  auto toplevel = static_cast<UraToplevel*>(event->toplevel->data);
-  toplevel->activate();
+  auto entity = entity_from_userdata(event->toplevel->data);
+  auto* toplevel = world().registry().try_get<Toplevel>(entity);
+  if (toplevel)
+    toplevel->activate();
 }
 
 void on_foreign_toplevel_handle_request_fullscreen(
@@ -23,7 +27,10 @@ void on_foreign_toplevel_handle_request_fullscreen(
 ) {
   auto event =
     static_cast<wlr_foreign_toplevel_handle_v1_fullscreen_event*>(data);
-  auto toplevel = static_cast<UraToplevel*>(event->toplevel->data);
+  auto entity = entity_from_userdata(event->toplevel->data);
+  auto* toplevel = world().registry().try_get<Toplevel>(entity);
+  if (!toplevel)
+    return;
 
   auto args = flexible::create_table();
   args.set("id", toplevel->id());

@@ -105,7 +105,7 @@ void UraFrameWorldBuilder::collect_surface_cb(
 
 void UraFrameWorldBuilder::emit_toplevel_borders(
   FrameScene& out,
-  const UraToplevel& toplevel,
+  const Toplevel& toplevel,
   const SceneNode& node,
   const EffectInstance& effect
 ) {
@@ -148,7 +148,7 @@ void UraFrameWorldBuilder::emit_toplevel(
   const UraScene& scene,
   entt::entity entity
 ) {
-  auto* toplevel = entity_registry().toplevel(entity);
+  auto* toplevel = world().registry().try_get<Toplevel>(entity);
   if (!toplevel || !toplevel->mapped())
     return;
 
@@ -179,20 +179,20 @@ void UraFrameWorldBuilder::emit_toplevel(
     .owner = toplevel->id(),
   };
   wlr_surface_for_each_surface(
-    toplevel->xdg_toplevel->base->surface,
+    toplevel->handle->base->surface,
     collect_surface_cb,
     &context
   );
   emit_toplevel_borders(out, *toplevel, node, effect);
   wlr_xdg_surface_for_each_popup_surface(
-    toplevel->xdg_toplevel->base,
+    toplevel->handle->base,
     collect_surface_cb,
     &context
   );
 
   // Input method popups sit above the regular xdg surface tree.
-  for (auto* popup : seat_state().seat->text_input->popups) {
-    if (popup->parent != toplevel)
+  for (auto* popup : text_input_state().popups) {
+    if (popup->parent != toplevel->entity)
       continue;
     auto* surface = popup->popup_surface->surface;
     if (!surface->mapped)
@@ -385,7 +385,7 @@ void UraFrameWorldBuilder::emit_entity(
 void UraFrameWorldBuilder::build(FrameScene& out) {
   out.clear();
 
-  out.locked = seat_state().seat->locked;
+  out.locked = seat_state().locked;
 
   auto* scene = world().try_resource<UraScene>();
   if (!scene)

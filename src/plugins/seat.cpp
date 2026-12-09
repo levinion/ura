@@ -3,7 +3,9 @@
 #include "core/callback.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
+#include "seat/cursor.hpp"
 #include "seat/seat.hpp"
+#include "seat/text_input.hpp"
 #include "seat/seat_state.hpp"
 #include "core/wayland_state.hpp"
 
@@ -30,8 +32,9 @@ hierro::Status SeatPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = app.world().ensure_resource<SeatState>();
-  state.seat = std::make_unique<UraSeat>();
-  state.seat->init();
+  app.world().ensure_resource<CursorState>();
+  app.world().ensure_resource<TextInputState>();
+  state.init();
   auto& callbacks = *runtime->runtime;
 
   state.keyboard_shortcuts_inhibit_manager =

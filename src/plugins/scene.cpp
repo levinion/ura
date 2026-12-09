@@ -13,6 +13,7 @@
 #include "view/layer_shell.hpp"
 #include "view/output.hpp"
 #include "view/popup.hpp"
+#include "view/toplevel.hpp"
 #include "view/session_lock.hpp"
 #include "view/surface_tracker.hpp"
 
@@ -45,6 +46,11 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   world.register_required<Output, OutputRenderState>();
   world.register_required<LayerShell, WindowLayout>();
   world.register_required<SessionLockSurface, SceneNode>();
+  world.register_required<Toplevel, WindowLayout>();
+  world.register_required<Toplevel, ToplevelMeta>();
+  world.register_required<Toplevel, ToplevelBorder>();
+  world.register_required<Toplevel, ToplevelFullscreen>();
+  world.register_required<Toplevel, LuaUserdata>();
 
   app.add_event<SceneDirtyEvent>();
   app.add_event<VisualBoundsChangedEvent>();

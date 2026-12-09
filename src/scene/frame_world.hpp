@@ -5,7 +5,7 @@
 
 namespace ura {
 
-class UraToplevel;
+struct Toplevel;
 
 // Builds the immutable FrameScene consumed by the frame-planning stage. This
 // must run on the main thread: it walks wlroots surface trees, reads surface
@@ -47,7 +47,7 @@ private:
   emit_toplevel(FrameScene& out, const UraScene& scene, entt::entity entity);
   void emit_toplevel_borders(
     FrameScene& out,
-    const UraToplevel& toplevel,
+    const Toplevel& toplevel,
     const SceneNode& node,
     const EffectInstance& effect
   );

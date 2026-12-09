@@ -23,10 +23,16 @@ UraSurfaceType get_surface_type(wlr_surface* surface) {
   return UraSurfaceType::Unknown;
 }
 
+Toplevel* UraClient::toplevel() const {
+  if (this->entity == entt::null)
+    return nullptr;
+  return world().registry().try_get<Toplevel>(this->entity);
+}
+
 void UraClient::focus() {
   switch (this->type) {
     case UraSurfaceType::Toplevel:
-      if (auto* toplevel = UraToplevel::from(this->surface))
+      if (auto* toplevel = this->toplevel())
         toplevel->focus();
       break;
     case UraSurfaceType::LayerShell:
@@ -40,6 +46,34 @@ void UraClient::focus() {
   }
 }
 
+UraClient UraClient::from(entt::entity entity) {
+  UraClient client;
+  client.entity = entity;
+  auto& registry = world().registry();
+  if (auto* toplevel = registry.try_get<Toplevel>(entity)) {
+    client.type = UraSurfaceType::Toplevel;
+    client.surface = toplevel->handle->base->surface;
+    return client;
+  }
+  if (auto* shell = registry.try_get<LayerShell>(entity)) {
+    client.type = UraSurfaceType::LayerShell;
+    client.surface = shell->surface ? shell->surface->surface : nullptr;
+    return client;
+  }
+  if (auto* popup = registry.try_get<Popup>(entity)) {
+    client.type = UraSurfaceType::Popup;
+    client.surface =
+      popup->xdg_popup ? popup->xdg_popup->base->surface : nullptr;
+    return client;
+  }
+  if (auto* lock = registry.try_get<SessionLockSurface>(entity)) {
+    client.type = UraSurfaceType::SessionLock;
+    client.surface = lock->surface ? lock->surface->surface : nullptr;
+    return client;
+  }
+  return client;
+}
+
 UraClient UraClient::from(wlr_surface* surface) {
   UraClient client;
   client.type = get_surface_type(surface);
@@ -48,7 +82,7 @@ UraClient UraClient::from(wlr_surface* surface) {
     return client;
   switch (client.type) {
     case UraSurfaceType::Toplevel:
-      if (auto* toplevel = UraToplevel::from(surface))
+      if (auto* toplevel = Toplevel::from(surface))
         client.entity = toplevel->entity;
       break;
     case UraSurfaceType::LayerShell:
@@ -63,14 +97,6 @@ UraClient UraClient::from(wlr_surface* surface) {
     default:
       break;
   }
-  return client;
-}
-
-UraClient UraClient::from(UraToplevel* toplevel) {
-  UraClient client;
-  client.type = UraSurfaceType::Toplevel;
-  client.entity = toplevel ? toplevel->entity : entt::null;
-  client.surface = toplevel ? toplevel->xdg_toplevel->base->surface : nullptr;
   return client;
 }
 

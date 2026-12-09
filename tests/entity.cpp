@@ -9,14 +9,18 @@
 #include "view/output.hpp"
 #include "view/popup.hpp"
 #include "view/session_lock.hpp"
+#include "view/toplevel.hpp"
+#include "seat/keyboard.hpp"
+#include "seat/pointer.hpp"
+#include "seat/tablet.hpp"
 
 namespace {
 
 bool test_identity() {
   hierro::World world;
   ura::UraEntityRegistry registry(world.registry());
-  auto* toplevel = reinterpret_cast<ura::UraToplevel*>(0x1000);
-  auto toplevel_entity = registry.create_toplevel(toplevel);
+  auto toplevel_entity = registry.create_entity();
+  world.registry().emplace<ura::Toplevel>(toplevel_entity);
   auto toplevel_id = ura::UraEntityRegistry::to_id(toplevel_entity);
 
   auto output_entity = registry.create_entity();
@@ -38,8 +42,10 @@ bool test_identity() {
   return toplevel_entity != entt::null && output_entity != entt::null
     && toplevel_id != 0 && output_id != 0 && toplevel_id != output_id
     && registry.contains(toplevel_entity) && registry.contains(toplevel_id)
-    && registry.toplevel(toplevel_id) == toplevel
-    && registry.toplevel(toplevel_entity) == toplevel
+    && world.registry().all_of<ura::Toplevel>(toplevel_entity)
+    && world.registry().all_of<ura::Toplevel>(
+      ura::UraEntityRegistry::from_id(toplevel_id)
+    )
     && world.registry().all_of<ura::Output>(output_entity)
     && world.registry().all_of<ura::LayerShell>(layer_entity)
     && world.registry().all_of<ura::Popup>(popup_entity)
@@ -51,21 +57,23 @@ bool test_identity() {
 bool test_stale_handle() {
   hierro::World world;
   ura::UraEntityRegistry registry(world.registry());
-  auto* first = reinterpret_cast<ura::UraToplevel*>(0x3000);
-  auto first_entity = registry.create_toplevel(first);
+  auto first_entity = registry.create_entity();
+  world.registry().emplace<ura::Toplevel>(first_entity);
   auto first_id = ura::UraEntityRegistry::to_id(first_entity);
 
   registry.destroy(first_entity);
   auto invalidated = !registry.contains(first_entity)
-    && !registry.contains(first_id) && registry.toplevel(first_id) == nullptr;
+    && !registry.contains(first_id)
+    && !world.registry().valid(ura::UraEntityRegistry::from_id(first_id));
 
-  auto* second = reinterpret_cast<ura::UraToplevel*>(0x4000);
-  auto second_entity = registry.create_toplevel(second);
+  auto second_entity = registry.create_entity();
+  world.registry().emplace<ura::Toplevel>(second_entity);
   auto second_id = ura::UraEntityRegistry::to_id(second_entity);
 
   return invalidated && second_id != first_id
-    && registry.toplevel(second_id) == second
-    && registry.toplevel(first_id) == nullptr;
+    && world.registry().all_of<ura::Toplevel>(
+      ura::UraEntityRegistry::from_id(second_id)
+    );
 }
 
 bool test_userdata() {
@@ -122,12 +130,18 @@ bool test_role_components() {
   auto layer = world.spawn(ura::LayerShell {});
   auto popup = world.spawn(ura::Popup {});
   auto lock = world.spawn(ura::SessionLockSurface {});
+  auto keyboard = world.spawn(ura::Keyboard {});
+  auto pointer = world.spawn(ura::Pointer {});
+  auto tablet = world.spawn(ura::Tablet {});
 
   auto& registry = world.registry();
   return registry.all_of<ura::Output, ura::OutputTags>(output)
     && registry.all_of<ura::LayerShell>(layer)
     && registry.all_of<ura::Popup>(popup)
-    && registry.all_of<ura::SessionLockSurface>(lock);
+    && registry.all_of<ura::SessionLockSurface>(lock)
+    && registry.all_of<ura::Keyboard>(keyboard)
+    && registry.all_of<ura::Pointer>(pointer)
+    && registry.all_of<ura::Tablet>(tablet);
 }
 
 } // namespace

@@ -15,13 +15,17 @@
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
 #include "seat/seat.hpp"
+#include "seat/cursor.hpp"
+#include "seat/keyboard.hpp"
+#include "seat/pointer.hpp"
+#include "seat/tablet.hpp"
 #include <algorithm>
 #include <ranges>
 #include "seat/text_input.hpp"
 #include "core/lua.hpp"
 
 namespace ura {
-void UraSeat::init() {
+void SeatState::init() {
   this->seat = wlr_seat_create(wayland_state().display, "seat0");
   runtime_state().runtime->register_callback(
     &wayland_state().backend->events.new_input,
@@ -53,24 +57,22 @@ void UraSeat::init() {
     on_seat_start_drag,
     nullptr
   );
-  this->cursor = std::make_unique<UraCursor>();
-  this->cursor->init();
-  this->text_input = std::make_unique<UraTextInput>();
+  cursor_state().init();
 }
 
-UraToplevel* UraSeat::focused_toplevel() {
+Toplevel* SeatState::focused_toplevel() {
   auto client = this->focused_client();
   if (!client || client.value().type != UraSurfaceType::Toplevel)
     return nullptr;
-  return client.value().transform<UraToplevel>();
+  return client.value().toplevel();
 }
 
 // only layer_shell and toplevel can be focused
-std::optional<UraClient> UraSeat::focused_client() {
+std::optional<UraClient> SeatState::focused_client() {
   // Keep a logical focus independently from wlr_seat's keyboard surface. A
   // seat can temporarily have no keyboard (headless, device removal, session
   // lock) while a toplevel is still the active logical window.
-  if (this->logical_focused)
+  if (this->logical_focused != entt::null)
     return UraClient::from(this->logical_focused);
   if (!this->seat->keyboard_state.focused_surface)
     return {};
@@ -79,23 +81,23 @@ std::optional<UraClient> UraSeat::focused_client() {
 }
 
 // this function only handles keyboard focus. pointer focus is handled by cursor
-void UraSeat::unfocus() {
+void SeatState::unfocus() {
   auto client = this->focused_client();
   if (client) {
     if (client->type == UraSurfaceType::Toplevel)
-      client->transform<UraToplevel>()->unfocus();
+      client->toplevel()->unfocus();
     else if (client->type == UraSurfaceType::LayerShell)
       layer_shell::unfocus(world(), client->entity);
     else if (client->type == UraSurfaceType::Popup)
       popup::unfocus(world(), client->entity);
-    seat_state().seat->cursor->set_xcursor("left_ptr");
+    cursor_state().set_xcursor("left_ptr");
   }
-  this->logical_focused = nullptr;
+  this->logical_focused = entt::null;
   if (this->seat->keyboard_state.focused_surface)
     wlr_seat_keyboard_notify_clear_focus(seat);
 }
 
-void UraSeat::focus(UraClient client) {
+void SeatState::focus(UraClient client) {
   if (
     !client.surface || client.type == UraSurfaceType::Popup
     || client.type == UraSurfaceType::SessionLock
@@ -109,8 +111,10 @@ void UraSeat::focus(UraClient client) {
     return;
 
   if (client.type == UraSurfaceType::Toplevel) {
-    auto* toplevel = client.transform<UraToplevel>();
-    if (!toplevel->xdg_toplevel->base->initialized || !toplevel->mapped())
+    auto* toplevel = client.toplevel();
+    if (
+      !toplevel || !toplevel->handle->base->initialized || !toplevel->mapped()
+    )
       return;
   }
 
@@ -119,40 +123,40 @@ void UraSeat::focus(UraClient client) {
 
   client.focus();
   if (client.type == UraSurfaceType::Toplevel)
-    this->logical_focused = client.transform<UraToplevel>();
+    this->logical_focused = client.entity;
   else
-    this->logical_focused = nullptr;
+    this->logical_focused = entt::null;
 }
 
-void UraSeat::focus(UraToplevel* toplevel) {
+void SeatState::focus_toplevel(entt::entity toplevel) {
   this->focus(UraClient::from(toplevel));
 }
 
-void UraSeat::focus(entt::entity layer_shell) {
+void SeatState::focus_layer_shell(entt::entity layer_shell) {
   auto* shell = world().registry().try_get<LayerShell>(layer_shell);
   if (!shell || !shell->surface)
     return;
   this->focus(UraClient::from(shell->surface->surface));
 }
 
-void UraSeat::focus_lru() {
+void SeatState::focus_lru() {
   auto mapped_toplevels = toplevels(world())
     | std::views::filter([](auto v) { return v->mapped(); })
-    | std::ranges::to<std::vector<UraToplevel*>>();
+    | std::ranges::to<std::vector<Toplevel*>>();
   auto toplevel = std::max_element(
     mapped_toplevels.begin(),
     mapped_toplevels.end(),
     [](auto a, auto b) { return a->lru < b->lru; }
   );
   if (toplevel != mapped_toplevels.end())
-    seat_state().seat->focus(*toplevel);
+    seat_state().focus_toplevel((*toplevel)->entity);
   else
-    this->logical_focused = nullptr;
+    this->logical_focused = entt::null;
 }
 
-void UraSeat::notify_idle_activity() {
+void SeatState::notify_idle_activity() {
   wake_outputs(world());
-  this->cursor->notify_activity();
+  cursor_state().notify_activity();
   wlr_idle_notifier_v1_notify_activity(shell_state().idle_notifier, this->seat);
 
   if (this->idle) {
@@ -183,7 +187,7 @@ void UraSeat::notify_idle_activity() {
   this->restart_idle_timers();
 }
 
-void UraSeat::set_idle_inhibitor(bool flag) {
+void SeatState::set_idle_inhibitor(bool flag) {
   this->idle_inhibited = flag;
   wlr_idle_notifier_v1_set_inhibited(shell_state().idle_notifier, flag);
   if (flag)
@@ -192,13 +196,13 @@ void UraSeat::set_idle_inhibitor(bool flag) {
     this->restart_idle_timers();
 }
 
-void UraSeat::clear_idle_timeouts() {
+void SeatState::clear_idle_timeouts() {
   this->cancel_idle_timers();
   this->idle_timeouts.clear();
   this->idle = false;
 }
 
-void UraSeat::add_idle_timeout(
+void SeatState::add_idle_timeout(
   std::string name,
   std::chrono::milliseconds timeout,
   std::optional<sol::protected_function> on_idle,
@@ -238,7 +242,7 @@ void UraSeat::add_idle_timeout(
   this->restart_idle_timers();
 }
 
-void UraSeat::remove_idle_timeout(const std::string& name) {
+void SeatState::remove_idle_timeout(const std::string& name) {
   this->cancel_idle_timers();
   this->idle = false;
   std::erase_if(this->idle_timeouts, [&name](auto& value) {
@@ -247,11 +251,11 @@ void UraSeat::remove_idle_timeout(const std::string& name) {
   this->restart_idle_timers();
 }
 
-bool UraSeat::is_idle() const {
+bool SeatState::is_idle() const {
   return this->idle;
 }
 
-void UraSeat::cancel_idle_timers() {
+void SeatState::cancel_idle_timers() {
   for (auto& stage : this->idle_timeouts) {
     if (stage.timer != -1) {
       runtime_state().dispatcher->clear_timer(stage.timer);
@@ -261,7 +265,7 @@ void UraSeat::cancel_idle_timers() {
   }
 }
 
-void UraSeat::restart_idle_timers() {
+void SeatState::restart_idle_timers() {
   this->cancel_idle_timers();
   if (this->idle_inhibited || this->idle)
     return;
@@ -277,7 +281,7 @@ void UraSeat::restart_idle_timers() {
   }
 }
 
-void UraSeat::on_idle_stage(const std::string& name) {
+void SeatState::on_idle_stage(const std::string& name) {
   auto it = std::ranges::find_if(this->idle_timeouts, [&name](auto& value) {
     return value.name == name;
   });
@@ -304,18 +308,21 @@ void UraSeat::on_idle_stage(const std::string& name) {
   lua_state().lua->emit_hook("idle", args);
 }
 
-void UraSeat::update_capability() {
+void SeatState::update_capability() {
   uint32_t caps = 0;
-  if (!this->pointers.empty() || !this->tablets.empty()) {
+  if (
+    !world().registry().view<Pointer>().empty()
+    || !world().registry().view<Tablet>().empty()
+  ) {
     caps |= WL_SEAT_CAPABILITY_POINTER;
   }
-  if (!this->keyboards.empty()) {
+  if (!world().registry().view<Keyboard>().empty()) {
     caps |= WL_SEAT_CAPABILITY_KEYBOARD;
   }
   wlr_seat_set_capabilities(this->seat, caps);
 }
 
-void UraSeat::attach_new_input(wlr_input_device* device) {
+void SeatState::attach_new_input(wlr_input_device* device) {
   // TODO: enable libinput lua plugins
   // This should be called before iterating devices,
   // which means it should be implemented by wlroots' libinput backend.
@@ -340,46 +347,99 @@ void UraSeat::attach_new_input(wlr_input_device* device) {
 
   switch (device->type) {
     case WLR_INPUT_DEVICE_KEYBOARD: {
-      auto keyboard = new UraKeyboard {};
-      keyboard->init(device);
-      this->keyboards.push_back(keyboard);
+      auto entity = world().spawn();
+      world().registry().emplace<LuaUserdata>(entity);
+      auto& keyboard = world().registry().emplace<Keyboard>(entity);
+      keyboard.entity = entity;
+      keyboard.init(device);
       break;
     }
     case WLR_INPUT_DEVICE_POINTER: {
-      this->cursor->attach_device(device);
-      auto pointer = new UraPointer {};
-      pointer->init(device);
-      this->pointers.push_back(pointer);
+      cursor_state().attach_device(device);
+      auto entity = world().spawn();
+      world().registry().emplace<LuaUserdata>(entity);
+      auto& pointer = world().registry().emplace<Pointer>(entity);
+      pointer.entity = entity;
+      pointer.init(device);
       break;
     }
     case WLR_INPUT_DEVICE_TABLET: {
-      this->cursor->attach_device(device);
-      auto tablet = new UraTablet {};
-      tablet->init(device);
-      this->tablets.push_back(tablet);
+      cursor_state().attach_device(device);
+      auto entity = world().spawn();
+      world().registry().emplace<LuaUserdata>(entity);
+      auto& tablet = world().registry().emplace<Tablet>(entity);
+      tablet.entity = entity;
+      tablet.init(device);
       break;
     }
     case WLR_INPUT_DEVICE_TOUCH: {
-      seat_state().seat->cursor->attach_device(device);
+      cursor_state().attach_device(device);
       break;
     }
     default:
       break;
   }
 
-  seat_state().seat->update_capability();
+  seat_state().update_capability();
 
   auto args = flexible::create_table();
   args.set("name", device->name);
   lua_state().lua->emit_hook("new-input", args);
 }
 
-uint32_t UraSeat::get_modifiers() {
+uint32_t SeatState::get_modifiers() {
   uint32_t modifiers = 0u;
-  for (auto keyboard : this->keyboards) {
-    modifiers |= wlr_keyboard_get_modifiers(keyboard->keyboard);
-  }
+  auto keyboards = world().registry().view<Keyboard>();
+  for (auto entity : keyboards)
+    modifiers |=
+      wlr_keyboard_get_modifiers(keyboards.get<Keyboard>(entity).handle);
   return modifiers;
 }
+
+namespace seat {
+  void init(hierro::World& world) {
+    world.resource<SeatState>().init();
+  }
+
+  void focus_toplevel(hierro::World& world, entt::entity toplevel) {
+    world.resource<SeatState>().focus_toplevel(toplevel);
+  }
+
+  void focus_layer_shell(hierro::World& world, entt::entity layer_shell) {
+    world.resource<SeatState>().focus_layer_shell(layer_shell);
+  }
+
+  void unfocus(hierro::World& world) {
+    world.resource<SeatState>().unfocus();
+  }
+
+  void focus_lru(hierro::World& world) {
+    world.resource<SeatState>().focus_lru();
+  }
+
+  void notify_idle_activity(hierro::World& world) {
+    world.resource<SeatState>().notify_idle_activity();
+  }
+
+  void set_idle_inhibitor(hierro::World& world, bool flag) {
+    world.resource<SeatState>().set_idle_inhibitor(flag);
+  }
+
+  void remove_idle_timeout(hierro::World& world, const std::string& name) {
+    world.resource<SeatState>().remove_idle_timeout(name);
+  }
+
+  void clear_idle_timeouts(hierro::World& world) {
+    world.resource<SeatState>().clear_idle_timeouts();
+  }
+
+  bool is_idle(hierro::World& world) {
+    return world.resource<SeatState>().is_idle();
+  }
+
+  uint32_t get_modifiers(hierro::World& world) {
+    return world.resource<SeatState>().get_modifiers();
+  }
+} // namespace seat
 
 } // namespace ura

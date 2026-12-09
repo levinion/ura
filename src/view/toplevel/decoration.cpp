@@ -8,8 +8,7 @@ namespace ura {
 
 void on_new_toplevel_decoration(wl_listener* listener, void* data) {
   auto toplevel_decoration = static_cast<wlr_xdg_toplevel_decoration_v1*>(data);
-  auto toplevel =
-    UraToplevel::from(toplevel_decoration->toplevel->base->surface);
+  auto toplevel = Toplevel::from(toplevel_decoration->toplevel->base->surface);
   toplevel->decoration = toplevel_decoration;
 
   runtime_state().runtime->register_callback(
@@ -23,7 +22,7 @@ void on_new_toplevel_decoration(wl_listener* listener, void* data) {
     toplevel_decoration
   );
 
-  if (toplevel->xdg_toplevel->base->initialized) {
+  if (toplevel->handle->base->initialized) {
     wlr_xdg_toplevel_decoration_v1_set_mode(
       toplevel_decoration,
       WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
@@ -40,9 +39,8 @@ void on_toplevel_decoration_destroy(wl_listener* listener, void* data) {
 void on_toplevel_decoration_request_mode(wl_listener* listener, void* data) {
   auto toplevel_decoration =
     runtime_state().runtime->fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
-  auto toplevel =
-    UraToplevel::from(toplevel_decoration->toplevel->base->surface);
-  if (toplevel->xdg_toplevel->base->initialized) {
+  auto toplevel = Toplevel::from(toplevel_decoration->toplevel->base->surface);
+  if (toplevel->handle->base->initialized) {
     wlr_xdg_toplevel_decoration_v1_set_mode(
       toplevel_decoration,
       WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE

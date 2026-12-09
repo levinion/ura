@@ -5,7 +5,7 @@
 namespace ura {
 void on_new_input(wl_listener* listener, void* data) {
   auto device = static_cast<wlr_input_device*>(data);
-  seat_state().seat->attach_new_input(device);
+  seat_state().attach_new_input(device);
 }
 
 } // namespace ura

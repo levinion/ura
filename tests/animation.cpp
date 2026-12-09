@@ -8,6 +8,7 @@
 #include "scene/animation_system.hpp"
 #include "scene/events.hpp"
 #include "scene/frame_clock.hpp"
+#include "view/toplevel.hpp"
 #include "scene/layer.hpp"
 #include "scene/scene.hpp"
 #include <hierro/core/world.hpp>
@@ -15,10 +16,6 @@
 #include "internal/wlr_headers.hpp"
 
 namespace {
-
-ura::UraToplevel* fake_toplevel(uintptr_t value) {
-  return reinterpret_cast<ura::UraToplevel*>(value);
-}
 
 ura::Tag tag(std::string_view value) {
   return *ura::Tag::parse_or_default(value);
@@ -43,7 +40,8 @@ struct Fixture {
   entt::entity entity { entt::null };
 
   Fixture() {
-    this->entity = this->entities.create_toplevel(fake_toplevel(0x1000));
+    this->entity = this->entities.create_entity();
+    this->world.registry().emplace<ura::Toplevel>(this->entity);
     this->scene.attach_toplevel(
       this->entity,
       ura::Rect<double> { .x = 10, .y = 20, .width = 100, .height = 100 },

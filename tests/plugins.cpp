@@ -28,7 +28,13 @@
 #include "view/surface_tracker.hpp"
 #include "render/effect_registry.hpp"
 #include "render/render_state.hpp"
+#include "seat/cursor.hpp"
+#include "seat/keyboard.hpp"
+#include "seat/pointer.hpp"
 #include "seat/seat_state.hpp"
+#include "seat/tablet.hpp"
+#include "seat/text_input.hpp"
+#include "view/toplevel.hpp"
 #include "view/shell_state.hpp"
 #include "core/wayland_state.hpp"
 
@@ -78,6 +84,8 @@ bool has_default_resources(hierro::World& world) {
     && world.has_resource<ura::SurfaceTracker>()
     && world.has_resource<ura::ShellState>()
     && world.has_resource<ura::SeatState>()
+    && world.has_resource<ura::CursorState>()
+    && world.has_resource<ura::TextInputState>()
     && world.has_resource<ura::IpcState>()
     && world.has_resource<ura::LuaState>();
 }
@@ -88,6 +96,10 @@ bool test_required_components(hierro::World& world) {
       .target = ura::Rect<double> { .width = 320, .height = 200 },
     }
   );
+  auto toplevel = world.spawn(ura::Toplevel {});
+  auto keyboard_entity = world.spawn(ura::Keyboard {});
+  auto pointer_entity = world.spawn(ura::Pointer {});
+  auto tablet_entity = world.spawn(ura::Tablet {});
   ura::Output output_component;
   output_component.name = "test-output";
   auto output = world.spawn(output_component);
@@ -104,6 +116,20 @@ bool test_required_components(hierro::World& world) {
                     ura::Opacity,
                     ura::DirtyState,
                     ura::WindowTags>(window)
+    && registry.all_of<
+      ura::Toplevel,
+      ura::WindowLayout,
+      ura::SceneNode,
+      ura::SurfaceContent,
+      ura::Visibility,
+      ura::ZOrder,
+      ura::Opacity,
+      ura::DirtyState,
+      ura::WindowTags,
+      ura::ToplevelMeta,
+      ura::ToplevelBorder,
+      ura::ToplevelFullscreen,
+      ura::LuaUserdata>(toplevel)
     && registry.all_of<ura::Output, ura::OutputTags, ura::OutputRenderState>(
       output
     )
@@ -117,8 +143,16 @@ bool test_required_components(hierro::World& world) {
       ura::SessionLockSurface,
       ura::SceneNode,
       ura::Visibility,
-      ura::ZOrder>(lock);
+      ura::ZOrder>(lock)
+    && registry.all_of<ura::Keyboard>(keyboard_entity)
+    && registry.all_of<ura::Pointer>(pointer_entity)
+    && registry.all_of<ura::Tablet>(tablet_entity);
+
   registry.destroy(window);
+  registry.destroy(toplevel);
+  registry.destroy(keyboard_entity);
+  registry.destroy(pointer_entity);
+  registry.destroy(tablet_entity);
   registry.destroy(output);
   registry.destroy(layer);
   registry.destroy(lock);

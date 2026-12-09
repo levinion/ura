@@ -5,6 +5,7 @@
 #include "view/output.hpp"
 #include "view/popup.hpp"
 #include "view/session_lock.hpp"
+#include "view/toplevel.hpp"
 
 #include <iostream>
 #include <string_view>
@@ -15,10 +16,6 @@
 
 namespace {
 
-ura::UraToplevel* fake_toplevel(uintptr_t value) {
-  return reinterpret_cast<ura::UraToplevel*>(value);
-}
-
 ura::Tag tag(std::string_view value) {
   return *ura::Tag::parse_or_default(value);
 }
@@ -28,8 +25,10 @@ bool test_snapshot_order() {
   ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(world);
 
-  auto first = entities.create_toplevel(fake_toplevel(0x1000));
-  auto second = entities.create_toplevel(fake_toplevel(0x2000));
+  auto first = entities.create_entity();
+  world.registry().emplace<ura::Toplevel>(first);
+  auto second = entities.create_entity();
+  world.registry().emplace<ura::Toplevel>(second);
 
   scene.attach_toplevel(
     first,
@@ -66,7 +65,8 @@ bool test_epoch_and_stale_handle() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(world);
-  auto entity = entities.create_toplevel(fake_toplevel(0x3000));
+  auto entity = entities.create_entity();
+  world.registry().emplace<ura::Toplevel>(entity);
 
   scene.attach_toplevel(
     entity,
@@ -97,8 +97,9 @@ bool test_layer_shell_order() {
   ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(world);
 
-  auto toplevel = entities.create_toplevel(fake_toplevel(0x5000));
+  auto toplevel = entities.create_entity();
   auto layer_shell = entities.create_entity();
+  world.registry().emplace<ura::Toplevel>(toplevel);
   world.registry().emplace<ura::LayerShell>(layer_shell);
 
   scene.attach_toplevel(
@@ -133,8 +134,10 @@ bool test_snapshot_cache() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(world);
-  auto first = entities.create_toplevel(fake_toplevel(0x7000));
-  auto second = entities.create_toplevel(fake_toplevel(0x8000));
+  auto first = entities.create_entity();
+  world.registry().emplace<ura::Toplevel>(first);
+  auto second = entities.create_entity();
+  world.registry().emplace<ura::Toplevel>(second);
 
   scene.attach_toplevel(
     first,
@@ -191,7 +194,8 @@ bool test_components_and_dirty_state() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(world);
-  auto entity = entities.create_toplevel(fake_toplevel(0x4000));
+  auto entity = entities.create_entity();
+  world.registry().emplace<ura::Toplevel>(entity);
 
   scene.attach_toplevel(
     entity,
@@ -243,7 +247,8 @@ bool test_rotation_hit_test() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(world);
-  auto entity = entities.create_toplevel(fake_toplevel(0x9500));
+  auto entity = entities.create_entity();
+  world.registry().emplace<ura::Toplevel>(entity);
 
   scene.attach_toplevel(
     entity,

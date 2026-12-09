@@ -1,18 +1,24 @@
 #pragma once
 
 #include <libinput.h>
-#include "wlr_fwd.hpp"
 #include <chrono>
 #include <string>
 #include <utility>
 
+#include "core/world_context.hpp"
+#include "wlr_fwd.hpp"
+
 namespace ura {
 
-class UraCursor {
-public:
+struct CursorState {
+  wlr_cursor* cursor = nullptr;
+  wlr_xcursor_manager* cursor_mgr = nullptr;
   bool visible = true;
   bool idle_hidden = false;
   std::string xcursor_name = "left_ptr";
+  std::chrono::steady_clock::time_point last_activity =
+    std::chrono::steady_clock::now();
+
   void init();
   void attach_device(wlr_input_device* device);
   void relative_move(wlr_pointer_motion_event* event);
@@ -29,10 +35,6 @@ public:
   std::pair<double, double> position();
 
 private:
-  wlr_cursor* cursor;
-  wlr_xcursor_manager* cursor_mgr;
-  std::chrono::steady_clock::time_point last_activity =
-    std::chrono::steady_clock::now();
   void process_motion(
     uint32_t time_msec,
     double dx,
@@ -41,5 +43,20 @@ private:
     double dy_unaccel
   );
 };
+
+namespace cursor {
+  void attach_device(hierro::World& world, wlr_input_device* device);
+  void set_xcursor(hierro::World& world, std::string name);
+  void set_visible(hierro::World& world, bool flag, bool from_idle = false);
+  void notify_activity(hierro::World& world);
+  void set_theme(hierro::World& world, std::string theme, int size);
+  std::string get_theme(hierro::World& world);
+  int get_size(hierro::World& world);
+  std::pair<double, double> position(hierro::World& world);
+} // namespace cursor
+
+inline CursorState& cursor_state() {
+  return resource<CursorState>();
+}
 
 } // namespace ura

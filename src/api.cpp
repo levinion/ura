@@ -10,6 +10,8 @@
 #include "core/log.hpp"
 #include "core/lua.hpp"
 #include "core/runtime_state.hpp"
+#include "seat/cursor.hpp"
+#include "seat/keyboard.hpp"
 #include "seat/seat_state.hpp"
 #include "core/lua_state.hpp"
 #include "core/entity.hpp"
@@ -42,15 +44,16 @@ void terminate() {
 }
 
 void close_window(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (toplevel) {
     toplevel->close();
   }
 }
 
 void set_keyboard_repeat(int rate, int delay) {
-  for (auto keyboard : seat_state().seat->keyboards)
-    keyboard->set_repeat(rate, delay);
+  auto keyboards = world().registry().view<Keyboard>();
+  for (auto entity : keyboards)
+    keyboards.get<Keyboard>(entity).set_repeat(rate, delay);
 }
 
 void set_env(std::string name, std::string value) {
@@ -62,37 +65,37 @@ void unset_env(std::string name) {
 }
 
 void set_cursor_theme(std::string theme, int size) {
-  seat_state().seat->cursor->set_theme(theme, size);
+  cursor_state().set_theme(theme, size);
 }
 
 void set_cursor_visible(bool flag) {
-  seat_state().seat->cursor->set_visible(flag, true);
+  cursor_state().set_visible(flag, true);
 }
 
 void set_cursor_shape(std::string name) {
-  seat_state().seat->cursor->set_xcursor(name);
+  cursor_state().set_xcursor(name);
 }
 
 void focus_window(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
-  seat_state().seat->focus(toplevel);
+  seat_state().focus_toplevel(toplevel->entity);
 }
 
 sol::optional<uint64_t> get_current_window() {
-  auto toplevel = seat_state().seat->focused_toplevel();
+  auto toplevel = seat_state().focused_toplevel();
   if (!toplevel)
     return {};
   return toplevel->id();
 }
 
 bool is_cursor_visible() {
-  return seat_state().seat->cursor->visible;
+  return cursor_state().visible;
 }
 
 void activate_window(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->activate();
@@ -155,7 +158,7 @@ namespace {
 } // namespace
 
 void move_window(uint64_t id, int x, int y) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   auto options = animation_options(0, flexible::object {});
@@ -169,14 +172,14 @@ void animate_window_move(
   double duration,
   flexible::object easing
 ) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->move(x, y, animation_options(duration, easing));
 }
 
 void resize_window(uint64_t id, int width, int height) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   auto options = animation_options(0, flexible::object {});
@@ -190,7 +193,7 @@ void animate_window_resize(
   double duration,
   flexible::object easing
 ) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->resize(width, height, animation_options(duration, easing));
@@ -202,7 +205,7 @@ void animate_window_rotation(
   double duration,
   flexible::object easing
 ) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
 
@@ -215,7 +218,7 @@ void animate_window_rotation(
 }
 
 sol::optional<double> get_window_rotation(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   constexpr double radians_to_degrees = 180.0 / 3.14159265358979323846;
@@ -231,7 +234,7 @@ void animate_window_opacity(
   double duration,
   flexible::object easing
 ) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->animate_opacity(
@@ -246,7 +249,7 @@ void animate_window_open(
   flexible::object easing,
   flexible::object options
 ) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
 
@@ -284,7 +287,7 @@ void animate_window_close(
   flexible::object easing,
   flexible::object options
 ) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
 
@@ -408,11 +411,11 @@ std::string expand(std::string path) {
 }
 
 void notify_idle_activity() {
-  seat_state().seat->notify_idle_activity();
+  seat_state().notify_idle_activity();
 }
 
 void set_idle_inhibitor(bool flag) {
-  seat_state().seat->set_idle_inhibitor(flag);
+  seat_state().set_idle_inhibitor(flag);
 }
 
 void add_idle_timeout(
@@ -422,7 +425,7 @@ void add_idle_timeout(
   sol::optional<flexible::function> on_resume
 ) {
   if (seconds <= 0) {
-    seat_state().seat->remove_idle_timeout(name);
+    seat_state().remove_idle_timeout(name);
     return;
   }
   auto ms = static_cast<int64_t>(seconds * 1000.0);
@@ -432,7 +435,7 @@ void add_idle_timeout(
     idle_callback = *on_idle;
   if (on_resume)
     resume_callback = *on_resume;
-  seat_state().seat->add_idle_timeout(
+  seat_state().add_idle_timeout(
     std::move(name),
     std::chrono::milliseconds(ms),
     std::move(idle_callback),
@@ -441,19 +444,19 @@ void add_idle_timeout(
 }
 
 void remove_idle_timeout(std::string name) {
-  seat_state().seat->remove_idle_timeout(name);
+  seat_state().remove_idle_timeout(name);
 }
 
 void clear_idle_timeouts() {
-  seat_state().seat->clear_idle_timeouts();
+  seat_state().clear_idle_timeouts();
 }
 
 bool is_idle() {
-  return seat_state().seat->is_idle();
+  return seat_state().is_idle();
 }
 
 void set_window_z_index(uint64_t id, int z) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->set_z_index(z);
@@ -524,22 +527,22 @@ void clear_interval(int fd) {
 }
 
 sol::optional<int> get_window_z_index(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->z_order().layer;
 }
 
 std::string get_cursor_theme() {
-  return seat_state().seat->cursor->get_theme();
+  return cursor_state().get_theme();
 }
 
 int get_cursor_size() {
-  return seat_state().seat->cursor->get_size();
+  return cursor_state().get_size();
 }
 
 std::string get_cursor_shape() {
-  return seat_state().seat->cursor->xcursor_name;
+  return cursor_state().xcursor_name;
 }
 
 flexible::object get_output_logical_geometry(uint64_t id) {
@@ -570,28 +573,28 @@ void set_output_dpms(uint64_t id, bool flag) {
 }
 
 sol::optional<std::string> get_window_app_id(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->app_id();
 }
 
 sol::optional<std::string> get_window_title(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->title();
 }
 
 sol::optional<int> get_window_pid(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->pid();
 }
 
 sol::optional<std::string> get_window_icon_name(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   auto name = toplevel->icon_name();
@@ -601,7 +604,7 @@ sol::optional<std::string> get_window_icon_name(uint64_t id) {
 }
 
 flexible::object get_window_icon(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
 
@@ -627,63 +630,63 @@ flexible::object get_window_icon(uint64_t id) {
 }
 
 void set_window_fullscreen(uint64_t id, bool flag) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->set_fullscreen(flag);
 }
 
 sol::optional<bool> is_window_fullscreen(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->is_fullscreen();
 }
 
 sol::optional<bool> is_window_fullscreen_requested(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
-  return toplevel->xdg_toplevel->requested.fullscreen;
+  return toplevel->handle->requested.fullscreen;
 }
 
 void set_window_resizing(uint64_t id, bool flag) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->set_resizing(flag);
 }
 
 sol::optional<bool> is_window_resizing(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->is_resizing();
 }
 
 void set_window_maximized(uint64_t id, bool flag) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->set_maximized(flag);
 }
 
 sol::optional<bool> is_window_maximized(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->is_maximized();
 }
 
 sol::optional<bool> is_window_maximized_requested(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
-  return toplevel->xdg_toplevel->requested.maximized;
+  return toplevel->handle->requested.maximized;
 }
 
 flexible::object get_window_geometry(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   auto target = toplevel->layout().target;
@@ -697,7 +700,7 @@ flexible::object get_window_geometry(uint64_t id) {
 }
 
 flexible::object get_window_visual_geometry(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   auto bounds = toplevel->node().bounds;
@@ -710,7 +713,7 @@ flexible::object get_window_visual_geometry(uint64_t id) {
 }
 
 sol::optional<uint64_t> get_window_output(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   auto output = toplevel->output_entity();
@@ -832,7 +835,7 @@ void set_output_tags(uint64_t id, std::vector<std::string> tags) {
 }
 
 void set_window_tags(uint64_t id, std::vector<std::string> tags) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->set_tags(parse_tags(tags));
@@ -846,7 +849,7 @@ flexible::object get_output_tags(uint64_t id) {
 }
 
 flexible::object get_window_tags(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return tag_table(toplevel->tags().values);
@@ -921,8 +924,7 @@ bool set_tag_index(int index) {
 }
 
 bool shift_window_tag_index(int delta, bool update_output) {
-  auto* window =
-    seat_state().seat ? seat_state().seat->focused_toplevel() : nullptr;
+  auto* window = seat_state().seat ? seat_state().focused_toplevel() : nullptr;
   auto [output, tag] = current_output_tag();
   if (!window || output == entt::null || !tag)
     return false;
@@ -978,14 +980,14 @@ flexible::object get_all_outputs() {
 }
 
 sol::optional<bool> is_window_mapped(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->mapped();
 }
 
 sol::optional<bool> is_window_focused(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->is_focused();
@@ -1000,14 +1002,14 @@ sol::optional<uint64_t> get_keybinding_id(std::string pattern) {
 }
 
 sol::optional<uint64_t> get_window_lru(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->lru;
 }
 
 flexible::object get_cursor_pos() {
-  auto [x, y] = seat_state().seat->cursor->position();
+  auto [x, y] = cursor_state().position();
   auto table = flexible::create_table();
   table.set("x", x);
   table.set("y", y);
@@ -1019,7 +1021,7 @@ long time_since_epoch() {
 }
 
 sol::optional<float> get_window_opacity(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->opacity().value;
@@ -1028,7 +1030,7 @@ sol::optional<float> get_window_opacity(uint64_t id) {
 void set_window_opacity(uint64_t id, float opacity) {
   if (opacity < 0 || opacity > 1)
     return;
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->set_opacity(opacity);
@@ -1388,7 +1390,7 @@ bool set_window_effect_instance(
   flexible::object uniforms,
   flexible::object options
 ) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return false;
 
@@ -1551,7 +1553,7 @@ void animate_window_effect_uniform(
   double duration,
   flexible::object easing
 ) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
 
@@ -1608,7 +1610,7 @@ void animate_window_effect_uniform(
 }
 
 void clear_window_effect(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   if (auto* animations = &animation_system())
@@ -1617,14 +1619,14 @@ void clear_window_effect(uint64_t id) {
 }
 
 void set_window_border_color(uint64_t id, std::string color) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return;
   toplevel->set_border_color(color);
 }
 
 sol::optional<std::string> get_window_border_color(uint64_t id) {
-  auto toplevel = UraToplevel::from(id);
+  auto toplevel = toplevel::from_id(world(), id);
   if (!toplevel)
     return {};
   return toplevel->border_color;

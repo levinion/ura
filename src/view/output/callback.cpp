@@ -82,7 +82,7 @@ void on_output_layout_change(wl_listener* listener, void* data) {
   bool needs_refocus = false;
   for (auto toplevel : toplevels(world())) {
     toplevel->update_output();
-    if (!toplevel->xdg_toplevel->base->surface->mapped)
+    if (!toplevel->handle->base->surface->mapped)
       continue;
     if (toplevel->is_tag_matched()) {
       if (!toplevel->mapped())
@@ -93,7 +93,7 @@ void on_output_layout_change(wl_listener* listener, void* data) {
     }
   }
   if (needs_refocus)
-    seat_state().seat->focus_lru();
+    seat_state().focus_lru();
 }
 
 void on_output_power_manager_set_mode(wl_listener* listener, void* data) {

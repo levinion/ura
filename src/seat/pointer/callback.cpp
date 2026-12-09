@@ -1,9 +1,11 @@
 #include "core/callback.hpp"
+#include "core/entity.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
 #include "core/runtime.hpp"
 #include "seat/pointer.hpp"
 #include "seat/seat.hpp"
+#include "seat/cursor.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
@@ -42,10 +44,12 @@ void on_new_virtual_pointer(wl_listener* listener, void* data) {
   auto event = static_cast<wlr_virtual_pointer_v1_new_pointer_event*>(data);
   auto virtual_pointer = event->new_pointer;
   auto device = &virtual_pointer->pointer.base;
-  auto pointer = new UraPointer {};
-  pointer->virt = true;
-  pointer->init(device);
-  seat_state().seat->pointers.push_back(pointer);
-  seat_state().seat->cursor->attach_device(device);
+  auto entity = world().spawn();
+  world().registry().emplace<LuaUserdata>(entity);
+  auto& pointer = world().registry().emplace<Pointer>(entity);
+  pointer.entity = entity;
+  pointer.virt = true;
+  pointer.init(device);
+  cursor_state().attach_device(device);
 }
 } // namespace ura

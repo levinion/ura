@@ -14,11 +14,36 @@ namespace ura {
 
 class UraScene;
 
-class UraToplevel {
+struct ToplevelMeta {
+  std::string title;
+  std::string app_id;
+  int client_pid = 0;
+};
+
+struct ToplevelBorder {
+  std::string color = "#00000000";
+};
+
+struct ToplevelFullscreen {
+  bool restore_valid = false;
+  Rect<int> restore_geometry;
+  std::vector<Tag> restore_tags;
+  std::string pending_output;
+};
+
+struct PendingCloseAnimation {
+  uint64_t target = 0;
+  AnimationOptions options;
+  Rect<double> bounds;
+  float scale = 1.f;
+  float opacity = 0.f;
+};
+
+struct Toplevel {
 public:
   entt::entity entity { entt::null };
   bool destroying = false;
-  wlr_xdg_toplevel* xdg_toplevel;
+  wlr_xdg_toplevel* handle = nullptr;
   wlr_xdg_toplevel_decoration_v1* decoration;
   wlr_foreign_toplevel_handle_v1* foreign_handle;
   uint64_t lru = 0;
@@ -31,8 +56,8 @@ public:
   const WindowTags& tags();
   const Opacity& opacity();
 
-  static UraToplevel* from(wlr_surface* surface);
-  static UraToplevel* from(uint64_t id);
+  static Toplevel* from(wlr_surface* surface);
+  static Toplevel* from(uint64_t id);
 
   void init(wlr_xdg_toplevel* xdg_toplevel);
   void destroy();
@@ -139,5 +164,116 @@ private:
     return entity_registry().get_userdata<T>(this->id(), name);
   }
 };
+
+namespace toplevel {
+  Toplevel* from_surface(hierro::World& world, wlr_surface* surface);
+  Toplevel* from_id(hierro::World& world, uint64_t id);
+  entt::entity spawn(hierro::World& world, wlr_xdg_toplevel* handle);
+  void
+  init(hierro::World& world, entt::entity entity, wlr_xdg_toplevel* handle);
+  void destroy(hierro::World& world, entt::entity entity);
+  void commit(hierro::World& world, entt::entity entity);
+  void focus(hierro::World& world, entt::entity entity);
+  void unfocus(hierro::World& world, entt::entity entity);
+  bool move(hierro::World& world, entt::entity entity, int x, int y);
+  bool move(
+    hierro::World& world,
+    entt::entity entity,
+    int x,
+    int y,
+    const AnimationOptions& options
+  );
+  bool resize(hierro::World& world, entt::entity entity, int width, int height);
+  bool resize(
+    hierro::World& world,
+    entt::entity entity,
+    int width,
+    int height,
+    const AnimationOptions& options
+  );
+  void animate_opacity(
+    hierro::World& world,
+    entt::entity entity,
+    float opacity,
+    const AnimationOptions& options
+  );
+  void animate_open(
+    hierro::World& world,
+    entt::entity entity,
+    const AnimationOptions& options,
+    float from_scale,
+    float from_opacity,
+    float from_rotation,
+    float to_scale,
+    float to_opacity,
+    float to_rotation
+  );
+  void request_close_animation(
+    hierro::World& world,
+    entt::entity entity,
+    const AnimationOptions& options,
+    float to_scale,
+    float to_opacity
+  );
+  void center(hierro::World& world, entt::entity entity);
+  void close(hierro::World& world, entt::entity entity);
+  bool mapped(hierro::World& world, entt::entity entity);
+  void map(hierro::World& world, entt::entity entity);
+  void unmap(hierro::World& world, entt::entity entity);
+  std::string title(hierro::World& world, entt::entity entity);
+  std::string app_id(hierro::World& world, entt::entity entity);
+  void set_title(hierro::World& world, entt::entity entity, std::string title);
+  void
+  set_app_id(hierro::World& world, entt::entity entity, std::string app_id);
+  void set_icon(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_xdg_toplevel_icon_v1* icon
+  );
+  int pid(hierro::World& world, entt::entity entity);
+  std::string icon_name(hierro::World& world, entt::entity entity);
+  std::vector<std::array<int, 3>>
+  icon_buffers(hierro::World& world, entt::entity entity);
+  void activate(hierro::World& world, entt::entity entity);
+  void set_z_index(hierro::World& world, entt::entity entity, int z);
+  bool is_focused(hierro::World& world, entt::entity entity);
+  uint64_t id(hierro::World& world, entt::entity entity);
+  void set_fullscreen(hierro::World& world, entt::entity entity, bool flag);
+  void set_fullscreen_output(
+    hierro::World& world,
+    entt::entity entity,
+    entt::entity output
+  );
+  bool is_fullscreen(hierro::World& world, entt::entity entity);
+  void set_resizing(hierro::World& world, entt::entity entity, bool flag);
+  bool is_resizing(hierro::World& world, entt::entity entity);
+  void set_maximized(hierro::World& world, entt::entity entity, bool flag);
+  bool is_maximized(hierro::World& world, entt::entity entity);
+  entt::entity output_entity(hierro::World& world, entt::entity entity);
+  void update_output(hierro::World& world, entt::entity entity);
+  void output_destroyed(
+    hierro::World& world,
+    entt::entity entity,
+    entt::entity output
+  );
+  double scale(hierro::World& world, entt::entity entity);
+  void set_scale(hierro::World& world, entt::entity entity, double scale);
+  void
+  set_tags(hierro::World& world, entt::entity entity, std::vector<Tag>&& tags);
+  bool is_tag_matched(hierro::World& world, entt::entity entity);
+  void set_opacity(hierro::World& world, entt::entity entity, float opacity);
+  const EffectInstance& effect(hierro::World& world, entt::entity entity);
+  void set_effect(
+    hierro::World& world,
+    entt::entity entity,
+    const EffectInstance& effect
+  );
+  unsigned int border_width(hierro::World& world, entt::entity entity);
+  void set_border_color(
+    hierro::World& world,
+    entt::entity entity,
+    std::string_view color
+  );
+} // namespace toplevel
 
 } // namespace ura

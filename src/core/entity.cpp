@@ -4,35 +4,11 @@
 
 namespace ura {
 
-namespace {
-
-  template<typename Ref>
-  entt::entity create_ref(entt::registry& registry, Ref ref) {
-    auto entity = registry.create();
-    registry.emplace<Ref>(entity, ref);
-    registry.emplace<LuaUserdata>(entity);
-    return entity;
-  }
-
-  template<typename Ref, typename T>
-  T* lookup(const entt::registry& registry, entt::entity entity) {
-    if (entity == entt::null || !registry.valid(entity))
-      return nullptr;
-    auto* ref = registry.try_get<Ref>(entity);
-    return ref ? ref->object : nullptr;
-  }
-
-} // namespace
-
 UraEntityRegistry::UraEntityRegistry(hierro::World& world) :
   registry(&world.registry()) {}
 
 UraEntityRegistry::UraEntityRegistry(entt::registry& registry) :
   registry(&registry) {}
-
-entt::entity UraEntityRegistry::create_toplevel(UraToplevel* object) {
-  return create_ref(*this->registry, ToplevelRef { object });
-}
 
 entt::entity UraEntityRegistry::create_entity() {
   auto entity = this->registry->create();
@@ -44,14 +20,6 @@ entt::entity UraEntityRegistry::create_scene_node() {
   auto entity = this->registry->create();
   this->registry->emplace<LuaUserdata>(entity);
   return entity;
-}
-
-UraToplevel* UraEntityRegistry::toplevel(entt::entity entity) const {
-  return lookup<ToplevelRef, UraToplevel>(*this->registry, entity);
-}
-
-UraToplevel* UraEntityRegistry::toplevel(uint64_t id) const {
-  return this->toplevel(from_id(id));
 }
 
 bool UraEntityRegistry::contains(entt::entity entity) const {

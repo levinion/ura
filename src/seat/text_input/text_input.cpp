@@ -4,7 +4,7 @@
 
 namespace ura {
 
-void UraTextInput::focus_text_input(wlr_surface* surface) {
+void TextInputState::focus_text_input(wlr_surface* surface) {
   auto it = std::find_if(
     this->text_inputs.begin(),
     this->text_inputs.end(),
@@ -24,21 +24,21 @@ void UraTextInput::focus_text_input(wlr_surface* surface) {
   }
 }
 
-void UraTextInput::unfocus_active_text_input() {
+void TextInputState::unfocus_active_text_input() {
   auto active_text_input = this->get_active_text_input();
   if (!active_text_input)
     return;
   wlr_text_input_v3_send_leave(active_text_input);
 }
 
-wlr_text_input_v3* UraTextInput::get_active_text_input() {
+wlr_text_input_v3* TextInputState::get_active_text_input() {
   for (auto& text_input : this->text_inputs)
     if (text_input->focused_surface)
       return text_input;
   return nullptr;
 }
 
-void UraTextInput::send_state(wlr_text_input_v3* text_input) {
+void TextInputState::send_state(wlr_text_input_v3* text_input) {
   if (
     !this->input_method || !text_input->focused_surface
     || !this->input_method->active
@@ -61,4 +61,23 @@ void UraTextInput::send_state(wlr_text_input_v3* text_input) {
   );
   wlr_input_method_v2_send_done(input_method);
 }
+
+namespace text_input {
+  void focus(hierro::World& world, wlr_surface* surface) {
+    world.resource<TextInputState>().focus_text_input(surface);
+  }
+
+  wlr_text_input_v3* active(hierro::World& world) {
+    return world.resource<TextInputState>().get_active_text_input();
+  }
+
+  void unfocus_active(hierro::World& world) {
+    world.resource<TextInputState>().unfocus_active_text_input();
+  }
+
+  void send_state(hierro::World& world, wlr_text_input_v3* input) {
+    world.resource<TextInputState>().send_state(input);
+  }
+} // namespace text_input
+
 } // namespace ura

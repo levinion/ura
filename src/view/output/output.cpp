@@ -23,6 +23,7 @@
 #include "scene/frame_scheduler.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
+#include "seat/cursor.hpp"
 #include "seat/seat_state.hpp"
 #include "util/flexible.hpp"
 #include "util/rgb.hpp"
@@ -304,7 +305,7 @@ namespace output {
     if (!seat || !seat->seat || !wayland || !wayland->output_layout)
       return entt::null;
 
-    auto [px, py] = seat->seat->cursor->position();
+    auto [px, py] = cursor_state().position();
     auto* handle = wlr_output_layout_output_at(wayland->output_layout, px, py);
     if (!handle) {
       double x, y;
@@ -669,7 +670,7 @@ namespace output {
       else
         toplevel->unmap();
     }
-    seat_state().seat->focus_lru();
+    seat_state().focus_lru();
 
     auto args = flexible::create_table();
     args.set("id", id(world, entity));

@@ -2,6 +2,7 @@
 #include "seat/seat_state.hpp"
 #include "core/callback.hpp"
 #include <wayland-util.h>
+#include <algorithm>
 #include "core/runtime.hpp"
 #include "seat/text_input.hpp"
 #include "seat/seat.hpp"
@@ -22,7 +23,7 @@ void on_new_text_input(wl_listener* listener, void* data) {
     link
   );
 
-  seat_state().seat->text_input->text_inputs.push_back(text_input);
+  text_input_state().text_inputs.push_back(text_input);
   runtime_state().runtime->register_callback(
     &text_input->events.enable,
     on_text_input_enable,
@@ -48,20 +49,20 @@ void on_new_text_input(wl_listener* listener, void* data) {
 void on_text_input_enable(wl_listener* listener, void* data) {
   auto text_input =
     runtime_state().runtime->fetch<wlr_text_input_v3*>(listener);
-  auto input_method = seat_state().seat->text_input->input_method;
+  auto input_method = text_input_state().input_method;
   if (input_method) {
     if (!input_method->active)
       wlr_input_method_v2_send_activate(input_method);
-    seat_state().seat->text_input->send_state(text_input);
+    text_input_state().send_state(text_input);
   }
 }
 
 void on_text_input_disable(wl_listener* listener, void* data) {
   auto text_input =
     runtime_state().runtime->fetch<wlr_text_input_v3*>(listener);
-  auto input_method = seat_state().seat->text_input->input_method;
+  auto input_method = text_input_state().input_method;
   if (input_method) {
-    seat_state().seat->text_input->send_state(text_input);
+    text_input_state().send_state(text_input);
     wlr_input_method_v2_send_deactivate(input_method);
   }
 }
@@ -69,21 +70,19 @@ void on_text_input_disable(wl_listener* listener, void* data) {
 void on_text_input_commit(wl_listener* listener, void* data) {
   auto text_input =
     runtime_state().runtime->fetch<wlr_text_input_v3*>(listener);
-  seat_state().seat->text_input->send_state(text_input);
+  text_input_state().send_state(text_input);
 }
 
 void on_text_input_destroy(wl_listener* listener, void* data) {
   auto text_input =
     runtime_state().runtime->fetch<wlr_text_input_v3*>(listener);
   if (
-    seat_state().seat->text_input->input_method
-    && text_input == seat_state().seat->text_input->get_active_text_input()
-    && seat_state().seat->text_input->input_method->active
+    text_input_state().input_method
+    && text_input == text_input_state().get_active_text_input()
+    && text_input_state().input_method->active
   )
-    wlr_input_method_v2_send_deactivate(
-      seat_state().seat->text_input->input_method
-    );
-  seat_state().seat->text_input->text_inputs.remove(text_input);
+    wlr_input_method_v2_send_deactivate(text_input_state().input_method);
+  std::erase(text_input_state().text_inputs, text_input);
   runtime_state().runtime->remove(text_input);
 }
 } // namespace ura
@@ -92,7 +91,7 @@ void on_text_input_destroy(wl_listener* listener, void* data) {
 namespace ura {
 void on_new_input_method(wl_listener* listener, void* data) {
   auto input_method = static_cast<wlr_input_method_v2*>(data);
-  seat_state().seat->text_input->input_method = input_method;
+  text_input_state().input_method = input_method;
   runtime_state().runtime->register_callback(
     &input_method->events.commit,
     on_input_method_commit,
@@ -113,23 +112,22 @@ void on_new_input_method(wl_listener* listener, void* data) {
     on_input_method_new_popup_surface,
     input_method
   );
-  if (seat_state().seat->text_input->get_active_text_input())
+  if (text_input_state().get_active_text_input())
     wlr_input_method_v2_send_activate(input_method);
 }
 
 void on_input_method_destroy(wl_listener* listener, void* data) {
   auto input_method =
     runtime_state().runtime->fetch<wlr_input_method_v2*>(listener);
-  seat_state().seat->text_input->input_method = nullptr;
+  text_input_state().input_method = nullptr;
   runtime_state().runtime->remove(input_method);
-  seat_state().seat->text_input->unfocus_active_text_input();
+  text_input_state().unfocus_active_text_input();
 }
 
 void on_input_method_commit(wl_listener* listener, void* data) {
   auto input_method =
     runtime_state().runtime->fetch<wlr_input_method_v2*>(listener);
-  auto active_text_input =
-    seat_state().seat->text_input->get_active_text_input();
+  auto active_text_input = text_input_state().get_active_text_input();
   if (!active_text_input)
     return;
   auto& current = input_method->current;
@@ -150,7 +148,7 @@ void on_input_method_commit(wl_listener* listener, void* data) {
 
 void on_input_method_grab_keyboard(wl_listener* listener, void* data) {
   auto keyboard_grab = static_cast<wlr_input_method_keyboard_grab_v2*>(data);
-  auto keyboard = seat_state().seat->seat->keyboard_state.keyboard;
+  auto keyboard = seat_state().seat->keyboard_state.keyboard;
   wlr_input_method_keyboard_grab_v2_set_keyboard(keyboard_grab, keyboard);
   runtime_state().runtime->register_callback(
     &keyboard_grab->events.destroy,
@@ -165,7 +163,7 @@ void on_input_method_grab_keyboard_destroy(wl_listener* listener, void* data) {
     runtime_state().runtime->fetch<wlr_input_method_keyboard_grab_v2*>(
       listener
     );
-  auto seat = seat_state().seat->seat;
+  auto seat = seat_state().seat;
   if (keyboard_grab->keyboard) {
     wlr_seat_set_keyboard(seat, keyboard_grab->keyboard);
     wlr_seat_keyboard_notify_modifiers(
@@ -188,9 +186,9 @@ void on_input_method_new_popup_surface(wl_listener* listener, void* data) {
     delete popup;
     return;
   }
-  popup->parent = focused->transform<UraToplevel>();
+  popup->parent = focused->entity;
 
-  seat_state().seat->text_input->popups.push_back(popup);
+  text_input_state().popups.push_back(popup);
 
   runtime_state().runtime->register_callback(
     &popup_surface->events.destroy,
@@ -218,7 +216,7 @@ void on_input_method_popup_surface_destroy(wl_listener* listener, void* data) {
   auto input_popup =
     runtime_state().runtime->fetch<UraInputMethodPopup*>(listener);
   runtime_state().runtime->remove(input_popup);
-  seat_state().seat->text_input->popups.remove(input_popup);
+  std::erase(text_input_state().popups, input_popup);
   delete input_popup;
   request_all_output_frames(world(), true);
 }
@@ -226,8 +224,7 @@ void on_input_method_popup_surface_destroy(wl_listener* listener, void* data) {
 void on_input_method_popup_surface_map(wl_listener* listener, void* data) {
   auto input_popup =
     runtime_state().runtime->fetch<UraInputMethodPopup*>(listener);
-  auto active_text_input =
-    seat_state().seat->text_input->get_active_text_input();
+  auto active_text_input = text_input_state().get_active_text_input();
   if (!active_text_input)
     return;
   input_popup->constrain(active_text_input);
@@ -243,8 +240,7 @@ void on_input_method_popup_surface_commit(wl_listener* listener, void* data) {
     runtime_state().runtime->fetch<UraInputMethodPopup*>(listener);
   if (!input_popup->popup_surface->surface->mapped)
     return;
-  auto active_text_input =
-    seat_state().seat->text_input->get_active_text_input();
+  auto active_text_input = text_input_state().get_active_text_input();
   if (!active_text_input)
     return;
   input_popup->constrain(active_text_input);

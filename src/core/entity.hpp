@@ -10,12 +10,6 @@
 
 namespace ura {
 
-class UraToplevel;
-
-struct ToplevelRef {
-  UraToplevel* object = nullptr;
-};
-
 struct LuaUserdata {
   flexible::object value;
 };
@@ -25,14 +19,10 @@ public:
   explicit UraEntityRegistry(hierro::World& world);
   explicit UraEntityRegistry(entt::registry& registry);
 
-  entt::entity create_toplevel(UraToplevel* object);
   // Generic entity with the Lua userdata bridge component.
   entt::entity create_entity();
   // Detached compositor-owned scene node without a wlroots role object.
   entt::entity create_scene_node();
-
-  UraToplevel* toplevel(entt::entity entity) const;
-  UraToplevel* toplevel(uint64_t id) const;
 
   bool contains(entt::entity entity) const;
   bool contains(uint64_t id) const;

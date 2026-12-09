@@ -7,10 +7,15 @@
 #include "internal/wlr_headers.hpp"
 #include "render/effect_registry.hpp"
 #include "render/render_state.hpp"
+#include "seat/cursor.hpp"
+#include "seat/keyboard.hpp"
+#include "seat/pointer.hpp"
+#include "seat/tablet.hpp"
 #include "seat/seat.hpp"
 #include "seat/seat_state.hpp"
 #include "view/shell_state.hpp"
 #include "view/output.hpp"
+#include "view/toplevel.hpp"
 #include "scene/frame_clock.hpp"
 #include "scene/frame_scheduler.hpp"
 #include "view/frozen_surface_store.hpp"
@@ -49,6 +54,25 @@ void UraTeardown::teardown() {
   if (wayland && wayland->display)
     wl_display_destroy_clients(wayland->display);
 
+  if (seat)
+    seat->clear_idle_timeouts();
+
+  std::vector<entt::entity> role_entities;
+  for (auto entity : this->world->registry().view<Keyboard>())
+    role_entities.push_back(entity);
+  for (auto entity : this->world->registry().view<Pointer>())
+    role_entities.push_back(entity);
+  for (auto entity : this->world->registry().view<Tablet>())
+    role_entities.push_back(entity);
+  for (auto entity : this->world->registry().view<Toplevel>())
+    role_entities.push_back(entity);
+  for (auto entity : role_entities) {
+    if (runtime && runtime->runtime)
+      runtime->runtime->remove(entity_to_userdata(entity));
+    if (this->world->registry().valid(entity))
+      this->world->registry().destroy(entity);
+  }
+
   std::vector<entt::entity> output_entities;
   for (auto entity : this->world->registry().view<Output>())
     output_entities.push_back(entity);
@@ -59,8 +83,8 @@ void UraTeardown::teardown() {
   if (wayland)
     wayland->ext_workspace.reset();
 
-  if (seat && seat->seat && seat->seat->cursor)
-    seat->seat->cursor->destroy();
+  if (auto* cursor = this->world->try_resource<CursorState>())
+    cursor->destroy();
 
   if (runtime && runtime->runtime)
     runtime->runtime->remove(nullptr);
@@ -87,7 +111,7 @@ void UraTeardown::teardown() {
   if (tracker)
     tracker->clear();
   if (seat)
-    seat->seat.reset();
+    seat->seat = nullptr;
   if (auto* effects = this->world->try_resource<EffectRegistry>())
     effects->clear();
   if (auto* entities = this->world->try_resource<UraEntityRegistry>())

@@ -14,11 +14,11 @@ void on_new_idle_inhibitor(wl_listener* listener, void* data) {
     on_idle_inhibitor_destroy,
     inhibitor
   );
-  seat_state().seat->set_idle_inhibitor(true);
+  seat_state().set_idle_inhibitor(true);
 }
 
 void on_idle_inhibitor_destroy(wl_listener* listener, void* data) {
-  seat_state().seat->set_idle_inhibitor(false);
+  seat_state().set_idle_inhibitor(false);
   auto inhibitor =
     runtime_state().runtime->fetch<wlr_idle_inhibitor_v1*>(listener);
   runtime_state().runtime->remove(inhibitor);

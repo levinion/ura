@@ -17,7 +17,7 @@
 
 namespace ura {
 
-void UraCursor::init() {
+void CursorState::init() {
   auto cursor = wlr_cursor_create();
   wlr_cursor_attach_output_layout(cursor, wayland_state().output_layout);
   auto cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
@@ -58,7 +58,7 @@ void UraCursor::init() {
   );
 }
 
-void UraCursor::relative_move(wlr_pointer_motion_event* event) {
+void CursorState::relative_move(wlr_pointer_motion_event* event) {
   wlr_cursor_move(
     this->cursor,
     &event->pointer->base,
@@ -73,11 +73,11 @@ void UraCursor::relative_move(wlr_pointer_motion_event* event) {
     event->unaccel_dy
   );
 
-  seat_state().seat->notify_idle_activity();
+  seat_state().notify_idle_activity();
 }
 
-void UraCursor::absolute_move(wlr_pointer_motion_absolute_event* event) {
-  seat_state().seat->notify_idle_activity();
+void CursorState::absolute_move(wlr_pointer_motion_absolute_event* event) {
+  seat_state().notify_idle_activity();
   wlr_cursor_warp_absolute(
     this->cursor,
     &event->pointer->base,
@@ -98,7 +98,7 @@ void UraCursor::absolute_move(wlr_pointer_motion_absolute_event* event) {
   this->process_motion(event->time_msec, dx, dy, dx, dy);
 }
 
-void UraCursor::set_xcursor(std::string name) {
+void CursorState::set_xcursor(std::string name) {
   if (name.contains("resize")) {
     name = "left_ptr";
   }
@@ -111,7 +111,7 @@ void UraCursor::set_xcursor(std::string name) {
     request_all_output_frames(world(), true);
 }
 
-void UraCursor::set_visible(bool flag, bool from_idle) {
+void CursorState::set_visible(bool flag, bool from_idle) {
   if (!flag && from_idle) {
     // swayidle's timeout command is asynchronous. If the user moved the
     // pointer while the hide command was starting, a stale hide must not
@@ -133,7 +133,7 @@ void UraCursor::set_visible(bool flag, bool from_idle) {
   request_all_output_frames(world(), true);
 }
 
-void UraCursor::notify_activity() {
+void CursorState::notify_activity() {
   this->last_activity = std::chrono::steady_clock::now();
   if (this->idle_hidden)
     this->set_visible(true);
@@ -141,24 +141,24 @@ void UraCursor::notify_activity() {
 
 // internal method
 
-void UraCursor::process_motion(
+void CursorState::process_motion(
   uint32_t time_msec,
   double dx,
   double dy,
   double dx_unaccel,
   double dy_unaccel
 ) {
-  auto seat = seat_state().seat->seat;
+  auto seat = seat_state().seat;
 
   // get foreground surface
   auto client = foreground_client(world());
   auto surface = client ? client.value().surface : nullptr;
 
   // send enter if move to another surface
-  if (surface != seat_state().seat->seat->pointer_state.focused_surface) {
+  if (surface != seat_state().seat->pointer_state.focused_surface) {
     if (!surface) {
       wlr_seat_pointer_notify_clear_focus(seat);
-      seat_state().seat->cursor->set_xcursor("left_ptr");
+      cursor_state().set_xcursor("left_ptr");
     } else
       wlr_seat_pointer_notify_enter(
         seat,
@@ -178,7 +178,7 @@ void UraCursor::process_motion(
 
     wlr_relative_pointer_manager_v1_send_relative_motion(
       seat_state().relative_pointer_manager,
-      seat_state().seat->seat,
+      seat_state().seat,
       static_cast<uint64_t>(time_msec) * 1000,
       dx,
       dy,
@@ -187,7 +187,7 @@ void UraCursor::process_motion(
     );
   }
 
-  if (surface == seat_state().seat->seat->keyboard_state.focused_surface)
+  if (surface == seat_state().seat->keyboard_state.focused_surface)
     return;
 
   auto focus_follow_mouse =
@@ -198,15 +198,15 @@ void UraCursor::process_motion(
     auto callback = [=]() {
       auto client = foreground_client(world());
       auto surface = client ? client.value().surface : nullptr;
-      if (surface == seat_state().seat->seat->keyboard_state.focused_surface)
+      if (surface == seat_state().seat->keyboard_state.focused_surface)
         return;
       if (!surface) {
         if (
           lua_state().lua->get_option<bool>("unfocus_on_leave").value_or(false)
         )
-          seat_state().seat->unfocus();
+          seat_state().unfocus();
       } else {
-        seat_state().seat->focus(client.value());
+        seat_state().focus(client.value());
       }
     };
 
@@ -232,11 +232,11 @@ void UraCursor::process_motion(
   }
 }
 
-void UraCursor::process_button(wlr_pointer_button_event* event) {
-  if (seat_state().seat->locked)
+void CursorState::process_button(wlr_pointer_button_event* event) {
+  if (seat_state().locked)
     return;
 
-  auto modifiers = seat_state().seat->get_modifiers();
+  auto modifiers = seat_state().get_modifiers();
   auto id = util::construct_keybinding_id(
     modifiers,
     util::UraKeybindingDeviceType::Mouse | event->button
@@ -268,7 +268,7 @@ void UraCursor::process_button(wlr_pointer_button_event* event) {
 
   // notify focused client with button pressed event
   wlr_seat_pointer_notify_button(
-    seat_state().seat->seat,
+    seat_state().seat,
     event->time_msec,
     event->button,
     event->state
@@ -282,28 +282,28 @@ void UraCursor::process_button(wlr_pointer_button_event* event) {
     auto client = foreground_client(world());
     // unfocus if there's no surface under cursor
     if ((!client || !client.value().surface)) {
-      seat_state().seat->unfocus();
+      seat_state().unfocus();
     } else {
       // focus the client under cursor
-      seat_state().seat->focus(client.value());
+      seat_state().focus(client.value());
     }
   }
 
-  seat_state().seat->notify_idle_activity();
+  seat_state().notify_idle_activity();
 }
 
-void UraCursor::destroy() {
+void CursorState::destroy() {
   if (runtime_state().runtime)
     runtime_state().runtime->remove(this);
   wlr_xcursor_manager_destroy(this->cursor_mgr);
   wlr_cursor_destroy(this->cursor);
 }
 
-std::pair<double, double> UraCursor::position() {
+std::pair<double, double> CursorState::position() {
   return { this->cursor->x, this->cursor->y };
 }
 
-void UraCursor::set_theme(std::string theme, int size) {
+void CursorState::set_theme(std::string theme, int size) {
   wlr_xcursor_manager_destroy(this->cursor_mgr);
   this->cursor_mgr =
     wlr_xcursor_manager_create(theme.empty() ? "default" : theme.data(), size);
@@ -311,12 +311,12 @@ void UraCursor::set_theme(std::string theme, int size) {
     this->set_visible(false);
 }
 
-void UraCursor::attach_device(wlr_input_device* device) {
+void CursorState::attach_device(wlr_input_device* device) {
   wlr_cursor_attach_input_device(this->cursor, device);
 }
 
-void UraCursor::process_axis(wlr_pointer_axis_event* event) {
-  if (seat_state().seat->locked)
+void CursorState::process_axis(wlr_pointer_axis_event* event) {
+  if (seat_state().locked)
     return;
 
   uint32_t keycode = 0;
@@ -335,7 +335,7 @@ void UraCursor::process_axis(wlr_pointer_axis_event* event) {
   }
 
   if (keycode != 0) {
-    auto modifiers = seat_state().seat->get_modifiers();
+    auto modifiers = seat_state().get_modifiers();
     auto id = util::construct_keybinding_id(
       modifiers,
       util::UraKeybindingDeviceType::Mouse | keycode
@@ -357,7 +357,7 @@ void UraCursor::process_axis(wlr_pointer_axis_event* event) {
   }
 
   wlr_seat_pointer_notify_axis(
-    seat_state().seat->seat,
+    seat_state().seat,
     event->time_msec,
     event->orientation,
     event->delta,
@@ -365,14 +365,49 @@ void UraCursor::process_axis(wlr_pointer_axis_event* event) {
     event->source,
     event->relative_direction
   );
-  seat_state().seat->notify_idle_activity();
+  seat_state().notify_idle_activity();
 } // namespace ura
 
-std::string UraCursor::get_theme() {
+std::string CursorState::get_theme() {
   return this->cursor_mgr->name ? this->cursor_mgr->name : "";
 }
 
-int UraCursor::get_size() {
+int CursorState::get_size() {
   return this->cursor_mgr->size;
 }
+
+namespace cursor {
+  void attach_device(hierro::World& world, wlr_input_device* device) {
+    world.resource<CursorState>().attach_device(device);
+  }
+
+  void set_xcursor(hierro::World& world, std::string name) {
+    world.resource<CursorState>().set_xcursor(std::move(name));
+  }
+
+  void set_visible(hierro::World& world, bool flag, bool from_idle) {
+    world.resource<CursorState>().set_visible(flag, from_idle);
+  }
+
+  void notify_activity(hierro::World& world) {
+    world.resource<CursorState>().notify_activity();
+  }
+
+  void set_theme(hierro::World& world, std::string theme, int size) {
+    world.resource<CursorState>().set_theme(std::move(theme), size);
+  }
+
+  std::string get_theme(hierro::World& world) {
+    return world.resource<CursorState>().get_theme();
+  }
+
+  int get_size(hierro::World& world) {
+    return world.resource<CursorState>().get_size();
+  }
+
+  std::pair<double, double> position(hierro::World& world) {
+    return world.resource<CursorState>().position();
+  }
+} // namespace cursor
+
 } // namespace ura

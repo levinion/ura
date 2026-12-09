@@ -1,9 +1,11 @@
 #include "core/callback.hpp"
+#include "core/entity.hpp"
 #include <utility>
 #include "core/runtime.hpp"
 #include "seat/seat.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
+#include "seat/tablet.hpp"
 #include "view/client.hpp"
 #include "internal/wlr_headers.hpp"
 #include "view/frame_scheduling.hpp"
@@ -67,14 +69,16 @@ void on_tablet_axis(wl_listener* listener, void* data) {
 void on_tablet_proximity(wl_listener* listener, void* data) {
   auto event = static_cast<wlr_tablet_tool_proximity_event*>(data);
 
-  if (!event->tablet->data)
+  auto entity = entity_from_userdata(event->tablet->data);
+  auto* tablet = world().registry().try_get<Tablet>(entity);
+  if (!tablet || !tablet->tablet_v2)
     return;
-  auto tablet = static_cast<wlr_tablet_v2_tablet*>(event->tablet->data);
+  auto* tablet_v2 = tablet->tablet_v2;
 
   if (!event->tool->data) {
     event->tool->data = wlr_tablet_tool_create(
       seat_state().tablet_manager,
-      seat_state().seat->seat,
+      seat_state().seat,
       event->tool
     );
   }
@@ -88,7 +92,7 @@ void on_tablet_proximity(wl_listener* listener, void* data) {
         return;
       wlr_tablet_v2_tablet_tool_notify_proximity_in(
         tool,
-        tablet,
+        tablet_v2,
         client->surface
       );
       break;
@@ -101,9 +105,10 @@ void on_tablet_proximity(wl_listener* listener, void* data) {
 }
 
 void on_tablet_destroy(wl_listener* listener, void* data) {
-  auto tablet = runtime_state().runtime->fetch<UraTablet*>(listener);
-  runtime_state().runtime->remove(tablet);
-  seat_state().seat->tablets.remove(tablet);
-  delete tablet;
+  (void)data;
+  auto entity =
+    entity_from_userdata(runtime_state().runtime->fetch<void*>(listener));
+  runtime_state().runtime->remove(entity_to_userdata(entity));
+  entity_registry().destroy(entity);
 }
 } // namespace ura

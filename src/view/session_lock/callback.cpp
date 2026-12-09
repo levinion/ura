@@ -7,6 +7,7 @@
 #include "internal/wlr_headers.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
+#include "seat/cursor.hpp"
 #include "seat/seat_state.hpp"
 #include "view/frame_scheduling.hpp"
 #include "view/output.hpp"
@@ -23,11 +24,11 @@ namespace {
 
   void restore_session_after_unlock(UraSessionLock* lock) {
     (void)lock;
-    auto was_locked = seat_state().seat->locked;
-    seat_state().seat->locked = false;
-    seat_state().seat->unfocus();
-    seat_state().seat->cursor->set_visible(true);
-    seat_state().seat->focus_lru();
+    auto was_locked = seat_state().locked;
+    seat_state().locked = false;
+    seat_state().unfocus();
+    cursor_state().set_visible(true);
+    seat_state().focus_lru();
 
     auto view = world().registry().view<Output>();
     for (auto output_entity : view) {
@@ -68,7 +69,7 @@ void on_new_session_lock(wl_listener* listener, void* data) {
 void on_session_lock_destroy(wl_listener* listener, void* data) {
   (void)data;
   auto lock = runtime_state().runtime->fetch<UraSessionLock*>(listener);
-  if (seat_state().seat->locked)
+  if (seat_state().locked)
     restore_session_after_unlock(lock);
   runtime_state().runtime->remove(lock);
   delete lock;
@@ -91,10 +92,10 @@ void on_session_lock_new_surface(wl_listener* listener, void* data) {
   if (entity == entt::null)
     return;
 
-  auto was_locked = seat_state().seat->locked;
-  seat_state().seat->unfocus();
-  seat_state().seat->cursor->set_visible(false);
-  seat_state().seat->locked = true;
+  auto was_locked = seat_state().locked;
+  seat_state().unfocus();
+  cursor_state().set_visible(false);
+  seat_state().locked = true;
   session_lock::focus(world(), entity);
   request_all_output_frames(world(), true);
   if (!was_locked && lua_state().lua)
