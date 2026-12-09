@@ -2,28 +2,25 @@
 
 #include <algorithm>
 
-#include "scene/events.hpp"
-#include "scene/layer.hpp"
+#include "scene/components.hpp"
+#include "scene/components.hpp"
 #include "view/layer_shell.hpp"
 #include "view/popup.hpp"
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"
 
 namespace ura {
 
 Scene::Scene(hierro::World& world) : world_(world) {
-  this->destroy_connection = world_.registry()
+  this->destroy_connection = registry_of(world_)
                                .on_destroy<entt::entity>()
                                .connect<&Scene::on_entity_destroy>(this);
 }
 
 Scene::~Scene() = default;
 
-void Scene::on_entity_destroy(
-  entt::registry& registry,
-  entt::entity entity
-) {
+void Scene::on_entity_destroy(entt::registry& registry, entt::entity entity) {
   (void)registry;
   (void)entity;
   this->invalidate();
@@ -35,7 +32,7 @@ void Scene::attach_toplevel(
   WindowTags tags,
   ZOrder z_order
 ) {
-  auto& registry = this->world_.registry();
+  auto& registry = registry_of(this->world_);
   if (!registry.valid(entity))
     return;
 
@@ -75,7 +72,7 @@ void Scene::attach_layer_shell(
   Rect<double> target,
   ZOrder z_order
 ) {
-  auto& registry = this->world_.registry();
+  auto& registry = registry_of(this->world_);
   if (!registry.valid(entity))
     return;
 
@@ -110,7 +107,7 @@ void Scene::attach_layer_shell(
 }
 
 void Scene::attach_session_lock(entt::entity entity, Rect<double> bounds) {
-  auto& registry = this->world_.registry();
+  auto& registry = registry_of(this->world_);
   if (!registry.valid(entity))
     return;
 
@@ -137,10 +134,7 @@ void Scene::attach_session_lock(entt::entity entity, Rect<double> bounds) {
   this->notify_dirty();
 }
 
-void Scene::set_layout_target(
-  entt::entity entity,
-  const Rect<double>& target
-) {
+void Scene::set_layout_target(entt::entity entity, const Rect<double>& target) {
   auto* current = this->try_get<WindowLayout>(entity);
   if (!current || current->target == target)
     return;
@@ -159,10 +153,7 @@ void Scene::set_surface_content(
   this->touch(entity, DirtyFlag::Content);
 }
 
-void Scene::set_node_bounds(
-  entt::entity entity,
-  const Rect<double>& bounds
-) {
+void Scene::set_node_bounds(entt::entity entity, const Rect<double>& bounds) {
   auto* current = this->try_get<SceneNode>(entity);
   if (!current || current->bounds == bounds)
     return;
@@ -208,20 +199,20 @@ Rect<double> Scene::node_bounds(entt::entity entity) const {
 WindowTransition& Scene::ensure_window_transition(entt::entity entity) {
   if (auto* transition = this->try_get<WindowTransition>(entity))
     return *transition;
-  return this->world_.registry().emplace<WindowTransition>(entity);
+  return registry_of(this->world_).emplace<WindowTransition>(entity);
 }
 
 WindowAnimation& Scene::ensure_window_animation(entt::entity entity) {
   if (auto* animation = this->try_get<WindowAnimation>(entity))
     return *animation;
-  return this->world_.registry().emplace<WindowAnimation>(entity);
+  return registry_of(this->world_).emplace<WindowAnimation>(entity);
 }
 
 EffectUniformAnimation&
 Scene::ensure_effect_uniform_animation(entt::entity entity) {
   if (auto* animation = this->try_get<EffectUniformAnimation>(entity))
     return *animation;
-  return this->world_.registry().emplace<EffectUniformAnimation>(entity);
+  return registry_of(this->world_).emplace<EffectUniformAnimation>(entity);
 }
 
 void Scene::set_layer(entt::entity entity, int layer) {
@@ -313,7 +304,7 @@ const std::vector<entt::entity>& Scene::ordered_entities() const {
   if (!this->order_dirty)
     return this->cached_order;
 
-  auto& registry = this->world_.registry();
+  auto& registry = registry_of(this->world_);
   auto& order = this->cached_order;
   order.clear();
   auto view = registry.view<
@@ -344,7 +335,7 @@ const std::vector<entt::entity>& Scene::ordered_entities() const {
 }
 
 SceneRole Scene::role_of(entt::entity entity) const {
-  auto& registry = this->world_.registry();
+  auto& registry = registry_of(this->world_);
   if (registry.all_of<Toplevel>(entity))
     return SceneRole::Toplevel;
   if (registry.all_of<LayerShell>(entity))
@@ -357,7 +348,7 @@ SceneRole Scene::role_of(entt::entity entity) const {
 }
 
 std::optional<uint64_t> Scene::topmost_at(int x, int y) const {
-  auto& registry = this->world_.registry();
+  auto& registry = registry_of(this->world_);
   auto& order = this->ordered_entities();
   for (auto entity = order.rbegin(); entity != order.rend(); ++entity) {
     auto* visibility = registry.try_get<Visibility>(*entity);
@@ -387,7 +378,7 @@ std::optional<uint64_t> Scene::topmost_at(int x, int y) const {
 }
 
 void Scene::touch(entt::entity entity, DirtyFlag flag, bool notify) {
-  auto& registry = this->world_.registry();
+  auto& registry = registry_of(this->world_);
   if (!registry.valid(entity))
     return;
 
@@ -402,7 +393,7 @@ void Scene::touch(entt::entity entity, DirtyFlag flag, bool notify) {
 
 void Scene::destroy(entt::entity entity) {
   this->order_dirty = true;
-  this->world_.registry().destroy(entity);
+  registry_of(this->world_).destroy(entity);
 }
 
 void Scene::invalidate() {
@@ -432,11 +423,11 @@ void Scene::notify_visual_dirty(
 }
 
 entt::registry& Scene::raw() {
-  return this->world_.registry();
+  return registry_of(this->world_);
 }
 
 const entt::registry& Scene::raw() const {
-  return this->world_.registry();
+  return registry_of(this->world_);
 }
 
 hierro::World& Scene::world() {

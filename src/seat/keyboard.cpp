@@ -1,18 +1,18 @@
-#include "protocols/protocols.hpp"
-#include "core/wayland_state.hpp"
-#include "core/lua.hpp"
+#include "view/protocols.hpp"
+#include "core/app.hpp"
+#include "lua/lua.hpp"
 #include "seat/seat.hpp"
-#include "core/runtime_state.hpp"
+#include "core/app.hpp"
 #include "core/wlr.hpp"
-#include "core/lua.hpp"
+#include "lua/lua.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
 #include "util/flexible.hpp"
 #include "util/keybinding.hpp"
 #include "seat/keyboard.hpp"
 #include <wayland-server-protocol.h>
-#include "internal/wlr_headers.hpp"
-#include "protocols/protocols.hpp"
+#include "core/wlr_headers.hpp"
+#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -203,16 +203,16 @@ wlr_input_method_keyboard_grab_v2* Keyboard::get_im_grab() {
 namespace keyboard {
   void
   init(hierro::World& world, entt::entity entity, wlr_input_device* device) {
-    world.registry().get<Keyboard>(entity).init(device);
+    registry_of(world).get<Keyboard>(entity).init(device);
   }
 
   void
   set_repeat(hierro::World& world, entt::entity entity, int rate, int delay) {
-    world.registry().get<Keyboard>(entity).set_repeat(rate, delay);
+    registry_of(world).get<Keyboard>(entity).set_repeat(rate, delay);
   }
 
   void process_modifiers(hierro::World& world, entt::entity entity) {
-    world.registry().get<Keyboard>(entity).process_modifiers();
+    registry_of(world).get<Keyboard>(entity).process_modifiers();
   }
 
   void process_key(
@@ -220,36 +220,36 @@ namespace keyboard {
     entt::entity entity,
     wlr_keyboard_key_event* event
   ) {
-    world.registry().get<Keyboard>(entity).process_key(event);
+    registry_of(world).get<Keyboard>(entity).process_key(event);
   }
 } // namespace keyboard
 
 } // namespace ura
 
 #include "core/entity.hpp"
-#include "core/runtime_state.hpp"
+#include "core/app.hpp"
 #include "seat/seat.hpp"
-#include "protocols/protocols.hpp"
+#include "view/protocols.hpp"
 #include "core/wlr.hpp"
 #include "seat/seat.hpp"
 #include "seat/keyboard.hpp"
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"
 
 namespace ura {
 
 void on_keyboard_modifiers(entt::entity entity) {
-  if (auto* keyboard = world().registry().try_get<Keyboard>(entity))
+  if (auto* keyboard = registry_of(world()).try_get<Keyboard>(entity))
     keyboard->process_modifiers();
 }
 
 void on_keyboard_key(entt::entity entity, wlr_keyboard_key_event* event) {
-  auto* keyboard = world().registry().try_get<Keyboard>(entity);
+  auto* keyboard = registry_of(world()).try_get<Keyboard>(entity);
   if (keyboard)
     keyboard->process_key(event);
 }
 
 void on_keyboard_destroy(entt::entity entity) {
-  if (auto* keyboard = world().registry().try_get<Keyboard>(entity))
+  if (auto* keyboard = registry_of(world()).try_get<Keyboard>(entity))
     keyboard->listeners = wlr::SignalGroup {};
   destroy_entity(world(), entity);
   seat_state().update_capability();
@@ -258,7 +258,7 @@ void on_keyboard_destroy(entt::entity entity) {
 void on_new_virtual_keyboard(wlr_virtual_keyboard_v1* virtual_keyboard) {
   auto device = &virtual_keyboard->keyboard.base;
   auto entity = spawn_lua_entity(world());
-  auto& keyboard = world().registry().emplace<Keyboard>(entity);
+  auto& keyboard = registry_of(world()).emplace<Keyboard>(entity);
   keyboard.entity = entity;
   keyboard.virt = true;
   keyboard.init(device);

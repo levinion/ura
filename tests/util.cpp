@@ -1,7 +1,7 @@
 #include "core/dispatcher.hpp"
-#include "core/hierro_status.hpp"
+#include "core/app.hpp"
 #include "util/keybinding.hpp"
-#include "util/rgb.hpp"
+#include "util/rect.hpp"
 #include "util/string.hpp"
 #include <chrono>
 #include <cmath>
@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 #include <unistd.h>
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"
 
 namespace {
 

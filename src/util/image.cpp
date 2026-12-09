@@ -5,7 +5,7 @@
 #include <vector>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"
 
 namespace ura {
 

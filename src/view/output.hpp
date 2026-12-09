@@ -16,14 +16,14 @@ extern "C" {
 #include <wlr/types/wlr_damage_ring.h>
 }
 
-#include "core/entity_view.hpp"
+#include "core/entity.hpp"
 #include "core/world_context.hpp"
-#include "frame/plan.hpp"
+#include "render/frame_plan.hpp"
 #include "util/rect.hpp"
 #include "util/rect.hpp"
-#include "scene/layer.hpp"
+#include "scene/components.hpp"
 #include "util/tag.hpp"
-#include "wlr_fwd.hpp"
+#include "core/wlr_fwd.hpp"
 #include "core/wlr.hpp"
 
 namespace ura {

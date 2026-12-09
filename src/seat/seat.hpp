@@ -11,7 +11,7 @@
 #include <hierro/core/world.hpp>
 
 #include "core/wlr.hpp"
-#include "wlr_fwd.hpp"
+#include "core/wlr_fwd.hpp"
 
 namespace ura {
 

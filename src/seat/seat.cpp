@@ -1,14 +1,16 @@
-#include "protocols/protocols.hpp"
-#include "internal/wlr_headers.hpp"
-#include "frame/plugin.hpp"
-#include "view/view_queries.hpp"
+#include "view/protocols.hpp"
+#include "core/wlr_headers.hpp"
+#include "render/frame_plugin.hpp"
+#include "view/client.hpp"
+#include "view/layer_shell.hpp"
+#include "view/toplevel.hpp"
 #include "util/flexible.hpp"
-#include "core/runtime_state.hpp"
+#include "core/app.hpp"
 #include "seat/seat.hpp"
-#include "core/lua.hpp"
-#include "core/wayland_state.hpp"
+#include "lua/lua.hpp"
+#include "core/app.hpp"
 #include "core/wlr.hpp"
-#include "protocols/protocols.hpp"
+#include "view/protocols.hpp"
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
 #include "view/popup.hpp"
@@ -22,8 +24,8 @@
 #include <algorithm>
 #include <ranges>
 #include "seat/text_input.hpp"
-#include "core/lua.hpp"
-#include "protocols/protocols.hpp"
+#include "lua/lua.hpp"
+#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -145,14 +147,14 @@ void SeatState::focus_toplevel(entt::entity toplevel) {
 }
 
 void SeatState::focus_layer_shell(entt::entity layer_shell) {
-  auto* shell = world().registry().try_get<LayerShell>(layer_shell);
+  auto* shell = registry_of(world()).try_get<LayerShell>(layer_shell);
   if (!shell || !shell->surface)
     return;
   this->focus(Client::from(shell->surface->surface));
 }
 
 void SeatState::focus_lru() {
-  auto mapped_toplevels = toplevels(world())
+  auto mapped_toplevels = ToplevelView::all(world())
     | std::views::filter([](auto v) { return v->mapped(); })
     | std::ranges::to<std::vector<Toplevel*>>();
   auto toplevel = std::max_element(
@@ -316,12 +318,12 @@ void SeatState::on_idle_stage(const std::string& name) {
 void SeatState::update_capability() {
   uint32_t caps = 0;
   if (
-    !world().registry().view<Pointer>().empty()
-    || !world().registry().view<Tablet>().empty()
+    !registry_of(world()).view<Pointer>().empty()
+    || !registry_of(world()).view<Tablet>().empty()
   ) {
     caps |= WL_SEAT_CAPABILITY_POINTER;
   }
-  if (!world().registry().view<Keyboard>().empty()) {
+  if (!registry_of(world()).view<Keyboard>().empty()) {
     caps |= WL_SEAT_CAPABILITY_KEYBOARD;
   }
   wlr_seat_set_capabilities(this->seat, caps);
@@ -353,8 +355,8 @@ void SeatState::attach_new_input(wlr_input_device* device) {
   switch (device->type) {
     case WLR_INPUT_DEVICE_KEYBOARD: {
       auto entity = world().spawn();
-      world().registry().emplace<LuaUserdata>(entity);
-      auto& keyboard = world().registry().emplace<Keyboard>(entity);
+      registry_of(world()).emplace<LuaUserdata>(entity);
+      auto& keyboard = registry_of(world()).emplace<Keyboard>(entity);
       keyboard.entity = entity;
       keyboard.init(device);
       break;
@@ -362,8 +364,8 @@ void SeatState::attach_new_input(wlr_input_device* device) {
     case WLR_INPUT_DEVICE_POINTER: {
       cursor_state().attach_device(device);
       auto entity = world().spawn();
-      world().registry().emplace<LuaUserdata>(entity);
-      auto& pointer = world().registry().emplace<Pointer>(entity);
+      registry_of(world()).emplace<LuaUserdata>(entity);
+      auto& pointer = registry_of(world()).emplace<Pointer>(entity);
       pointer.entity = entity;
       pointer.init(device);
       break;
@@ -371,8 +373,8 @@ void SeatState::attach_new_input(wlr_input_device* device) {
     case WLR_INPUT_DEVICE_TABLET: {
       cursor_state().attach_device(device);
       auto entity = world().spawn();
-      world().registry().emplace<LuaUserdata>(entity);
-      auto& tablet = world().registry().emplace<Tablet>(entity);
+      registry_of(world()).emplace<LuaUserdata>(entity);
+      auto& tablet = registry_of(world()).emplace<Tablet>(entity);
       tablet.entity = entity;
       tablet.init(device);
       break;
@@ -394,7 +396,7 @@ void SeatState::attach_new_input(wlr_input_device* device) {
 
 uint32_t SeatState::get_modifiers() {
   uint32_t modifiers = 0u;
-  auto keyboards = world().registry().view<Keyboard>();
+  auto keyboards = registry_of(world()).view<Keyboard>();
   for (auto entity : keyboards)
     modifiers |=
       wlr_keyboard_get_modifiers(keyboards.get<Keyboard>(entity).handle);
@@ -464,4 +466,4 @@ void on_new_idle_inhibitor(wlr_idle_inhibitor_v1* inhibitor) {
 
 #include "seat/seat.hpp"
 #include "seat/seat.hpp"
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"

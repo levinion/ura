@@ -1,11 +1,16 @@
 #include "view/client.hpp"
 
 #include "core/world_context.hpp"
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"
 #include "view/layer_shell.hpp"
 #include "view/popup.hpp"
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
+#include "scene/scene.hpp"
+#include "seat/text_input.hpp"
+#include "seat/seat.hpp"
+#include "seat/cursor.hpp"
+#include "core/entity.hpp"
 
 namespace ura {
 
@@ -26,7 +31,7 @@ SurfaceType get_surface_type(wlr_surface* surface) {
 Toplevel* Client::toplevel() const {
   if (this->entity == entt::null)
     return nullptr;
-  return world().registry().try_get<Toplevel>(this->entity);
+  return registry_of(world()).try_get<Toplevel>(this->entity);
 }
 
 void Client::focus() {
@@ -49,7 +54,7 @@ void Client::focus() {
 Client Client::from(entt::entity entity) {
   Client client;
   client.entity = entity;
-  auto& registry = world().registry();
+  auto& registry = registry_of(world());
   if (auto* toplevel = registry.try_get<Toplevel>(entity)) {
     client.type = SurfaceType::Toplevel;
     client.surface = toplevel->handle->base->surface;
@@ -100,4 +105,132 @@ Client Client::from(wlr_surface* surface) {
   return client;
 }
 
+std::optional<Client> Client::foreground(hierro::World& world) {
+  auto [x, y] = cursor_state().position();
+  return Client::at(world, x, y);
+}
+
+std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
+  auto* scene = world.try_resource<Scene>();
+  if (!scene)
+    return {};
+
+  auto make_client =
+    [](wlr_surface* surface, double sx, double sy) -> std::optional<Client> {
+    if (!surface)
+      return {};
+    auto client = Client::from(surface);
+    client.sx = sx;
+    client.sy = sy;
+    return client;
+  };
+
+  auto& order = scene->ordered_entities();
+  for (auto entity = order.rbegin(); entity != order.rend(); ++entity) {
+    auto* visibility = scene->try_get<Visibility>(*entity);
+    if (!visibility || !visibility->visible || visibility->occluded)
+      continue;
+
+    auto role = scene->role_of(*entity);
+    auto is_lock = role == SceneRole::SessionLock;
+    if (seat_state().locked != is_lock)
+      continue;
+
+    auto* node = scene->try_get<SceneNode>(*entity);
+    auto* content = scene->try_get<SurfaceContent>(*entity);
+    if (!node || !content)
+      continue;
+
+    double sx, sy;
+
+    auto& bounds = node->bounds;
+    if (bounds.width <= 0 || bounds.height <= 0)
+      continue;
+    auto scale_x = content->geometry.width > 0
+      ? bounds.width / static_cast<double>(content->geometry.width)
+      : 1.0;
+    auto scale_y = content->geometry.height > 0
+      ? bounds.height / static_cast<double>(content->geometry.height)
+      : 1.0;
+
+    if (role == SceneRole::Toplevel) {
+      auto* toplevel = registry_of(world).try_get<Toplevel>(*entity);
+      if (!toplevel || !toplevel->mapped())
+        continue;
+
+      auto local_x = (lx - bounds.x) / scale_x;
+      auto local_y = (ly - bounds.y) / scale_y;
+
+      // Input method popups sit above the regular xdg surface tree.
+      auto& text_input = text_input_state();
+      for (auto popup = text_input.popups.rbegin();
+           popup != text_input.popups.rend();
+           ++popup) {
+        if ((*popup)->parent != toplevel->entity)
+          continue;
+        auto* popup_surface = (*popup)->popup_surface->surface;
+        if (!popup_surface->mapped)
+          continue;
+        auto& geometry = (*popup)->geometry;
+        auto* surface = wlr_surface_surface_at(
+          popup_surface,
+          local_x - geometry.x,
+          local_y - geometry.y,
+          &sx,
+          &sy
+        );
+        if (surface)
+          return make_client(surface, sx, sy);
+      }
+
+      auto* xdg_surface = toplevel->handle->base;
+      auto* surface = wlr_xdg_surface_surface_at(
+        xdg_surface,
+        local_x + content->geometry.x,
+        local_y + content->geometry.y,
+        &sx,
+        &sy
+      );
+      if (surface)
+        return make_client(surface, sx, sy);
+    } else if (role == SceneRole::LayerShell) {
+      auto* layer_shell = registry_of(world).try_get<LayerShell>(*entity);
+      if (
+        !layer_shell || !layer_shell->surface
+        || !layer_shell->surface->surface->mapped
+      )
+        continue;
+
+      auto* surface = wlr_layer_surface_v1_surface_at(
+        layer_shell->surface,
+        (lx - bounds.x) / scale_x,
+        (ly - bounds.y) / scale_y,
+        &sx,
+        &sy
+      );
+      if (surface)
+        return make_client(surface, sx, sy);
+    } else if (role == SceneRole::SessionLock) {
+      auto* session_lock =
+        registry_of(world).try_get<SessionLockSurface>(*entity);
+      if (
+        !session_lock || !session_lock->surface
+        || !session_lock->surface->surface->mapped
+      )
+        continue;
+
+      auto* surface = wlr_surface_surface_at(
+        session_lock->surface->surface,
+        (lx - bounds.x) / scale_x,
+        (ly - bounds.y) / scale_y,
+        &sx,
+        &sy
+      );
+      if (surface)
+        return make_client(surface, sx, sy);
+    }
+  }
+
+  return {};
+}
 } // namespace ura

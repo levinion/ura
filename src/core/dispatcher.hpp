@@ -14,18 +14,18 @@
 #include <chrono>
 #include <string>
 #include <utility>
-#include "core/hierro_status.hpp"
+#include <hierro/core/status.hpp>
 
 namespace ura {
 
 template<int MAXEVENTS>
 class Dispatcher {
 public:
-  static StatusOr<std::unique_ptr<Dispatcher<MAXEVENTS>>> init() {
+  static hierro::StatusOr<std::unique_ptr<Dispatcher<MAXEVENTS>>> init() {
     auto dispatcher = std::make_unique<Dispatcher<MAXEVENTS>>();
     dispatcher->fd = epoll_create1(0);
     if (dispatcher->fd == -1) {
-      return IoError(
+      return hierro::IoError(
         "epoll_create1 failed: " + std::string(std::strerror(errno))
       );
     }
@@ -38,10 +38,10 @@ public:
       close(this->fd);
   }
 
-  Status init_wakeup() {
+  hierro::Status init_wakeup() {
     this->wakeup_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (this->wakeup_fd == -1) {
-      return IoError(
+      return hierro::IoError(
         "eventfd failed: " + std::string(std::strerror(errno))
       );
     }
@@ -65,35 +65,37 @@ public:
     (void)write(this->wakeup_fd, &value, sizeof(value));
   }
 
-  Status dispatch() {
+  hierro::Status dispatch() {
     int nfds = epoll_wait(this->fd, this->events.data(), MAXEVENTS, -1);
     if (nfds == -1) {
       if (errno == EINTR)
-        return Ok();
-      return IoError("epoll_wait failed: " + std::string(std::strerror(errno)));
+        return hierro::Ok();
+      return hierro::IoError(
+        "epoll_wait failed: " + std::string(std::strerror(errno))
+      );
     }
     for (int i = 0; i < nfds; i++) {
       auto current_fd = this->events[i].data.fd;
       if (this->tasks.contains(current_fd)) {
         auto task = this->tasks[current_fd];
         if (!task())
-          return Internal("event-loop task failed");
+          return hierro::Internal("event-loop task failed");
       }
     }
-    return Ok();
+    return hierro::Ok();
   }
 
-  Status add_task(int fd, std::function<bool()> callback) {
+  hierro::Status add_task(int fd, std::function<bool()> callback) {
     epoll_event event {};
     event.events = EPOLLIN;
     event.data.fd = fd;
     if (epoll_ctl(this->fd, EPOLL_CTL_ADD, fd, &event) == -1) {
-      return IoError(
+      return hierro::IoError(
         "epoll_ctl(EPOLL_CTL_ADD) failed: " + std::string(std::strerror(errno))
       );
     }
     this->tasks[fd] = std::move(callback);
-    return Ok();
+    return hierro::Ok();
   }
 
   void remove_task(int fd) {

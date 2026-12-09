@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+
+#include <entt/entt.hpp>
 #include <string>
 #include <vector>
 
 #include "render/effect.hpp"
 #include "scene/animation.hpp"
+#include "core/wlr_fwd.hpp"
 #include "util/rect.hpp"
 #include "util/tag.hpp"
 
@@ -230,6 +233,59 @@ enum class DirtyFlag : uint32_t {
 
 struct DirtyState {
   uint32_t flags = static_cast<uint32_t>(DirtyFlag::None);
+};
+
+// Public mirror of enum zwlr_layer_shell_v1_layer. Keeping the enum local
+// avoids including the generated protocol header from a public header.
+enum class LayerShellLayer : uint32_t {
+  Background = 0,
+  Bottom = 1,
+  Top = 2,
+  Overlay = 3,
+};
+
+enum SceneLayer {
+  Clear = -50,
+  Background = 0,
+  Bottom = 50,
+  Normal = 100,
+  Top = 150,
+  Floating = 200,
+  Fullscreen = 250,
+  PopupLayer = 300,
+  Overlay = 350,
+  LockScreen = 400
+};
+
+struct OutputLayoutChangedEvent {};
+
+// Immediate scene notification. Observers schedule damage and wake outputs
+// synchronously so a mutation made from a Wayland callback is never lost.
+struct SceneDirtyEvent {};
+
+// A visual-only change (bounds, opacity, effect). It damages the union of the
+// old and new rectangles instead of rebuilding every output.
+struct VisualBoundsChangedEvent {
+  entt::entity entity = entt::null;
+  Rect<double> previous;
+  Rect<double> current;
+};
+
+// Deferred output wake request. The PostUpdate wake system coalesces duplicate
+// requests before touching the wlr output frame clock.
+struct OutputFrameRequestedEvent {
+  entt::entity output = entt::null;
+};
+
+// Emitted when a detached close-animation node has finished sampling. The
+// cleanup system processes it after the final visual frame was rendered.
+struct CloseAnimationFinishedEvent {
+  entt::entity entity = entt::null;
+};
+
+// Thin notification from a tracked wl_surface commit listener.
+struct SurfaceCommittedEvent {
+  wlr_surface* surface = nullptr;
 };
 
 } // namespace ura

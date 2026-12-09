@@ -6,8 +6,8 @@
 
 #include "render/renderer.hpp"
 #include "render/effect.hpp"
-#include "frame/renderer.hpp"
-#include "internal/wlr_headers.hpp"
+#include "render/frame_renderer.hpp"
+#include "core/wlr_headers.hpp"
 
 extern "C" {
 #include <drm_fourcc.h>

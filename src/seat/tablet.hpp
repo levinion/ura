@@ -2,7 +2,7 @@
 
 #include "core/entity.hpp"
 #include "core/world_context.hpp"
-#include "wlr_fwd.hpp"
+#include "core/wlr_fwd.hpp"
 #include "core/wlr.hpp"
 
 namespace ura {

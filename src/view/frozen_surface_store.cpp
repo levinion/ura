@@ -3,8 +3,8 @@
 #include "core/entity.hpp"
 #include "render/renderer.hpp"
 #include "scene/scene.hpp"
-#include "scene/events.hpp"
-#include "internal/wlr_headers.hpp"
+#include "scene/components.hpp"
+#include "core/wlr_headers.hpp"
 
 namespace ura {
 
@@ -112,7 +112,7 @@ void FrozenSurfaceStore::destroy_scene_entity(
   hierro::World& world,
   entt::entity entity
 ) {
-  auto& registry = world.registry();
+  auto& registry = registry_of(world);
   if (!registry.valid(entity))
     return;
   if (auto* target = registry.try_get<RenderTarget>(entity))

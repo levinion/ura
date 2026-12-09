@@ -45,3 +45,15 @@ T* try_resource() {
 }
 
 } // namespace ura
+
+namespace ura {
+
+inline entt::registry& registry_of(hierro::World& value) {
+  return value.registry();
+}
+
+inline const entt::registry& registry_of(const hierro::World& value) {
+  return value.registry();
+}
+
+} // namespace ura

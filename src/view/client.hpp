@@ -4,8 +4,9 @@
 #include <utility>
 
 #include <entt/entt.hpp>
+#include <hierro/core/world.hpp>
 
-#include "wlr_fwd.hpp"
+#include "core/wlr_fwd.hpp"
 #include "view/toplevel.hpp"
 
 namespace ura {
@@ -33,6 +34,8 @@ public:
 
   static Client from(wlr_surface* surface);
   static Client from(entt::entity entity);
+  static std::optional<Client> foreground(hierro::World& world);
+  static std::optional<Client> at(hierro::World& world, double lx, double ly);
 
   static Client null() {
     return Client {};

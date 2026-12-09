@@ -1,8 +1,8 @@
 #include <cstdio>
 
-#include "frame/renderer.hpp"
+#include "render/frame_renderer.hpp"
 #include "render/renderer.hpp"
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"
 
 extern "C" {
 #include <drm_fourcc.h>

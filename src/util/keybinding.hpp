@@ -7,11 +7,24 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include "util/modifier.hpp"
 #include "util/string.hpp"
 #include <linux/input-event-codes.h>
 
 namespace ura::util {
+
+// Stable modifier bits used by the keybinding parser. The numeric values match
+// enum wlr_keyboard_modifier; keeping them here avoids exposing
+// <wlr/types/wlr_keyboard.h> through a public header.
+enum Modifier : uint32_t {
+  ModifierShift = 1u << 0,
+  ModifierCaps = 1u << 1,
+  ModifierCtrl = 1u << 2,
+  ModifierAlt = 1u << 3,
+  ModifierMod2 = 1u << 4,
+  ModifierMod3 = 1u << 5,
+  ModifierLogo = 1u << 6,
+  ModifierMod5 = 1u << 7,
+};
 
 enum KeybindingDeviceType : uint32_t {
   Keyboard = 0u,
@@ -89,14 +102,11 @@ inline std::optional<uint64_t> get_keybinding_id(std::string_view pattern) {
     else if (key == "wheelup")
       sym = KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelUp;
     else if (key == "wheeldown")
-      sym =
-        KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelDown;
+      sym = KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelDown;
     else if (key == "wheelleft")
-      sym =
-        KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelLeft;
+      sym = KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelLeft;
     else if (key == "wheelright")
-      sym =
-        KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelRight;
+      sym = KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelRight;
     else
       return {};
   }

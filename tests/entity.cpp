@@ -5,7 +5,7 @@
 
 #include <hierro/core/world.hpp>
 
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"
 #include "seat/keyboard.hpp"
 #include "seat/pointer.hpp"
 #include "seat/tablet.hpp"
@@ -20,54 +20,54 @@ namespace {
 bool test_identity() {
   hierro::World world;
   auto toplevel_entity = ura::spawn_lua_entity(world);
-  world.registry().emplace<ura::Toplevel>(toplevel_entity);
+  ura::registry_of(world).emplace<ura::Toplevel>(toplevel_entity);
   auto toplevel_id = ura::to_id(toplevel_entity);
 
   auto output_entity = ura::spawn_lua_entity(world);
   ura::Output output_component;
   output_component.name = "output-1";
-  world.registry().emplace<ura::Output>(
+  ura::registry_of(world).emplace<ura::Output>(
     output_entity,
     std::move(output_component)
   );
   auto output_id = ura::to_id(output_entity);
 
   auto layer_entity = ura::spawn_lua_entity(world);
-  world.registry().emplace<ura::LayerShell>(layer_entity);
+  ura::registry_of(world).emplace<ura::LayerShell>(layer_entity);
   auto popup_entity = ura::spawn_lua_entity(world);
-  world.registry().emplace<ura::Popup>(popup_entity);
+  ura::registry_of(world).emplace<ura::Popup>(popup_entity);
   auto lock_entity = ura::spawn_lua_entity(world);
-  world.registry().emplace<ura::SessionLockSurface>(lock_entity);
+  ura::registry_of(world).emplace<ura::SessionLockSurface>(lock_entity);
 
   return toplevel_entity != entt::null && output_entity != entt::null
     && toplevel_id != 0 && output_id != 0 && toplevel_id != output_id
-    && world.registry().valid(toplevel_entity)
-    && world.registry().valid(ura::from_id(toplevel_id))
-    && world.registry().all_of<ura::Toplevel>(toplevel_entity)
-    && world.registry().all_of<ura::Toplevel>(ura::from_id(toplevel_id))
-    && world.registry().all_of<ura::Output>(output_entity)
-    && world.registry().all_of<ura::LayerShell>(layer_entity)
-    && world.registry().all_of<ura::Popup>(popup_entity)
-    && world.registry().all_of<ura::SessionLockSurface>(lock_entity)
+    && ura::registry_of(world).valid(toplevel_entity)
+    && ura::registry_of(world).valid(ura::from_id(toplevel_id))
+    && ura::registry_of(world).all_of<ura::Toplevel>(toplevel_entity)
+    && ura::registry_of(world).all_of<ura::Toplevel>(ura::from_id(toplevel_id))
+    && ura::registry_of(world).all_of<ura::Output>(output_entity)
+    && ura::registry_of(world).all_of<ura::LayerShell>(layer_entity)
+    && ura::registry_of(world).all_of<ura::Popup>(popup_entity)
+    && ura::registry_of(world).all_of<ura::SessionLockSurface>(lock_entity)
     && ura::from_id(0) == entt::null && ura::from_id(1ull << 40) == entt::null;
 }
 
 bool test_stale_handle() {
   hierro::World world;
   auto first_entity = ura::spawn_lua_entity(world);
-  world.registry().emplace<ura::Toplevel>(first_entity);
+  ura::registry_of(world).emplace<ura::Toplevel>(first_entity);
   auto first_id = ura::to_id(first_entity);
 
   ura::destroy_entity(world, first_entity);
-  auto invalidated = !world.registry().valid(first_entity)
-    && !world.registry().valid(ura::from_id(first_id));
+  auto invalidated = !ura::registry_of(world).valid(first_entity)
+    && !ura::registry_of(world).valid(ura::from_id(first_id));
 
   auto second_entity = ura::spawn_lua_entity(world);
-  world.registry().emplace<ura::Toplevel>(second_entity);
+  ura::registry_of(world).emplace<ura::Toplevel>(second_entity);
   auto second_id = ura::to_id(second_entity);
 
   return invalidated && second_id != first_id
-    && world.registry().all_of<ura::Toplevel>(ura::from_id(second_id));
+    && ura::registry_of(world).all_of<ura::Toplevel>(ura::from_id(second_id));
 }
 
 bool test_userdata() {
@@ -94,7 +94,7 @@ bool test_userdata() {
 
   ura::destroy_entity(world, entity);
   auto destroyed = ura::lua_userdata(world, id);
-  return !world.registry().valid(ura::from_id(id)) && !destroyed.valid();
+  return !ura::registry_of(world).valid(ura::from_id(id)) && !destroyed.valid();
 }
 
 bool test_entity_userdata_bridge() {
@@ -120,7 +120,7 @@ bool test_role_components() {
   ura::Output output_component;
   output_component.name = "DP-1";
   auto output = world.spawn(std::move(output_component));
-  world.registry().emplace<ura::OutputTags>(output);
+  ura::registry_of(world).emplace<ura::OutputTags>(output);
   auto layer = world.spawn(ura::LayerShell {});
   auto popup = world.spawn(ura::Popup {});
   auto lock = world.spawn(ura::SessionLockSurface {});
@@ -128,7 +128,7 @@ bool test_role_components() {
   auto pointer = world.spawn(ura::Pointer {});
   auto tablet = world.spawn(ura::Tablet {});
 
-  auto& registry = world.registry();
+  auto& registry = ura::registry_of(world);
   return registry.all_of<ura::Output, ura::OutputTags>(output)
     && registry.all_of<ura::LayerShell>(layer)
     && registry.all_of<ura::Popup>(popup)

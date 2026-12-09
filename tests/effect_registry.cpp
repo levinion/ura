@@ -1,7 +1,7 @@
 #include "render/effect_registry.hpp"
 
 #include <iostream>
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"
 
 int main() {
   ura::EffectRegistry registry;

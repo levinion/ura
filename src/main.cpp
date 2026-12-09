@@ -1,4 +1,4 @@
-#include "plugins/plugins.hpp"
+#include "core/app.hpp"
 #include "core/log.hpp"
 
 #include <cstdint>
@@ -8,7 +8,7 @@
 #include <cxxopts.hpp>
 #include <hierro/core/app.hpp>
 
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"
 
 int main(int argc, char** argv) {
   if (argc > 1 && !std::string(argv[1]).starts_with('-')) {

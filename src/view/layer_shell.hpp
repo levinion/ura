@@ -8,9 +8,9 @@
 #include <hierro/core/world.hpp>
 
 #include "util/rect.hpp"
-#include "scene/layer.hpp"
-#include "wlr_fwd.hpp"
-#include "core/entity_view.hpp"
+#include "scene/components.hpp"
+#include "core/wlr_fwd.hpp"
+#include "core/entity.hpp"
 #include "core/wlr.hpp"
 
 namespace ura {
@@ -58,6 +58,27 @@ namespace layer_shell {
 class LayerShellView: public EntityView {
 public:
   using EntityView::EntityView;
+
+  static std::vector<entt::entity> all(hierro::World& world) {
+    std::vector<entt::entity> result;
+    for (auto entity : registry_of(world).view<LayerShell>())
+      result.push_back(entity);
+    return result;
+  }
+
+  static int z_index(LayerShellLayer type) {
+    switch (type) {
+      case LayerShellLayer::Background:
+        return SceneLayer::Background;
+      case LayerShellLayer::Bottom:
+        return SceneLayer::Bottom;
+      case LayerShellLayer::Overlay:
+        return SceneLayer::Overlay;
+      case LayerShellLayer::Top:
+        return SceneLayer::Top;
+    }
+    return SceneLayer::Normal;
+  }
 
   static LayerShellView
   spawn(hierro::World& world, wlr_layer_surface_v1* surface) {

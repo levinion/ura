@@ -55,16 +55,6 @@ pkg_check_modules(PIXMAN REQUIRED IMPORTED_TARGET pixman-1)
 pkg_check_modules(GDK_PIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
 pkg_check_modules(SHADERC REQUIRED IMPORTED_TARGET shaderc)
 
-find_package(entt CONFIG QUIET)
-find_path(ENTT_INCLUDE_DIR entt/entt.hpp REQUIRED)
-if(TARGET EnTT::EnTT)
-  set(URA_ENTT_TARGET EnTT::EnTT)
-else()
-  add_library(ura_entt INTERFACE)
-  target_include_directories(ura_entt SYSTEM INTERFACE ${ENTT_INCLUDE_DIR})
-  set(URA_ENTT_TARGET ura_entt)
-endif()
-
 find_package(glaze CONFIG QUIET)
 find_path(GLAZE_INCLUDE_DIR glaze/glaze.hpp REQUIRED)
 if(TARGET glaze::glaze)
@@ -137,7 +127,6 @@ set(URA_LINK_LIBRARIES
   ${URA_HIERRO_TARGETS}
   Vulkan::Vulkan
   Threads::Threads
-  ${URA_ENTT_TARGET}
   ${URA_GLAZE_TARGET}
   ${URA_SOL2_TARGET}
 )
@@ -154,6 +143,7 @@ function(ura_apply_common_options target)
     "WLR_USE_UNSTABLE"
     "HIERRO_NO_SHORT_MACROS"
     "CXXOPTS_NO_EXCEPTIONS"
+    "SOL_NO_LUA_HPP=1"
     "VULKAN_HPP_NO_EXCEPTIONS"
   )
   target_compile_options(${target} PRIVATE
@@ -229,6 +219,8 @@ file(GLOB_RECURSE URA_APP_SOURCES CONFIGURE_DEPENDS
 file(GLOB_RECURSE URA_RENDER_SOURCES CONFIGURE_DEPENDS
   ${CMAKE_CURRENT_SOURCE_DIR}/src/render/*.cpp
 )
+list(FILTER URA_RENDER_SOURCES EXCLUDE REGEX
+  "/src/render/(render_plugin|frame_plugin)\\.cpp$")
 
 set(URA_PLUGIN_SOURCES ${URA_APP_SOURCES})
 list(REMOVE_ITEM URA_PLUGIN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)

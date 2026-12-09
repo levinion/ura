@@ -1,21 +1,23 @@
-#include "protocols/protocols.hpp"
+#include "view/protocols.hpp"
 #include "seat/cursor.hpp"
 #include <wayland-server-protocol.h>
 #include <chrono>
 #include "util/keybinding.hpp"
 #include "view/client.hpp"
 #include "core/wlr.hpp"
-#include "core/runtime_state.hpp"
+#include "core/app.hpp"
 #include "seat/seat.hpp"
-#include "core/lua.hpp"
-#include "core/wayland_state.hpp"
-#include "internal/wlr_headers.hpp"
-#include "frame/plugin.hpp"
-#include "view/view_queries.hpp"
-#include "protocols/protocols.hpp"
+#include "lua/lua.hpp"
+#include "core/app.hpp"
+#include "core/wlr_headers.hpp"
+#include "render/frame_plugin.hpp"
+#include "view/client.hpp"
+#include "view/layer_shell.hpp"
+#include "view/toplevel.hpp"
+#include "view/protocols.hpp"
 #include "seat/seat.hpp"
-#include "core/lua.hpp"
-#include "protocols/protocols.hpp"
+#include "lua/lua.hpp"
+#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -165,7 +167,7 @@ void CursorState::process_motion(
   auto seat = seat_state().seat;
 
   // get foreground surface
-  auto client = foreground_client(world());
+  auto client = Client::foreground(world());
   auto surface = client ? client.value().surface : nullptr;
 
   // send enter if move to another surface
@@ -210,7 +212,7 @@ void CursorState::process_motion(
   // focus if move to another surface
   if (focus_follow_mouse) {
     auto callback = [=]() {
-      auto client = foreground_client(world());
+      auto client = Client::foreground(world());
       auto surface = client ? client.value().surface : nullptr;
       if (surface == seat_state().seat->keyboard_state.focused_surface)
         return;
@@ -293,7 +295,7 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
     lua_state().lua->get_option<bool>("focus_follow_mouse").value_or(true);
   // only works when focus_follow_mouse is disabled
   if (!focus_follow_mouse && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    auto client = foreground_client(world());
+    auto client = Client::foreground(world());
     // unfocus if there's no surface under cursor
     if ((!client || !client.value().surface)) {
       seat_state().unfocus();
@@ -426,11 +428,11 @@ namespace cursor {
 } // namespace ura
 
 #include "seat/seat.hpp"
-#include "protocols/protocols.hpp"
+#include "view/protocols.hpp"
 #include "seat/cursor.hpp"
 #include "seat/seat.hpp"
-#include "internal/wlr_headers.hpp"
-#include "protocols/protocols.hpp"
+#include "core/wlr_headers.hpp"
+#include "view/protocols.hpp"
 
 namespace ura {
 

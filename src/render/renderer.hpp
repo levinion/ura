@@ -3,7 +3,7 @@
 #include <cstddef>
 
 #include "core/world_context.hpp"
-#include "wlr_fwd.hpp"
+#include "core/wlr_fwd.hpp"
 
 namespace ura {
 struct EffectInstance;

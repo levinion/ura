@@ -18,21 +18,21 @@ entt::entity from_id(uint64_t id) {
 }
 
 entt::entity spawn_lua_entity(hierro::World& world) {
-  auto entity = world.registry().create();
-  world.registry().emplace<LuaUserdata>(entity);
+  auto entity = registry_of(world).create();
+  registry_of(world).emplace<LuaUserdata>(entity);
   return entity;
 }
 
 void destroy_entity(hierro::World& world, entt::entity entity) {
-  if (entity != entt::null && world.registry().valid(entity))
-    world.registry().destroy(entity);
+  if (entity != entt::null && registry_of(world).valid(entity))
+    registry_of(world).destroy(entity);
 }
 
 flexible::object lua_userdata(hierro::World& world, uint64_t id) {
   auto entity = from_id(id);
-  if (entity == entt::null || !world.registry().valid(entity))
+  if (entity == entt::null || !registry_of(world).valid(entity))
     return {};
-  auto* data = world.registry().try_get<LuaUserdata>(entity);
+  auto* data = registry_of(world).try_get<LuaUserdata>(entity);
   return data ? data->value : flexible::object {};
 }
 
@@ -42,13 +42,13 @@ void set_lua_userdata(
   flexible::object value
 ) {
   auto entity = from_id(id);
-  if (entity == entt::null || !world.registry().valid(entity))
+  if (entity == entt::null || !registry_of(world).valid(entity))
     return;
-  if (auto* data = world.registry().try_get<LuaUserdata>(entity)) {
+  if (auto* data = registry_of(world).try_get<LuaUserdata>(entity)) {
     data->value = value;
     return;
   }
-  world.registry().emplace<LuaUserdata>(entity, value);
+  registry_of(world).emplace<LuaUserdata>(entity, value);
 }
 
 } // namespace ura

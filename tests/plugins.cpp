@@ -3,20 +3,20 @@
 #include <string>
 #include <sys/stat.h>
 
-#include "plugins/plugins.hpp"
-#include "frame/plugin.hpp"
-#include "frame/plan.hpp"
+#include "core/app.hpp"
+#include "render/frame_plugin.hpp"
+#include "render/frame_plan.hpp"
 
 #include <hierro/core/app.hpp>
 
 #include "core/entity.hpp"
 #include "core/ipc.hpp"
-#include "core/lua.hpp"
-#include "core/runtime_state.hpp"
+#include "lua/lua.hpp"
+#include "core/app.hpp"
 #include "core/world_context.hpp"
 #include "scene/animation_system.hpp"
-#include "scene/events.hpp"
-#include "frame/profiler.hpp"
+#include "scene/components.hpp"
+#include "render/frame_profiler.hpp"
 #include "scene/scene.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/layer_shell.hpp"
@@ -32,7 +32,7 @@
 #include "seat/tablet.hpp"
 #include "seat/text_input.hpp"
 #include "view/toplevel.hpp"
-#include "core/wayland_state.hpp"
+#include "core/app.hpp"
 
 namespace {
 
@@ -100,7 +100,7 @@ bool test_required_components(hierro::World& world) {
   auto layer = world.spawn(ura::LayerShell {});
   auto lock = world.spawn(ura::SessionLockSurface {});
 
-  auto& registry = world.registry();
+  auto& registry = ura::registry_of(world);
   bool complete = registry.all_of<
                     ura::WindowLayout,
                     ura::SceneNode,

@@ -8,7 +8,7 @@
 #include "core/wlr.hpp"
 #include "core/world_context.hpp"
 #include "util/rect.hpp"
-#include "wlr_fwd.hpp"
+#include "core/wlr_fwd.hpp"
 
 namespace ura {
 

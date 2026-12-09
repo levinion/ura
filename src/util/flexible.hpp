@@ -2,13 +2,9 @@
 
 #include <cassert>
 #include <optional>
-#include <sol/forward.hpp>
-#include <sol/object.hpp>
-#include <sol/state.hpp>
-#include <sol/types.hpp>
+#include <sol/sol.hpp>
 #include <string_view>
 #include <vector>
-#include <sol/sol.hpp>
 #include "util/json.hpp"
 #include "util/string.hpp"
 

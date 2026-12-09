@@ -67,7 +67,7 @@ add_test(NAME ura-animation-rotation COMMAND ura-animation-tests rotation)
 
 ura_add_test_executable(ura-frame-planner-tests
   ${URA_TEST_SOURCE_DIR}/frame_planner.cpp
-  ${PROJECT_SOURCE_DIR}/src/frame/planner.cpp
+  ${PROJECT_SOURCE_DIR}/src/render/frame_planner.cpp
 )
 add_test(NAME ura-frame-planner COMMAND ura-frame-planner-tests)
 
@@ -88,7 +88,7 @@ set_tests_properties(
 
 ura_add_test_executable(ura-hierro-renderer-tests
   ${URA_TEST_SOURCE_DIR}/hierro_renderer.cpp
-  ${PROJECT_SOURCE_DIR}/src/frame/renderer.cpp
+  ${PROJECT_SOURCE_DIR}/src/render/frame_renderer.cpp
   ${URA_RENDER_SOURCES}
   ${URA_SHADER_HEADER}
 )
@@ -97,7 +97,7 @@ set_tests_properties(ura-hierro-renderer PROPERTIES TIMEOUT 120)
 
 ura_add_test_executable(ura-frame-renderer-tests
   ${URA_TEST_SOURCE_DIR}/frame_renderer.cpp
-  ${PROJECT_SOURCE_DIR}/src/frame/renderer.cpp
+  ${PROJECT_SOURCE_DIR}/src/render/frame_renderer.cpp
   ${URA_RENDER_SOURCES}
   ${URA_SHADER_HEADER}
 )

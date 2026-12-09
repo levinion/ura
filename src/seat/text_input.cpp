@@ -1,7 +1,7 @@
 #include "seat/text_input.hpp"
 #include <algorithm>
-#include "internal/wlr_headers.hpp"
-#include "protocols/protocols.hpp"
+#include "core/wlr_headers.hpp"
+#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -86,9 +86,9 @@ namespace text_input {
 
 } // namespace ura
 
-#include "core/runtime_state.hpp"
+#include "core/app.hpp"
 #include "seat/seat.hpp"
-#include "protocols/protocols.hpp"
+#include "view/protocols.hpp"
 #include <wayland-util.h>
 #include <algorithm>
 #include "core/wlr.hpp"
@@ -96,10 +96,12 @@ namespace text_input {
 #include "seat/seat.hpp"
 #include "view/client.hpp"
 #include "view/output.hpp"
-#include "internal/wlr_headers.hpp"
-#include "frame/plugin.hpp"
-#include "view/view_queries.hpp"
-#include "protocols/protocols.hpp"
+#include "core/wlr_headers.hpp"
+#include "render/frame_plugin.hpp"
+#include "view/client.hpp"
+#include "view/layer_shell.hpp"
+#include "view/toplevel.hpp"
+#include "view/protocols.hpp"
 
 // TEXT INPUT V3
 namespace ura {
@@ -205,7 +207,7 @@ void on_new_input_method(wlr_input_method_v2* input_method) {
       popup->popup_surface = popup_surface;
       popup->popup_surface->data = popup;
 
-      auto focused = foreground_client(world());
+      auto focused = Client::foreground(world());
       if (!focused || focused->type != SurfaceType::Toplevel) {
         delete popup;
         return;
@@ -249,7 +251,7 @@ void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
   if (client.type != SurfaceType::Toplevel)
     return;
   auto parent_entity = client.entity;
-  auto* parent = world().registry().try_get<Toplevel>(parent_entity);
+  auto* parent = registry_of(world()).try_get<Toplevel>(parent_entity);
   if (!parent)
     return;
   auto cursor_rect = text_input->current.cursor_rectangle;

@@ -5,8 +5,8 @@
 #include <vector>
 
 #include "scene/scene.hpp"
-#include "scene/events.hpp"
-#include "internal/wlr_headers.hpp"
+#include "scene/components.hpp"
+#include "core/wlr_headers.hpp"
 
 namespace ura {
 

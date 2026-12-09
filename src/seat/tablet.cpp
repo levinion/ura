@@ -1,12 +1,12 @@
-#include "protocols/protocols.hpp"
+#include "view/protocols.hpp"
 #include "seat/tablet.hpp"
 #include "seat/seat.hpp"
-#include "protocols/protocols.hpp"
-#include "core/runtime_state.hpp"
+#include "view/protocols.hpp"
+#include "core/app.hpp"
 #include "seat/seat.hpp"
 #include "core/wlr.hpp"
-#include "internal/wlr_headers.hpp"
-#include "protocols/protocols.hpp"
+#include "core/wlr_headers.hpp"
+#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -52,25 +52,27 @@ void Tablet::init(wlr_input_device* device) {
 namespace tablet {
   void
   init(hierro::World& world, entt::entity entity, wlr_input_device* device) {
-    world.registry().get<Tablet>(entity).init(device);
+    registry_of(world).get<Tablet>(entity).init(device);
   }
 } // namespace tablet
 
 } // namespace ura
 
-#include "protocols/protocols.hpp"
+#include "view/protocols.hpp"
 #include "core/entity.hpp"
 #include <utility>
 #include "core/wlr.hpp"
 #include "seat/seat.hpp"
-#include "core/runtime_state.hpp"
+#include "core/app.hpp"
 #include "seat/seat.hpp"
 #include "seat/tablet.hpp"
 #include "view/client.hpp"
-#include "internal/wlr_headers.hpp"
-#include "frame/plugin.hpp"
-#include "view/view_queries.hpp"
-#include "protocols/protocols.hpp"
+#include "core/wlr_headers.hpp"
+#include "render/frame_plugin.hpp"
+#include "view/client.hpp"
+#include "view/layer_shell.hpp"
+#include "view/toplevel.hpp"
+#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -112,7 +114,7 @@ void on_tablet_axis(wlr_tablet_tool_axis_event* event) {
 
 void on_tablet_proximity(wlr_tablet_tool_proximity_event* event) {
   auto entity = entity_from_userdata(event->tablet->data);
-  auto* tablet = world().registry().try_get<Tablet>(entity);
+  auto* tablet = registry_of(world()).try_get<Tablet>(entity);
   if (!tablet || !tablet->tablet_v2)
     return;
   auto* tablet_v2 = tablet->tablet_v2;
@@ -126,7 +128,7 @@ void on_tablet_proximity(wlr_tablet_tool_proximity_event* event) {
   auto tool = static_cast<wlr_tablet_v2_tablet_tool*>(event->tool->data);
   switch (event->state) {
     case WLR_TABLET_TOOL_PROXIMITY_IN: {
-      auto client = foreground_client(world());
+      auto client = Client::foreground(world());
       if (!client)
         return;
       wlr_tablet_v2_tablet_tool_notify_proximity_in(
@@ -143,7 +145,7 @@ void on_tablet_proximity(wlr_tablet_tool_proximity_event* event) {
 }
 
 void on_tablet_destroy(entt::entity entity) {
-  if (auto* tablet = world().registry().try_get<Tablet>(entity))
+  if (auto* tablet = registry_of(world()).try_get<Tablet>(entity))
     tablet->listeners = wlr::SignalGroup {};
   destroy_entity(world(), entity);
 }

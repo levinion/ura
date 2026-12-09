@@ -1,7 +1,7 @@
-#include "frame/planner.hpp"
+#include "render/frame_planner.hpp"
 
 #include <iostream>
-#include "internal/wlr_headers.hpp"
+#include "core/wlr_headers.hpp"
 
 namespace {
 

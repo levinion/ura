@@ -1,9 +1,9 @@
 #pragma once
 
 #include "core/entity.hpp"
-#include "core/entity_view.hpp"
+#include "core/entity.hpp"
 #include "scene/components.hpp"
-#include "wlr_fwd.hpp"
+#include "core/wlr_fwd.hpp"
 #include "util/rect.hpp"
 #include "util/tag.hpp"
 #include <array>
@@ -282,6 +282,13 @@ namespace toplevel {
 class ToplevelView: public EntityView {
 public:
   using EntityView::EntityView;
+
+  static std::vector<Toplevel*> all(hierro::World& world) {
+    std::vector<Toplevel*> result;
+    auto view = registry_of(world).view<Toplevel>();
+    for (auto entity : view) result.push_back(&view.get<Toplevel>(entity));
+    return result;
+  }
 
   static ToplevelView spawn(hierro::World& world, wlr_xdg_toplevel* handle) {
     return ToplevelView(world, toplevel::spawn(world, handle));
