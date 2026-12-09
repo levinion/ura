@@ -10,7 +10,10 @@
 #include "scene/scene.hpp"
 #include "view/frame_scheduling.hpp"
 #include "view/frozen_surface_store.hpp"
-#include "view/output_registry.hpp"
+#include "view/layer_shell.hpp"
+#include "view/output.hpp"
+#include "view/popup.hpp"
+#include "view/session_lock.hpp"
 #include "view/surface_tracker.hpp"
 
 namespace ura {
@@ -38,6 +41,10 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   world.register_required<WindowLayout, SceneNode>();
   world.register_required<WindowLayout, SurfaceContent>();
   world.register_required<WindowLayout, WindowTags>();
+  world.register_required<Output, OutputTags>();
+  world.register_required<Output, OutputRenderState>();
+  world.register_required<LayerShell, WindowLayout>();
+  world.register_required<SessionLockSurface, SceneNode>();
 
   app.add_event<SceneDirtyEvent>();
   app.add_event<VisualBoundsChangedEvent>();
@@ -54,7 +61,7 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   world.ensure_resource<FrameEpoch>();
   world.ensure_resource<FrozenSurfaceStore>();
   world.ensure_resource<SurfaceTracker>(world);
-  world.ensure_resource<OutputRegistry>(world);
+  world.ensure_resource<OutputContextStore>();
 
   animations.set_destroy_callback([world = &world](entt::entity entity) {
     world->resource<FrozenSurfaceStore>().destroy_scene_entity(*world, entity);

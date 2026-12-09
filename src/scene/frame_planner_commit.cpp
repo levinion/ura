@@ -3,47 +3,51 @@
 #include <unordered_set>
 #include <vector>
 
-#include "view/output.hpp"
-#include "view/output_registry.hpp"
-#include "view/surface_tracker.hpp"
 #include "core/world_context.hpp"
 #include "internal/wlr_headers.hpp"
+#include "view/output.hpp"
+#include "view/surface_tracker.hpp"
 
 namespace ura {
 
-void UraFramePlanner::finish_plan(UraOutput* output, FramePlan& plan) {
+void UraFramePlanner::finish_plan(entt::entity output, FramePlan& plan) {
   auto state_it = this->outputs.find(output);
   if (state_it == this->outputs.end())
     return;
   auto& state = state_it->second;
+  auto& registry = world().registry();
+  auto* out = registry.try_get<Output>(output);
+  if (!out || !out->handle)
+    return;
 
   struct Candidate {
-    UraOutput* output;
+    entt::entity output;
     wlr_box box;
   };
 
   std::vector<Candidate> candidates;
-  candidates.reserve(world().resource<OutputRegistry>().outputs.size());
-  for (auto& [name, candidate] : world().resource<OutputRegistry>().outputs) {
-    if (!candidate->output || !candidate->output->enabled)
+  auto outputs = registry.view<Output>();
+  for (auto entity : outputs) {
+    auto& candidate = outputs.get<Output>(entity);
+    if (!candidate.handle || !candidate.handle->enabled)
       continue;
     candidates.push_back(
       Candidate {
-        .output = candidate,
-        .box = candidate->logical_geometry().to_wlr_box(),
+        .output = entity,
+        .box = output::logical_geometry(world(), entity).to_wlr_box(),
       }
     );
   }
 
-  auto primary_output_for_box = [&](const wlr_box& box) -> UraOutput* {
-    UraOutput* best = nullptr;
+  auto primary_output_for_box = [&](const wlr_box& box) -> entt::entity {
+    entt::entity best = entt::null;
     int best_area = 0;
     for (auto& candidate : candidates) {
       wlr_box intersection;
       if (!wlr_box_intersection(&intersection, &box, &candidate.box))
         continue;
       auto area = intersection.width * intersection.height;
-      if (!best || area > best_area) {
+      if (best == entt::null || area > best_area) {
         best = candidate.output;
         best_area = area;
       }
@@ -55,7 +59,7 @@ void UraFramePlanner::finish_plan(UraOutput* output, FramePlan& plan) {
   entered_surfaces.reserve(plan.surfaces.size());
 
   auto& tracker = world().resource<SurfaceTracker>();
-  auto scale = output->output ? output->output->scale : 1.f;
+  auto scale = out->handle->scale;
   for (auto& surface : plan.surfaces) {
     surface.primary_output = primary_output_for_box(surface.dst_box) == output;
     if (!surface.surface)
@@ -64,15 +68,15 @@ void UraFramePlanner::finish_plan(UraOutput* output, FramePlan& plan) {
     tracker.track_surface(surface.surface);
 
     bool newly_entered = !state.entered_surfaces.contains(surface.surface);
-    if (newly_entered && output->output)
-      wlr_surface_send_enter(surface.surface, output->output);
+    if (newly_entered && out->handle)
+      wlr_surface_send_enter(surface.surface, out->handle);
 
-    if (surface.primary_output && output->output) {
+    if (surface.primary_output && out->handle) {
       auto scale_it = state.notified_scales.find(surface.surface);
       if (
         scale_it == state.notified_scales.end() || scale_it->second != scale
       ) {
-        tracker.notify_scale(surface.surface, output->output->scale);
+        tracker.notify_scale(surface.surface, scale);
         state.notified_scales[surface.surface] = scale;
       }
     } else {
@@ -82,30 +86,32 @@ void UraFramePlanner::finish_plan(UraOutput* output, FramePlan& plan) {
     entered_surfaces.insert(surface.surface);
   }
 
-  if (output->output) {
+  if (out->handle) {
     for (auto* surface : state.entered_surfaces) {
       if (entered_surfaces.contains(surface))
         continue;
-      wlr_surface_send_leave(surface, output->output);
+      wlr_surface_send_leave(surface, out->handle);
       state.notified_scales.erase(surface);
     }
   }
   state.entered_surfaces = std::move(entered_surfaces);
 }
 
-void UraFramePlanner::reset_output(UraOutput* output) {
+void UraFramePlanner::reset_output(entt::entity output) {
   auto it = this->outputs.find(output);
   if (it == this->outputs.end())
     return;
-  if (output->output) {
+  auto* out = world().registry().try_get<Output>(output);
+  if (out && out->handle) {
     for (auto* surface : it->second.entered_surfaces)
-      wlr_surface_send_leave(surface, output->output);
+      wlr_surface_send_leave(surface, out->handle);
   }
   it->second = OutputState {};
 }
 
 void UraFramePlanner::forget_surface(wlr_surface* surface) {
   for (auto& [output, state] : this->outputs) {
+    (void)output;
     state.entered_surfaces.erase(surface);
     state.notified_scales.erase(surface);
     for (auto& previous : state.surfaces) {
@@ -120,13 +126,14 @@ void UraFramePlanner::forget_surface(wlr_surface* surface) {
   }
 }
 
-void UraFramePlanner::remove(UraOutput* output) {
+void UraFramePlanner::remove(entt::entity output) {
   auto it = this->outputs.find(output);
   if (it == this->outputs.end())
     return;
-  if (output->output) {
+  auto* out = world().registry().try_get<Output>(output);
+  if (out && out->handle) {
     for (auto* surface : it->second.entered_surfaces)
-      wlr_surface_send_leave(surface, output->output);
+      wlr_surface_send_leave(surface, out->handle);
   }
   this->outputs.erase(it);
   this->scratches.erase(output);

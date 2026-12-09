@@ -12,7 +12,6 @@
 
 namespace ura {
 
-class UraOutput;
 class UraScene;
 
 class UraToplevel {
@@ -77,15 +76,20 @@ public:
   bool is_focused();
   uint64_t id() const;
   void set_fullscreen(bool flag);
-  void set_fullscreen_output(UraOutput* output);
+  void set_fullscreen_output(entt::entity output);
   bool is_fullscreen();
   void set_resizing(bool flag);
   bool is_resizing();
   void set_maximized(bool flag);
   bool is_maximized();
-  UraOutput* output();
+  entt::entity output_entity();
+
+  entt::entity output() {
+    return this->output_entity();
+  }
+
   void update_output();
-  void output_destroyed(UraOutput* output);
+  void output_destroyed(entt::entity output);
   double scale();
   void set_scale(double scale);
   void set_tags(std::vector<Tag>&& tags);
@@ -101,17 +105,17 @@ public:
 private:
   UraScene& scene_model();
   void dismiss_popups();
-  void set_output(UraOutput* output);
+  void set_output(entt::entity output);
   void update_surface_content_from_surface();
   bool check_transition_commit();
   void start_window_animation(bool timed_out);
   void cancel_transition_timer();
   void schedule_transition_timeout(uint64_t generation);
   Rect<double> layout_target_rect();
-  void apply_fullscreen_output(UraOutput* output, bool save_restore);
+  void apply_fullscreen_output(entt::entity output, bool save_restore);
   void apply_pending_fullscreen_output();
   void restore_fullscreen_output();
-  UraOutput* foreign_output = nullptr;
+  entt::entity foreign_output = entt::null;
   double preferred_scale = -1.0;
   bool fullscreen_output_restore_valid = false;
   Rect<int> fullscreen_output_restore_geometry;

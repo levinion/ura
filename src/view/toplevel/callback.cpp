@@ -63,10 +63,12 @@ void on_toplevel_request_fullscreen(wl_listener* listener, void* data) {
     "requested_fullscreen",
     toplevel->xdg_toplevel->requested.fullscreen
   );
-  auto output =
-    UraOutput::from(toplevel->xdg_toplevel->requested.fullscreen_output);
-  if (output)
-    args.set("output_id", output->id());
+  auto output = output::find_by_wlr(
+    world(),
+    toplevel->xdg_toplevel->requested.fullscreen_output
+  );
+  if (output != entt::null)
+    args.set("output_id", output::id(world(), output));
   if (toplevel->xdg_toplevel->requested.fullscreen)
     toplevel->set_fullscreen_output(output);
   lua_state().lua->emit_hook("window-request-fullscreen", args);

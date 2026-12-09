@@ -8,9 +8,7 @@
 
 namespace ura {
 
-class UraOutput;
-
-void request_output_frame(hierro::World& world, UraOutput* output);
+void request_output_frame(hierro::World& world, entt::entity output);
 void request_all_output_frames(hierro::World& world, bool invalidate_world);
 void schedule_surface(hierro::World& world, wlr_surface* surface);
 void schedule_visual_change(

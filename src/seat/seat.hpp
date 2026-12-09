@@ -39,7 +39,7 @@ public:
   void unfocus();
   void focus(UraClient client);
   void focus(UraToplevel* toplevel);
-  void focus(UraLayerShell* layer_shell);
+  void focus(entt::entity layer_shell);
   void focus_lru();
   void notify_idle_activity();
   void set_idle_inhibitor(bool flag);

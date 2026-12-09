@@ -224,8 +224,10 @@ void UraFrameWorldBuilder::emit_layer_shell(
   const UraScene& scene,
   entt::entity entity
 ) {
-  auto* layer_shell = entity_registry().layer_shell(entity);
-  if (!layer_shell || !layer_shell->layer_surface->surface->mapped)
+  auto* layer_shell = world().registry().try_get<LayerShell>(entity);
+  if (!layer_shell || !layer_shell->surface || !layer_shell->surface->surface)
+    return;
+  if (!layer_shell->surface->surface->mapped)
     return;
 
   auto previous_size = out.surfaces.size();
@@ -252,12 +254,12 @@ void UraFrameWorldBuilder::emit_layer_shell(
     .owner = UraEntityRegistry::to_id(entity),
   };
   wlr_layer_surface_v1_for_each_surface(
-    layer_shell->layer_surface,
+    layer_shell->surface,
     collect_surface_cb,
     &context
   );
   for (std::size_t i = previous_size; i < out.surfaces.size(); ++i) {
-    out.surfaces[i].output_name = layer_shell->output;
+    out.surfaces[i].output_name = layer_shell->output_name;
     out.surfaces[i].allow_direct_scanout = true;
   }
 }
@@ -267,10 +269,10 @@ void UraFrameWorldBuilder::emit_session_lock(
   const UraScene& scene,
   entt::entity entity
 ) {
-  auto* session_lock = entity_registry().session_lock(entity);
+  auto* session_lock = world().registry().try_get<SessionLockSurface>(entity);
   if (
-    !session_lock || !session_lock->output
-    || !session_lock->surface->surface->mapped
+    !session_lock || session_lock->output == entt::null
+    || !session_lock->surface || !session_lock->surface->surface->mapped
   )
     return;
 
@@ -288,8 +290,9 @@ void UraFrameWorldBuilder::emit_session_lock(
     collect_surface_cb,
     &context
   );
+  auto* output = world().registry().try_get<Output>(session_lock->output);
   for (std::size_t i = previous_size; i < out.surfaces.size(); ++i) {
-    out.surfaces[i].output_name = session_lock->output->name;
+    out.surfaces[i].output_name = output ? output->name : std::string_view {};
     out.surfaces[i].lock_surface = true;
     out.surfaces[i].allow_direct_scanout = true;
   }

@@ -14,7 +14,6 @@
 #include "scene/frame_clock.hpp"
 #include "scene/frame_scheduler.hpp"
 #include "view/frozen_surface_store.hpp"
-#include "view/output_registry.hpp"
 #include "view/surface_tracker.hpp"
 #include "core/wayland_state.hpp"
 
@@ -40,7 +39,6 @@ void UraTeardown::teardown() {
   auto* runtime = this->world->try_resource<RuntimeState>();
   auto* scheduler = this->world->try_resource<UraFrameScheduler>();
   auto* frozen = this->world->try_resource<FrozenSurfaceStore>();
-  auto* outputs = this->world->try_resource<OutputRegistry>();
   auto* tracker = this->world->try_resource<SurfaceTracker>();
   auto* frame_clock = this->world->try_resource<UraFrameClock>();
   auto* frame_epoch = this->world->try_resource<FrameEpoch>();
@@ -51,13 +49,10 @@ void UraTeardown::teardown() {
   if (wayland && wayland->display)
     wl_display_destroy_clients(wayland->display);
 
-  if (outputs) {
-    while (!outputs->outputs.empty()) {
-      auto* output = outputs->outputs.begin()->second;
-      output->destroy();
-      delete output;
-    }
-  }
+  std::vector<entt::entity> output_entities;
+  for (auto entity : this->world->registry().view<Output>())
+    output_entities.push_back(entity);
+  for (auto entity : output_entities) output::destroy(*this->world, entity);
   if (frozen)
     frozen->clear();
 
@@ -100,10 +95,7 @@ void UraTeardown::teardown() {
   if (auto* lua = this->world->try_resource<LuaState>())
     lua->lua.reset();
 
-  if (outputs) {
-    outputs->outputs.clear();
-    outputs->output_contexts.clear();
-  }
+  output_context_store().contexts.clear();
   if (frame_clock)
     frame_clock->reset();
   if (frame_epoch)

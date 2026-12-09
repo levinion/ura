@@ -1,146 +1,210 @@
+#include "view/popup.hpp"
+
+#include <cmath>
+#include <string>
+
+#include "core/callback.hpp"
+#include "core/entity.hpp"
 #include "core/runtime.hpp"
 #include "core/runtime_state.hpp"
-#include "core/entity.hpp"
-#include "core/callback.hpp"
-#include "view/popup.hpp"
-#include "view/frame_scheduling.hpp"
-#include "view/output_registry.hpp"
-#include <cmath>
-#include <memory>
 #include "internal/wlr_headers.hpp"
-#include "view/layer_shell.hpp"
-#include "view/toplevel.hpp"
-#include "view/output.hpp"
+#include "scene/scene.hpp"
 #include "view/client.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/layer_shell.hpp"
+#include "view/output.hpp"
+#include "view/session_lock.hpp"
+#include "view/toplevel.hpp"
 
 namespace ura {
+namespace {
 
-bool UraPopup::init(wlr_xdg_popup* xdg_popup) {
-  if (xdg_popup->parent) {
-    auto client = UraClient::from(xdg_popup->parent);
-    this->parent = std::make_unique<UraClient>(client);
-  }
-
-  this->xdg_popup = xdg_popup;
-  this->xdg_popup->base->surface->data = this;
-  this->entity = entity_registry().create_popup(this);
-
-  // callbacks
-  runtime_state().runtime->register_callback(
-    &xdg_popup->base->surface->events.commit,
-    on_popup_commit,
-    this
-  );
-  runtime_state().runtime->register_callback(
-    &xdg_popup->events.destroy,
-    on_popup_destroy,
-    this
-  );
-
-  return true;
-}
-
-UraPopup* UraPopup::from(wlr_surface* surface) {
-  return static_cast<UraPopup*>(surface->data);
-}
-
-UraPopup* UraPopup::from(uint64_t id) {
-  return entity_registry().popup(id);
-}
-
-UraOutput* UraPopup::output() {
-  auto tmp = this->xdg_popup->parent;
-  while (tmp) {
-    auto c = UraClient::from(tmp);
-    if (c.type == UraSurfaceType::Toplevel) {
-      if (auto o = c.transform<UraToplevel>()->output())
-        return o;
-      break;
-    } else if (c.type == UraSurfaceType::LayerShell) {
-      auto ls = c.transform<UraLayerShell>();
-      if (ls->layer_surface->output)
-        return UraOutput::from(ls->layer_surface->output);
-      break;
-    } else if (c.type == UraSurfaceType::Popup) {
-      tmp = c.transform<UraPopup>()->xdg_popup->parent;
-    } else {
-      break;
+  entt::entity parent_entity(hierro::World& world, wlr_surface* surface) {
+    if (!surface)
+      return entt::null;
+    switch (get_surface_type(surface)) {
+      case UraSurfaceType::Toplevel:
+        if (auto* toplevel = UraToplevel::from(surface))
+          return toplevel->entity;
+        break;
+      case UraSurfaceType::LayerShell:
+        return layer_shell::from_surface(world, surface);
+      case UraSurfaceType::Popup:
+        return popup::from_surface(world, surface);
+      case UraSurfaceType::SessionLock:
+        return session_lock::from_surface(world, surface);
+      default:
+        break;
     }
+    return entt::null;
   }
-  return output_registry().current_output();
-}
 
-void UraPopup::unconstrain() {
-  auto output = this->output();
-  if (!output)
-    return;
-  auto box = output->logical_geometry().to_wlr_box();
+  entt::entity output_for_parent(hierro::World& world, entt::entity parent) {
+    auto& registry = world.registry();
+    if (parent == entt::null || !registry.valid(parent))
+      return entt::null;
+    if (auto* toplevel = entity_registry().toplevel(parent))
+      return toplevel->output_entity();
+    if (auto* shell = registry.try_get<LayerShell>(parent)) {
+      if (shell->output != entt::null && registry.all_of<Output>(shell->output))
+        return shell->output;
+      return output::find_by_name(world, shell->output_name);
+    }
+    if (auto* popup = registry.try_get<Popup>(parent))
+      return output_for_parent(world, popup->parent);
+    return entt::null;
+  }
 
-  auto current = this->xdg_popup->parent;
+  void dismiss_popups(hierro::World& world, entt::entity entity) {
+    auto* popup = world.registry().try_get<Popup>(entity);
+    if (!popup || !popup->xdg_popup)
+      return;
+    wlr_xdg_popup* child;
+    wlr_xdg_popup* tmp;
+    wl_list_for_each_safe(child, tmp, &popup->xdg_popup->base->popups, link)
+      wlr_xdg_popup_destroy(child);
+    (void)world;
+  }
 
-  while (current) {
-    auto parent = UraClient::from(current);
-    switch (parent.type) {
-      case UraSurfaceType::Toplevel: {
-        // try parse popup's parent as a toplevel
-        auto toplevel = parent.transform<UraToplevel>();
+} // namespace
+
+namespace popup {
+
+  entt::entity spawn(hierro::World& world, wlr_xdg_popup* xdg_popup) {
+    if (!xdg_popup)
+      return entt::null;
+    auto entity = world.spawn();
+    world.registry().emplace<LuaUserdata>(entity);
+    auto parent = parent_entity(world, xdg_popup->parent);
+    world.registry().emplace<Popup>(
+      entity,
+      Popup { .xdg_popup = xdg_popup, .parent = parent }
+    );
+    auto data = entity_to_userdata(entity);
+    xdg_popup->base->data = data;
+    if (xdg_popup->base->surface)
+      xdg_popup->base->surface->data = data;
+
+    runtime_state().runtime->register_callback(
+      &xdg_popup->base->surface->events.commit,
+      on_popup_commit,
+      data
+    );
+    runtime_state().runtime->register_callback(
+      &xdg_popup->events.destroy,
+      on_popup_destroy,
+      data
+    );
+    return entity;
+  }
+
+  entt::entity from_surface(hierro::World& world, wlr_surface* surface) {
+    if (!surface)
+      return entt::null;
+    auto entity = entity_from_userdata(surface->data);
+    return entity != entt::null && world.registry().all_of<Popup>(entity)
+      ? entity
+      : entt::null;
+  }
+
+  entt::entity from_id(hierro::World& world, uint64_t id) {
+    auto entity = UraEntityRegistry::from_id(id);
+    return world.registry().valid(entity)
+        && world.registry().all_of<Popup>(entity)
+      ? entity
+      : entt::null;
+  }
+
+  entt::entity from_xdg_popup(hierro::World& world, wlr_xdg_popup* xdg_popup) {
+    if (!xdg_popup)
+      return entt::null;
+    auto entity = entity_from_userdata(xdg_popup->base->data);
+    if (entity != entt::null && world.registry().all_of<Popup>(entity))
+      return entity;
+    return from_surface(world, xdg_popup->base->surface);
+  }
+
+  void unconstrain(hierro::World& world, entt::entity entity) {
+    auto* popup = world.registry().try_get<Popup>(entity);
+    if (!popup || !popup->xdg_popup)
+      return;
+    auto target_output = output_entity(world, entity);
+    auto* out = target_output != entt::null
+      ? world.registry().try_get<Output>(target_output)
+      : nullptr;
+    if (!out)
+      return;
+    auto box = output::logical_geometry(world, target_output).to_wlr_box();
+
+    auto current = popup->parent;
+    while (current != entt::null) {
+      auto& registry = world.registry();
+      if (auto* toplevel = entity_registry().toplevel(current)) {
         auto bounds = toplevel->node().bounds;
         box.x -= static_cast<int>(std::lround(bounds.x));
         box.y -= static_cast<int>(std::lround(bounds.y));
         break;
       }
-      case UraSurfaceType::LayerShell: {
-        // try parse popup's parent as a layer_shell
-        auto layer_shell = parent.transform<UraLayerShell>();
-        auto bounds = layer_shell->node().bounds;
-        box.x -= static_cast<int>(std::lround(bounds.x));
-        box.y -= static_cast<int>(std::lround(bounds.y));
+      if (auto* shell = registry.try_get<LayerShell>(current)) {
+        if (auto* node = registry.try_get<SceneNode>(current)) {
+          box.x -= static_cast<int>(std::lround(node->bounds.x));
+          box.y -= static_cast<int>(std::lround(node->bounds.y));
+        }
+        (void)shell;
         break;
       }
-      case UraSurfaceType::Popup: {
-        auto popup = parent.transform<UraPopup>();
-        current = popup->xdg_popup->parent;
+      auto* parent_popup = registry.try_get<Popup>(current);
+      if (!parent_popup)
         break;
-      }
-      default:
-        break;
+      current = parent_popup->parent;
     }
-    if (parent.type != UraSurfaceType::Popup)
-      break;
+    wlr_xdg_popup_unconstrain_from_box(popup->xdg_popup, &box);
   }
 
-  wlr_xdg_popup_unconstrain_from_box(this->xdg_popup, &box);
-}
-
-void UraPopup::commit() {
-  this->unconstrain();
-}
-
-void UraPopup::destroy() {
-  runtime_state().runtime->remove(this);
-  wlr_xdg_popup *_popup, *tmp;
-  wl_list_for_each_safe(_popup, tmp, &this->xdg_popup->base->popups, link) {
-    wlr_xdg_popup_destroy(_popup);
+  void commit(hierro::World& world, entt::entity entity) {
+    unconstrain(world, entity);
   }
-  entity_registry().destroy(this->entity);
-  this->entity = entt::null;
-  request_all_output_frames(world(), true);
-}
 
-uint64_t UraPopup::id() {
-  return UraEntityRegistry::to_id(this->entity);
-}
+  void unfocus(hierro::World& world, entt::entity entity) {
+    auto* popup = world.registry().try_get<Popup>(entity);
+    if (!popup)
+      return;
+    auto parent = popup->parent;
+    auto& registry = world.registry();
+    if (auto* toplevel = entity_registry().toplevel(parent)) {
+      toplevel->unfocus();
+      return;
+    }
+    if (registry.all_of<LayerShell>(parent)) {
+      layer_shell::unfocus(world, parent);
+      return;
+    }
+    if (registry.all_of<Popup>(parent))
+      unfocus(world, parent);
+  }
 
-void UraPopup::unfocus() {
-  if (!this->parent)
-    return;
-  auto parent = this->parent.get();
-  if (parent->type == UraSurfaceType::Toplevel)
-    parent->transform<UraToplevel>()->unfocus();
-  else if (parent->type == UraSurfaceType::LayerShell)
-    parent->transform<UraLayerShell>()->unfocus();
-  else if (parent->type == UraSurfaceType::Popup)
-    parent->transform<UraPopup>()->unfocus();
-}
+  entt::entity output_entity(hierro::World& world, entt::entity entity) {
+    auto* popup = world.registry().try_get<Popup>(entity);
+    if (!popup)
+      return entt::null;
+    auto result = output_for_parent(world, popup->parent);
+    return result != entt::null ? result : output::current(world);
+  }
 
+  void destroy(hierro::World& world, entt::entity entity) {
+    auto* popup = world.registry().try_get<Popup>(entity);
+    if (!popup)
+      return;
+    runtime_state().runtime->remove(entity_to_userdata(entity));
+    dismiss_popups(world, entity);
+    entity_registry().destroy(entity);
+    request_all_output_frames(world, true);
+  }
+
+  uint64_t id(hierro::World& world, entt::entity entity) {
+    (void)world;
+    return UraEntityRegistry::to_id(entity);
+  }
+
+} // namespace popup
 } // namespace ura

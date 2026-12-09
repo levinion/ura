@@ -15,7 +15,6 @@
 #include "core/entity.hpp"
 #include "render/effect_registry.hpp"
 #include "view/output.hpp"
-#include "view/output_registry.hpp"
 #include "view/view_queries.hpp"
 #include "view/toplevel.hpp"
 #include "util/keybinding.hpp"
@@ -310,10 +309,10 @@ void animate_window_close(
 }
 
 sol::optional<uint64_t> get_current_output() {
-  auto output = output_registry().current_output();
-  if (!output)
+  auto output = output::current(world());
+  if (output == entt::null)
     return {};
-  return output->id();
+  return output::id(world(), output);
 }
 
 void append_package_path(std::string path) {
@@ -461,10 +460,10 @@ void set_window_z_index(uint64_t id, int z) {
 }
 
 sol::optional<uint64_t> get_output(std::string name) {
-  auto output = output_registry().get_output_by_name(name);
-  if (!output)
+  auto output = output::find_by_name(world(), name);
+  if (output == entt::null)
     return {};
-  return output->id();
+  return output::id(world(), output);
 }
 
 void spawn(std::string cmd) {
@@ -544,31 +543,30 @@ std::string get_cursor_shape() {
 }
 
 flexible::object get_output_logical_geometry(uint64_t id) {
-  auto output = UraOutput::from(id);
-  if (!output)
+  auto output = output::find_by_id(world(), id);
+  if (output == entt::null)
     return {};
-  return rect_table(output->logical_geometry());
+  return rect_table(output::logical_geometry(world(), output));
 }
 
 flexible::object get_output_usable_geometry(uint64_t id) {
-  auto output = UraOutput::from(id);
-  if (!output)
+  auto output = output::find_by_id(world(), id);
+  if (output == entt::null)
     return {};
-  return rect_table(output->usable_area);
+  return rect_table(world().registry().get<Output>(output).usable_area);
 }
 
 sol::optional<float> get_output_scale(uint64_t id) {
-  auto output = UraOutput::from(id);
-  if (!output)
+  auto output = output::find_by_id(world(), id);
+  if (output == entt::null)
     return {};
-  return output->scale();
+  return output::scale(world(), output);
 }
 
 void set_output_dpms(uint64_t id, bool flag) {
-  auto output = UraOutput::from(id);
-  if (!output)
-    return;
-  output->set_dpms_mode(flag);
+  auto output = output::find_by_id(world(), id);
+  if (output != entt::null)
+    output::set_dpms_mode(world(), output, flag);
 }
 
 sol::optional<std::string> get_window_app_id(uint64_t id) {
@@ -715,10 +713,10 @@ sol::optional<uint64_t> get_window_output(uint64_t id) {
   auto toplevel = UraToplevel::from(id);
   if (!toplevel)
     return {};
-  auto output = toplevel->output();
-  if (!output)
+  auto output = toplevel->output_entity();
+  if (output == entt::null)
     return {};
-  return output->id();
+  return output::id(world(), output);
 }
 
 void set_userdata(uint64_t id, flexible::object obj) {
@@ -764,9 +762,9 @@ namespace {
 
   std::vector<Tag> all_tags() {
     std::set<Tag, TagLess> values;
-    for (auto& [_, output] : output_registry().outputs) {
-      if (output)
-        values.insert(output->tags.begin(), output->tags.end());
+    for (auto entity : world().registry().view<OutputTags>()) {
+      auto& tags = world().registry().get<OutputTags>(entity).values;
+      values.insert(tags.begin(), tags.end());
     }
     for (auto* toplevel : toplevels(world())) {
       if (toplevel)
@@ -807,27 +805,30 @@ namespace {
     return best;
   }
 
-  std::pair<UraOutput*, std::optional<Tag>> current_output_tag() {
-    auto* output = output_registry().current_output();
-    if (!output || output->tags.empty())
+  std::pair<entt::entity, std::optional<Tag>> current_output_tag() {
+    auto output = output::current(world());
+    if (output == entt::null)
+      return { entt::null, {} };
+    auto* tags = world().registry().try_get<OutputTags>(output);
+    if (!tags || tags->values.empty())
       return { output, {} };
-    return { output, output->tags.front() };
+    return { output, tags->values.front() };
   }
 
-  bool set_output_tag(UraOutput* output, const Tag& tag) {
-    if (!output)
+  bool set_output_tag(entt::entity output, const Tag& tag) {
+    if (output == entt::null)
       return false;
-    output->set_tags({ tag });
+    output::set_tags(world(), output, { tag });
     return true;
   }
 
 } // namespace
 
 void set_output_tags(uint64_t id, std::vector<std::string> tags) {
-  auto output = UraOutput::from(id);
-  if (!output)
+  auto output = output::find_by_id(world(), id);
+  if (output == entt::null)
     return;
-  output->set_tags(parse_tags(tags));
+  output::set_tags(world(), output, parse_tags(tags));
 }
 
 void set_window_tags(uint64_t id, std::vector<std::string> tags) {
@@ -838,10 +839,10 @@ void set_window_tags(uint64_t id, std::vector<std::string> tags) {
 }
 
 flexible::object get_output_tags(uint64_t id) {
-  auto output = UraOutput::from(id);
-  if (!output)
+  auto output = output::find_by_id(world(), id);
+  if (output == entt::null)
     return {};
-  return tag_table(output->tags);
+  return tag_table(world().registry().get<OutputTags>(output).values);
 }
 
 flexible::object get_window_tags(uint64_t id) {
@@ -896,7 +897,7 @@ bool set_current_tag(std::string name) {
 
 bool shift_tag_index(int delta) {
   auto [output, tag] = current_output_tag();
-  if (!output || !tag)
+  if (output == entt::null || !tag)
     return false;
   auto index = tag->index + delta;
   if (index < 1)
@@ -911,7 +912,7 @@ bool set_tag_index(int index) {
   if (index < 1)
     return false;
   auto [output, tag] = current_output_tag();
-  if (!output || !tag)
+  if (output == entt::null || !tag)
     return false;
   return set_output_tag(
     output,
@@ -923,7 +924,7 @@ bool shift_window_tag_index(int delta, bool update_output) {
   auto* window =
     seat_state().seat ? seat_state().seat->focused_toplevel() : nullptr;
   auto [output, tag] = current_output_tag();
-  if (!window || !output || !tag)
+  if (!window || output == entt::null || !tag)
     return false;
 
   auto index = tag->index + delta;
@@ -938,7 +939,7 @@ bool shift_window_tag_index(int delta, bool update_output) {
 
 bool switch_tag_namespace(int delta) {
   auto [output, tag] = current_output_tag();
-  if (!output || !tag)
+  if (output == entt::null || !tag)
     return false;
   auto namespaces = namespace_names();
   auto it = std::ranges::find(namespaces, tag->name_space);
@@ -963,17 +964,16 @@ flexible::object get_all_windows() {
 }
 
 sol::optional<std::string> get_output_name(uint64_t id) {
-  auto output = UraOutput::from(id);
-  if (!output)
+  auto output = output::find_by_id(world(), id);
+  if (output == entt::null)
     return {};
-  return output->name;
+  return world().registry().get<Output>(output).name;
 }
 
 flexible::object get_all_outputs() {
   auto table = flexible::create_table();
-  for (auto [_, output] : output_registry().outputs) {
-    table.add(output->id());
-  }
+  for (auto output : world().registry().view<Output>())
+    table.add(output::id(world(), output));
   return table;
 }
 

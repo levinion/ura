@@ -23,13 +23,10 @@ std::vector<UraToplevel*> toplevels(hierro::World& world) {
   return result;
 }
 
-std::vector<UraLayerShell*> layer_shells(hierro::World& world) {
-  std::vector<UraLayerShell*> result;
-  auto view = world.registry().view<LayerShellRef>();
-  for (auto entity : view) {
-    if (auto* layer_shell = view.get<LayerShellRef>(entity).object)
-      result.push_back(layer_shell);
-  }
+std::vector<entt::entity> layer_shells(hierro::World& world) {
+  std::vector<entt::entity> result;
+  for (auto entity : world.registry().view<LayerShell>())
+    result.push_back(entity);
   return result;
 }
 
@@ -122,12 +119,15 @@ std::optional<UraClient> client_at(hierro::World& world, double lx, double ly) {
       if (surface)
         return make_client(surface, sx, sy);
     } else if (role == SceneRole::LayerShell) {
-      auto* layer_shell = entity_registry().layer_shell(*entity);
-      if (!layer_shell || !layer_shell->layer_surface->surface->mapped)
+      auto* layer_shell = world.registry().try_get<LayerShell>(*entity);
+      if (
+        !layer_shell || !layer_shell->surface
+        || !layer_shell->surface->surface->mapped
+      )
         continue;
 
       auto* surface = wlr_layer_surface_v1_surface_at(
-        layer_shell->layer_surface,
+        layer_shell->surface,
         (lx - bounds.x) / scale_x,
         (ly - bounds.y) / scale_y,
         &sx,
@@ -136,8 +136,12 @@ std::optional<UraClient> client_at(hierro::World& world, double lx, double ly) {
       if (surface)
         return make_client(surface, sx, sy);
     } else if (role == SceneRole::SessionLock) {
-      auto* session_lock = entity_registry().session_lock(*entity);
-      if (!session_lock || !session_lock->surface->surface->mapped)
+      auto* session_lock =
+        world.registry().try_get<SessionLockSurface>(*entity);
+      if (
+        !session_lock || !session_lock->surface
+        || !session_lock->surface->surface->mapped
+      )
         continue;
 
       auto* surface = wlr_surface_surface_at(

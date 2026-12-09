@@ -1,60 +1,72 @@
-#include "core/runtime_state.hpp"
-#include "seat/seat_state.hpp"
 #include "core/callback.hpp"
+#include "core/entity.hpp"
 #include "core/runtime.hpp"
+#include "core/runtime_state.hpp"
+#include "internal/wlr_headers.hpp"
+#include "seat/seat.hpp"
+#include "seat/seat_state.hpp"
+#include "view/frame_scheduling.hpp"
 #include "view/output.hpp"
 #include "view/toplevel.hpp"
-#include "view/frame_scheduling.hpp"
-#include "view/output_registry.hpp"
 #include "view/view_queries.hpp"
-#include "scene/frame_scheduler.hpp"
-#include "seat/seat.hpp"
-#include "internal/wlr_headers.hpp"
 
 namespace ura {
+namespace {
+
+  entt::entity entity_from_listener(wl_listener* listener) {
+    auto* data = runtime_state().runtime->fetch<void*>(listener);
+    return entity_from_userdata(data);
+  }
+
+} // namespace
 
 void on_new_output(wl_listener* listener, void* data) {
-  auto _wlr_output = static_cast<wlr_output*>(data);
-  auto output = new UraOutput();
-  output->init(_wlr_output);
+  (void)listener;
+  output::spawn(world(), static_cast<wlr_output*>(data));
 }
 
 void on_output_frame(wl_listener* listener, void* data) {
-  auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
-  output->commit();
+  (void)data;
+  output::commit(world(), entity_from_listener(listener));
 }
 
 void on_output_request_state(wl_listener* listener, void* data) {
-  auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
-  auto event = static_cast<wlr_output_event_request_state*>(data);
-  wlr_output_commit_state(output->output, event->state);
+  auto entity = entity_from_listener(listener);
+  auto* out = world().registry().try_get<Output>(entity);
+  auto* event = static_cast<wlr_output_event_request_state*>(data);
+  if (out && out->handle)
+    wlr_output_commit_state(out->handle, event->state);
 }
 
 void on_output_damage(wl_listener* listener, void* data) {
-  auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
-  auto event = static_cast<wlr_output_event_damage*>(data);
-  if (!output->output || !output->output->enabled || !event->damage)
+  auto entity = entity_from_listener(listener);
+  auto& registry = world().registry();
+  auto* out = registry.try_get<Output>(entity);
+  auto* state = registry.try_get<OutputRenderState>(entity);
+  auto* event = static_cast<wlr_output_event_damage*>(data);
+  if (!out || !out->handle || !out->handle->enabled || !event->damage || !state)
     return;
-  wlr_damage_ring_add(output->damage_ring(), event->damage);
-  request_output_frame(world(), output);
+  if (auto* ring = state->damage_ring.get())
+    wlr_damage_ring_add(ring, event->damage);
+  request_output_frame(world(), entity);
 }
 
 void on_output_needs_frame(wl_listener* listener, void* data) {
-  auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
-  if (output->output && output->output->enabled)
-    request_output_frame(world(), output);
+  (void)data;
+  request_output_frame(world(), entity_from_listener(listener));
 }
 
 void on_output_destroy(wl_listener* listener, void* data) {
-  auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
-  output->destroy();
-  delete output;
+  (void)data;
+  output::destroy(world(), entity_from_listener(listener));
 }
 
 void on_output_manager_apply(wl_listener* listener, void* data) {
+  (void)listener;
   auto config = static_cast<wlr_output_configuration_v1*>(data);
-  if (!output_registry().outputs.empty()) {
-    output_registry().outputs.begin()->second->apply(config);
+  auto view = world().registry().view<Output>();
+  if (!view.empty()) {
+    output::apply(world(), *view.begin(), config);
     return;
   }
   wlr_output_configuration_v1_send_failed(config);
@@ -62,7 +74,10 @@ void on_output_manager_apply(wl_listener* listener, void* data) {
 }
 
 void on_output_layout_change(wl_listener* listener, void* data) {
-  for (auto [_, output] : output_registry().outputs) output->refresh_geometry();
+  (void)listener;
+  (void)data;
+  auto view = world().registry().view<Output>();
+  for (auto entity : view) output::refresh_geometry(world(), entity);
 
   bool needs_refocus = false;
   for (auto toplevel : toplevels(world())) {
@@ -82,8 +97,11 @@ void on_output_layout_change(wl_listener* listener, void* data) {
 }
 
 void on_output_power_manager_set_mode(wl_listener* listener, void* data) {
+  (void)listener;
   auto event = static_cast<wlr_output_power_v1_set_mode_event*>(data);
-  auto output = UraOutput::from(event->output);
-  output->set_dpms_mode(event->mode);
+  auto entity = output::find_by_wlr(world(), event->output);
+  if (entity != entt::null)
+    output::set_dpms_mode(world(), entity, event->mode);
 }
+
 } // namespace ura

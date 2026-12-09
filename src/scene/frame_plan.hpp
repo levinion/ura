@@ -7,13 +7,13 @@
 #include <utility>
 #include <vector>
 
+#include <entt/entt.hpp>
+
 #include "geometry_types.hpp"
 #include "render/effect.hpp"
 #include "wlr_fwd.hpp"
 
 namespace ura {
-
-class UraOutput;
 
 enum class FrameOperationKind {
   Surface,
@@ -66,7 +66,7 @@ struct FrameRect {
 };
 
 struct OutputFrameState {
-  UraOutput* output = nullptr;
+  entt::entity output = entt::null;
   wlr_output* native = nullptr;
   bool enabled = false;
   std::string_view name;

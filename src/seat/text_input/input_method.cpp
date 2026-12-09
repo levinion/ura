@@ -5,6 +5,7 @@
 #include "internal/wlr_headers.hpp"
 #include "view/frame_scheduling.hpp"
 #include "view/view_queries.hpp"
+#include "view/output.hpp"
 
 namespace ura {
 
@@ -24,10 +25,10 @@ void UraInputMethodPopup::constrain(wlr_text_input_v3* text_input) {
   popup_rect.height = this->popup_surface->surface->current.height;
 
   // constrain to current screen
-  auto output = parent->output();
-  if (!output)
+  auto output_entity = parent->output_entity();
+  if (output_entity == entt::null)
     return;
-  auto geo = output->logical_geometry();
+  auto geo = output::logical_geometry(world(), output_entity);
   auto parent_bounds = parent->node().bounds;
   auto parent_x = static_cast<int>(std::lround(parent_bounds.x));
   auto parent_y = static_cast<int>(std::lround(parent_bounds.y));

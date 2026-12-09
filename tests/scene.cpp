@@ -1,6 +1,10 @@
 #include "core/entity.hpp"
 #include "scene/layer.hpp"
 #include "scene/scene.hpp"
+#include "view/layer_shell.hpp"
+#include "view/output.hpp"
+#include "view/popup.hpp"
+#include "view/session_lock.hpp"
 
 #include <iostream>
 #include <string_view>
@@ -17,14 +21,6 @@ ura::UraToplevel* fake_toplevel(uintptr_t value) {
 
 ura::Tag tag(std::string_view value) {
   return *ura::Tag::parse_or_default(value);
-}
-
-ura::UraLayerShell* fake_layer_shell(uintptr_t value) {
-  return reinterpret_cast<ura::UraLayerShell*>(value);
-}
-
-ura::UraSessionLockSurface* fake_session_lock(uintptr_t value) {
-  return reinterpret_cast<ura::UraSessionLockSurface*>(value);
 }
 
 bool test_snapshot_order() {
@@ -102,7 +98,8 @@ bool test_layer_shell_order() {
   ura::UraScene scene(world);
 
   auto toplevel = entities.create_toplevel(fake_toplevel(0x5000));
-  auto layer_shell = entities.create_layer_shell(fake_layer_shell(0x6000));
+  auto layer_shell = entities.create_entity();
+  world.registry().emplace<ura::LayerShell>(layer_shell);
 
   scene.attach_toplevel(
     toplevel,
@@ -309,7 +306,8 @@ bool test_session_lock_role() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(world);
-  auto entity = entities.create_session_lock(fake_session_lock(0x9000));
+  auto entity = entities.create_entity();
+  world.registry().emplace<ura::SessionLockSurface>(entity);
 
   scene.attach_session_lock(
     entity,

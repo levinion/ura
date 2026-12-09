@@ -4,6 +4,9 @@
 
 #include "scene/events.hpp"
 #include "scene/layer.hpp"
+#include "view/layer_shell.hpp"
+#include "view/popup.hpp"
+#include "view/session_lock.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
@@ -355,11 +358,11 @@ SceneRole UraScene::role_of(entt::entity entity) const {
   auto& registry = this->world_.registry();
   if (registry.all_of<ToplevelRef>(entity))
     return SceneRole::Toplevel;
-  if (registry.all_of<LayerShellRef>(entity))
+  if (registry.all_of<LayerShell>(entity))
     return SceneRole::LayerShell;
-  if (registry.all_of<PopupRef>(entity))
+  if (registry.all_of<Popup>(entity))
     return SceneRole::Popup;
-  if (registry.all_of<SessionLockRef>(entity))
+  if (registry.all_of<SessionLockSurface>(entity))
     return SceneRole::SessionLock;
   return SceneRole::Primitive;
 }

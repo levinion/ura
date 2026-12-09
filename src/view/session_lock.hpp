@@ -1,24 +1,38 @@
 #pragma once
 
-#include "view/output.hpp"
+#include <cstdint>
+
+#include <entt/entt.hpp>
+#include <hierro/core/world.hpp>
+
+#include "wlr_fwd.hpp"
 
 namespace ura {
 
-class UraSessionLockSurface {
-public:
-  entt::entity entity { entt::null };
-  wlr_session_lock_surface_v1* surface;
-  UraOutput* output;
-
-  void focus();
-  void update_scene_geometry();
-  void update_visibility();
-  static UraSessionLockSurface* from(wlr_surface* surface);
+struct SessionLockSurface {
+  wlr_session_lock_surface_v1* surface = nullptr;
+  entt::entity output = entt::null;
 };
+
+namespace session_lock {
+
+  entt::entity
+  spawn(hierro::World& world, wlr_session_lock_surface_v1* surface);
+  entt::entity from_surface(hierro::World& world, wlr_surface* surface);
+  entt::entity from_id(hierro::World& world, uint64_t id);
+  entt::entity
+  from_lock_surface(hierro::World& world, wlr_session_lock_surface_v1* surface);
+  void focus(hierro::World& world, entt::entity entity);
+  void update_scene_geometry(hierro::World& world, entt::entity entity);
+  void update_visibility(hierro::World& world, entt::entity entity);
+  void destroy(hierro::World& world, entt::entity entity);
+  uint64_t id(hierro::World& world, entt::entity entity);
+
+} // namespace session_lock
 
 class UraSessionLock {
 public:
-  wlr_session_lock_v1* lock;
+  wlr_session_lock_v1* lock = nullptr;
 };
 
 } // namespace ura

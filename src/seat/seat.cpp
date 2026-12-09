@@ -11,6 +11,8 @@
 #include "core/callback.hpp"
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
+#include "view/popup.hpp"
+#include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
 #include "seat/seat.hpp"
 #include <algorithm>
@@ -83,9 +85,9 @@ void UraSeat::unfocus() {
     if (client->type == UraSurfaceType::Toplevel)
       client->transform<UraToplevel>()->unfocus();
     else if (client->type == UraSurfaceType::LayerShell)
-      client->transform<UraLayerShell>()->unfocus();
+      layer_shell::unfocus(world(), client->entity);
     else if (client->type == UraSurfaceType::Popup)
-      client->transform<UraPopup>()->unfocus();
+      popup::unfocus(world(), client->entity);
     seat_state().seat->cursor->set_xcursor("left_ptr");
   }
   this->logical_focused = nullptr;
@@ -126,8 +128,11 @@ void UraSeat::focus(UraToplevel* toplevel) {
   this->focus(UraClient::from(toplevel));
 }
 
-void UraSeat::focus(UraLayerShell* layer_shell) {
-  this->focus(UraClient::from(layer_shell));
+void UraSeat::focus(entt::entity layer_shell) {
+  auto* shell = world().registry().try_get<LayerShell>(layer_shell);
+  if (!shell || !shell->surface)
+    return;
+  this->focus(UraClient::from(shell->surface->surface));
 }
 
 void UraSeat::focus_lru() {
@@ -139,25 +144,6 @@ void UraSeat::focus_lru() {
     mapped_toplevels.end(),
     [](auto a, auto b) { return a->lru < b->lru; }
   );
-  // auto layer_shells = layer_shells(world())
-  //   | std::views::filter([](auto v) { return v->focusable(); })
-  //   | std::ranges::to<std::vector<UraLayerShell*>>();
-  // auto layer_shell = std::max_element(
-  //   layer_shells.begin(),
-  //   layer_shells.end(),
-  //   [](auto a, auto b) { return a->lru < b->lru; }
-  // );
-  // if (toplevel != toplevels.end() && layer_shell != layer_shells.end()) {
-  //   if ((*toplevel)->lru > (*layer_shell)->lru)
-  //     seat_state().seat->focus(*toplevel);
-  //   else {
-  //     seat_state().seat->focus(*layer_shell);
-  //   }
-  // } else if (toplevel != toplevels.end()) {
-  //   seat_state().seat->focus(*toplevel);
-  // } else if (layer_shell != layer_shells.end()) {
-  //   seat_state().seat->focus(*layer_shell);
-  // }
   if (toplevel != mapped_toplevels.end())
     seat_state().seat->focus(*toplevel);
   else

@@ -5,8 +5,8 @@
 
 namespace {
 
-ura::UraOutput* fake_output(uintptr_t value) {
-  return reinterpret_cast<ura::UraOutput*>(value);
+entt::entity fake_output(uintptr_t value) {
+  return static_cast<entt::entity>(value);
 }
 
 ura::FrameSurface
@@ -42,7 +42,7 @@ ura::FrameSurface surface_at(
 
 bool test_damage_and_commit_state() {
   ura::UraFramePlanner planner;
-  auto* output = fake_output(0x1000);
+  auto output = fake_output(0x1000);
   auto* state = planner.prepare_output(output);
 
   ura::OutputFrameState output_state {
@@ -94,7 +94,7 @@ bool test_damage_and_commit_state() {
 
 bool test_capture_forces_full_redraw() {
   ura::UraFramePlanner planner;
-  auto* output = fake_output(0x5000);
+  auto output = fake_output(0x5000);
   auto* state = planner.prepare_output(output);
 
   ura::OutputFrameState output_state {
@@ -130,7 +130,7 @@ bool test_capture_forces_full_redraw() {
 
 bool test_frozen_surface_identity() {
   ura::UraFramePlanner planner;
-  auto* output = fake_output(0x12000);
+  auto output = fake_output(0x12000);
   auto* state = planner.prepare_output(output);
 
   ura::OutputFrameState output_state {
@@ -197,7 +197,7 @@ bool test_frozen_surface_identity() {
 
 bool test_locked_world_filters_scene_surfaces() {
   ura::UraFramePlanner planner;
-  auto* output = fake_output(0x15000);
+  auto output = fake_output(0x15000);
   auto* state = planner.prepare_output(output);
 
   ura::OutputFrameState output_state {
@@ -224,7 +224,7 @@ bool test_locked_world_filters_scene_surfaces() {
 
 bool test_rect_damage() {
   ura::UraFramePlanner planner;
-  auto* output = fake_output(0x5000);
+  auto output = fake_output(0x5000);
   auto* state = planner.prepare_output(output);
 
   ura::OutputFrameState output_state {
@@ -261,7 +261,7 @@ bool test_rect_damage() {
 
 bool test_effect_outset_damage() {
   ura::UraFramePlanner planner;
-  auto* output = fake_output(0x5200);
+  auto output = fake_output(0x5200);
   auto* state = planner.prepare_output(output);
 
   ura::OutputFrameState output_state {
@@ -320,7 +320,7 @@ bool test_effect_outset_damage() {
 
 bool test_abort_frame_retry() {
   ura::UraFramePlanner planner;
-  auto* output = fake_output(0x9000);
+  auto output = fake_output(0x9000);
   auto* state = planner.prepare_output(output);
 
   ura::OutputFrameState output_state {

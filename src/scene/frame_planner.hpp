@@ -11,8 +11,6 @@
 
 namespace ura {
 
-class UraOutput;
-
 // Lightweight identity of the effect applied to a surface or rect. The frame
 // planner only compares and damages effects, so it records this stamp instead
 // of deep-copying EffectInstance::uniforms into the previous-frame history.
@@ -36,7 +34,7 @@ class UraFramePlanner {
 public:
   struct OutputState;
 
-  OutputState* prepare_output(UraOutput* output);
+  OutputState* prepare_output(entt::entity output);
   FramePlan build(
     const OutputFrameState& output,
     const OutputState& previous,
@@ -44,14 +42,14 @@ public:
     const FrameScene& scene,
     FramePlan&& reuse = {}
   );
-  void finish_plan(UraOutput* output, FramePlan& plan);
-  void commit_state(UraOutput* output, OutputState&& next);
+  void finish_plan(entt::entity output, FramePlan& plan);
+  void commit_state(entt::entity output, OutputState&& next);
   // Discards the candidate frame history while preserving protocol state
   // (entered surfaces and notified scales) after a transient render failure.
-  void abort_frame(UraOutput* output);
+  void abort_frame(entt::entity output);
   // Full output teardown: sends leave and forgets all history.
-  void reset_output(UraOutput* output);
-  void remove(UraOutput* output);
+  void reset_output(entt::entity output);
+  void remove(entt::entity output);
   void forget_surface(wlr_surface* surface);
 
   struct PreviousSurface {
@@ -103,8 +101,8 @@ public:
     std::vector<wlr_box> orphan_damage;
   };
 
-  std::unordered_map<UraOutput*, OutputState> outputs;
-  std::unordered_map<UraOutput*, Scratch> scratches;
+  std::unordered_map<entt::entity, OutputState> outputs;
+  std::unordered_map<entt::entity, Scratch> scratches;
 };
 
 } // namespace ura

@@ -5,6 +5,10 @@
 #include <hierro/core/world.hpp>
 
 #include "internal/wlr_headers.hpp"
+#include "view/layer_shell.hpp"
+#include "view/output.hpp"
+#include "view/popup.hpp"
+#include "view/session_lock.hpp"
 
 namespace {
 
@@ -15,21 +19,31 @@ bool test_identity() {
   auto toplevel_entity = registry.create_toplevel(toplevel);
   auto toplevel_id = ura::UraEntityRegistry::to_id(toplevel_entity);
 
-  auto* output = reinterpret_cast<ura::UraOutput*>(0x2000);
-  auto output_entity = registry.create_output(output);
+  auto output_entity = registry.create_entity();
+  ura::Output output_component;
+  output_component.name = "output-1";
+  world.registry().emplace<ura::Output>(
+    output_entity,
+    std::move(output_component)
+  );
   auto output_id = ura::UraEntityRegistry::to_id(output_entity);
+
+  auto layer_entity = registry.create_entity();
+  world.registry().emplace<ura::LayerShell>(layer_entity);
+  auto popup_entity = registry.create_entity();
+  world.registry().emplace<ura::Popup>(popup_entity);
+  auto lock_entity = registry.create_entity();
+  world.registry().emplace<ura::SessionLockSurface>(lock_entity);
 
   return toplevel_entity != entt::null && output_entity != entt::null
     && toplevel_id != 0 && output_id != 0 && toplevel_id != output_id
     && registry.contains(toplevel_entity) && registry.contains(toplevel_id)
     && registry.toplevel(toplevel_id) == toplevel
     && registry.toplevel(toplevel_entity) == toplevel
-    && registry.output(output_id) == output
-    && registry.output(output_entity) == output
-    && registry.output(toplevel_id) == nullptr
-    && registry.toplevel(output_id) == nullptr
-    && registry.popup(toplevel_id) == nullptr
-    && registry.layer_shell(output_id) == nullptr
+    && world.registry().all_of<ura::Output>(output_entity)
+    && world.registry().all_of<ura::LayerShell>(layer_entity)
+    && world.registry().all_of<ura::Popup>(popup_entity)
+    && world.registry().all_of<ura::SessionLockSurface>(lock_entity)
     && ura::UraEntityRegistry::from_id(0) == entt::null
     && ura::UraEntityRegistry::from_id(1ull << 40) == entt::null;
 }
@@ -60,8 +74,7 @@ bool test_userdata() {
 
   hierro::World world;
   ura::UraEntityRegistry registry(world.registry());
-  auto* output = reinterpret_cast<ura::UraOutput*>(0x5000);
-  auto entity = registry.create_output(output);
+  auto entity = registry.create_entity();
   auto id = ura::UraEntityRegistry::to_id(entity);
 
   auto table = lua.create_table();
@@ -82,6 +95,41 @@ bool test_userdata() {
   return !registry.contains(id) && !destroyed.valid();
 }
 
+bool test_entity_userdata_bridge() {
+  auto zero = static_cast<entt::entity>(0);
+  auto one = static_cast<entt::entity>(1);
+  auto large = static_cast<entt::entity>(0x123456u);
+
+  auto zero_data = ura::entity_to_userdata(zero);
+  auto one_data = ura::entity_to_userdata(one);
+  auto large_data = ura::entity_to_userdata(large);
+
+  return zero_data != nullptr && one_data != nullptr && large_data != nullptr
+    && zero_data != one_data && one_data != large_data
+    && ura::entity_from_userdata(zero_data) == zero
+    && ura::entity_from_userdata(one_data) == one
+    && ura::entity_from_userdata(large_data) == large
+    && ura::entity_to_userdata(entt::null) == nullptr
+    && ura::entity_from_userdata(nullptr) == entt::null;
+}
+
+bool test_role_components() {
+  hierro::World world;
+  ura::Output output_component;
+  output_component.name = "DP-1";
+  auto output = world.spawn(output_component);
+  world.registry().emplace<ura::OutputTags>(output);
+  auto layer = world.spawn(ura::LayerShell {});
+  auto popup = world.spawn(ura::Popup {});
+  auto lock = world.spawn(ura::SessionLockSurface {});
+
+  auto& registry = world.registry();
+  return registry.all_of<ura::Output, ura::OutputTags>(output)
+    && registry.all_of<ura::LayerShell>(layer)
+    && registry.all_of<ura::Popup>(popup)
+    && registry.all_of<ura::SessionLockSurface>(lock);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -98,6 +146,10 @@ int main(int argc, char** argv) {
     passed = test_stale_handle();
   else if (name == "userdata")
     passed = test_userdata();
+  else if (name == "userdata-bridge")
+    passed = test_entity_userdata_bridge();
+  else if (name == "role-components")
+    passed = test_role_components();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;

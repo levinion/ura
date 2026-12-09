@@ -28,8 +28,9 @@ void on_foreign_toplevel_handle_request_fullscreen(
   auto args = flexible::create_table();
   args.set("id", toplevel->id());
   args.set("fullscreen", event->fullscreen);
-  if (auto output = UraOutput::from(event->output)) {
-    args.set("output_id", output->id());
+  auto output = output::find_by_wlr(world(), event->output);
+  if (output != entt::null) {
+    args.set("output_id", output::id(world(), output));
     if (event->fullscreen)
       toplevel->set_fullscreen_output(output);
   }

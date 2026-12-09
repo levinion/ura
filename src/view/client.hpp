@@ -1,12 +1,16 @@
 #pragma once
 
+#include <optional>
+#include <type_traits>
 #include <utility>
-#include "view/layer_shell.hpp"
-#include "view/popup.hpp"
+
+#include <entt/entt.hpp>
+
+#include "wlr_fwd.hpp"
 #include "view/toplevel.hpp"
-#include "view/session_lock.hpp"
 
 namespace ura {
+
 enum class UraSurfaceType {
   Toplevel,
   LayerShell,
@@ -20,36 +24,25 @@ UraSurfaceType get_surface_type(wlr_surface* surface);
 
 class UraClient {
 public:
-  UraSurfaceType type;
-  wlr_surface* surface;
+  UraSurfaceType type = UraSurfaceType::Null;
+  wlr_surface* surface = nullptr;
+  entt::entity entity = entt::null;
   std::optional<double> sx; // offset from cursor to left-up corner
   std::optional<double> sy;
 
   template<typename T>
   T* transform() {
-    if constexpr (std::is_same_v<T, UraToplevel>) {
+    if constexpr (std::is_same_v<T, UraToplevel>)
       return UraToplevel::from(this->surface);
-    } else if constexpr (std::is_same_v<T, UraLayerShell>) {
-      return UraLayerShell::from(this->surface);
-    } else if constexpr (std::is_same_v<T, UraPopup>) {
-      return UraPopup::from(this->surface);
-    } else if constexpr (std::is_same_v<T, UraSessionLockSurface>) {
-      return UraSessionLockSurface::from(this->surface);
-    }
-    std::unreachable();
+    else
+      return nullptr;
   }
 
   static UraClient from(wlr_surface* surface);
   static UraClient from(UraToplevel* toplevel);
-  static UraClient from(UraLayerShell* layer_shell);
-  static UraClient from(UraPopup* popup);
-  static UraClient from(UraSessionLockSurface* session_lock);
 
   static UraClient null() {
-    auto client = UraClient();
-    client.type = UraSurfaceType::Null;
-    client.surface = nullptr;
-    return client;
+    return UraClient {};
   }
 
   inline bool operator==(const UraClient& rhs) const {
@@ -58,4 +51,5 @@ public:
 
   void focus();
 };
+
 } // namespace ura

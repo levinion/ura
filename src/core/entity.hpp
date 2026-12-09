@@ -11,29 +11,9 @@
 namespace ura {
 
 class UraToplevel;
-class UraOutput;
-class UraPopup;
-class UraLayerShell;
-class UraSessionLockSurface;
 
 struct ToplevelRef {
   UraToplevel* object = nullptr;
-};
-
-struct OutputRef {
-  UraOutput* object = nullptr;
-};
-
-struct PopupRef {
-  UraPopup* object = nullptr;
-};
-
-struct LayerShellRef {
-  UraLayerShell* object = nullptr;
-};
-
-struct SessionLockRef {
-  UraSessionLockSurface* object = nullptr;
 };
 
 struct LuaUserdata {
@@ -46,23 +26,13 @@ public:
   explicit UraEntityRegistry(entt::registry& registry);
 
   entt::entity create_toplevel(UraToplevel* object);
-  entt::entity create_output(UraOutput* object);
-  entt::entity create_popup(UraPopup* object);
-  entt::entity create_layer_shell(UraLayerShell* object);
-  entt::entity create_session_lock(UraSessionLockSurface* object);
+  // Generic entity with the Lua userdata bridge component.
+  entt::entity create_entity();
   // Detached compositor-owned scene node without a wlroots role object.
   entt::entity create_scene_node();
 
   UraToplevel* toplevel(entt::entity entity) const;
   UraToplevel* toplevel(uint64_t id) const;
-  UraOutput* output(entt::entity entity) const;
-  UraOutput* output(uint64_t id) const;
-  UraPopup* popup(entt::entity entity) const;
-  UraPopup* popup(uint64_t id) const;
-  UraLayerShell* layer_shell(entt::entity entity) const;
-  UraLayerShell* layer_shell(uint64_t id) const;
-  UraSessionLockSurface* session_lock(entt::entity entity) const;
-  UraSessionLockSurface* session_lock(uint64_t id) const;
 
   bool contains(entt::entity entity) const;
   bool contains(uint64_t id) const;
@@ -94,6 +64,22 @@ private:
   entt::registry* registry;
   std::function<void()> destroy_callback;
 };
+
+// wlroots role objects store only this tagged entity pointer in their data
+// field. The +1 encoding makes entt::entity 0 distinguishable from nullptr.
+inline void* entity_to_userdata(entt::entity entity) {
+  if (entity == entt::null)
+    return nullptr;
+  auto value = static_cast<uintptr_t>(entt::to_integral(entity)) + 1;
+  return reinterpret_cast<void*>(value);
+}
+
+inline entt::entity entity_from_userdata(void* data) {
+  if (!data)
+    return entt::null;
+  auto value = reinterpret_cast<uintptr_t>(data);
+  return static_cast<entt::entity>(value - 1);
+}
 
 inline UraEntityRegistry& entity_registry() {
   return resource<UraEntityRegistry>();

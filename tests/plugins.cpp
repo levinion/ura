@@ -21,7 +21,10 @@
 #include "scene/frame_scheduler.hpp"
 #include "scene/scene.hpp"
 #include "view/frozen_surface_store.hpp"
-#include "view/output_registry.hpp"
+#include "view/layer_shell.hpp"
+#include "view/output.hpp"
+#include "view/popup.hpp"
+#include "view/session_lock.hpp"
 #include "view/surface_tracker.hpp"
 #include "render/effect_registry.hpp"
 #include "render/render_state.hpp"
@@ -71,7 +74,7 @@ bool has_default_resources(hierro::World& world) {
     && world.has_resource<ura::UraFrameClock>()
     && world.has_resource<ura::FrameEpoch>()
     && world.has_resource<ura::FrozenSurfaceStore>()
-    && world.has_resource<ura::OutputRegistry>()
+    && world.has_resource<ura::OutputContextStore>()
     && world.has_resource<ura::SurfaceTracker>()
     && world.has_resource<ura::ShellState>()
     && world.has_resource<ura::SeatState>()
@@ -80,22 +83,45 @@ bool has_default_resources(hierro::World& world) {
 }
 
 bool test_required_components(hierro::World& world) {
-  auto entity = world.spawn(
+  auto window = world.spawn(
     ura::WindowLayout {
       .target = ura::Rect<double> { .width = 320, .height = 200 },
     }
   );
+  ura::Output output_component;
+  output_component.name = "test-output";
+  auto output = world.spawn(output_component);
+  auto layer = world.spawn(ura::LayerShell {});
+  auto lock = world.spawn(ura::SessionLockSurface {});
+
   auto& registry = world.registry();
   bool complete = registry.all_of<
-    ura::WindowLayout,
-    ura::SceneNode,
-    ura::SurfaceContent,
-    ura::Visibility,
-    ura::ZOrder,
-    ura::Opacity,
-    ura::DirtyState,
-    ura::WindowTags>(entity);
-  registry.destroy(entity);
+                    ura::WindowLayout,
+                    ura::SceneNode,
+                    ura::SurfaceContent,
+                    ura::Visibility,
+                    ura::ZOrder,
+                    ura::Opacity,
+                    ura::DirtyState,
+                    ura::WindowTags>(window)
+    && registry.all_of<ura::Output, ura::OutputTags, ura::OutputRenderState>(
+      output
+    )
+    && registry.all_of<
+      ura::LayerShell,
+      ura::WindowLayout,
+      ura::SceneNode,
+      ura::Visibility,
+      ura::ZOrder>(layer)
+    && registry.all_of<
+      ura::SessionLockSurface,
+      ura::SceneNode,
+      ura::Visibility,
+      ura::ZOrder>(lock);
+  registry.destroy(window);
+  registry.destroy(output);
+  registry.destroy(layer);
+  registry.destroy(lock);
   return complete;
 }
 

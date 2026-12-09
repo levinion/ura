@@ -34,21 +34,10 @@ entt::entity UraEntityRegistry::create_toplevel(UraToplevel* object) {
   return create_ref(*this->registry, ToplevelRef { object });
 }
 
-entt::entity UraEntityRegistry::create_output(UraOutput* object) {
-  return create_ref(*this->registry, OutputRef { object });
-}
-
-entt::entity UraEntityRegistry::create_popup(UraPopup* object) {
-  return create_ref(*this->registry, PopupRef { object });
-}
-
-entt::entity UraEntityRegistry::create_layer_shell(UraLayerShell* object) {
-  return create_ref(*this->registry, LayerShellRef { object });
-}
-
-entt::entity
-UraEntityRegistry::create_session_lock(UraSessionLockSurface* object) {
-  return create_ref(*this->registry, SessionLockRef { object });
+entt::entity UraEntityRegistry::create_entity() {
+  auto entity = this->registry->create();
+  this->registry->emplace<LuaUserdata>(entity);
+  return entity;
 }
 
 entt::entity UraEntityRegistry::create_scene_node() {
@@ -63,39 +52,6 @@ UraToplevel* UraEntityRegistry::toplevel(entt::entity entity) const {
 
 UraToplevel* UraEntityRegistry::toplevel(uint64_t id) const {
   return this->toplevel(from_id(id));
-}
-
-UraOutput* UraEntityRegistry::output(entt::entity entity) const {
-  return lookup<OutputRef, UraOutput>(*this->registry, entity);
-}
-
-UraOutput* UraEntityRegistry::output(uint64_t id) const {
-  return this->output(from_id(id));
-}
-
-UraPopup* UraEntityRegistry::popup(entt::entity entity) const {
-  return lookup<PopupRef, UraPopup>(*this->registry, entity);
-}
-
-UraPopup* UraEntityRegistry::popup(uint64_t id) const {
-  return this->popup(from_id(id));
-}
-
-UraLayerShell* UraEntityRegistry::layer_shell(entt::entity entity) const {
-  return lookup<LayerShellRef, UraLayerShell>(*this->registry, entity);
-}
-
-UraLayerShell* UraEntityRegistry::layer_shell(uint64_t id) const {
-  return this->layer_shell(from_id(id));
-}
-
-UraSessionLockSurface*
-UraEntityRegistry::session_lock(entt::entity entity) const {
-  return lookup<SessionLockRef, UraSessionLockSurface>(*this->registry, entity);
-}
-
-UraSessionLockSurface* UraEntityRegistry::session_lock(uint64_t id) const {
-  return this->session_lock(from_id(id));
 }
 
 bool UraEntityRegistry::contains(entt::entity entity) const {

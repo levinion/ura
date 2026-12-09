@@ -23,7 +23,6 @@
 #include "core/lua.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/frame_scheduling.hpp"
-#include "view/output_registry.hpp"
 #include "view/surface_tracker.hpp"
 #include "view/view_queries.hpp"
 
@@ -94,10 +93,10 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
   }
   this->entity = entity_registry().create_toplevel(this);
 
-  auto output = output_registry().current_output();
+  auto output = output::current(world());
   WindowTags tags;
-  if (output)
-    tags.values = output->tags;
+  if (output != entt::null)
+    tags.values = world().registry().get<OutputTags>(output).values;
 
   scene_resource().attach_toplevel(
     this->entity,
@@ -273,18 +272,21 @@ void UraToplevel::destroy() {
 }
 
 void UraToplevel::commit() {
-  UraOutput* output = nullptr;
+  entt::entity output = entt::null;
   if (
     this->xdg_toplevel->requested.fullscreen
     && this->xdg_toplevel->requested.fullscreen_output
   ) {
-    output = UraOutput::from(this->xdg_toplevel->requested.fullscreen_output);
+    output = output::find_by_wlr(
+      world(),
+      this->xdg_toplevel->requested.fullscreen_output
+    );
   }
-  if (!output)
-    output = this->output();
-  if (!output)
-    output = output_registry().current_output();
-  if (!output || !this->xdg_toplevel->base->initialized) {
+  if (output == entt::null)
+    output = this->output_entity();
+  if (output == entt::null)
+    output = output::current(world());
+  if (output == entt::null || !this->xdg_toplevel->base->initialized) {
     return;
   }
   this->set_output(output);
@@ -332,11 +334,11 @@ void UraToplevel::commit() {
       scene_resource().set_layout_target(this->entity, target);
     }
     if (this->xdg_toplevel->requested.fullscreen) {
-      auto geo = output->logical_geometry();
+      auto geo = output::logical_geometry(world(), output);
       this->resize(geo.width, geo.height);
       this->move(geo.x, geo.y);
     } else if (this->xdg_toplevel->requested.maximized) {
-      auto geo = output->usable_area;
+      auto geo = world().registry().get<Output>(output).usable_area;
       this->resize(geo.width, geo.height);
       this->move(geo.x, geo.y);
     } else {
@@ -462,11 +464,11 @@ void UraToplevel::activate() {
   )
     return;
 
-  auto output = this->output();
-  if (!output)
+  auto output = this->output_entity();
+  if (output == entt::null)
     return;
   auto tags = this->tags().values;
-  output->set_tags(std::move(tags));
+  output::set_tags(world(), output, std::move(tags));
   seat_state().seat->focus(this);
   lua_state().lua->emit_hook("window-activate", args);
 }
@@ -480,12 +482,12 @@ bool UraToplevel::move(int x, int y, const AnimationOptions& options) {
   if (x == target.x && y == target.y)
     return false;
 
-  auto old_output = this->prepared ? this->output() : nullptr;
+  auto old_output = this->prepared ? this->output_entity() : entt::null;
   target.x = static_cast<double>(x);
   target.y = static_cast<double>(y);
   this->scene_model().set_layout_target(this->entity, target);
   if (this->prepared) {
-    auto new_output = this->output();
+    auto new_output = this->output_entity();
     this->set_output(new_output);
     if (old_output != new_output) {
       if (this->is_tag_matched()) {
@@ -761,7 +763,7 @@ void UraToplevel::request_close_animation(
 
 void UraToplevel::close() {
   wlr_xdg_toplevel_send_close(this->xdg_toplevel);
-  this->set_output(nullptr);
+  this->set_output(entt::null);
 }
 
 void UraToplevel::map() {
@@ -914,10 +916,10 @@ bool UraToplevel::is_focused() {
 }
 
 void UraToplevel::center() {
-  auto output = this->output();
-  if (!output)
+  auto output = this->output_entity();
+  if (output == entt::null)
     return;
-  auto area = this->output()->usable_area;
+  auto area = world().registry().get<Output>(output).usable_area;
   auto target = this->layout().target;
   auto geo = Rect<int> {
     static_cast<int>(std::lround(target.x)),
@@ -1077,23 +1079,26 @@ void UraToplevel::set_fullscreen(bool flag) {
     wlr_foreign_toplevel_handle_v1_set_fullscreen(this->foreign_handle, flag);
 }
 
-void UraToplevel::set_fullscreen_output(UraOutput* output) {
-  if (!output)
+void UraToplevel::set_fullscreen_output(entt::entity output) {
+  if (output == entt::null)
+    return;
+  auto* out = world().registry().try_get<Output>(output);
+  if (!out)
     return;
   if (!this->prepared) {
-    this->pending_fullscreen_output = output->name;
+    this->pending_fullscreen_output = out->name;
     return;
   }
-  if (this->output() == output)
+  if (this->output_entity() == output)
     return;
   this->apply_fullscreen_output(output, true);
 }
 
 void UraToplevel::apply_fullscreen_output(
-  UraOutput* output,
+  entt::entity output,
   bool save_restore
 ) {
-  auto geometry = output->logical_geometry();
+  auto geometry = output::logical_geometry(world(), output);
   if (geometry.width <= 0 || geometry.height <= 0)
     return;
   if (save_restore && !this->fullscreen_output_restore_valid) {
@@ -1109,17 +1114,16 @@ void UraToplevel::apply_fullscreen_output(
     this->fullscreen_output_restore_valid = true;
   }
   this->move(geometry.x, geometry.y);
-  auto tags = output->tags;
+  auto tags = world().registry().get<OutputTags>(output).values;
   this->set_tags(std::move(tags));
 }
 
 void UraToplevel::apply_pending_fullscreen_output() {
   if (this->pending_fullscreen_output.empty())
     return;
-  auto output =
-    output_registry().get_output_by_name(this->pending_fullscreen_output);
+  auto output = output::find_by_name(world(), this->pending_fullscreen_output);
   this->pending_fullscreen_output.clear();
-  if (output)
+  if (output != entt::null)
     this->apply_fullscreen_output(output, false);
 }
 
@@ -1165,63 +1169,67 @@ bool UraToplevel::mapped() {
     && this->visibility().visible;
 }
 
-UraOutput* UraToplevel::output() {
+entt::entity UraToplevel::output_entity() {
   auto target = this->layout().target;
   if (target.width <= 0 || target.height <= 0)
-    return output_registry().current_output();
+    return output::current(world());
 
   auto x = static_cast<int>(std::lround(target.x));
   auto y = static_cast<int>(std::lround(target.y));
-  auto output =
+  auto* handle =
     wlr_output_layout_output_at(wayland_state().output_layout, x, y);
-  if (!output) {
+  if (!handle) {
     auto center_x =
       static_cast<int>(std::lround(target.x + target.width / 2.0));
     auto center_y =
       static_cast<int>(std::lround(target.y + target.height / 2.0));
-    output = wlr_output_layout_output_at(
+    handle = wlr_output_layout_output_at(
       wayland_state().output_layout,
       center_x,
       center_y
     );
   }
-  if (output)
-    return UraOutput::from(output);
-  return output_registry().current_output();
+  auto entity = output::find_by_wlr(world(), handle);
+  if (entity != entt::null)
+    return entity;
+  return output::current(world());
 }
 
-void UraToplevel::set_output(UraOutput* output) {
+void UraToplevel::set_output(entt::entity output) {
+  auto& registry = world().registry();
+  auto* previous = registry.try_get<Output>(this->foreign_output);
+  auto* next = registry.try_get<Output>(output);
   if (this->foreign_output != output) {
-    if (this->foreign_output) {
+    if (previous && previous->handle) {
       wlr_foreign_toplevel_handle_v1_output_leave(
         this->foreign_handle,
-        this->foreign_output->output
+        previous->handle
       );
     }
-    if (output) {
+    if (next && next->handle) {
       wlr_foreign_toplevel_handle_v1_output_enter(
         this->foreign_handle,
-        output->output
+        next->handle
       );
     }
     this->foreign_output = output;
   }
-  this->set_scale(output ? output->scale() : 1.0);
+  this->set_scale(next ? next->handle->scale : 1.0);
 }
 
 void UraToplevel::update_output() {
-  this->set_output(this->output());
+  this->set_output(this->output_entity());
 }
 
-void UraToplevel::output_destroyed(UraOutput* output) {
+void UraToplevel::output_destroyed(entt::entity output) {
   if (this->foreign_output == output)
-    this->set_output(nullptr);
+    this->set_output(entt::null);
 }
 
 double UraToplevel::scale() {
-  auto output = this->output();
-  if (output)
-    return output->scale();
+  auto output = this->output_entity();
+  if (output != entt::null)
+    return output::scale(world(), output);
   return 1.;
 }
 
@@ -1264,17 +1272,17 @@ void UraToplevel::set_tags(std::vector<Tag>&& tags) {
 }
 
 bool UraToplevel::is_tag_matched() {
-  auto output = this->output();
-  if (!output)
+  auto output = this->output_entity();
+  if (output == entt::null)
     return false;
-  auto matched = false;
-  for (auto& tag : output->tags) {
-    if (this->tags().contains(tag)) {
-      matched = true;
-      break;
-    }
+  auto* tags = world().registry().try_get<OutputTags>(output);
+  if (!tags)
+    return false;
+  for (auto& tag : tags->values) {
+    if (this->tags().contains(tag))
+      return true;
   }
-  return matched;
+  return false;
 }
 
 void UraToplevel::set_opacity(float opacity) {

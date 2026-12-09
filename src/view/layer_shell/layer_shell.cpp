@@ -1,336 +1,409 @@
-#include <algorithm>
-#include "core/runtime.hpp"
-#include "scene/scene.hpp"
-#include "core/callback.hpp"
-#include "core/runtime_state.hpp"
-#include "seat/seat_state.hpp"
-#include "core/entity.hpp"
 #include "view/layer_shell.hpp"
+
+#include <algorithm>
+#include <chrono>
+
+#include "core/callback.hpp"
+#include "core/entity.hpp"
+#include "core/runtime.hpp"
+#include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
-#include "view/output.hpp"
+#include "scene/scene.hpp"
+#include "seat/seat.hpp"
+#include "seat/seat_state.hpp"
 #include "view/frame_scheduling.hpp"
-#include "view/output_registry.hpp"
+#include "view/output.hpp"
 #include "view/surface_tracker.hpp"
 #include "view/view_queries.hpp"
-#include "seat/seat.hpp"
 
 namespace ura {
+namespace {
 
-UraScene& UraLayerShell::scene_model() {
-  return scene_resource();
-}
-
-const WindowLayout& UraLayerShell::layout() {
-  return this->scene_model().get<WindowLayout>(this->entity);
-}
-
-const SurfaceContent& UraLayerShell::content() {
-  return this->scene_model().get<SurfaceContent>(this->entity);
-}
-
-const SceneNode& UraLayerShell::node() {
-  return this->scene_model().get<SceneNode>(this->entity);
-}
-
-const Visibility& UraLayerShell::visibility() {
-  return this->scene_model().get<Visibility>(this->entity);
-}
-
-const ZOrder& UraLayerShell::z_order() {
-  return this->scene_model().get<ZOrder>(this->entity);
-}
-
-void UraLayerShell::set_scene_layer(int z) {
-  this->scene_model().set_layer(this->entity, z);
-  this->scene_model().raise(this->entity);
-}
-
-void UraLayerShell::refresh_visibility(bool output_enabled) {
-  auto visible = output_enabled && this->layer_surface->surface->mapped;
-  this->scene_model().set_visible(this->entity, visible);
-}
-
-void UraLayerShell::configure(wlr_box* full_area, wlr_box* usable_area) {
-  auto* state = &this->layer_surface->current;
-
-  auto bounds = state->exclusive_zone == -1 ? *full_area : *usable_area;
-  wlr_box box = {
-    .x = 0,
-    .y = 0,
-    .width = static_cast<int>(state->desired_width),
-    .height = static_cast<int>(state->desired_height),
-  };
-
-  if (box.width == 0) {
-    box.x = bounds.x + state->margin.left;
-    box.width = bounds.width - (state->margin.left + state->margin.right);
-  } else if (
-    state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
-    && state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
-  ) {
-    box.x = bounds.x + bounds.width / 2 - box.width / 2;
-  } else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) {
-    box.x = bounds.x + state->margin.left;
-  } else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) {
-    box.x = bounds.x + bounds.width - box.width - state->margin.right;
-  } else {
-    box.x = bounds.x + bounds.width / 2 - box.width / 2;
+  UraScene& scene(hierro::World& world) {
+    return world.resource<UraScene>();
   }
 
-  if (box.height == 0) {
-    box.y = bounds.y + state->margin.top;
-    box.height = bounds.height - (state->margin.top + state->margin.bottom);
-  } else if (
-    state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
-    && state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
-  ) {
-    box.y = bounds.y + bounds.height / 2 - box.height / 2;
-  } else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) {
-    box.y = bounds.y + state->margin.top;
-  } else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) {
-    box.y = bounds.y + bounds.height - box.height - state->margin.bottom;
-  } else {
-    box.y = bounds.y + bounds.height / 2 - box.height / 2;
+  void dismiss_popups(hierro::World& world, entt::entity entity) {
+    auto* shell = world.registry().try_get<LayerShell>(entity);
+    if (!shell || !shell->surface)
+      return;
+    wlr_xdg_popup* popup;
+    wlr_xdg_popup* tmp;
+    wl_list_for_each_safe(popup, tmp, &shell->surface->popups, link)
+      wlr_xdg_popup_destroy(popup);
+    (void)world;
   }
 
-  this->scene_model().set_layout_target(
-    this->entity,
-    Rect<double> {
-      .x = static_cast<double>(box.x),
-      .y = static_cast<double>(box.y),
-      .width = static_cast<double>(box.width),
-      .height = static_cast<double>(box.height),
+  entt::entity output_for(hierro::World& world, entt::entity entity) {
+    auto* shell = world.registry().try_get<LayerShell>(entity);
+    if (!shell)
+      return entt::null;
+    if (shell->output != entt::null) {
+      auto* out = world.registry().try_get<Output>(shell->output);
+      if (out)
+        return shell->output;
     }
-  );
-  this->scene_model().set_surface_content(
-    this->entity,
-    SurfaceContent {
-      .geometry =
-        Rect<int> {
-          .width = box.width,
-          .height = box.height,
-        },
-    }
-  );
-  this->scene_model().sync_scene_node(this->entity);
-  wlr_layer_surface_v1_configure(this->layer_surface, box.width, box.height);
-
-  if (this->layer_surface->surface->mapped && state->exclusive_zone > 0) {
-    auto edge = wlr_layer_surface_v1_get_exclusive_edge(this->layer_surface);
-    switch (edge) {
-      case WLR_EDGE_NONE:
-        break;
-      case WLR_EDGE_TOP:
-        usable_area->y += state->exclusive_zone + state->margin.top;
-        usable_area->height -= state->exclusive_zone + state->margin.top;
-        break;
-      case WLR_EDGE_BOTTOM:
-        usable_area->height -= state->exclusive_zone + state->margin.bottom;
-        break;
-      case WLR_EDGE_LEFT:
-        usable_area->x += state->exclusive_zone + state->margin.left;
-        usable_area->width -= state->exclusive_zone + state->margin.left;
-        break;
-      case WLR_EDGE_RIGHT:
-        usable_area->width -= state->exclusive_zone + state->margin.right;
-        break;
-    }
-    usable_area->width = std::max(usable_area->width, 0);
-    usable_area->height = std::max(usable_area->height, 0);
+    return output::find_by_name(world, shell->output_name);
   }
-}
 
-void UraLayerShell::init(wlr_layer_surface_v1* layer_surface) {
-  // if no output given, then assign current output to surface
-  if (!layer_surface->output) {
-    auto output = output_registry().current_output();
-    layer_surface->output = output->output;
-  }
-  auto output = UraOutput::from(layer_surface->output);
-  this->output = output->name;
+} // namespace
 
-  this->layer = static_cast<UraLayerShellLayer>(layer_surface->pending.layer);
-  this->layer_surface = layer_surface;
-  layer_surface->surface->data = this;
-  this->entity = entity_registry().create_layer_shell(this);
-  scene_resource().attach_layer_shell(
-    this->entity,
-    Rect<double> {},
-    ZOrder {
-      get_z_index_by_type(this->layer),
-      0,
-    }
-  );
-  surface_tracker().notify_scale(
-    layer_surface->surface,
-    layer_surface->output->scale
-  );
+namespace layer_shell {
 
-  runtime_state().runtime->register_callback(
-    &layer_surface->surface->events.commit,
-    on_layer_shell_surface_commit,
-    this
-  );
-  runtime_state().runtime->register_callback(
-    &layer_surface->surface->events.map,
-    on_layer_shell_surface_map,
-    this
-  );
-  runtime_state().runtime->register_callback(
-    &layer_surface->surface->events.unmap,
-    on_layer_shell_surface_unmap,
-    this
-  );
-  runtime_state().runtime->register_callback(
-    &layer_surface->events.destroy,
-    on_layer_shell_surface_destroy,
-    this
-  );
+  entt::entity
+  spawn(hierro::World& world, wlr_layer_surface_v1* layer_surface) {
+    if (!layer_surface)
+      return entt::null;
+    auto entity = world.spawn();
+    auto& registry = world.registry();
+    registry.emplace<LuaUserdata>(entity);
 
-  // add this shell to output's layer
-  auto& list = output->layer_shells_from_layer(
-    static_cast<UraLayerShellLayer>(layer_surface->pending.layer)
-  );
-  list.push_back(this);
-}
+    auto output_entity = output::find_by_wlr(world, layer_surface->output);
+    if (output_entity == entt::null)
+      output_entity = output::current(world);
+    if (output_entity != entt::null)
+      layer_surface->output = registry.get<Output>(output_entity).handle;
+    auto* out = output_entity != entt::null
+      ? &registry.get<Output>(output_entity)
+      : nullptr;
 
-UraLayerShell* UraLayerShell::from(wlr_surface* surface) {
-  return static_cast<UraLayerShell*>(surface->data);
-}
-
-UraLayerShell* UraLayerShell::from(uint64_t id) {
-  return entity_registry().layer_shell(id);
-}
-
-void UraLayerShell::focus() {
-  auto keyboard = wlr_seat_get_keyboard(seat_state().seat->seat);
-  if (keyboard)
-    wlr_seat_keyboard_notify_enter(
-      seat_state().seat->seat,
-      this->layer_surface->surface,
-      keyboard->keycodes,
-      keyboard->num_keycodes,
-      &keyboard->modifiers
+    registry.emplace<LayerShell>(
+      entity,
+      LayerShell {
+        .surface = layer_surface,
+        .output_name = out ? out->name : std::string {},
+        .output = output_entity,
+        .layer = static_cast<UraLayerShellLayer>(layer_surface->pending.layer),
+      }
     );
-  this->lru = std::chrono::steady_clock::now().time_since_epoch().count();
-}
+    auto data = entity_to_userdata(entity);
+    layer_surface->data = data;
+    layer_surface->surface->data = data;
 
-void UraLayerShell::unfocus() {
-  this->dismiss_popups();
-}
+    scene(world).attach_layer_shell(
+      entity,
+      Rect<double> {},
+      ZOrder {
+        get_z_index_by_type(
+          static_cast<UraLayerShellLayer>(layer_surface->pending.layer)
+        ),
+        0,
+      }
+    );
 
-void UraLayerShell::map() {
-  auto output = output_registry().get_output_by_name(this->output);
-  auto geometry = output ? output->logical_geometry() : Rect<int> {};
-  if (!output || geometry.width <= 0 || geometry.height <= 0) {
-    this->refresh_visibility(false);
-    return;
+    if (layer_surface->output)
+      surface_tracker().notify_scale(
+        layer_surface->surface,
+        layer_surface->output->scale
+      );
+
+    runtime_state().runtime->register_callback(
+      &layer_surface->surface->events.commit,
+      on_layer_shell_surface_commit,
+      data
+    );
+    runtime_state().runtime->register_callback(
+      &layer_surface->surface->events.map,
+      on_layer_shell_surface_map,
+      data
+    );
+    runtime_state().runtime->register_callback(
+      &layer_surface->surface->events.unmap,
+      on_layer_shell_surface_unmap,
+      data
+    );
+    runtime_state().runtime->register_callback(
+      &layer_surface->events.destroy,
+      on_layer_shell_surface_destroy,
+      data
+    );
+    return entity;
   }
-  this->refresh_visibility(true);
-  output->configure_layers();
-}
 
-void UraLayerShell::unmap() {
-  this->refresh_visibility(false);
-  auto output = output_registry().get_output_by_name(this->output);
-  if (output)
-    output->configure_layers();
-}
+  entt::entity from_surface(hierro::World& world, wlr_surface* surface) {
+    if (!surface)
+      return entt::null;
+    auto entity = entity_from_userdata(surface->data);
+    return entity != entt::null && world.registry().all_of<LayerShell>(entity)
+      ? entity
+      : entt::null;
+  }
 
-void UraLayerShell::commit() {
-  auto output = output_registry().get_output_by_name(this->output);
-  if (!output)
-    return;
+  entt::entity from_id(hierro::World& world, uint64_t id) {
+    auto entity = UraEntityRegistry::from_id(id);
+    return world.registry().valid(entity)
+        && world.registry().all_of<LayerShell>(entity)
+      ? entity
+      : entt::null;
+  }
 
-  // Layer surfaces have no xdg window geometry. Their effective content size
-  // is the committed surface size.
-  auto* surface = this->layer_surface->surface;
-  if (surface->current.width > 0 && surface->current.height > 0) {
-    this->scene_model().set_surface_content(
-      this->entity,
+  entt::entity
+  from_layer_surface(hierro::World& world, wlr_layer_surface_v1* surface) {
+    if (!surface)
+      return entt::null;
+    auto entity = entity_from_userdata(surface->data);
+    if (entity != entt::null && world.registry().all_of<LayerShell>(entity))
+      return entity;
+    return from_surface(world, surface->surface);
+  }
+
+  void focus(hierro::World& world, entt::entity entity) {
+    (void)world;
+    auto* shell = world.registry().try_get<LayerShell>(entity);
+    if (!shell || !shell->surface)
+      return;
+    auto keyboard = wlr_seat_get_keyboard(seat_state().seat->seat);
+    if (keyboard) {
+      wlr_seat_keyboard_notify_enter(
+        seat_state().seat->seat,
+        shell->surface->surface,
+        keyboard->keycodes,
+        keyboard->num_keycodes,
+        &keyboard->modifiers
+      );
+    }
+    shell->lru = std::chrono::steady_clock::now().time_since_epoch().count();
+  }
+
+  void unfocus(hierro::World& world, entt::entity entity) {
+    dismiss_popups(world, entity);
+  }
+
+  void map(hierro::World& world, entt::entity entity) {
+    auto* shell = world.registry().try_get<LayerShell>(entity);
+    if (!shell)
+      return;
+    auto output_entity = output_for(world, entity);
+    auto* out = output_entity != entt::null
+      ? world.registry().try_get<Output>(output_entity)
+      : nullptr;
+    auto geometry =
+      out ? output::logical_geometry(world, output_entity) : Rect<int> {};
+    if (!out || geometry.width <= 0 || geometry.height <= 0) {
+      refresh_visibility(world, entity, false);
+      return;
+    }
+    refresh_visibility(world, entity, true);
+    output::configure_layers(world, output_entity);
+  }
+
+  void unmap(hierro::World& world, entt::entity entity) {
+    refresh_visibility(world, entity, false);
+    auto output_entity = output_for(world, entity);
+    if (output_entity != entt::null)
+      output::configure_layers(world, output_entity);
+  }
+
+  void commit(hierro::World& world, entt::entity entity) {
+    auto* shell = world.registry().try_get<LayerShell>(entity);
+    if (!shell || !shell->surface)
+      return;
+    auto output_entity = output_for(world, entity);
+    auto* out = output_entity != entt::null
+      ? world.registry().try_get<Output>(output_entity)
+      : nullptr;
+    if (!out)
+      return;
+
+    auto* surface = shell->surface->surface;
+    if (surface->current.width > 0 && surface->current.height > 0) {
+      scene(world).set_surface_content(
+        entity,
+        SurfaceContent {
+          .geometry =
+            Rect<int> {
+              .width = surface->current.width,
+              .height = surface->current.height,
+            },
+        }
+      );
+      scene(world).sync_scene_node(entity);
+    }
+
+    auto layer_changed = false;
+    if (
+      shell->surface->initialized
+      && shell->surface->current.committed & WLR_LAYER_SURFACE_V1_STATE_LAYER
+    ) {
+      shell->layer =
+        static_cast<UraLayerShellLayer>(shell->surface->current.layer);
+      set_scene_layer(world, entity, get_z_index_by_type(shell->layer));
+      layer_changed = true;
+    }
+
+    auto output_geo = output::logical_geometry(world, output_entity);
+    if (output_geo.width <= 0 || output_geo.height <= 0)
+      return;
+
+    auto width = shell->surface->current.desired_width;
+    auto height = shell->surface->current.desired_height;
+    if (width == 0)
+      width = output_geo.width;
+    if (height == 0)
+      height = output_geo.height;
+    if (
+      layer_changed || width != shell->surface->current.actual_width
+      || height != shell->surface->current.actual_height
+    ) {
+      if (width <= 0 || height <= 0)
+        return;
+      output::configure_layers(world, output_entity);
+    }
+
+    if (shell->surface->initial_commit && focusable(world, entity))
+      seat_state().seat->focus(entity);
+  }
+
+  void configure(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_box* full_area,
+    wlr_box* usable_area
+  ) {
+    auto* shell = world.registry().try_get<LayerShell>(entity);
+    if (!shell || !shell->surface || !full_area || !usable_area)
+      return;
+    if (!shell->surface->initialized)
+      return;
+    auto* state = &shell->surface->current;
+    auto bounds = state->exclusive_zone == -1 ? *full_area : *usable_area;
+    wlr_box box = {
+      .x = 0,
+      .y = 0,
+      .width = static_cast<int>(state->desired_width),
+      .height = static_cast<int>(state->desired_height),
+    };
+    if (box.width == 0) {
+      box.x = bounds.x + state->margin.left;
+      box.width = bounds.width - (state->margin.left + state->margin.right);
+    } else if (
+      state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+      && state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
+    ) {
+      box.x = bounds.x + bounds.width / 2 - box.width / 2;
+    } else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) {
+      box.x = bounds.x + state->margin.left;
+    } else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) {
+      box.x = bounds.x + bounds.width - box.width - state->margin.right;
+    } else {
+      box.x = bounds.x + bounds.width / 2 - box.width / 2;
+    }
+    if (box.height == 0) {
+      box.y = bounds.y + state->margin.top;
+      box.height = bounds.height - (state->margin.top + state->margin.bottom);
+    } else if (
+      state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+      && state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+    ) {
+      box.y = bounds.y + bounds.height / 2 - box.height / 2;
+    } else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) {
+      box.y = bounds.y + state->margin.top;
+    } else if (state->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) {
+      box.y = bounds.y + bounds.height - box.height - state->margin.bottom;
+    } else {
+      box.y = bounds.y + bounds.height / 2 - box.height / 2;
+    }
+
+    scene(world).set_layout_target(
+      entity,
+      Rect<double> {
+        .x = static_cast<double>(box.x),
+        .y = static_cast<double>(box.y),
+        .width = static_cast<double>(box.width),
+        .height = static_cast<double>(box.height),
+      }
+    );
+    scene(world).set_surface_content(
+      entity,
       SurfaceContent {
         .geometry =
           Rect<int> {
-            .width = surface->current.width,
-            .height = surface->current.height,
+            .width = box.width,
+            .height = box.height,
           },
       }
     );
-    this->scene_model().sync_scene_node(this->entity);
+    scene(world).sync_scene_node(entity);
+    wlr_layer_surface_v1_configure(shell->surface, box.width, box.height);
+
+    if (shell->surface->surface->mapped && state->exclusive_zone > 0) {
+      auto edge = wlr_layer_surface_v1_get_exclusive_edge(shell->surface);
+      switch (edge) {
+        case WLR_EDGE_NONE:
+          break;
+        case WLR_EDGE_TOP:
+          usable_area->y += state->exclusive_zone + state->margin.top;
+          usable_area->height -= state->exclusive_zone + state->margin.top;
+          break;
+        case WLR_EDGE_BOTTOM:
+          usable_area->height -= state->exclusive_zone + state->margin.bottom;
+          break;
+        case WLR_EDGE_LEFT:
+          usable_area->x += state->exclusive_zone + state->margin.left;
+          usable_area->width -= state->exclusive_zone + state->margin.left;
+          break;
+        case WLR_EDGE_RIGHT:
+          usable_area->width -= state->exclusive_zone + state->margin.right;
+          break;
+      }
+      usable_area->width = std::max(usable_area->width, 0);
+      usable_area->height = std::max(usable_area->height, 0);
+    }
   }
 
-  auto layer_changed = false;
-  if (
-    this->layer_surface->initialized
-    && this->layer_surface->current.committed & WLR_LAYER_SURFACE_V1_STATE_LAYER
+  void refresh_visibility(
+    hierro::World& world,
+    entt::entity entity,
+    bool output_enabled
   ) {
-    // put the surface under proper layer
-    std::erase(output->layer_shells_from_layer(this->layer), this);
-    this->layer =
-      static_cast<UraLayerShellLayer>(this->layer_surface->current.layer);
-    output->layer_shells_from_layer(this->layer).push_back(this);
-    this->set_scene_layer(get_z_index_by_type(this->layer));
-    layer_changed = true;
-  }
-
-  auto output_geo = output->logical_geometry();
-  if (output_geo.width <= 0 || output_geo.height <= 0)
-    return;
-
-  // configure size
-  auto width = this->layer_surface->current.desired_width;
-  auto height = this->layer_surface->current.desired_height;
-  if (width == 0)
-    width = output_geo.width;
-  if (height == 0)
-    height = output_geo.height;
-
-  if (
-    layer_changed || width != this->layer_surface->current.actual_width
-    || height != this->layer_surface->current.actual_height
-  ) {
-    if (width <= 0 || height <= 0)
+    auto* shell = world.registry().try_get<LayerShell>(entity);
+    if (!shell || !shell->surface || !shell->surface->surface)
       return;
-    output->configure_layers();
+    scene(world).set_visible(
+      entity,
+      output_enabled && shell->surface->surface->mapped
+    );
   }
 
-  if (this->layer_surface->initial_commit && this->focusable()) {
-    seat_state().seat->focus(this);
+  void set_scene_layer(hierro::World& world, entt::entity entity, int z) {
+    scene(world).set_layer(entity, z);
+    scene(world).raise(entity);
   }
-}
 
-void UraLayerShell::destroy() {
-  runtime_state().runtime->remove(this);
-  auto output = output_registry().get_output_by_name(this->output);
-  if (output) {
-    auto& layer = output->layer_shells_from_layer(this->layer);
-    std::erase(layer, this);
-    if (this->focusable())
-      seat_state().seat->focus_lru();
+  void destroy(hierro::World& world, entt::entity entity) {
+    auto* shell = world.registry().try_get<LayerShell>(entity);
+    if (!shell)
+      return;
+    auto output_entity = output_for(world, entity);
+    runtime_state().runtime->remove(entity_to_userdata(entity));
+    dismiss_popups(world, entity);
+    // Remove the role from output queries before reconfiguring the remaining
+    // layer surfaces.
+    shell->output = entt::null;
+    if (output_entity != entt::null)
+      output::configure_layers(world, output_entity);
+    entity_registry().destroy(entity);
+    request_all_output_frames(world, true);
   }
-  this->dismiss_popups();
-  if (output)
-    output->configure_layers();
 
-  entity_registry().destroy(this->entity);
-  this->entity = entt::null;
-  request_all_output_frames(world(), true);
-}
-
-void UraLayerShell::dismiss_popups() {
-  wlr_xdg_popup *_popup, *tmp;
-  wl_list_for_each_safe(_popup, tmp, &this->layer_surface->popups, link) {
-    wlr_xdg_popup_destroy(_popup);
+  uint64_t id(hierro::World& world, entt::entity entity) {
+    (void)world;
+    return UraEntityRegistry::to_id(entity);
   }
-}
 
-uint64_t UraLayerShell::id() {
-  return UraEntityRegistry::to_id(this->entity);
-}
+  bool focusable(hierro::World& world, entt::entity entity) {
+    auto* shell = world.registry().try_get<LayerShell>(entity);
+    return shell && shell->surface
+      && shell->surface->current.keyboard_interactive
+      != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+  }
 
-bool UraLayerShell::focusable() {
-  return this->layer_surface->current.keyboard_interactive
-    != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
-}
+  std::vector<entt::entity> all(hierro::World& world) {
+    std::vector<entt::entity> result;
+    auto view = world.registry().view<LayerShell>();
+    for (auto entity : view) result.push_back(entity);
+    return result;
+  }
 
+} // namespace layer_shell
 } // namespace ura

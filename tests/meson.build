@@ -23,6 +23,8 @@ entity_tests = executable(
 test('ura-core-entity-identity', entity_tests, args: ['identity'])
 test('ura-core-entity-stale-handle', entity_tests, args: ['stale-handle'])
 test('ura-core-entity-userdata', entity_tests, args: ['userdata'])
+test('ura-core-entity-userdata-bridge', entity_tests, args: ['userdata-bridge'])
+test('ura-core-entity-role-components', entity_tests, args: ['role-components'])
 
 effect_registry_tests = executable(
   'ura-effect-registry-tests',

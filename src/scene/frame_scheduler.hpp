@@ -10,7 +10,6 @@
 
 namespace ura {
 
-class UraOutput;
 class UraFrameProfiler;
 
 // Single-threaded frame stages:
@@ -23,27 +22,27 @@ public:
   UraFrameScheduler(UraFramePlanner& planner, UraFrameProfiler& profiler);
   ~UraFrameScheduler();
 
-  FramePlan take(UraOutput* output);
-  void commit(UraOutput* output);
+  FramePlan take(entt::entity output);
+  void commit(entt::entity output);
   // Returns a consumed plan to the per-output spare slot so its vectors can be
   // reused by the next build.
-  void recycle(UraOutput* output, FramePlan&& plan);
+  void recycle(entt::entity output, FramePlan&& plan);
   // A transient render failure: keep enter/leave state, force full damage and
   // retry after a short backoff.
-  void abort_frame(UraOutput* output);
+  void abort_frame(entt::entity output);
   void invalidate();
-  void mark_output_dirty(UraOutput* output);
+  void mark_output_dirty(entt::entity output);
   // Kept for callers that only want a repaint without rebuilding the scene
   // world. The output is already scheduled by the caller.
-  void mark_output_damage(UraOutput* output);
-  void invalidate_output(UraOutput* output);
-  void remove(UraOutput* output);
+  void mark_output_damage(entt::entity output);
+  void invalidate_output(entt::entity output);
+  void remove(entt::entity output);
   // Stops retry timers before the Wayland event loop is destroyed.
   void shutdown();
 
 private:
   struct RetryState {
-    UraOutput* output = nullptr;
+    entt::entity output = entt::null;
     wl_event_source* source = nullptr;
     uint32_t failures = 0;
   };
@@ -55,14 +54,14 @@ private:
 
   bool all_dirty = true;
   bool world_dirty = true;
-  std::unordered_map<UraOutput*, FramePlan> spare_plans;
-  std::unordered_map<UraOutput*, UraFramePlanner::OutputState> pending_states;
-  std::unordered_map<UraOutput*, std::shared_ptr<RetryState>> retries;
+  std::unordered_map<entt::entity, FramePlan> spare_plans;
+  std::unordered_map<entt::entity, UraFramePlanner::OutputState> pending_states;
+  std::unordered_map<entt::entity, std::shared_ptr<RetryState>> retries;
 
   void ensure_world();
-  FramePlan take_spare(UraOutput* output);
-  void schedule_retry(UraOutput* output);
-  void cancel_retry(UraOutput* output);
+  FramePlan take_spare(entt::entity output);
+  void schedule_retry(entt::entity output);
+  void cancel_retry(entt::entity output);
   static int handle_retry(void* data);
 };
 
