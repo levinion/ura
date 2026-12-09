@@ -3,18 +3,19 @@
 #include <cmath>
 #include <string>
 
-#include "core/wl_callbacks.hpp"
+#include "protocols/callbacks.hpp"
 #include "core/entity.hpp"
 #include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "scene/scene.hpp"
 #include "view/client.hpp"
-#include "frame/scheduling.hpp"
+#include "frame/plugin.hpp"
 #include "view/layer_shell.hpp"
 #include "view/output.hpp"
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
+#include "protocols/callbacks.hpp"
 
 namespace ura {
 namespace {
@@ -85,12 +86,12 @@ namespace popup {
     if (xdg_popup->base->surface)
       xdg_popup->base->surface->data = data;
 
-    wl_listeners().register_callback(
+    world.registry().get<Popup>(entity).listeners.register_callback(
       &xdg_popup->base->surface->events.commit,
       on_popup_commit,
       data
     );
-    wl_listeners().register_callback(
+    world.registry().get<Popup>(entity).listeners.register_callback(
       &xdg_popup->events.destroy,
       on_popup_destroy,
       data
@@ -108,7 +109,7 @@ namespace popup {
   }
 
   entt::entity from_id(hierro::World& world, uint64_t id) {
-    auto entity = EntityRegistry::from_id(id);
+    auto entity = ura::from_id(id);
     return world.registry().valid(entity)
         && world.registry().all_of<Popup>(entity)
       ? entity
@@ -195,16 +196,49 @@ namespace popup {
     auto* popup = world.registry().try_get<Popup>(entity);
     if (!popup)
       return;
-    wl_listeners().remove(entity_to_userdata(entity));
+    popup->listeners = WlListenerGroup {};
     dismiss_popups(world, entity);
-    entity_registry().destroy(entity);
+    destroy_entity(world, entity);
     request_all_output_frames(world, true);
   }
 
   uint64_t id(hierro::World& world, entt::entity entity) {
     (void)world;
-    return EntityRegistry::to_id(entity);
+    return to_id(entity);
   }
 
 } // namespace popup
+} // namespace ura
+
+#include "protocols/callbacks.hpp"
+#include "core/entity.hpp"
+#include "core/wl_listeners.hpp"
+#include "core/runtime_state.hpp"
+#include "internal/wlr_headers.hpp"
+#include "view/popup.hpp"
+
+namespace ura {
+namespace {
+
+  entt::entity entity_from_listener(wl_listener* listener) {
+    return entity_from_userdata(wl_listeners().fetch<void*>(listener));
+  }
+
+} // namespace
+
+void on_new_popup(wl_listener* listener, void* data) {
+  (void)listener;
+  popup::spawn(world(), static_cast<wlr_xdg_popup*>(data));
+}
+
+void on_popup_commit(wl_listener* listener, void* data) {
+  (void)data;
+  popup::commit(world(), entity_from_listener(listener));
+}
+
+void on_popup_destroy(wl_listener* listener, void* data) {
+  (void)data;
+  popup::destroy(world(), entity_from_listener(listener));
+}
+
 } // namespace ura

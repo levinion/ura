@@ -8,6 +8,7 @@
 #include <array>
 #include <string>
 #include <string_view>
+#include "core/wl_listeners.hpp"
 
 namespace ura {
 
@@ -39,6 +40,8 @@ struct PendingCloseAnimation {
 };
 
 struct Toplevel {
+  WlListenerGroup listeners;
+
 public:
   entt::entity entity { entt::null };
   bool destroying = false;
@@ -160,7 +163,7 @@ private:
 
   template<typename T>
   std::optional<T> get_userdata(std::string_view name) const {
-    return entity_registry().get_userdata<T>(this->id(), name);
+    return get_lua_userdata<T>(world(), this->id(), name);
   }
 };
 

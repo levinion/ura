@@ -22,12 +22,11 @@ ura::Tag tag(std::string_view value) {
 
 bool test_snapshot_order() {
   hierro::World world;
-  ura::EntityRegistry entities(world.registry());
   ura::Scene scene(world);
 
-  auto first = entities.create_entity();
+  auto first = ura::spawn_lua_entity(world);
   world.registry().emplace<ura::Toplevel>(first);
-  auto second = entities.create_entity();
+  auto second = ura::spawn_lua_entity(world);
   world.registry().emplace<ura::Toplevel>(second);
 
   scene.attach_toplevel(
@@ -57,15 +56,14 @@ bool test_snapshot_order() {
   // query where they overlap.
   auto overlapping = scene.topmost_at(20, 20);
   auto normal_only = scene.topmost_at(90, 90);
-  return overlapping && *overlapping == ura::EntityRegistry::to_id(second)
-    && normal_only && *normal_only == ura::EntityRegistry::to_id(first);
+  return overlapping && *overlapping == ura::to_id(second) && normal_only
+    && *normal_only == ura::to_id(first);
 }
 
 bool test_epoch_and_stale_handle() {
   hierro::World world;
-  ura::EntityRegistry entities(world.registry());
   ura::Scene scene(world);
-  auto entity = entities.create_entity();
+  auto entity = ura::spawn_lua_entity(world);
   world.registry().emplace<ura::Toplevel>(entity);
 
   scene.attach_toplevel(
@@ -91,11 +89,10 @@ bool test_epoch_and_stale_handle() {
 
 bool test_layer_shell_order() {
   hierro::World world;
-  ura::EntityRegistry entities(world.registry());
   ura::Scene scene(world);
 
-  auto toplevel = entities.create_entity();
-  auto layer_shell = entities.create_entity();
+  auto toplevel = ura::spawn_lua_entity(world);
+  auto layer_shell = ura::spawn_lua_entity(world);
   world.registry().emplace<ura::Toplevel>(toplevel);
   world.registry().emplace<ura::LayerShell>(layer_shell);
 
@@ -123,17 +120,16 @@ bool test_layer_shell_order() {
 
   auto layer_hit = scene.topmost_at(25, 25);
   auto toplevel_hit = scene.topmost_at(25, 75);
-  return layer_hit && *layer_hit == ura::EntityRegistry::to_id(layer_shell)
-    && toplevel_hit && *toplevel_hit == ura::EntityRegistry::to_id(toplevel);
+  return layer_hit && *layer_hit == ura::to_id(layer_shell) && toplevel_hit
+    && *toplevel_hit == ura::to_id(toplevel);
 }
 
 bool test_snapshot_cache() {
   hierro::World world;
-  ura::EntityRegistry entities(world.registry());
   ura::Scene scene(world);
-  auto first = entities.create_entity();
+  auto first = ura::spawn_lua_entity(world);
   world.registry().emplace<ura::Toplevel>(first);
-  auto second = entities.create_entity();
+  auto second = ura::spawn_lua_entity(world);
   world.registry().emplace<ura::Toplevel>(second);
 
   scene.attach_toplevel(
@@ -189,9 +185,8 @@ bool test_snapshot_cache() {
 
 bool test_components_and_dirty_state() {
   hierro::World world;
-  ura::EntityRegistry entities(world.registry());
   ura::Scene scene(world);
-  auto entity = entities.create_entity();
+  auto entity = ura::spawn_lua_entity(world);
   world.registry().emplace<ura::Toplevel>(entity);
 
   scene.attach_toplevel(
@@ -235,16 +230,14 @@ bool test_components_and_dirty_state() {
   auto& order = scene.ordered_entities();
   return opacity.value == 1.f && tags.contains(tag("gamma"))
     && !tags.contains(tag("alpha")) && z_order.layer == ura::SceneLayer::Top
-    && layout_flag != 0 && effect_flag != 0
-    && order.size() == 1 && order[0] == entity && snapshot.active()
-    && snapshot.pipeline == pipeline;
+    && layout_flag != 0 && effect_flag != 0 && order.size() == 1
+    && order[0] == entity && snapshot.active() && snapshot.pipeline == pipeline;
 }
 
 bool test_rotation_hit_test() {
   hierro::World world;
-  ura::EntityRegistry entities(world.registry());
   ura::Scene scene(world);
-  auto entity = entities.create_entity();
+  auto entity = ura::spawn_lua_entity(world);
   world.registry().emplace<ura::Toplevel>(entity);
 
   scene.attach_toplevel(
@@ -259,8 +252,8 @@ bool test_rotation_hit_test() {
   auto center = scene.topmost_at(50, 50);
   auto inside = scene.topmost_at(50, 10);
   auto rotated_outside = scene.topmost_at(5, 5);
-  return center && *center == ura::EntityRegistry::to_id(entity) && inside
-    && *inside == ura::EntityRegistry::to_id(entity) && !rotated_outside;
+  return center && *center == ura::to_id(entity) && inside
+    && *inside == ura::to_id(entity) && !rotated_outside;
 }
 
 bool test_rect_intersection() {
@@ -306,9 +299,8 @@ bool test_rect_intersection() {
 
 bool test_session_lock_role() {
   hierro::World world;
-  ura::EntityRegistry entities(world.registry());
   ura::Scene scene(world);
-  auto entity = entities.create_entity();
+  auto entity = ura::spawn_lua_entity(world);
   world.registry().emplace<ura::SessionLockSurface>(entity);
 
   scene.attach_session_lock(
@@ -329,10 +321,10 @@ bool test_session_lock_role() {
     return false;
 
   auto hit = scene.topmost_at(10, 10);
-  if (!hit || *hit != ura::EntityRegistry::to_id(entity))
+  if (!hit || *hit != ura::to_id(entity))
     return false;
 
-  entities.destroy(entity);
+  ura::destroy_entity(world, entity);
   return scene.ordered_entities().empty();
 }
 

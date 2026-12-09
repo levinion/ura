@@ -13,6 +13,8 @@
 
 #include "util/rect.hpp"
 #include "render/effect.hpp"
+#include <wayland-server-core.h>
+
 #include "wlr_fwd.hpp"
 
 namespace ura {
@@ -228,7 +230,14 @@ struct OutputCompositorState {
   uint32_t retry_failures = 0;
   entt::entity retry_entity = entt::null;
 
-  ~OutputCompositorState();
+  ~OutputCompositorState() {
+    if (this->retry_source) {
+      wl_event_source_remove(this->retry_source);
+      this->retry_source = nullptr;
+    }
+    this->retry_failures = 0;
+    this->retry_entity = entt::null;
+  }
 };
 
 } // namespace ura

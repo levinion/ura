@@ -68,7 +68,6 @@ add_test(NAME ura-animation-rotation COMMAND ura-animation-tests rotation)
 ura_add_test_executable(ura-frame-planner-tests
   ${URA_TEST_SOURCE_DIR}/frame_planner.cpp
   ${PROJECT_SOURCE_DIR}/src/frame/planner.cpp
-  ${PROJECT_SOURCE_DIR}/src/frame/plan.cpp
 )
 add_test(NAME ura-frame-planner COMMAND ura-frame-planner-tests)
 

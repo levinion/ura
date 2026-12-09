@@ -5,7 +5,6 @@
 #include "core/log.hpp"
 #include "core/runtime_state.hpp"
 #include "core/wayland_state.hpp"
-#include "ext_workspace.hpp"
 #include "internal/wlr_headers.hpp"
 #include "core/schedules.hpp"
 
@@ -37,7 +36,6 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
   if (!state.display)
     return hierro::ResourceExhausted("failed to create Wayland display");
 
-  state.ext_workspace = ExtWorkspace::create(state.display);
   auto* loop = wl_display_get_event_loop(state.display);
   state.backend = wlr_backend_autocreate(loop, &state.session);
   if (!state.backend)
@@ -146,21 +144,6 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status {
         auto* wayland = world.try_resource<WaylandState>();
-        if (wayland)
-          wayland->ext_workspace.reset();
-        return hierro::Ok();
-      }
-    )
-    .named("wayland_reset_workspace")
-    .after_system("wayland_destroy_clients")
-    .after_system("frame_destroy_outputs")
-    .before_system("wayland_destroy_display");
-
-  app
-    .add_system(
-      hierro::Stage::Shutdown,
-      [](hierro::World& world) -> hierro::Status {
-        auto* wayland = world.try_resource<WaylandState>();
         if (wayland && wayland->backend) {
           wlr_backend_destroy(wayland->backend);
           wayland->backend = nullptr;
@@ -184,11 +167,10 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       }
     )
     .named("wayland_destroy_display")
-    .after_system("wayland_reset_workspace")
     .after_system("wayland_destroy_backend")
+    .after_system("surface_extensions_shutdown")
     .after_system("lua_shutdown")
     .after_system("ipc_shutdown")
-    .after_system("shell_shutdown")
     .after_system("core_clear_state");
 
   return hierro::Ok();

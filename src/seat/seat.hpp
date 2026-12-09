@@ -24,17 +24,6 @@ struct SeatState {
   bool idle = false;
   bool idle_inhibited = false;
 
-  wlr_cursor_shape_manager_v1* cursor_shape_manager = nullptr;
-  wlr_text_input_manager_v3* text_input_manager = nullptr;
-  wlr_input_method_manager_v2* input_method_manager = nullptr;
-  wlr_virtual_keyboard_manager_v1* virtual_keyboard_manager = nullptr;
-  wlr_keyboard_shortcuts_inhibit_manager_v1*
-    keyboard_shortcuts_inhibit_manager = nullptr;
-  wlr_relative_pointer_manager_v1* relative_pointer_manager = nullptr;
-  wlr_pointer_constraints_v1* pointer_constraints = nullptr;
-  wlr_tablet_manager_v2* tablet_manager = nullptr;
-  wlr_virtual_pointer_manager_v1* virtual_pointer_manager = nullptr;
-
   Toplevel* focused_toplevel();
   std::optional<Client> focused_client();
   void init();
@@ -75,6 +64,10 @@ private:
   void restart_idle_timers();
   void on_idle_stage(const std::string& name);
 };
+
+inline SeatState& seat_state() {
+  return resource<SeatState>();
+}
 
 namespace seat {
   void init(hierro::World& world);

@@ -7,16 +7,18 @@
 #include <utility>
 #include <vector>
 
-#include "core/wl_callbacks.hpp"
+#include "protocols/callbacks.hpp"
 #include "core/entity.hpp"
 #include "core/log.hpp"
 #include "core/lua.hpp"
-#include "core/lua_state.hpp"
+#include "core/lua.hpp"
 #include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "core/wayland_state.hpp"
 #include "ext_workspace.hpp"
 #include "internal/wlr_headers.hpp"
+#include "protocols/protocols.hpp"
+#include "scene/events.hpp"
 #include "frame/renderer.hpp"
 #include "render/renderer.hpp"
 #include "frame/planner.hpp"
@@ -25,18 +27,18 @@
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
 #include "seat/cursor.hpp"
-#include "seat/seat_state.hpp"
+#include "seat/seat.hpp"
 #include "util/flexible.hpp"
 #include "util/rgb.hpp"
 #include "util/tag.hpp"
-#include "frame/scheduling.hpp"
+#include "frame/plugin.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/layer_shell.hpp"
 #include "view/session_lock.hpp"
-#include "view/surface_tracker.hpp"
-#include "view/shell_state.hpp"
+#include "protocols/surface_extensions.hpp"
 #include "view/toplevel.hpp"
 #include "view/view_queries.hpp"
+#include "protocols/callbacks.hpp"
 
 namespace ura {
 namespace {
@@ -108,7 +110,7 @@ namespace {
       auto right_order = right ? right->order : 0;
       if (left_order != right_order)
         return left_order < right_order;
-      return EntityRegistry::to_id(lhs) < EntityRegistry::to_id(rhs);
+      return to_id(lhs) < to_id(rhs);
     });
     return result;
   }
@@ -228,27 +230,27 @@ namespace output {
       restored_context ? restored_context->logical_geometry : Rect<int> {};
     out.last_notified_scale = scale(world, entity);
 
-    wl_listeners().register_callback(
+    registry.get<Output>(entity).listeners.register_callback(
       &handle->events.frame,
       on_output_frame,
       entity_to_userdata(entity)
     );
-    wl_listeners().register_callback(
+    registry.get<Output>(entity).listeners.register_callback(
       &handle->events.damage,
       on_output_damage,
       entity_to_userdata(entity)
     );
-    wl_listeners().register_callback(
+    registry.get<Output>(entity).listeners.register_callback(
       &handle->events.needs_frame,
       on_output_needs_frame,
       entity_to_userdata(entity)
     );
-    wl_listeners().register_callback(
+    registry.get<Output>(entity).listeners.register_callback(
       &handle->events.request_state,
       on_output_request_state,
       entity_to_userdata(entity)
     );
-    wl_listeners().register_callback(
+    registry.get<Output>(entity).listeners.register_callback(
       &handle->events.destroy,
       on_output_destroy,
       entity_to_userdata(entity)
@@ -286,7 +288,7 @@ namespace output {
         );
     }
     wlr_output_manager_v1_set_configuration(
-      shell_state().output_manager,
+      output_protocol_state().output_manager,
       configuration
     );
 
@@ -329,7 +331,7 @@ namespace output {
   }
 
   entt::entity find_by_id(hierro::World& world, uint64_t id) {
-    auto entity = EntityRegistry::from_id(id);
+    auto entity = ura::from_id(id);
     return world.registry().valid(entity)
         && world.registry().all_of<Output>(entity)
       ? entity
@@ -386,7 +388,7 @@ namespace output {
       if (enabled_geometry && scale_changed) {
         auto& shell = world.registry().get<LayerShell>(shell_entity);
         if (shell.surface && shell.surface->surface)
-          surface_tracker().notify_scale(
+          surface_extensions().notify_scale(
             shell.surface->surface,
             scale(world, entity)
           );
@@ -630,6 +632,7 @@ namespace output {
     auto* out = output_component(world, entity);
     if (!out)
       return;
+    out->listeners = WlListenerGroup {};
     if (out->handle)
       out->handle->data = nullptr;
     if (wayland_state().ext_workspace)
@@ -655,10 +658,9 @@ namespace output {
     if (auto* state = world.registry().try_get<OutputRenderState>(entity))
       state->cleanup();
     remove_output_compositor(world, entity);
-    wl_listeners().remove(entity_to_userdata(entity));
     if (wayland_state().ext_workspace)
       wayland_state().ext_workspace->refresh();
-    entity_registry().destroy(entity);
+    destroy_entity(world, entity);
   }
 
   void apply(
@@ -696,7 +698,7 @@ namespace output {
       }
       wlr_output_configuration_v1_send_succeeded(config);
       wlr_output_manager_v1_set_configuration(
-        shell_state().output_manager,
+        output_protocol_state().output_manager,
         config
       );
     } else {
@@ -746,7 +748,7 @@ namespace output {
 
   uint64_t id(hierro::World& world, entt::entity entity) {
     (void)world;
-    return EntityRegistry::to_id(entity);
+    return to_id(entity);
   }
 
   bool enabled(hierro::World& world, entt::entity entity) {
@@ -762,7 +764,7 @@ namespace output {
     context.tags = world.registry().get<OutputTags>(entity).values;
     context.logical_geometry = out->last_logical_geometry;
     context.scale = scale(world, entity);
-    output_context_store().contexts[out->name] = std::move(context);
+    saved_output_configs().contexts[out->name] = std::move(context);
   }
 
   std::optional<OutputContext>
@@ -770,8 +772,8 @@ namespace output {
     auto* out = output_component(world, entity);
     if (!out)
       return {};
-    auto it = output_context_store().contexts.find(out->name);
-    if (it == output_context_store().contexts.end())
+    auto it = saved_output_configs().contexts.find(out->name);
+    if (it == saved_output_configs().contexts.end())
       return {};
     world.registry().get<OutputTags>(entity).values = it->second.tags;
     if (out->handle)
@@ -780,5 +782,109 @@ namespace output {
   }
 
 } // namespace output
+
+} // namespace ura
+
+#include "protocols/callbacks.hpp"
+#include "core/entity.hpp"
+#include "core/wl_listeners.hpp"
+#include "core/runtime_state.hpp"
+#include "internal/wlr_headers.hpp"
+#include "protocols/protocols.hpp"
+#include "scene/events.hpp"
+#include "seat/seat.hpp"
+#include "seat/seat.hpp"
+#include "frame/plan.hpp"
+#include "frame/plugin.hpp"
+#include "view/output.hpp"
+#include "view/toplevel.hpp"
+#include "view/view_queries.hpp"
+
+namespace ura {
+namespace {
+
+  entt::entity entity_from_listener(wl_listener* listener) {
+    auto* data = wl_listeners().fetch<void*>(listener);
+    return entity_from_userdata(data);
+  }
+
+} // namespace
+
+void on_new_output(wl_listener* listener, void* data) {
+  (void)listener;
+  output::spawn(world(), static_cast<wlr_output*>(data));
+}
+
+void on_output_frame(wl_listener* listener, void* data) {
+  (void)data;
+  auto entity = entity_from_listener(listener);
+  if (auto* state = world().registry().try_get<OutputCompositorState>(entity)) {
+    state->needs_render = true;
+    state->damage_dirty = true;
+  }
+}
+
+void on_output_request_state(wl_listener* listener, void* data) {
+  auto entity = entity_from_listener(listener);
+  auto* out = world().registry().try_get<Output>(entity);
+  auto* event = static_cast<wlr_output_event_request_state*>(data);
+  if (out && out->handle)
+    wlr_output_commit_state(out->handle, event->state);
+}
+
+void on_output_damage(wl_listener* listener, void* data) {
+  auto entity = entity_from_listener(listener);
+  auto& registry = world().registry();
+  auto* out = registry.try_get<Output>(entity);
+  auto* state = registry.try_get<OutputRenderState>(entity);
+  auto* event = static_cast<wlr_output_event_damage*>(data);
+  if (!out || !out->handle || !out->handle->enabled || !event->damage || !state)
+    return;
+  if (auto* ring = state->damage_ring.get())
+    wlr_damage_ring_add(ring, event->damage);
+  request_output_frame(world(), entity);
+  if (auto* compositor = registry.try_get<OutputCompositorState>(entity)) {
+    compositor->needs_render = true;
+    compositor->damage_dirty = true;
+  }
+}
+
+void on_output_needs_frame(wl_listener* listener, void* data) {
+  (void)data;
+  request_output_frame(world(), entity_from_listener(listener));
+}
+
+void on_output_destroy(wl_listener* listener, void* data) {
+  (void)data;
+  output::destroy(world(), entity_from_listener(listener));
+}
+
+void on_output_manager_apply(wl_listener* listener, void* data) {
+  (void)listener;
+  auto config = static_cast<wlr_output_configuration_v1*>(data);
+  auto view = world().registry().view<Output>();
+  if (!view.empty()) {
+    output::apply(world(), *view.begin(), config);
+    return;
+  }
+  wlr_output_configuration_v1_send_failed(config);
+  wlr_output_configuration_v1_destroy(config);
+}
+
+void on_output_layout_change(wl_listener* listener, void* data) {
+  (void)listener;
+  (void)data;
+  auto view = world().registry().view<Output>();
+  for (auto entity : view) output::refresh_geometry(world(), entity);
+  world().send_event(OutputLayoutChangedEvent {});
+}
+
+void on_output_power_manager_set_mode(wl_listener* listener, void* data) {
+  (void)listener;
+  auto event = static_cast<wlr_output_power_v1_set_mode_event*>(data);
+  auto entity = output::find_by_wlr(world(), event->output);
+  if (entity != entt::null)
+    output::set_dpms_mode(world(), entity, event->mode);
+}
 
 } // namespace ura

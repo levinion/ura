@@ -33,13 +33,12 @@ bool near(const ura::Rect<double>& lhs, const ura::Rect<double>& rhs) {
 
 struct Fixture {
   hierro::World world;
-  ura::EntityRegistry entities { world.registry() };
   ura::Scene scene { world };
   ura::AnimationSystem animations { scene };
   entt::entity entity { entt::null };
 
   Fixture() {
-    this->entity = this->entities.create_entity();
+    this->entity = ura::spawn_lua_entity(this->world);
     this->world.registry().emplace<ura::Toplevel>(this->entity);
     this->scene.attach_toplevel(
       this->entity,
@@ -128,8 +127,7 @@ bool test_layout_content_and_node_are_separate() {
   auto hit_inside = fixture.scene.topmost_at(45, 55);
   auto hit_outside = fixture.scene.topmost_at(39, 55);
   return near(bounds, { 40.0, 50.0, 200.0, 150.0 }) && hit_inside
-    && *hit_inside == ura::EntityRegistry::to_id(fixture.entity)
-    && !hit_outside;
+    && *hit_inside == ura::to_id(fixture.entity) && !hit_outside;
 }
 
 bool test_flip_interpolation_and_finish() {
@@ -441,11 +439,11 @@ bool test_destroy_on_animation_finish() {
   // The next tick only queues the entity. It must stay alive while the current
   // FramePlan may still reference its render target.
   fixture.animations.tick(start + std::chrono::milliseconds(21));
-  if (destroyed || !fixture.entities.contains(fixture.entity))
+  if (destroyed || !fixture.world.registry().valid(fixture.entity))
     return false;
 
   fixture.animations.flush_pending_destroys();
-  if (!destroyed || fixture.entities.contains(fixture.entity))
+  if (!destroyed || fixture.world.registry().valid(fixture.entity))
     return false;
 
   // Flushing again is a no-op.

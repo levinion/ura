@@ -1,3 +1,4 @@
+#include "protocols/protocols.hpp"
 #include "seat/cursor.hpp"
 #include <wayland-server-protocol.h>
 #include <chrono>
@@ -5,15 +6,16 @@
 #include "view/client.hpp"
 #include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
-#include "seat/seat_state.hpp"
-#include "core/lua_state.hpp"
-#include "core/wayland_state.hpp"
-#include "internal/wlr_headers.hpp"
-#include "frame/scheduling.hpp"
-#include "view/view_queries.hpp"
-#include "core/wl_callbacks.hpp"
 #include "seat/seat.hpp"
 #include "core/lua.hpp"
+#include "core/wayland_state.hpp"
+#include "internal/wlr_headers.hpp"
+#include "frame/plugin.hpp"
+#include "view/view_queries.hpp"
+#include "protocols/callbacks.hpp"
+#include "seat/seat.hpp"
+#include "core/lua.hpp"
+#include "protocols/callbacks.hpp"
 
 namespace ura {
 
@@ -24,37 +26,25 @@ void CursorState::init() {
   this->cursor = cursor;
   this->cursor_mgr = cursor_mgr;
   // register callbacks
-  wl_listeners().register_callback(
-    &this->cursor->events.motion,
-    on_cursor_motion,
-    this
-  );
+  wl_listeners()
+    .register_callback(&this->cursor->events.motion, on_cursor_motion, nullptr);
   wl_listeners().register_callback(
     &this->cursor->events.motion_absolute,
     on_cursor_motion_absolute,
-    this
+    nullptr
   );
-  wl_listeners().register_callback(
-    &this->cursor->events.button,
-    on_cursor_button,
-    this
-  );
-  wl_listeners().register_callback(
-    &this->cursor->events.axis,
-    on_cursor_axis,
-    this
-  );
-  wl_listeners().register_callback(
-    &this->cursor->events.frame,
-    on_cursor_frame,
-    this
-  );
-  seat_state().cursor_shape_manager =
+  wl_listeners()
+    .register_callback(&this->cursor->events.button, on_cursor_button, nullptr);
+  wl_listeners()
+    .register_callback(&this->cursor->events.axis, on_cursor_axis, nullptr);
+  wl_listeners()
+    .register_callback(&this->cursor->events.frame, on_cursor_frame, nullptr);
+  input_protocols_state().cursor_shape_manager =
     wlr_cursor_shape_manager_v1_create(wayland_state().display, 1);
   wl_listeners().register_callback(
-    &seat_state().cursor_shape_manager->events.request_set_shape,
+    &input_protocols_state().cursor_shape_manager->events.request_set_shape,
     on_cursor_request_set_shape,
-    this
+    nullptr
   );
 }
 
@@ -177,7 +167,7 @@ void CursorState::process_motion(
     );
 
     wlr_relative_pointer_manager_v1_send_relative_motion(
-      seat_state().relative_pointer_manager,
+      input_protocols_state().relative_pointer_manager,
       seat_state().seat,
       static_cast<uint64_t>(time_msec) * 1000,
       dx,
@@ -293,7 +283,6 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
 }
 
 void CursorState::destroy() {
-  wl_listeners().remove(this);
   wlr_xcursor_manager_destroy(this->cursor_mgr);
   wlr_cursor_destroy(this->cursor);
 }
@@ -409,4 +398,94 @@ namespace cursor {
   }
 } // namespace cursor
 
+} // namespace ura
+
+#include "seat/seat.hpp"
+#include "protocols/callbacks.hpp"
+#include "seat/cursor.hpp"
+#include "seat/seat.hpp"
+#include "internal/wlr_headers.hpp"
+#include "protocols/protocols.hpp"
+
+namespace ura {
+
+// callback when cursor moves
+void on_cursor_motion(wl_listener* listener, void* data) {
+  auto event = static_cast<wlr_pointer_motion_event*>(data);
+  cursor_state().relative_move(event);
+}
+
+// callback on cursor moves absolutely
+void on_cursor_motion_absolute(wl_listener* listener, void* data) {
+  auto event = static_cast<wlr_pointer_motion_absolute_event*>(data);
+  cursor_state().absolute_move(event);
+}
+
+// this sends the click/press event
+void on_cursor_button(wl_listener* listener, void* data) {
+  auto event = static_cast<wlr_pointer_button_event*>(data);
+  cursor_state().process_button(event);
+}
+
+// cursor scroll event
+void on_cursor_axis(wl_listener* listener, void* data) {
+  auto event = static_cast<wlr_pointer_axis_event*>(data);
+  cursor_state().process_axis(event);
+}
+
+void on_cursor_frame(wl_listener* listener, void* data) {
+  wlr_seat_pointer_notify_frame(seat_state().seat);
+}
+
+// prefer using cursor_shape_v1 to set cursor, this only used to hide or show the cursor
+void on_seat_request_cursor(wl_listener* listener, void* data) {
+  auto event = static_cast<wlr_seat_pointer_request_set_cursor_event*>(data);
+  auto focused_client = seat_state().seat->pointer_state.focused_client;
+  if (focused_client == event->seat_client) {
+    if (event->surface)
+      cursor_state().set_xcursor("left_ptr");
+    else
+      cursor_state().set_visible(false);
+  }
+}
+
+void on_seat_request_set_selection(wl_listener* listener, void* data) {
+  auto event = static_cast<wlr_seat_request_set_selection_event*>(data);
+  wlr_seat_set_selection(seat_state().seat, event->source, event->serial);
+}
+
+void on_seat_request_set_primary_selection(wl_listener* listener, void* data) {
+  auto event = static_cast<wlr_seat_request_set_primary_selection_event*>(data);
+  wlr_seat_set_primary_selection(
+    seat_state().seat,
+    event->source,
+    event->serial
+  );
+}
+
+void on_seat_request_start_drag(wl_listener* listener, void* data) {
+  auto event = static_cast<wlr_seat_request_start_drag_event*>(data);
+  if (
+    wlr_seat_validate_pointer_grab_serial(
+      seat_state().seat,
+      event->origin,
+      event->serial
+    )
+  )
+    wlr_seat_start_pointer_drag(seat_state().seat, event->drag, event->serial);
+  else
+    wlr_data_source_destroy(event->drag->source);
+}
+
+void on_seat_start_drag(wl_listener* listener, void* data) {}
+
+void on_cursor_request_set_shape(wl_listener* listener, void* data) {
+  auto event =
+    static_cast<wlr_cursor_shape_manager_v1_request_set_shape_event*>(data);
+  auto focused_client = seat_state().seat->pointer_state.focused_client;
+  if (focused_client == event->seat_client) {
+    auto cursor_shape_name = wlr_cursor_shape_v1_name(event->shape);
+    cursor_state().set_xcursor(cursor_shape_name);
+  }
+}
 } // namespace ura

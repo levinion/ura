@@ -10,7 +10,7 @@
 #include "api/detail.hpp"
 #include "core/world_context.hpp"
 #include "seat/seat.hpp"
-#include "seat/seat_state.hpp"
+#include "seat/seat.hpp"
 #include "util/flexible.hpp"
 #include "util/tag.hpp"
 #include "view/output.hpp"

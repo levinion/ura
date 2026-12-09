@@ -34,8 +34,7 @@ hierro::Status CorePlugin::build(hierro::App& app) {
   setup_signal();
 
   app.world().ensure_resource<RuntimeState>();
-  app.world().ensure_resource<WlListeners>();
-  app.world().ensure_resource<EntityRegistry>(app.world());
+  app.world().ensure_resource<WlListenerGroup>();
   app.world().ensure_resource<EffectRegistry>();
 
   // Fetch the reference only after all Core resources have been inserted; the
@@ -57,15 +56,13 @@ hierro::Status CorePlugin::build(hierro::App& app) {
       [](hierro::World& world) -> hierro::Status {
         if (auto* effects = world.try_resource<EffectRegistry>())
           effects->clear();
-        if (auto* entities = world.try_resource<EntityRegistry>())
-          entities->clear();
         wl_listeners().remove(nullptr);
         return hierro::Ok();
       }
     )
     .named("core_clear_state")
     .after_system("scene_shutdown")
-    .after_system("wayland_reset_workspace");
+    .after_system("surface_extensions_shutdown");
 
   app
     .add_system(

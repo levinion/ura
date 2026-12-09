@@ -9,7 +9,7 @@
 #include "seat/cursor.hpp"
 #include "seat/keyboard.hpp"
 #include "seat/seat.hpp"
-#include "seat/seat_state.hpp"
+#include "seat/seat.hpp"
 #include "util/flexible.hpp"
 #include "util/keybinding.hpp"
 

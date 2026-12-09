@@ -6,10 +6,12 @@
 #include <hierro/core/world.hpp>
 
 #include "wlr_fwd.hpp"
+#include "core/wl_listeners.hpp"
 
 namespace ura {
 
 struct Popup {
+  WlListenerGroup listeners;
   wlr_xdg_popup* xdg_popup = nullptr;
   entt::entity parent = entt::null;
 };

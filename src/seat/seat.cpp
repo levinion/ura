@@ -1,14 +1,14 @@
+#include "protocols/protocols.hpp"
 #include "internal/wlr_headers.hpp"
-#include "frame/scheduling.hpp"
+#include "frame/plugin.hpp"
 #include "view/view_queries.hpp"
 #include "util/flexible.hpp"
 #include "core/runtime_state.hpp"
-#include "seat/seat_state.hpp"
-#include "core/lua_state.hpp"
+#include "seat/seat.hpp"
+#include "core/lua.hpp"
 #include "core/wayland_state.hpp"
-#include "view/shell_state.hpp"
 #include "core/wl_listeners.hpp"
-#include "core/wl_callbacks.hpp"
+#include "protocols/callbacks.hpp"
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
 #include "view/popup.hpp"
@@ -23,6 +23,7 @@
 #include <ranges>
 #include "seat/text_input.hpp"
 #include "core/lua.hpp"
+#include "protocols/callbacks.hpp"
 
 namespace ura {
 void SeatState::init() {
@@ -101,8 +102,7 @@ void SeatState::focus(Client client) {
   if (
     !client.surface || client.type == SurfaceType::Popup
     || client.type == SurfaceType::SessionLock
-    || client.type == SurfaceType::Null
-    || client.type == SurfaceType::Unknown
+    || client.type == SurfaceType::Null || client.type == SurfaceType::Unknown
   )
     return;
 
@@ -157,7 +157,10 @@ void SeatState::focus_lru() {
 void SeatState::notify_idle_activity() {
   wake_outputs(world());
   cursor_state().notify_activity();
-  wlr_idle_notifier_v1_notify_activity(shell_state().idle_notifier, this->seat);
+  wlr_idle_notifier_v1_notify_activity(
+    session_lock_protocol_state().idle_notifier,
+    this->seat
+  );
 
   if (this->idle) {
     this->idle = false;
@@ -181,7 +184,10 @@ void SeatState::notify_idle_activity() {
 
 void SeatState::set_idle_inhibitor(bool flag) {
   this->idle_inhibited = flag;
-  wlr_idle_notifier_v1_set_inhibited(shell_state().idle_notifier, flag);
+  wlr_idle_notifier_v1_set_inhibited(
+    session_lock_protocol_state().idle_notifier,
+    flag
+  );
   if (flag)
     this->cancel_idle_timers();
   else
@@ -429,4 +435,42 @@ namespace seat {
   }
 } // namespace seat
 
+} // namespace ura
+
+#include "seat/seat.hpp"
+#include "seat/seat.hpp"
+#include "internal/wlr_headers.hpp"
+
+namespace ura {
+void on_new_input(wl_listener* listener, void* data) {
+  auto device = static_cast<wlr_input_device*>(data);
+  seat_state().attach_new_input(device);
+}
+
+} // namespace ura
+
+#include "protocols/callbacks.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat.hpp"
+#include "core/wl_listeners.hpp"
+#include "seat/seat.hpp"
+#include "internal/wlr_headers.hpp"
+
+namespace ura {
+
+void on_new_idle_inhibitor(wl_listener* listener, void* data) {
+  auto inhibitor = static_cast<wlr_idle_inhibitor_v1*>(data);
+  wl_listeners().register_callback(
+    &inhibitor->events.destroy,
+    on_idle_inhibitor_destroy,
+    inhibitor
+  );
+  seat_state().set_idle_inhibitor(true);
+}
+
+void on_idle_inhibitor_destroy(wl_listener* listener, void* data) {
+  seat_state().set_idle_inhibitor(false);
+  auto inhibitor = wl_listeners().fetch<wlr_idle_inhibitor_v1*>(listener);
+  wl_listeners().remove(inhibitor);
+}
 } // namespace ura

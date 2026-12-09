@@ -10,8 +10,8 @@
 #include <hierro/core/app.hpp>
 
 #include "core/entity.hpp"
-#include "core/ipc_state.hpp"
-#include "core/lua_state.hpp"
+#include "core/ipc.hpp"
+#include "core/lua.hpp"
 #include "core/runtime_state.hpp"
 #include "core/world_context.hpp"
 #include "scene/animation_system.hpp"
@@ -23,17 +23,15 @@
 #include "view/output.hpp"
 #include "view/popup.hpp"
 #include "view/session_lock.hpp"
-#include "view/surface_tracker.hpp"
 #include "render/effect_registry.hpp"
 #include "render/renderer.hpp"
 #include "seat/cursor.hpp"
 #include "seat/keyboard.hpp"
 #include "seat/pointer.hpp"
-#include "seat/seat_state.hpp"
+#include "seat/seat.hpp"
 #include "seat/tablet.hpp"
 #include "seat/text_input.hpp"
 #include "view/toplevel.hpp"
-#include "view/shell_state.hpp"
 #include "core/wayland_state.hpp"
 
 namespace {
@@ -66,7 +64,6 @@ public:
 
 bool has_default_resources(hierro::World& world) {
   return world.has_resource<ura::RuntimeState>()
-    && world.has_resource<ura::EntityRegistry>()
     && world.has_resource<ura::EffectRegistry>()
     && world.has_resource<ura::WaylandState>()
     && world.has_resource<ura::RenderState>()
@@ -74,9 +71,12 @@ bool has_default_resources(hierro::World& world) {
     && world.has_resource<ura::AnimationSystem>()
     && world.has_resource<ura::FrameProfiler>()
     && world.has_resource<ura::FrozenSurfaceStore>()
-    && world.has_resource<ura::OutputContextStore>()
-    && world.has_resource<ura::SurfaceTracker>()
-    && world.has_resource<ura::ShellState>()
+    && world.has_resource<ura::SavedOutputConfigs>()
+    && world.has_resource<ura::OutputProtocolState>()
+    && world.has_resource<ura::XdgShellProtocolState>()
+    && world.has_resource<ura::LayerShellProtocolState>()
+    && world.has_resource<ura::SessionLockProtocolState>()
+    && world.has_resource<ura::InputProtocolsState>()
     && world.has_resource<ura::SeatState>()
     && world.has_resource<ura::CursorState>()
     && world.has_resource<ura::TextInputState>()
@@ -96,7 +96,7 @@ bool test_required_components(hierro::World& world) {
   auto tablet_entity = world.spawn(ura::Tablet {});
   ura::Output output_component;
   output_component.name = "test-output";
-  auto output = world.spawn(output_component);
+  auto output = world.spawn(std::move(output_component));
   auto layer = world.spawn(ura::LayerShell {});
   auto lock = world.spawn(ura::SessionLockSurface {});
 
@@ -229,12 +229,6 @@ int run_app(bool stop_immediately) {
     return 1;
   }
 
-  auto& entities = app.world().resource<ura::EntityRegistry>();
-  if (&entities.raw() != &app.world().registry()) {
-    fprintf(stderr, "entity registry is not the World registry\n");
-    return 1;
-  }
-
   if (!has_default_resources(app.world())) {
     fprintf(stderr, "default plugin resources are incomplete\n");
     return 1;
@@ -253,7 +247,8 @@ int run_app(bool stop_immediately) {
   bool ok = app.has_plugin<ura::CorePlugin>()
     && app.has_plugin<ura::WaylandPlugin>()
     && app.has_plugin<ura::HierroRenderPlugin>()
-    && app.has_plugin<ura::ScenePlugin>() && app.has_plugin<ura::ShellPlugin>()
+    && app.has_plugin<ura::ScenePlugin>()
+    && app.has_plugin<ura::XdgShellPlugin>()
     && app.has_plugin<ura::SeatPlugin>() && app.has_plugin<ura::IpcPlugin>()
     && app.has_plugin<ura::LuaPlugin>();
   if (!ok) {

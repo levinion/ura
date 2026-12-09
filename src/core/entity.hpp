@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
+#include <limits>
 #include <optional>
 #include <string_view>
+
 #include <entt/entt.hpp>
+
 #include "core/world_context.hpp"
 #include "util/flexible.hpp"
 
@@ -14,46 +16,31 @@ struct LuaUserdata {
   flexible::object value;
 };
 
-class EntityRegistry {
-public:
-  explicit EntityRegistry(hierro::World& world);
-  explicit EntityRegistry(entt::registry& registry);
+uint64_t to_id(entt::entity entity);
+entt::entity from_id(uint64_t id);
 
-  // Generic entity with the Lua userdata bridge component.
-  entt::entity create_entity();
-  // Detached compositor-owned scene node without a wlroots role object.
-  entt::entity create_scene_node();
+// Generic entity with the Lua userdata bridge component.
+entt::entity spawn_lua_entity(hierro::World& world);
+void destroy_entity(hierro::World& world, entt::entity entity);
 
-  bool contains(entt::entity entity) const;
-  bool contains(uint64_t id) const;
-  void destroy(entt::entity entity);
-  void clear();
+flexible::object lua_userdata(hierro::World& world, uint64_t id);
+void set_lua_userdata(
+  hierro::World& world,
+  uint64_t id,
+  flexible::object value
+);
 
-  flexible::object userdata(uint64_t id) const;
-  void set_userdata(uint64_t id, flexible::object value);
-  void set_destroy_callback(std::function<void()> callback);
-
-  template<typename T>
-  std::optional<T> get_userdata(uint64_t id, std::string_view name) const {
-    auto entity = from_id(id);
-    if (!this->contains(entity))
-      return {};
-    auto* data = this->registry->try_get<LuaUserdata>(entity);
-    if (!data || !data->value.is<sol::table>())
-      return {};
-    return data->value.as<sol::table>().get<std::optional<T>>(name);
-  }
-
-  static entt::entity from_id(uint64_t id);
-  static uint64_t to_id(entt::entity entity);
-
-  entt::registry& raw();
-  const entt::registry& raw() const;
-
-private:
-  entt::registry* registry;
-  std::function<void()> destroy_callback;
-};
+template<typename T>
+std::optional<T>
+get_lua_userdata(hierro::World& world, uint64_t id, std::string_view name) {
+  auto entity = from_id(id);
+  if (entity == entt::null || !world.registry().valid(entity))
+    return {};
+  auto* data = world.registry().try_get<LuaUserdata>(entity);
+  if (!data || !data->value.is<sol::table>())
+    return {};
+  return data->value.as<sol::table>().get<std::optional<T>>(name);
+}
 
 // wlroots role objects store only this tagged entity pointer in their data
 // field. The +1 encoding makes entt::entity 0 distinguishable from nullptr.
@@ -69,10 +56,6 @@ inline entt::entity entity_from_userdata(void* data) {
     return entt::null;
   auto value = reinterpret_cast<uintptr_t>(data);
   return static_cast<entt::entity>(value - 1);
-}
-
-inline EntityRegistry& entity_registry() {
-  return resource<EntityRegistry>();
 }
 
 } // namespace ura

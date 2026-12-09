@@ -1,3 +1,4 @@
+#include "protocols/protocols.hpp"
 #include "view/toplevel.hpp"
 
 #include <cmath>
@@ -10,21 +11,21 @@
 #include "util/rgb.hpp"
 #include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
-#include "seat/seat_state.hpp"
-#include "core/lua_state.hpp"
+#include "seat/seat.hpp"
+#include "core/lua.hpp"
 #include "core/wayland_state.hpp"
-#include "view/shell_state.hpp"
 #include "core/entity.hpp"
 #include "view/output.hpp"
 #include "ext_workspace.hpp"
-#include "core/wl_callbacks.hpp"
+#include "protocols/callbacks.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
 #include "core/lua.hpp"
 #include "view/frozen_surface_store.hpp"
-#include "frame/scheduling.hpp"
-#include "view/surface_tracker.hpp"
+#include "frame/plugin.hpp"
+#include "protocols/surface_extensions.hpp"
 #include "view/view_queries.hpp"
+#include "protocols/callbacks.hpp"
 
 namespace ura {
 
@@ -119,47 +120,47 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
 
   // register callback
   {
-    wl_listeners().register_callback(
+    this->listeners.register_callback(
       &xdg_toplevel->base->surface->events.map,
       on_toplevel_map,
       entity_data
     );
-    wl_listeners().register_callback(
+    this->listeners.register_callback(
       &xdg_toplevel->base->surface->events.unmap,
       on_toplevel_unmap,
       entity_data
     );
-    wl_listeners().register_callback(
+    this->listeners.register_callback(
       &xdg_toplevel->base->surface->events.commit,
       on_toplevel_commit,
       entity_data
     );
-    wl_listeners().register_callback(
+    this->listeners.register_callback(
       &xdg_toplevel->events.destroy,
       on_toplevel_destroy,
       entity_data
     );
-    // wl_listeners().register_callback(
+    // this->listeners.register_callback(
     //   &xdg_toplevel->events.request_resize,
     //   on_toplevel_request_resize,
     //   toplevel
     // );
-    wl_listeners().register_callback(
+    this->listeners.register_callback(
       &xdg_toplevel->events.request_maximize,
       on_toplevel_request_maximize,
       entity_data
     );
-    wl_listeners().register_callback(
+    this->listeners.register_callback(
       &xdg_toplevel->events.request_fullscreen,
       on_toplevel_request_fullscreen,
       entity_data
     );
-    wl_listeners().register_callback(
+    this->listeners.register_callback(
       &xdg_toplevel->events.set_app_id,
       on_toplevel_set_app_id,
       entity_data
     );
-    wl_listeners().register_callback(
+    this->listeners.register_callback(
       &xdg_toplevel->events.set_title,
       on_toplevel_set_title,
       entity_data
@@ -167,16 +168,17 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
   }
 
   // forign toplevel handle
-  this->foreign_handle =
-    wlr_foreign_toplevel_handle_v1_create(shell_state().foreign_manager);
+  this->foreign_handle = wlr_foreign_toplevel_handle_v1_create(
+    xdg_shell_protocol_state().foreign_manager
+  );
   this->foreign_handle->data = entity_to_userdata(this->entity);
 
-  wl_listeners().register_callback(
+  this->listeners.register_callback(
     &this->foreign_handle->events.request_fullscreen,
     on_foreign_toplevel_handle_request_fullscreen,
     entity_data
   );
-  wl_listeners().register_callback(
+  this->listeners.register_callback(
     &this->foreign_handle->events.request_activate,
     on_foreign_toplevel_handle_request_activate,
     entity_data
@@ -185,6 +187,7 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
 
 void Toplevel::destroy() {
   this->destroying = true;
+  this->listeners = WlListenerGroup {};
   this->cancel_transition_timer();
   if (this->icon) {
     wlr_xdg_toplevel_icon_v1_unref(this->icon);
@@ -199,7 +202,6 @@ void Toplevel::destroy() {
   if (this->is_focused()) {
     seat_state().focus_lru();
   }
-  wl_listeners().remove(entity_to_userdata(this->entity));
   wlr_foreign_toplevel_handle_v1_destroy(this->foreign_handle);
   this->dismiss_popups();
 
@@ -218,8 +220,8 @@ void Toplevel::destroy() {
   auto close_opacity = this->pending_close_opacity;
 
   if (animations && close_target != 0 && close_options.duration.count() > 0) {
-    auto ghost = entity_registry().create_scene_node();
-    auto& registry = entity_registry().raw();
+    auto ghost = spawn_lua_entity(world());
+    auto& registry = world().registry();
     auto& scene = this->scene_model();
     registry.emplace_or_replace<WindowLayout>(ghost, this->layout());
     registry.emplace_or_replace<SurfaceContent>(ghost, this->content());
@@ -275,7 +277,7 @@ void Toplevel::destroy() {
   // Keep the entity resolvable while window-close runs, then invalidate it.
   auto entity = this->entity;
   this->entity = entt::null;
-  entity_registry().destroy(entity);
+  destroy_entity(world(), entity);
   request_all_output_frames(world(), true);
 }
 
@@ -460,7 +462,7 @@ Toplevel* Toplevel::from(wlr_surface* surface) {
 }
 
 Toplevel* Toplevel::from(uint64_t id) {
-  auto entity = EntityRegistry::from_id(id);
+  auto entity = ura::from_id(id);
   return world().registry().try_get<Toplevel>(entity);
 }
 
@@ -477,7 +479,7 @@ namespace toplevel {
   }
 
   Toplevel* from_id(hierro::World& world, uint64_t id) {
-    auto entity = EntityRegistry::from_id(id);
+    auto entity = ura::from_id(id);
     return world.registry().try_get<Toplevel>(entity);
   }
 
@@ -1113,7 +1115,7 @@ void Toplevel::dismiss_popups() {
 }
 
 uint64_t Toplevel::id() const {
-  return EntityRegistry::to_id(this->entity);
+  return to_id(this->entity);
 }
 
 void Toplevel::set_fullscreen(bool flag) {
@@ -1297,7 +1299,7 @@ void Toplevel::set_scale(double scale) {
   if (this->preferred_scale == scale)
     return;
   this->preferred_scale = scale;
-  surface_tracker().notify_scale(this->handle->base->surface, scale);
+  surface_extensions().notify_scale(this->handle->base->surface, scale);
 }
 
 void Toplevel::set_tags(std::vector<Tag>&& tags) {
@@ -1635,4 +1637,250 @@ namespace toplevel {
   }
 } // namespace toplevel
 
+} // namespace ura
+
+#include "protocols/callbacks.hpp"
+#include "core/entity.hpp"
+#include "core/lua.hpp"
+#include "core/lua.hpp"
+#include "core/wl_listeners.hpp"
+#include "core/runtime_state.hpp"
+#include "internal/wlr_headers.hpp"
+#include "util/flexible.hpp"
+#include "view/output.hpp"
+#include "view/toplevel.hpp"
+
+namespace ura {
+namespace {
+
+  Toplevel* toplevel_from_listener(wl_listener* listener) {
+    auto entity = entity_from_userdata(wl_listeners().fetch<void*>(listener));
+    return world().registry().try_get<Toplevel>(entity);
+  }
+
+} // namespace
+
+void on_new_toplevel(wl_listener* listener, void* data) {
+  (void)listener;
+  toplevel::spawn(world(), static_cast<wlr_xdg_toplevel*>(data));
+}
+
+void on_toplevel_map(wl_listener* listener, void* data) {
+  (void)data;
+  if (auto* toplevel = toplevel_from_listener(listener))
+    toplevel->map();
+}
+
+void on_toplevel_unmap(wl_listener* listener, void* data) {
+  (void)data;
+  if (auto* toplevel = toplevel_from_listener(listener))
+    toplevel->unmap();
+}
+
+void on_toplevel_commit(wl_listener* listener, void* data) {
+  (void)data;
+  if (auto* toplevel = toplevel_from_listener(listener))
+    toplevel->commit();
+}
+
+void on_toplevel_destroy(wl_listener* listener, void* data) {
+  (void)data;
+  if (auto* toplevel = toplevel_from_listener(listener))
+    toplevel->destroy();
+}
+
+void on_toplevel_request_maximize(wl_listener* listener, void* data) {
+  (void)data;
+  auto* toplevel = toplevel_from_listener(listener);
+  if (!toplevel)
+    return;
+  auto args = flexible::create_table();
+  args.set("id", toplevel->id());
+  lua_state().lua->emit_hook("window-request-maximize", args);
+}
+
+void on_toplevel_request_fullscreen(wl_listener* listener, void* data) {
+  (void)data;
+  auto* toplevel = toplevel_from_listener(listener);
+  if (!toplevel)
+    return;
+  auto args = flexible::create_table();
+  args.set("id", toplevel->id());
+  args.set("requested_fullscreen", toplevel->handle->requested.fullscreen);
+  auto output =
+    output::find_by_wlr(world(), toplevel->handle->requested.fullscreen_output);
+  if (output != entt::null)
+    args.set("output_id", output::id(world(), output));
+  if (toplevel->handle->requested.fullscreen)
+    toplevel->set_fullscreen_output(output);
+  lua_state().lua->emit_hook("window-request-fullscreen", args);
+}
+
+void on_toplevel_set_app_id(wl_listener* listener, void* data) {
+  (void)data;
+  auto* toplevel = toplevel_from_listener(listener);
+  if (toplevel)
+    toplevel->set_app_id(
+      toplevel->handle->app_id ? toplevel->handle->app_id : ""
+    );
+}
+
+void on_toplevel_set_icon(wl_listener* listener, void* data) {
+  (void)listener;
+  auto* event =
+    static_cast<wlr_xdg_toplevel_icon_manager_v1_set_icon_event*>(data);
+  if (!event || !event->toplevel)
+    return;
+  auto* toplevel = Toplevel::from(event->toplevel->base->surface);
+  if (toplevel)
+    toplevel->set_icon(event->icon);
+}
+
+void on_toplevel_set_title(wl_listener* listener, void* data) {
+  (void)data;
+  auto* toplevel = toplevel_from_listener(listener);
+  if (toplevel)
+    toplevel->set_title(toplevel->handle->title ? toplevel->handle->title : "");
+}
+
+} // namespace ura
+
+#include "protocols/callbacks.hpp"
+#include "view/client.hpp"
+#include "view/toplevel.hpp"
+#include "internal/wlr_headers.hpp"
+
+namespace ura {
+void on_activation_request_activate(wl_listener* listener, void* data) {
+  auto event = static_cast<wlr_xdg_activation_v1_request_activate_event*>(data);
+  auto surface = event->surface;
+  auto client = Client::from(surface);
+  if (client.type == SurfaceType::Toplevel) {
+    auto toplevel = client.toplevel();
+    toplevel->activate();
+  }
+}
+} // namespace ura
+
+#include "core/runtime_state.hpp"
+#include "protocols/callbacks.hpp"
+#include "core/wl_listeners.hpp"
+#include "view/toplevel.hpp"
+#include "internal/wlr_headers.hpp"
+
+namespace ura {
+
+void on_new_toplevel_decoration(wl_listener* listener, void* data) {
+  auto toplevel_decoration = static_cast<wlr_xdg_toplevel_decoration_v1*>(data);
+  auto toplevel = Toplevel::from(toplevel_decoration->toplevel->base->surface);
+  toplevel->decoration = toplevel_decoration;
+
+  wl_listeners().register_callback(
+    &toplevel_decoration->events.request_mode,
+    on_toplevel_decoration_request_mode,
+    toplevel_decoration
+  );
+  wl_listeners().register_callback(
+    &toplevel_decoration->events.destroy,
+    on_toplevel_decoration_destroy,
+    toplevel_decoration
+  );
+
+  if (toplevel->handle->base->initialized) {
+    wlr_xdg_toplevel_decoration_v1_set_mode(
+      toplevel_decoration,
+      WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+    );
+  }
+}
+
+void on_toplevel_decoration_destroy(wl_listener* listener, void* data) {
+  auto toplevel_decoration =
+    wl_listeners().fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
+  wl_listeners().remove(toplevel_decoration);
+}
+
+void on_toplevel_decoration_request_mode(wl_listener* listener, void* data) {
+  auto toplevel_decoration =
+    wl_listeners().fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
+  auto toplevel = Toplevel::from(toplevel_decoration->toplevel->base->surface);
+  if (toplevel->handle->base->initialized) {
+    wlr_xdg_toplevel_decoration_v1_set_mode(
+      toplevel_decoration,
+      WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+    );
+  }
+}
+
+void on_new_server_decoration(wl_listener* listener, void* data) {
+  auto server_decoration = static_cast<wlr_server_decoration*>(data);
+  wl_listeners().register_callback(
+    &server_decoration->events.mode,
+    on_server_decoration_mode,
+    server_decoration
+  );
+  wl_listeners().register_callback(
+    &server_decoration->events.destroy,
+    on_server_decoration_destroy,
+    server_decoration
+  );
+}
+
+void on_server_decoration_mode(wl_listener* listener, void* data) {
+  // DO NOTHING
+}
+
+void on_server_decoration_destroy(wl_listener* listener, void* data) {
+  auto server_decoration =
+    wl_listeners().fetch<wlr_server_decoration*>(listener);
+  wl_listeners().remove(server_decoration);
+}
+
+} // namespace ura
+
+#include "view/toplevel.hpp"
+#include "view/output.hpp"
+#include "core/entity.hpp"
+#include "core/world_context.hpp"
+#include "core/lua.hpp"
+#include "internal/wlr_headers.hpp"
+#include "protocols/callbacks.hpp"
+#include "core/lua.hpp"
+
+namespace ura {
+// toplevel/foreign.cpp
+void on_foreign_toplevel_handle_request_activate(
+  wl_listener* listener,
+  void* data
+) {
+  auto event =
+    static_cast<wlr_foreign_toplevel_handle_v1_activated_event*>(data);
+  auto entity = entity_from_userdata(event->toplevel->data);
+  auto* toplevel = world().registry().try_get<Toplevel>(entity);
+  if (toplevel)
+    toplevel->activate();
+}
+
+void on_foreign_toplevel_handle_request_fullscreen(
+  wl_listener* listener,
+  void* data
+) {
+  auto event =
+    static_cast<wlr_foreign_toplevel_handle_v1_fullscreen_event*>(data);
+  auto entity = entity_from_userdata(event->toplevel->data);
+  auto* toplevel = world().registry().try_get<Toplevel>(entity);
+  if (!toplevel)
+    return;
+
+  auto args = flexible::create_table();
+  args.set("id", toplevel->id());
+  args.set("fullscreen", event->fullscreen);
+  auto output = output::find_by_wlr(world(), event->output);
+  if (output != entt::null) {
+    args.set("output_id", output::id(world(), output));
+    if (event->fullscreen)
+      toplevel->set_fullscreen_output(output);
+  }
+  lua_state().lua->emit_hook("window-request-fullscreen", args);
+}
 } // namespace ura

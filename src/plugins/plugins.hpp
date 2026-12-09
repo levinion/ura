@@ -12,6 +12,7 @@
 #include "core/hierro_status.hpp"
 #include "core/schedules.hpp"
 #include "core/world_context.hpp"
+#include "protocols/protocols.hpp"
 
 namespace ura {
 
@@ -50,13 +51,6 @@ public:
 };
 
 class ScenePlugin final: public hierro::Plugin {
-public:
-  std::string_view name() const override;
-  hierro::Status build(hierro::App& app) override;
-  std::vector<hierro::PluginId> requires_plugins() const override;
-};
-
-class ShellPlugin final: public hierro::Plugin {
 public:
   std::string_view name() const override;
   hierro::Status build(hierro::App& app) override;

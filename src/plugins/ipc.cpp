@@ -1,7 +1,7 @@
 #include "plugins/plugins.hpp"
 
-#include "core/wl_callbacks.hpp"
-#include "core/ipc_state.hpp"
+#include "protocols/callbacks.hpp"
+#include "core/ipc.hpp"
 #include "core/runtime_state.hpp"
 #include "core/wl_listeners.hpp"
 #include "internal/wlr_headers.hpp"

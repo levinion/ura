@@ -1,7 +1,8 @@
+#include "frame/plugin.hpp"
 #include "plugins/plugins.hpp"
 
 #include "core/lua.hpp"
-#include "core/lua_state.hpp"
+#include "core/lua.hpp"
 #include "hierro/core/schedule.hpp"
 
 namespace ura {
@@ -12,9 +13,18 @@ std::string_view LuaPlugin::name() const {
 
 std::vector<hierro::PluginId> LuaPlugin::requires_plugins() const {
   return {
-    hierro::plugin_id<CorePlugin>(),         hierro::plugin_id<WaylandPlugin>(),
-    hierro::plugin_id<HierroRenderPlugin>(), hierro::plugin_id<ScenePlugin>(),
-    hierro::plugin_id<ShellPlugin>(),        hierro::plugin_id<SeatPlugin>(),
+    hierro::plugin_id<CorePlugin>(),
+    hierro::plugin_id<WaylandPlugin>(),
+    hierro::plugin_id<HierroRenderPlugin>(),
+    hierro::plugin_id<ScenePlugin>(),
+    hierro::plugin_id<FramePlugin>(),
+    hierro::plugin_id<SeatPlugin>(),
+    hierro::plugin_id<OutputProtocolPlugin>(),
+    hierro::plugin_id<XdgShellPlugin>(),
+    hierro::plugin_id<LayerShellPlugin>(),
+    hierro::plugin_id<SessionLockPlugin>(),
+    hierro::plugin_id<InputProtocolsPlugin>(),
+    hierro::plugin_id<SurfaceExtensionsPlugin>(),
     hierro::plugin_id<IpcPlugin>(),
   };
 }

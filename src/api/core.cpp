@@ -17,7 +17,7 @@
 
 #include "core/entity.hpp"
 #include "core/log.hpp"
-#include "core/lua_state.hpp"
+#include "core/lua.hpp"
 #include "core/runtime_state.hpp"
 #include "util/flexible.hpp"
 #include "util/string.hpp"
@@ -71,7 +71,7 @@ void notify(std::string summary, std::string body) {
 }
 
 flexible::object get_userdata(uint64_t id) {
-  return entity_registry().userdata(id);
+  return lua_userdata(world(), id);
 }
 
 void set_env(std::string name, std::string value) {
@@ -202,7 +202,7 @@ void unset_env(std::string name) {
 }
 
 void set_userdata(uint64_t id, flexible::object obj) {
-  entity_registry().set_userdata(id, obj);
+  set_lua_userdata(world(), id, obj);
 }
 
 } // namespace ura::api::core

@@ -336,7 +336,7 @@ const std::vector<entt::entity>& Scene::ordered_entities() const {
         return left.layer < right.layer;
       if (left.order != right.order)
         return left.order < right.order;
-      return EntityRegistry::to_id(lhs) < EntityRegistry::to_id(rhs);
+      return to_id(lhs) < to_id(rhs);
     }
   );
   this->order_dirty = false;
@@ -381,7 +381,7 @@ std::optional<uint64_t> Scene::topmost_at(int x, int y) const {
     auto right = bounds.x + bounds.width;
     auto bottom = bounds.y + bounds.height;
     if (px >= bounds.x && px < right && py >= bounds.y && py < bottom)
-      return EntityRegistry::to_id(*entity);
+      return to_id(*entity);
   }
   return {};
 }

@@ -6,21 +6,22 @@
 #include <hierro/core/world.hpp>
 
 #include "core/world_context.hpp"
-
-#include "scene/events.hpp"
 #include "wlr_fwd.hpp"
+
+struct wl_listener;
 
 namespace ura {
 
-// Owns the thin wl_surface listeners. Commit notifications are emitted as
-// SurfaceCommittedEvent; all frame scheduling happens in the scene systems.
-class SurfaceTracker {
+// Owns wl_surface commit/destroy listeners for the compositor. Lifted out of
+// the old view-layer SurfaceTracker and kept inside the protocol plugin that
+// owns the surface extension globals.
+class SurfaceExtensionsState {
 public:
-  explicit SurfaceTracker(hierro::World& world);
-  ~SurfaceTracker();
+  explicit SurfaceExtensionsState(hierro::World& world);
+  ~SurfaceExtensionsState();
 
-  SurfaceTracker(const SurfaceTracker&) = delete;
-  SurfaceTracker& operator=(const SurfaceTracker&) = delete;
+  SurfaceExtensionsState(const SurfaceExtensionsState&) = delete;
+  SurfaceExtensionsState& operator=(const SurfaceExtensionsState&) = delete;
 
   void track_surface(wlr_surface* surface);
   void notify_scale(wlr_surface* surface, double scale);
@@ -37,8 +38,8 @@ private:
   static void handle_surface_destroy(wl_listener* listener, void* data);
 };
 
-inline SurfaceTracker& surface_tracker() {
-  return resource<SurfaceTracker>();
+inline SurfaceExtensionsState& surface_extensions() {
+  return resource<SurfaceExtensionsState>();
 }
 
 } // namespace ura

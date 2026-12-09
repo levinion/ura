@@ -6,10 +6,12 @@
 #include <hierro/core/world.hpp>
 
 #include "wlr_fwd.hpp"
+#include "core/wl_listeners.hpp"
 
 namespace ura {
 
 struct SessionLockSurface {
+  WlListenerGroup listeners;
   wlr_session_lock_surface_v1* surface = nullptr;
   entt::entity output = entt::null;
 };

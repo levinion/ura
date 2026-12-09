@@ -11,7 +11,7 @@
 
 #include "api/detail.hpp"
 #include "core/log.hpp"
-#include "core/lua_state.hpp"
+#include "core/lua.hpp"
 #include "core/world_context.hpp"
 #include "render/effect_registry.hpp"
 #include "scene/animation_system.hpp"

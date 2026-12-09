@@ -9,6 +9,8 @@
 
 namespace ura {
 
+struct OutputLayoutChangedEvent {};
+
 // Immediate scene notification. Observers schedule damage and wake outputs
 // synchronously so a mutation made from a Wayland callback is never lost.
 struct SceneDirtyEvent {};

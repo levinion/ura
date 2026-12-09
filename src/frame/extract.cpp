@@ -5,7 +5,7 @@
 #include <string_view>
 #include <vector>
 
-#include "seat/seat_state.hpp"
+#include "seat/seat.hpp"
 #include "core/entity.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
@@ -257,7 +257,7 @@ void RenderSceneExtractor::emit_layer_shell(
     .rotation = node.rotation,
     .rotation_center_x = bounds.x + bounds.width / 2.0,
     .rotation_center_y = bounds.y + bounds.height / 2.0,
-    .owner = EntityRegistry::to_id(entity),
+    .owner = to_id(entity),
   };
   wlr_layer_surface_v1_for_each_surface(
     layer_shell->surface,
@@ -362,7 +362,7 @@ void RenderSceneExtractor::emit_frozen(
         .rotation = node.rotation,
         .rotation_center_x = bounds.x + bounds.width / 2.0,
         .rotation_center_y = bounds.y + bounds.height / 2.0,
-        .owner = EntityRegistry::to_id(entity),
+        .owner = to_id(entity),
       }
     );
   }

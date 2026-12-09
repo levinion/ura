@@ -1,18 +1,17 @@
 #include "plugins/plugins.hpp"
 
 #include "core/entity.hpp"
-#include "core/wl_listeners.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/events.hpp"
 #include "scene/scene.hpp"
-#include "frame/scheduling.hpp"
+#include "frame/plugin.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/layer_shell.hpp"
 #include "view/output.hpp"
 #include "view/popup.hpp"
 #include "view/toplevel.hpp"
 #include "view/session_lock.hpp"
-#include "view/surface_tracker.hpp"
+#include "protocols/surface_extensions.hpp"
 
 namespace ura {
 
@@ -26,8 +25,6 @@ std::vector<hierro::PluginId> ScenePlugin::requires_plugins() const {
 
 hierro::Status ScenePlugin::build(hierro::App& app) {
   auto& world = app.world();
-  if (!world.try_resource<EntityRegistry>())
-    return hierro::FailedPrecondition("core plugin must be built first");
 
   // Required components are the single source of truth for scene archetypes.
   // Spawning an entity with WindowLayout now creates the complete renderable
@@ -58,8 +55,7 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   auto& scene = world.ensure_resource<Scene>(world);
   world.ensure_resource<AnimationSystem>(scene);
   world.ensure_resource<FrozenSurfaceStore>();
-  world.ensure_resource<SurfaceTracker>(world);
-  world.ensure_resource<OutputContextStore>();
+  world.ensure_resource<SavedOutputConfigs>();
 
   world.observe<SceneDirtyEvent>([](hierro::World& w, const SceneDirtyEvent&) {
     request_all_output_frames(w, true);
@@ -116,19 +112,22 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status {
-        std::vector<entt::entity> toplevels;
+        std::vector<entt::entity> role_entities;
         for (auto entity : world.registry().view<Toplevel>())
-          toplevels.push_back(entity);
-        for (auto entity : toplevels) {
-          wl_listeners().remove(entity_to_userdata(entity));
+          role_entities.push_back(entity);
+        for (auto entity : world.registry().view<LayerShell>())
+          role_entities.push_back(entity);
+        for (auto entity : world.registry().view<Popup>())
+          role_entities.push_back(entity);
+        for (auto entity : world.registry().view<SessionLockSurface>())
+          role_entities.push_back(entity);
+        for (auto entity : role_entities) {
           if (world.registry().valid(entity))
             world.registry().destroy(entity);
         }
         if (auto* frozen = world.try_resource<FrozenSurfaceStore>())
           frozen->clear();
-        if (auto* tracker = world.try_resource<SurfaceTracker>())
-          tracker->clear();
-        output_context_store().contexts.clear();
+        saved_output_configs().contexts.clear();
         return hierro::Ok();
       }
     )

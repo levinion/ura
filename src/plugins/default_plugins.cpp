@@ -38,10 +38,9 @@ hierro::PluginGroupBuilder DefaultPlugins::build() const {
     .add<HierroRenderPlugin>()
     .add<ScenePlugin>()
     .add<FramePlugin>()
-    .add<ShellPlugin>()
-    .add<SeatPlugin>()
-    .add<IpcPlugin>()
-    .add<LuaPlugin>();
+    .add<SeatPlugin>();
+  WaylandProtocolsPluginGroup {}.append_to(builder);
+  builder.add<IpcPlugin>().add<LuaPlugin>();
   return builder;
 }
 

@@ -1,3 +1,4 @@
+#include "core/world_context.hpp"
 #pragma once
 
 #include <sol/forward.hpp>
@@ -46,5 +47,17 @@ public:
     return this->ura["opt"][key].get<std::optional<T>>();
   }
 };
+
+} // namespace ura
+
+namespace ura {
+
+struct LuaState {
+  std::unique_ptr<Lua> lua;
+};
+
+inline LuaState& lua_state() {
+  return resource<LuaState>();
+}
 
 } // namespace ura

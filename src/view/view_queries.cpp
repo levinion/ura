@@ -4,7 +4,7 @@
 #include "core/world_context.hpp"
 #include "seat/seat.hpp"
 #include "seat/cursor.hpp"
-#include "seat/seat_state.hpp"
+#include "seat/seat.hpp"
 #include "seat/text_input.hpp"
 #include "scene/scene.hpp"
 #include "view/client.hpp"

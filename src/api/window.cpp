@@ -6,7 +6,7 @@
 #include "api/detail.hpp"
 #include "internal/wlr_headers.hpp"
 #include "seat/seat.hpp"
-#include "seat/seat_state.hpp"
+#include "seat/seat.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/scene.hpp"
 #include "util/flexible.hpp"

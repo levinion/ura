@@ -1,6 +1,6 @@
 #include "core/ipc.hpp"
 #include "ura-ipc-protocol.h"
-#include "core/lua_state.hpp"
+#include "core/lua.hpp"
 #include "core/lua.hpp"
 #include "internal/wlr_headers.hpp"
 

@@ -10,10 +10,12 @@
 #include "util/rect.hpp"
 #include "scene/layer.hpp"
 #include "wlr_fwd.hpp"
+#include "core/wl_listeners.hpp"
 
 namespace ura {
 
 struct LayerShell {
+  WlListenerGroup listeners;
   wlr_layer_surface_v1* surface = nullptr;
   std::string output_name;
   entt::entity output = entt::null;

@@ -3,18 +3,20 @@
 #include <algorithm>
 #include <chrono>
 
-#include "core/wl_callbacks.hpp"
+#include "protocols/callbacks.hpp"
 #include "core/entity.hpp"
 #include "core/wl_listeners.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
+#include "protocols/protocols.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
-#include "seat/seat_state.hpp"
-#include "frame/scheduling.hpp"
+#include "seat/seat.hpp"
+#include "frame/plugin.hpp"
 #include "view/output.hpp"
-#include "view/surface_tracker.hpp"
+#include "protocols/surface_extensions.hpp"
 #include "view/view_queries.hpp"
+#include "protocols/callbacks.hpp"
 
 namespace ura {
 namespace {
@@ -92,27 +94,27 @@ namespace layer_shell {
     );
 
     if (layer_surface->output)
-      surface_tracker().notify_scale(
+      surface_extensions().notify_scale(
         layer_surface->surface,
         layer_surface->output->scale
       );
 
-    wl_listeners().register_callback(
+    world.registry().get<LayerShell>(entity).listeners.register_callback(
       &layer_surface->surface->events.commit,
       on_layer_shell_surface_commit,
       data
     );
-    wl_listeners().register_callback(
+    world.registry().get<LayerShell>(entity).listeners.register_callback(
       &layer_surface->surface->events.map,
       on_layer_shell_surface_map,
       data
     );
-    wl_listeners().register_callback(
+    world.registry().get<LayerShell>(entity).listeners.register_callback(
       &layer_surface->surface->events.unmap,
       on_layer_shell_surface_unmap,
       data
     );
-    wl_listeners().register_callback(
+    world.registry().get<LayerShell>(entity).listeners.register_callback(
       &layer_surface->events.destroy,
       on_layer_shell_surface_destroy,
       data
@@ -130,7 +132,7 @@ namespace layer_shell {
   }
 
   entt::entity from_id(hierro::World& world, uint64_t id) {
-    auto entity = EntityRegistry::from_id(id);
+    auto entity = ura::from_id(id);
     return world.registry().valid(entity)
         && world.registry().all_of<LayerShell>(entity)
       ? entity
@@ -374,21 +376,21 @@ namespace layer_shell {
     auto* shell = world.registry().try_get<LayerShell>(entity);
     if (!shell)
       return;
+    shell->listeners = WlListenerGroup {};
     auto output_entity = output_for(world, entity);
-    wl_listeners().remove(entity_to_userdata(entity));
     dismiss_popups(world, entity);
     // Remove the role from output queries before reconfiguring the remaining
     // layer surfaces.
     shell->output = entt::null;
     if (output_entity != entt::null)
       output::configure_layers(world, output_entity);
-    entity_registry().destroy(entity);
+    destroy_entity(world, entity);
     request_all_output_frames(world, true);
   }
 
   uint64_t id(hierro::World& world, entt::entity entity) {
     (void)world;
-    return EntityRegistry::to_id(entity);
+    return to_id(entity);
   }
 
   bool focusable(hierro::World& world, entt::entity entity) {
@@ -406,4 +408,49 @@ namespace layer_shell {
   }
 
 } // namespace layer_shell
+} // namespace ura
+
+#include "protocols/callbacks.hpp"
+#include "core/entity.hpp"
+#include "core/wl_listeners.hpp"
+#include "core/runtime_state.hpp"
+#include "internal/wlr_headers.hpp"
+#include "protocols/protocols.hpp"
+#include "view/layer_shell.hpp"
+#include "view/output.hpp"
+
+namespace ura {
+namespace {
+
+  entt::entity entity_from_listener(wl_listener* listener) {
+    return entity_from_userdata(wl_listeners().fetch<void*>(listener));
+  }
+
+} // namespace
+
+void on_layer_shell_new_surface(wl_listener* listener, void* data) {
+  (void)listener;
+  layer_shell::spawn(world(), static_cast<wlr_layer_surface_v1*>(data));
+}
+
+void on_layer_shell_surface_commit(wl_listener* listener, void* data) {
+  (void)data;
+  layer_shell::commit(world(), entity_from_listener(listener));
+}
+
+void on_layer_shell_surface_destroy(wl_listener* listener, void* data) {
+  (void)data;
+  layer_shell::destroy(world(), entity_from_listener(listener));
+}
+
+void on_layer_shell_surface_map(wl_listener* listener, void* data) {
+  (void)data;
+  layer_shell::map(world(), entity_from_listener(listener));
+}
+
+void on_layer_shell_surface_unmap(wl_listener* listener, void* data) {
+  (void)data;
+  layer_shell::unmap(world(), entity_from_listener(listener));
+}
+
 } // namespace ura

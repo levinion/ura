@@ -23,6 +23,7 @@ extern "C" {
 #include "scene/layer.hpp"
 #include "util/tag.hpp"
 #include "wlr_fwd.hpp"
+#include "core/wl_listeners.hpp"
 
 namespace ura {
 
@@ -33,6 +34,7 @@ struct OutputContext {
 };
 
 struct Output {
+  WlListenerGroup listeners;
   wlr_output* handle = nullptr;
   std::string name;
   std::array<float, 4> background_color { { 0.f, 0.f, 0.f, 1.f } };
@@ -66,12 +68,12 @@ public:
   uint64_t render_point = 0;
 };
 
-struct OutputContextStore {
+struct SavedOutputConfigs {
   std::unordered_map<std::string, OutputContext> contexts;
 };
 
-inline OutputContextStore& output_context_store() {
-  return resource<OutputContextStore>();
+inline SavedOutputConfigs& saved_output_configs() {
+  return resource<SavedOutputConfigs>();
 }
 
 namespace output {
@@ -90,11 +92,8 @@ namespace output {
   Rect<int> logical_geometry(hierro::World& world, entt::entity entity);
   void set_dpms_mode(hierro::World& world, entt::entity entity, bool flag);
   void configure_layers(hierro::World& world, entt::entity entity);
-  void commit(
-    hierro::World& world,
-    entt::entity entity,
-    const RenderScene& scene
-  );
+  void
+  commit(hierro::World& world, entt::entity entity, const RenderScene& scene);
   void destroy(hierro::World& world, entt::entity entity);
   void apply(
     hierro::World& world,
