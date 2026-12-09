@@ -22,31 +22,7 @@
 
 #include "render/renderer.hpp"
 
-extern "C" {
-#include <wayland-server-core.h>
-}
-
-#define static
-#define class class_
-#define namespace namespace_
-#define delete delete_
-extern "C" {
-#include <wlr/backend.h>
-#include <wlr/render/dmabuf.h>
-#include <wlr/render/drm_format_set.h>
-#include <wlr/render/drm_syncobj.h>
-#include <wlr/render/interface.h>
-#include <wlr/render/pass.h>
-#include <wlr/render/wlr_renderer.h>
-#include <wlr/render/wlr_texture.h>
-#include <wlr/types/wlr_buffer.h>
-#include <wlr/util/addon.h>
-#include <wlr/util/region.h>
-}
-#undef static
-#undef class
-#undef namespace
-#undef delete
+#include "core/wlr_headers.hpp"
 
 namespace ura::render::hierro_backend {
 
@@ -113,7 +89,7 @@ enum QuadFlags : uint32_t {
   QuadFlagNearest = 1u << 2,
 };
 
-// Must stay in sync with src/render/shaders/ura_quad.slang.
+// Must stay in sync with src/render/bridge/shaders/ura_quad.slang.
 struct alignas(16) QuadInstance {
   float dst[4] = {};
   float color[4] = {};
@@ -258,7 +234,7 @@ struct RenderPass {
   Renderer* renderer = nullptr;
   wlr_buffer* buffer = nullptr;
   Buffer* target = nullptr;
-  bool buffer_locked = false;
+  wlr::BufferRef buffer_ref;
   bool target_is_dmabuf = false;
   bool target_is_shm = false;
   bool shm_access = false;

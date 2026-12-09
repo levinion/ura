@@ -189,27 +189,30 @@ private:
 
 class DamageRing {
 public:
-  DamageRing() {
-    wlr_damage_ring_init(&this->ring_);
+  DamageRing() : ring_(std::make_unique<wlr_damage_ring>()) {
+    wlr_damage_ring_init(this->ring_.get());
   }
 
   ~DamageRing() {
-    wlr_damage_ring_finish(&this->ring_);
+    if (this->ring_)
+      wlr_damage_ring_finish(this->ring_.get());
   }
 
   DamageRing(const DamageRing&) = delete;
   DamageRing& operator=(const DamageRing&) = delete;
+  DamageRing(DamageRing&&) noexcept = default;
+  DamageRing& operator=(DamageRing&&) noexcept = default;
 
   wlr_damage_ring* get() {
-    return &this->ring_;
+    return this->ring_.get();
   }
 
   const wlr_damage_ring* get() const {
-    return &this->ring_;
+    return this->ring_.get();
   }
 
 private:
-  wlr_damage_ring ring_ {};
+  std::unique_ptr<wlr_damage_ring> ring_;
 };
 
 class BufferRef {

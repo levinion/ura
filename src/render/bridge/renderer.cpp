@@ -1,5 +1,5 @@
 #include "core/wlr.hpp"
-#include "render/internal/renderer.hpp"
+#include "render/bridge/internal.hpp"
 #include "core/log.hpp"
 #include "ura_quad_shaders.hpp"
 

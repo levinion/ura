@@ -1,6 +1,6 @@
 #include "core/wlr.hpp"
 #include "render/frame_renderer.hpp"
-#include "render/internal/renderer.hpp"
+#include "render/bridge/internal.hpp"
 #include "render/renderer.hpp"
 
 #include <cmath>

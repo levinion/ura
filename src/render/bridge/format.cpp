@@ -1,4 +1,4 @@
-#include "render/internal/renderer.hpp"
+#include "render/bridge/internal.hpp"
 
 #include <algorithm>
 #include <cstring>

@@ -160,7 +160,7 @@ function(ura_apply_common_options target)
   target_link_libraries(${target} PRIVATE ${URA_LINK_LIBRARIES})
 endfunction()
 
-set(URA_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders)
+set(URA_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/bridge/shaders)
 set(URA_SHADER_HEADER ${CMAKE_CURRENT_BINARY_DIR}/ura_quad_shaders.hpp)
 set(URA_SHADER_SPV ${CMAKE_CURRENT_BINARY_DIR}/ura_quad.spv)
 set(URA_SHADER_BINDLESS_SPV ${CMAKE_CURRENT_BINARY_DIR}/ura_quad.bindless.spv)

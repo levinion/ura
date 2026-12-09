@@ -63,7 +63,7 @@ public:
 
   void cleanup();
 
-  std::unique_ptr<wlr_damage_ring> damage_ring;
+  wlr::DamageRing damage_ring;
   std::array<wlr_buffer*, 2> retained_buffers { nullptr, nullptr };
   wlr_drm_syncobj_timeline* render_timeline = nullptr;
   uint64_t render_point = 0;

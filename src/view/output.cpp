@@ -180,10 +180,6 @@ void OutputRenderState::cleanup() {
       buffer = nullptr;
     }
   }
-  if (this->damage_ring) {
-    wlr_damage_ring_finish(this->damage_ring.get());
-    this->damage_ring.reset();
-  }
   this->render_point = 0;
 }
 
@@ -221,9 +217,6 @@ namespace output {
 
     auto& out = registry.get<Output>(entity);
     out.background_color = util::hex2rgba("#1D727A").value();
-    auto& render = registry.get<OutputRenderState>(entity);
-    render.damage_ring = std::make_unique<wlr_damage_ring>();
-    wlr_damage_ring_init(render.damage_ring.get());
 
     wlr_output_init_render(
       handle,
@@ -231,6 +224,7 @@ namespace output {
       render_state().renderer
     );
 
+    auto& render = registry.get<OutputRenderState>(entity);
     if (
       wlr_backend_is_drm(handle->backend) && handle->backend->features.timeline
       && render_state().renderer->features.timeline

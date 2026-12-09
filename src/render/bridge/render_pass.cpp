@@ -1,5 +1,5 @@
 #include "core/wlr.hpp"
-#include "render/internal/renderer.hpp"
+#include "render/bridge/internal.hpp"
 #include "core/log.hpp"
 
 #include <algorithm>
@@ -302,8 +302,6 @@ RenderPass::~RenderPass() {
     wlr_buffer_end_data_ptr_access(this->buffer);
   if (this->signal_timeline)
     wlr_drm_syncobj_timeline_unref(this->signal_timeline);
-  if (this->buffer_locked && this->buffer)
-    wlr_buffer_unlock(this->buffer);
 }
 
 RenderPass* RenderPass::begin(
@@ -320,8 +318,8 @@ RenderPass* RenderPass::begin(
 
   wlr_render_pass_init(&pass->base, &render_pass_impl);
   pass->renderer = &renderer;
-  pass->buffer = wlr_buffer_lock(buffer);
-  pass->buffer_locked = true;
+  pass->buffer_ref = wlr::BufferRef(buffer);
+  pass->buffer = pass->buffer_ref.get();
   pass->width = buffer->width;
   pass->height = buffer->height;
   if (pass->width <= 0 || pass->height <= 0) {
