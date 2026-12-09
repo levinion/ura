@@ -9,6 +9,8 @@
 #include "scene/frame_clock.hpp"
 #include "scene/layer.hpp"
 #include "scene/scene.hpp"
+#include <hierro/core/world.hpp>
+
 #include "internal/wlr_headers.hpp"
 
 namespace {
@@ -33,7 +35,8 @@ bool near(const ura::Rect<double>& lhs, const ura::Rect<double>& rhs) {
 }
 
 struct Fixture {
-  ura::UraEntityRegistry entities;
+  hierro::World world;
+  ura::UraEntityRegistry entities { world.registry() };
   ura::UraScene scene { entities };
   ura::UraAnimationSystem animations { scene };
   entt::entity entity { entt::null };
@@ -430,11 +433,11 @@ bool test_frame_tick_coalescing() {
   // UraFrameScheduler::mark_output_dirty(), which sets world_dirty. Counting
   // it here proves a coalesced frame does not rebuild the world twice.
   int visual_updates = 0;
-  fixture.scene.set_visual_dirty_callback([&](
-                                            entt::entity,
-                                            const ura::Rect<double>&,
-                                            const ura::Rect<double>&
-                                          ) { visual_updates++; });
+  fixture.scene.set_visual_dirty_callback(
+    [&](entt::entity, const ura::Rect<double>&, const ura::Rect<double>&) {
+      visual_updates++;
+    }
+  );
 
   auto sample_frame = [&](ura::AnimationTimePoint now, uint64_t epoch) {
     if (!clock.begin_frame(now, epoch))

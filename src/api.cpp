@@ -9,7 +9,12 @@
 #include <unordered_set>
 #include "core/log.hpp"
 #include "core/lua.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat_state.hpp"
+#include "view/scene_state.hpp"
+#include "core/lua_state.hpp"
+#include "core/entity.hpp"
+#include "render/effect_registry.hpp"
 #include "view/output.hpp"
 #include "view/view.hpp"
 #include "view/toplevel.hpp"
@@ -23,7 +28,6 @@
 #include <unistd.h>
 #include <sys/prctl.h>
 #include "util/flexible.hpp"
-#include "render/effect_registry.hpp"
 #include "util/image.hpp"
 #include "ext_workspace.hpp"
 
@@ -34,7 +38,7 @@
 namespace ura::api::core {
 
 void terminate() {
-  UraServer::get_instance()->terminate();
+  runtime_state().terminate();
 }
 
 void close_window(uint64_t id) {
@@ -45,8 +49,7 @@ void close_window(uint64_t id) {
 }
 
 void set_keyboard_repeat(int rate, int delay) {
-  auto server = UraServer::get_instance();
-  for (auto keyboard : server->seat->keyboards)
+  for (auto keyboard : seat_state().seat->keyboards)
     keyboard->set_repeat(rate, delay);
 }
 
@@ -59,39 +62,33 @@ void unset_env(std::string name) {
 }
 
 void set_cursor_theme(std::string theme, int size) {
-  auto server = UraServer::get_instance();
-  server->seat->cursor->set_theme(theme, size);
+  seat_state().seat->cursor->set_theme(theme, size);
 }
 
 void set_cursor_visible(bool flag) {
-  auto server = UraServer::get_instance();
-  server->seat->cursor->set_visible(flag, true);
+  seat_state().seat->cursor->set_visible(flag, true);
 }
 
 void set_cursor_shape(std::string name) {
-  auto server = UraServer::get_instance();
-  server->seat->cursor->set_xcursor(name);
+  seat_state().seat->cursor->set_xcursor(name);
 }
 
 void focus_window(uint64_t id) {
-  auto server = UraServer::get_instance();
   auto toplevel = UraToplevel::from(id);
   if (!toplevel)
     return;
-  server->seat->focus(toplevel);
+  seat_state().seat->focus(toplevel);
 }
 
 sol::optional<uint64_t> get_current_window() {
-  auto server = UraServer::get_instance();
-  auto toplevel = server->seat->focused_toplevel();
+  auto toplevel = seat_state().seat->focused_toplevel();
   if (!toplevel)
     return {};
   return toplevel->id();
 }
 
 bool is_cursor_visible() {
-  auto server = UraServer::get_instance();
-  return server->seat->cursor->visible;
+  return seat_state().seat->cursor->visible;
 }
 
 void activate_window(uint64_t id) {
@@ -205,18 +202,17 @@ void animate_window_rotation(
   double duration,
   flexible::object easing
 ) {
-  auto server = UraServer::get_instance();
   auto toplevel = UraToplevel::from(id);
-  if (!toplevel || !server->view || !server->view->animations)
+  if (!toplevel || !scene_state().view || !scene_state().view->animations)
     return;
 
   constexpr double degrees_to_radians = 3.14159265358979323846 / 180.0;
   auto options = animation_options(duration, easing);
   options.animate_rotation = true;
   options.rotation = static_cast<float>(degrees * degrees_to_radians);
-  auto bounds = server->view->scene->node_bounds(toplevel->entity);
-  server->view->animations
-    ->animate_from(toplevel->entity, bounds, bounds, options);
+  auto bounds = scene_state().view->scene->node_bounds(toplevel->entity);
+  scene_state()
+    .view->animations->animate_from(toplevel->entity, bounds, bounds, options);
 }
 
 sol::optional<double> get_window_rotation(uint64_t id) {
@@ -224,9 +220,7 @@ sol::optional<double> get_window_rotation(uint64_t id) {
   if (!toplevel)
     return {};
   constexpr double radians_to_degrees = 180.0 / 3.14159265358979323846;
-  auto* node = UraServer::get_instance()->view->scene->try_get<SceneNode>(
-    toplevel->entity
-  );
+  auto* node = scene_state().view->scene->try_get<SceneNode>(toplevel->entity);
   if (!node)
     return {};
   return static_cast<double>(node->rotation) * radians_to_degrees;
@@ -316,16 +310,15 @@ void animate_window_close(
 }
 
 sol::optional<uint64_t> get_current_output() {
-  auto server = UraServer::get_instance();
-  auto output = server->view->current_output();
+  auto output = scene_state().view->current_output();
   if (!output)
     return {};
   return output->id();
 }
 
 void append_package_path(std::string path) {
-  auto server = UraServer::get_instance();
-  auto package = server->lua->state.get<std::optional<sol::table>>("package");
+  auto package =
+    lua_state().lua->state.get<std::optional<sol::table>>("package");
   if (!package)
     return;
   auto package_path = package.value().get<std::optional<std::string>>("path");
@@ -341,8 +334,8 @@ void append_package_path(std::string path) {
 }
 
 void prepend_package_path(std::string path) {
-  auto server = UraServer::get_instance();
-  auto package = server->lua->state.get<std::optional<sol::table>>("package");
+  auto package =
+    lua_state().lua->state.get<std::optional<sol::table>>("package");
   if (!package)
     return;
   auto package_path = package.value().get<std::optional<std::string>>("path");
@@ -416,13 +409,11 @@ std::string expand(std::string path) {
 }
 
 void notify_idle_activity() {
-  auto server = UraServer::get_instance();
-  server->seat->notify_idle_activity();
+  seat_state().seat->notify_idle_activity();
 }
 
 void set_idle_inhibitor(bool flag) {
-  auto server = UraServer::get_instance();
-  server->seat->set_idle_inhibitor(flag);
+  seat_state().seat->set_idle_inhibitor(flag);
 }
 
 void add_idle_timeout(
@@ -431,9 +422,8 @@ void add_idle_timeout(
   sol::optional<flexible::function> on_idle,
   sol::optional<flexible::function> on_resume
 ) {
-  auto server = UraServer::get_instance();
   if (seconds <= 0) {
-    server->seat->remove_idle_timeout(name);
+    seat_state().seat->remove_idle_timeout(name);
     return;
   }
   auto ms = static_cast<int64_t>(seconds * 1000.0);
@@ -443,7 +433,7 @@ void add_idle_timeout(
     idle_callback = *on_idle;
   if (on_resume)
     resume_callback = *on_resume;
-  server->seat->add_idle_timeout(
+  seat_state().seat->add_idle_timeout(
     std::move(name),
     std::chrono::milliseconds(ms),
     std::move(idle_callback),
@@ -452,15 +442,15 @@ void add_idle_timeout(
 }
 
 void remove_idle_timeout(std::string name) {
-  UraServer::get_instance()->seat->remove_idle_timeout(name);
+  seat_state().seat->remove_idle_timeout(name);
 }
 
 void clear_idle_timeouts() {
-  UraServer::get_instance()->seat->clear_idle_timeouts();
+  seat_state().seat->clear_idle_timeouts();
 }
 
 bool is_idle() {
-  return UraServer::get_instance()->seat->is_idle();
+  return seat_state().seat->is_idle();
 }
 
 void set_window_z_index(uint64_t id, int z) {
@@ -471,8 +461,7 @@ void set_window_z_index(uint64_t id, int z) {
 }
 
 sol::optional<uint64_t> get_output(std::string name) {
-  auto server = UraServer::get_instance();
-  auto output = server->view->get_output_by_name(name);
+  auto output = scene_state().view->get_output_by_name(name);
   if (!output)
     return {};
   return output->id();
@@ -504,39 +493,35 @@ void notify(std::string summary, std::string body) {
 }
 
 sol::optional<int> set_timeout(flexible::function f, double timeout) {
-  auto server = UraServer::get_instance();
   if (timeout <= 0) {
     f();
     return {};
   }
   std::chrono::duration<double, std::milli> duration(timeout);
-  return server->dispatcher->set_timeout(
+  return runtime_state().dispatcher->set_timeout(
     [=]() { f(); },
     std::chrono::round<std::chrono::nanoseconds>(duration)
   );
 }
 
 void clear_timeout(int fd) {
-  auto server = UraServer::get_instance();
-  server->dispatcher->clear_timer(fd);
+  runtime_state().dispatcher->clear_timer(fd);
 }
 
 sol::optional<int> set_interval(flexible::function f, double interval) {
-  auto server = UraServer::get_instance();
   if (interval <= 0) {
     f();
     return {};
   }
   std::chrono::duration<double, std::milli> duration(interval);
-  return server->dispatcher->set_interval(
+  return runtime_state().dispatcher->set_interval(
     [=]() { f(); },
     std::chrono::round<std::chrono::nanoseconds>(duration)
   );
 }
 
 void clear_interval(int fd) {
-  auto server = UraServer::get_instance();
-  server->dispatcher->clear_timer(fd);
+  runtime_state().dispatcher->clear_timer(fd);
 }
 
 sol::optional<int> get_window_z_index(uint64_t id) {
@@ -547,15 +532,15 @@ sol::optional<int> get_window_z_index(uint64_t id) {
 }
 
 std::string get_cursor_theme() {
-  return UraServer::get_instance()->seat->cursor->get_theme();
+  return seat_state().seat->cursor->get_theme();
 }
 
 int get_cursor_size() {
-  return UraServer::get_instance()->seat->cursor->get_size();
+  return seat_state().seat->cursor->get_size();
 }
 
 std::string get_cursor_shape() {
-  return UraServer::get_instance()->seat->cursor->xcursor_name;
+  return seat_state().seat->cursor->xcursor_name;
 }
 
 flexible::object get_output_logical_geometry(uint64_t id) {
@@ -737,11 +722,11 @@ sol::optional<uint64_t> get_window_output(uint64_t id) {
 }
 
 void set_userdata(uint64_t id, flexible::object obj) {
-  UraServer::get_instance()->entities->set_userdata(id, obj);
+  entity_registry().set_userdata(id, obj);
 }
 
 flexible::object get_userdata(uint64_t id) {
-  return UraServer::get_instance()->entities->userdata(id);
+  return entity_registry().userdata(id);
 }
 
 std::string to_json(flexible::object obj) {
@@ -779,13 +764,12 @@ namespace {
 
   std::vector<Tag> all_tags() {
     std::set<Tag, TagLess> values;
-    auto* server = UraServer::get_instance();
-    if (server->view) {
-      for (auto& [_, output] : server->view->outputs) {
+    if (scene_state().view) {
+      for (auto& [_, output] : scene_state().view->outputs) {
         if (output)
           values.insert(output->tags.begin(), output->tags.end());
       }
-      for (auto* toplevel : server->view->toplevels) {
+      for (auto* toplevel : scene_state().view->toplevels) {
         if (toplevel)
           values.insert(
             toplevel->tags().values.begin(),
@@ -807,8 +791,7 @@ namespace {
   }
 
   std::optional<Tag> active_tag_for(std::string_view name_space) {
-    auto* server = UraServer::get_instance();
-    if (!server->view)
+    if (!scene_state().view)
       return {};
 
     std::optional<Tag> best;
@@ -816,7 +799,7 @@ namespace {
     for (auto& tag : all_tags()) {
       if (tag.name_space != name_space)
         continue;
-      for (auto* toplevel : server->view->toplevels) {
+      for (auto* toplevel : scene_state().view->toplevels) {
         if (!toplevel || !toplevel->tags().contains(tag))
           continue;
         auto lru = toplevel->lru;
@@ -830,10 +813,9 @@ namespace {
   }
 
   std::pair<UraOutput*, std::optional<Tag>> current_output_tag() {
-    auto* server = UraServer::get_instance();
-    if (!server->view)
+    if (!scene_state().view)
       return { nullptr, {} };
-    auto* output = server->view->current_output();
+    auto* output = scene_state().view->current_output();
     if (!output || output->tags.empty())
       return { output, {} };
     return { output, output->tags.front() };
@@ -945,8 +927,8 @@ bool set_tag_index(int index) {
 }
 
 bool shift_window_tag_index(int delta, bool update_output) {
-  auto* server = UraServer::get_instance();
-  auto* window = server->seat ? server->seat->focused_toplevel() : nullptr;
+  auto* window =
+    seat_state().seat ? seat_state().seat->focused_toplevel() : nullptr;
   auto [output, tag] = current_output_tag();
   if (!window || !output || !tag)
     return false;
@@ -980,9 +962,8 @@ bool switch_tag_namespace(int delta) {
 }
 
 flexible::object get_all_windows() {
-  auto server = UraServer::get_instance();
   auto table = flexible::create_table();
-  for (auto toplevel : server->view->toplevels) {
+  for (auto toplevel : scene_state().view->toplevels) {
     table.add(toplevel->id());
   }
   return table;
@@ -996,9 +977,8 @@ sol::optional<std::string> get_output_name(uint64_t id) {
 }
 
 flexible::object get_all_outputs() {
-  auto server = UraServer::get_instance();
   auto table = flexible::create_table();
-  for (auto [_, output] : server->view->outputs) {
+  for (auto [_, output] : scene_state().view->outputs) {
     table.add(output->id());
   }
   return table;
@@ -1034,8 +1014,7 @@ sol::optional<uint64_t> get_window_lru(uint64_t id) {
 }
 
 flexible::object get_cursor_pos() {
-  auto server = UraServer::get_instance();
-  auto [x, y] = server->seat->cursor->position();
+  auto [x, y] = seat_state().seat->cursor->position();
   auto table = flexible::create_table();
   table.set("x", x);
   table.set("y", y);
@@ -1227,8 +1206,7 @@ namespace {
 } // namespace
 
 flexible::object define_effect(flexible::object spec) {
-  auto server = UraServer::get_instance();
-  if (!server->effects || !spec.valid() || !spec.is<sol::table>())
+  if (!spec.valid() || !spec.is<sol::table>())
     return {};
 
   auto table = spec.as<sol::table>();
@@ -1295,7 +1273,7 @@ flexible::object define_effect(flexible::object spec) {
           auto id = texture.get<std::optional<uint64_t>>("id");
           auto generation =
             texture.get<std::optional<uint32_t>>("generation").value_or(1);
-          auto image = id ? server->effects->get_texture(
+          auto image = id ? effect_registry().get_texture(
                               EffectTextureHandle {
                                 .id = *id,
                                 .generation = generation,
@@ -1402,7 +1380,7 @@ flexible::object define_effect(flexible::object spec) {
   std::ranges::sort(pipeline.uniforms, {}, &EffectUniformDef::name);
 
   auto name = pipeline.name;
-  auto handle = server->effects->define(std::move(pipeline));
+  auto handle = effect_registry().define(std::move(pipeline));
   auto result = flexible::create_table();
   result.set("id", handle.id);
   result.set("generation", handle.generation);
@@ -1417,12 +1395,11 @@ bool set_window_effect_instance(
   flexible::object uniforms,
   flexible::object options
 ) {
-  auto server = UraServer::get_instance();
   auto toplevel = UraToplevel::from(id);
-  if (!toplevel || !server->effects)
+  if (!toplevel)
     return false;
 
-  auto pipeline = server->effects->get(
+  auto pipeline = effect_registry().get(
     EffectHandle { .id = effect_id, .generation = generation }
   );
   if (!pipeline)
@@ -1430,7 +1407,7 @@ bool set_window_effect_instance(
 
   EffectInstance instance;
   instance.pipeline = pipeline;
-  instance.version = server->effects->next_instance_version();
+  instance.version = effect_registry().next_instance_version();
   instance.outset = pipeline->max_outset;
 
   if (options.valid() && options.is<sol::table>()) {
@@ -1458,17 +1435,13 @@ bool set_window_effect_instance(
     instance.uniforms.push_back(std::move(uniform));
   }
 
-  if (auto* animations = server->view->animations.get())
+  if (auto* animations = scene_state().view->animations.get())
     animations->cancel_effect_uniforms(toplevel->entity);
   toplevel->set_effect(std::move(instance));
   return true;
 }
 
 flexible::object define_texture(std::string path) {
-  auto server = UraServer::get_instance();
-  if (!server->effects)
-    return {};
-
   auto expanded = expand(path);
   auto image = load_image_rgba(expanded);
   if (!image) {
@@ -1482,7 +1455,7 @@ flexible::object define_texture(std::string path) {
   texture.height = image->height;
   texture.pixels = std::move(image->pixels);
 
-  auto handle = server->effects->define_texture(std::move(texture));
+  auto handle = effect_registry().define_texture(std::move(texture));
   auto result = flexible::create_table();
   result.set("id", handle.id);
   result.set("generation", handle.generation);
@@ -1491,10 +1464,7 @@ flexible::object define_texture(std::string path) {
 }
 
 flexible::object find_texture(std::string name) {
-  auto server = UraServer::get_instance();
-  if (!server->effects)
-    return {};
-  auto texture = server->effects->find_texture(name);
+  auto texture = effect_registry().find_texture(name);
   if (!texture)
     return {};
   auto result = flexible::create_table();
@@ -1505,19 +1475,13 @@ flexible::object find_texture(std::string name) {
 }
 
 bool undefine_texture(uint64_t id, uint32_t generation) {
-  auto server = UraServer::get_instance();
-  if (!server->effects)
-    return false;
-  return server->effects->remove_texture(
+  return effect_registry().remove_texture(
     EffectTextureHandle { .id = id, .generation = generation }
   );
 }
 
 flexible::object find_effect(std::string name) {
-  auto server = UraServer::get_instance();
-  if (!server->effects)
-    return {};
-  auto pipeline = server->effects->find(name);
+  auto pipeline = effect_registry().find(name);
   if (!pipeline)
     return {};
   auto result = flexible::create_table();
@@ -1528,26 +1492,20 @@ flexible::object find_effect(std::string name) {
 }
 
 bool undefine_effect(uint64_t id, uint32_t generation) {
-  auto server = UraServer::get_instance();
-  if (!server->effects)
-    return false;
-  return server->effects->remove(
+  return effect_registry().remove(
     EffectHandle { .id = id, .generation = generation }
   );
 }
 
 void clear_effects() {
-  auto server = UraServer::get_instance();
-  if (server->effects)
-    server->effects->clear();
+  effect_registry().clear();
 }
 
 void migrate_effects() {
-  auto server = UraServer::get_instance();
-  if (!server->view || !server->view->scene || !server->effects)
+  if (!scene_state().view || !scene_state().view->scene)
     return;
 
-  auto& registry = server->view->scene->raw();
+  auto& registry = scene_state().view->scene->raw();
   auto effects = registry.view<ShaderEffect>();
 
   struct Update {
@@ -1561,13 +1519,13 @@ void migrate_effects() {
     auto& current = shader_effect.effect;
     if (!current.active())
       continue;
-    auto replacement = server->effects->find(current.pipeline->name);
+    auto replacement = effect_registry().find(current.pipeline->name);
     if (!replacement || replacement.get() == current.pipeline.get())
       continue;
 
     EffectInstance next;
     next.pipeline = replacement;
-    next.version = server->effects->next_instance_version();
+    next.version = effect_registry().next_instance_version();
     next.outset = replacement->max_outset;
     for (auto& definition : replacement->uniforms) {
       EffectUniform uniform {
@@ -1589,9 +1547,9 @@ void migrate_effects() {
   }
 
   for (auto& update : updates) {
-    if (auto* animations = server->view->animations.get())
+    if (auto* animations = scene_state().view->animations.get())
       animations->cancel_effect_uniforms(update.entity);
-    server->view->scene->set_effect(update.entity, update.effect);
+    scene_state().view->scene->set_effect(update.entity, update.effect);
   }
 }
 
@@ -1603,9 +1561,8 @@ void animate_window_effect_uniform(
   double duration,
   flexible::object easing
 ) {
-  auto server = UraServer::get_instance();
   auto toplevel = UraToplevel::from(id);
-  if (!toplevel || !server->view || !server->view->animations)
+  if (!toplevel || !scene_state().view || !scene_state().view->animations)
     return;
 
   auto effect = toplevel->effect();
@@ -1657,14 +1614,17 @@ void animate_window_effect_uniform(
     .options = animation_options(duration, easing),
     .running = true,
   };
-  server->view->animations->animate_effect_uniform(toplevel->entity, track);
+  scene_state().view->animations->animate_effect_uniform(
+    toplevel->entity,
+    track
+  );
 }
 
 void clear_window_effect(uint64_t id) {
   auto toplevel = UraToplevel::from(id);
   if (!toplevel)
     return;
-  if (auto* animations = UraServer::get_instance()->view->animations.get())
+  if (auto* animations = scene_state().view->animations.get())
     animations->cancel_effect_uniforms(toplevel->entity);
   toplevel->set_effect(EffectInstance {});
 }
@@ -1689,10 +1649,9 @@ namespace ura::api::lua {
 
 // redirect print result to buffer
 void print(sol::variadic_args args) {
-  auto server = UraServer::get_instance();
-  auto& state = server->lua->state;
+  auto& state = lua_state().lua->state;
   if (args.size() == 0) {
-    server->lua->lua_stdout += '\n';
+    lua_state().lua->lua_stdout += '\n';
     return;
   }
   std::string r;
@@ -1701,7 +1660,7 @@ void print(sol::variadic_args args) {
   }
   r += state["tostring"](args[args.size() - 1]).get<std::string>();
   r.push_back('\n');
-  server->lua->lua_stdout += r;
+  lua_state().lua->lua_stdout += r;
 }
 
 } // namespace ura::api::lua

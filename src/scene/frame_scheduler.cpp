@@ -4,7 +4,7 @@
 #include <optional>
 #include <utility>
 
-#include "core/server.hpp"
+#include "wayland_state.hpp"
 #include "scene/frame_profile.hpp"
 #include "scene/frame_world.hpp"
 #include "view/output.hpp"
@@ -102,12 +102,11 @@ void UraFrameScheduler::schedule_retry(UraOutput* output) {
   auto delay = std::min<uint32_t>(16u << (retry.failures - 1), 250u);
 
   if (!retry.source) {
-    auto* server = UraServer::get_instance();
-    if (!server || !server->display) {
+    if (!wayland_state().display) {
       wlr_output_schedule_frame(output->output);
       return;
     }
-    auto* loop = wl_display_get_event_loop(server->display);
+    auto* loop = wl_display_get_event_loop(wayland_state().display);
     retry.source = wl_event_loop_add_timer(loop, handle_retry, &retry);
     if (!retry.source) {
       wlr_output_schedule_frame(output->output);

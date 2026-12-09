@@ -1,4 +1,4 @@
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
 #include "core/callback.hpp"
 #include "core/runtime.hpp"
 #include "view/toplevel.hpp"
@@ -7,18 +7,17 @@
 namespace ura {
 
 void on_new_toplevel_decoration(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
   auto toplevel_decoration = static_cast<wlr_xdg_toplevel_decoration_v1*>(data);
   auto toplevel =
     UraToplevel::from(toplevel_decoration->toplevel->base->surface);
   toplevel->decoration = toplevel_decoration;
 
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &toplevel_decoration->events.request_mode,
     on_toplevel_decoration_request_mode,
     toplevel_decoration
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &toplevel_decoration->events.destroy,
     on_toplevel_decoration_destroy,
     toplevel_decoration
@@ -33,16 +32,14 @@ void on_new_toplevel_decoration(wl_listener* listener, void* data) {
 }
 
 void on_toplevel_decoration_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
   auto toplevel_decoration =
-    server->runtime->fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
-  server->runtime->remove(toplevel_decoration);
+    runtime_state().runtime->fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
+  runtime_state().runtime->remove(toplevel_decoration);
 }
 
 void on_toplevel_decoration_request_mode(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
   auto toplevel_decoration =
-    server->runtime->fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
+    runtime_state().runtime->fetch<wlr_xdg_toplevel_decoration_v1*>(listener);
   auto toplevel =
     UraToplevel::from(toplevel_decoration->toplevel->base->surface);
   if (toplevel->xdg_toplevel->base->initialized) {
@@ -55,13 +52,12 @@ void on_toplevel_decoration_request_mode(wl_listener* listener, void* data) {
 
 void on_new_server_decoration(wl_listener* listener, void* data) {
   auto server_decoration = static_cast<wlr_server_decoration*>(data);
-  auto server = UraServer::get_instance();
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &server_decoration->events.mode,
     on_server_decoration_mode,
     server_decoration
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &server_decoration->events.destroy,
     on_server_decoration_destroy,
     server_decoration
@@ -73,10 +69,9 @@ void on_server_decoration_mode(wl_listener* listener, void* data) {
 }
 
 void on_server_decoration_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
   auto server_decoration =
-    server->runtime->fetch<wlr_server_decoration*>(listener);
-  server->runtime->remove(server_decoration);
+    runtime_state().runtime->fetch<wlr_server_decoration*>(listener);
+  runtime_state().runtime->remove(server_decoration);
 }
 
 } // namespace ura

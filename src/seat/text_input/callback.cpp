@@ -1,4 +1,6 @@
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat_state.hpp"
+#include "view/scene_state.hpp"
 #include "core/callback.hpp"
 #include <wayland-util.h>
 #include "core/runtime.hpp"
@@ -12,33 +14,31 @@
 namespace ura {
 // data is a null pointer!
 void on_new_text_input(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-
-  if (wl_list_empty(&server->text_input_manager->text_inputs))
+  if (wl_list_empty(&seat_state().text_input_manager->text_inputs))
     return;
   wlr_text_input_v3* text_input = wl_container_of(
-    server->text_input_manager->text_inputs.next,
+    seat_state().text_input_manager->text_inputs.next,
     text_input,
     link
   );
 
-  server->seat->text_input->text_inputs.push_back(text_input);
-  server->runtime->register_callback(
+  seat_state().seat->text_input->text_inputs.push_back(text_input);
+  runtime_state().runtime->register_callback(
     &text_input->events.enable,
     on_text_input_enable,
     text_input
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &text_input->events.disable,
     on_text_input_disable,
     text_input
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &text_input->events.commit,
     on_text_input_commit,
     text_input
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &text_input->events.destroy,
     on_text_input_destroy,
     text_input
@@ -46,88 +46,90 @@ void on_new_text_input(wl_listener* listener, void* data) {
 }
 
 void on_text_input_enable(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto text_input = server->runtime->fetch<wlr_text_input_v3*>(listener);
-  auto input_method = server->seat->text_input->input_method;
+  auto text_input =
+    runtime_state().runtime->fetch<wlr_text_input_v3*>(listener);
+  auto input_method = seat_state().seat->text_input->input_method;
   if (input_method) {
     if (!input_method->active)
       wlr_input_method_v2_send_activate(input_method);
-    server->seat->text_input->send_state(text_input);
+    seat_state().seat->text_input->send_state(text_input);
   }
 }
 
 void on_text_input_disable(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto text_input = server->runtime->fetch<wlr_text_input_v3*>(listener);
-  auto input_method = server->seat->text_input->input_method;
+  auto text_input =
+    runtime_state().runtime->fetch<wlr_text_input_v3*>(listener);
+  auto input_method = seat_state().seat->text_input->input_method;
   if (input_method) {
-    server->seat->text_input->send_state(text_input);
+    seat_state().seat->text_input->send_state(text_input);
     wlr_input_method_v2_send_deactivate(input_method);
   }
 }
 
 void on_text_input_commit(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto text_input = server->runtime->fetch<wlr_text_input_v3*>(listener);
-  server->seat->text_input->send_state(text_input);
+  auto text_input =
+    runtime_state().runtime->fetch<wlr_text_input_v3*>(listener);
+  seat_state().seat->text_input->send_state(text_input);
 }
 
 void on_text_input_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto text_input = server->runtime->fetch<wlr_text_input_v3*>(listener);
+  auto text_input =
+    runtime_state().runtime->fetch<wlr_text_input_v3*>(listener);
   if (
-    server->seat->text_input->input_method
-    && text_input == server->seat->text_input->get_active_text_input()
-    && server->seat->text_input->input_method->active
+    seat_state().seat->text_input->input_method
+    && text_input == seat_state().seat->text_input->get_active_text_input()
+    && seat_state().seat->text_input->input_method->active
   )
-    wlr_input_method_v2_send_deactivate(server->seat->text_input->input_method);
-  server->seat->text_input->text_inputs.remove(text_input);
-  server->runtime->remove(text_input);
+    wlr_input_method_v2_send_deactivate(
+      seat_state().seat->text_input->input_method
+    );
+  seat_state().seat->text_input->text_inputs.remove(text_input);
+  runtime_state().runtime->remove(text_input);
 }
 } // namespace ura
 
 // INPUT METHOD V2
 namespace ura {
 void on_new_input_method(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
   auto input_method = static_cast<wlr_input_method_v2*>(data);
-  server->seat->text_input->input_method = input_method;
-  server->runtime->register_callback(
+  seat_state().seat->text_input->input_method = input_method;
+  runtime_state().runtime->register_callback(
     &input_method->events.commit,
     on_input_method_commit,
     input_method
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &input_method->events.destroy,
     on_input_method_destroy,
     input_method
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &input_method->events.grab_keyboard,
     on_input_method_grab_keyboard,
     input_method
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &input_method->events.new_popup_surface,
     on_input_method_new_popup_surface,
     input_method
   );
-  if (server->seat->text_input->get_active_text_input())
+  if (seat_state().seat->text_input->get_active_text_input())
     wlr_input_method_v2_send_activate(input_method);
 }
 
 void on_input_method_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto input_method = server->runtime->fetch<wlr_input_method_v2*>(listener);
-  server->seat->text_input->input_method = nullptr;
-  server->runtime->remove(input_method);
-  server->seat->text_input->unfocus_active_text_input();
+  auto input_method =
+    runtime_state().runtime->fetch<wlr_input_method_v2*>(listener);
+  seat_state().seat->text_input->input_method = nullptr;
+  runtime_state().runtime->remove(input_method);
+  seat_state().seat->text_input->unfocus_active_text_input();
 }
 
 void on_input_method_commit(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto input_method = server->runtime->fetch<wlr_input_method_v2*>(listener);
-  auto active_text_input = server->seat->text_input->get_active_text_input();
+  auto input_method =
+    runtime_state().runtime->fetch<wlr_input_method_v2*>(listener);
+  auto active_text_input =
+    seat_state().seat->text_input->get_active_text_input();
   if (!active_text_input)
     return;
   auto& current = input_method->current;
@@ -147,11 +149,10 @@ void on_input_method_commit(wl_listener* listener, void* data) {
 }
 
 void on_input_method_grab_keyboard(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
   auto keyboard_grab = static_cast<wlr_input_method_keyboard_grab_v2*>(data);
-  auto keyboard = server->seat->seat->keyboard_state.keyboard;
+  auto keyboard = seat_state().seat->seat->keyboard_state.keyboard;
   wlr_input_method_keyboard_grab_v2_set_keyboard(keyboard_grab, keyboard);
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &keyboard_grab->events.destroy,
     on_input_method_grab_keyboard_destroy,
     keyboard_grab
@@ -160,10 +161,11 @@ void on_input_method_grab_keyboard(wl_listener* listener, void* data) {
 
 // data is a null ptr
 void on_input_method_grab_keyboard_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
   auto keyboard_grab =
-    server->runtime->fetch<wlr_input_method_keyboard_grab_v2*>(listener);
-  auto seat = server->seat->seat;
+    runtime_state().runtime->fetch<wlr_input_method_keyboard_grab_v2*>(
+      listener
+    );
+  auto seat = seat_state().seat->seat;
   if (keyboard_grab->keyboard) {
     wlr_seat_set_keyboard(seat, keyboard_grab->keyboard);
     wlr_seat_keyboard_notify_modifiers(
@@ -171,42 +173,41 @@ void on_input_method_grab_keyboard_destroy(wl_listener* listener, void* data) {
       &keyboard_grab->keyboard->modifiers
     );
   }
-  server->runtime->remove(keyboard_grab);
+  runtime_state().runtime->remove(keyboard_grab);
 }
 
 void on_input_method_new_popup_surface(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
   auto popup_surface = static_cast<wlr_input_popup_surface_v2*>(data);
   auto popup = new UraInputMethodPopup {};
 
   popup->popup_surface = popup_surface;
   popup->popup_surface->data = popup;
 
-  auto focused = server->view->foreground_client();
+  auto focused = scene_state().view->foreground_client();
   if (!focused || focused->type != UraSurfaceType::Toplevel) {
     delete popup;
     return;
   }
   popup->parent = focused->transform<UraToplevel>();
 
-  server->seat->text_input->popups.push_back(popup);
+  seat_state().seat->text_input->popups.push_back(popup);
 
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &popup_surface->events.destroy,
     on_input_method_popup_surface_destroy,
     popup
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &popup_surface->surface->events.map,
     on_input_method_popup_surface_map,
     popup
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &popup_surface->surface->events.unmap,
     on_input_method_popup_surface_unmap,
     popup
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &popup_surface->surface->events.commit,
     on_input_method_popup_surface_commit,
     popup
@@ -214,39 +215,40 @@ void on_input_method_new_popup_surface(wl_listener* listener, void* data) {
 }
 
 void on_input_method_popup_surface_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto input_popup = server->runtime->fetch<UraInputMethodPopup*>(listener);
-  server->runtime->remove(input_popup);
-  server->seat->text_input->popups.remove(input_popup);
+  auto input_popup =
+    runtime_state().runtime->fetch<UraInputMethodPopup*>(listener);
+  runtime_state().runtime->remove(input_popup);
+  seat_state().seat->text_input->popups.remove(input_popup);
   delete input_popup;
-  server->view->schedule_frames();
+  scene_state().view->schedule_frames();
 }
 
 void on_input_method_popup_surface_map(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto input_popup = server->runtime->fetch<UraInputMethodPopup*>(listener);
-  auto active_text_input = server->seat->text_input->get_active_text_input();
+  auto input_popup =
+    runtime_state().runtime->fetch<UraInputMethodPopup*>(listener);
+  auto active_text_input =
+    seat_state().seat->text_input->get_active_text_input();
   if (!active_text_input)
     return;
   input_popup->constrain(active_text_input);
-  server->view->schedule_frames();
+  scene_state().view->schedule_frames();
 }
 
 void on_input_method_popup_surface_unmap(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  server->view->schedule_frames();
+  scene_state().view->schedule_frames();
 }
 
 void on_input_method_popup_surface_commit(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto input_popup = server->runtime->fetch<UraInputMethodPopup*>(listener);
+  auto input_popup =
+    runtime_state().runtime->fetch<UraInputMethodPopup*>(listener);
   if (!input_popup->popup_surface->surface->mapped)
     return;
-  auto active_text_input = server->seat->text_input->get_active_text_input();
+  auto active_text_input =
+    seat_state().seat->text_input->get_active_text_input();
   if (!active_text_input)
     return;
   input_popup->constrain(active_text_input);
-  server->view->schedule_frames();
+  scene_state().view->schedule_frames();
 }
 
 } // namespace ura

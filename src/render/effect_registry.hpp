@@ -6,12 +6,17 @@
 #include <string_view>
 #include <unordered_map>
 
+#include "core/world_context.hpp"
 #include "render/effect.hpp"
 
 namespace ura {
 
 class EffectRegistry {
 public:
+  explicit operator bool() const noexcept {
+    return true;
+  }
+
   EffectHandle define(EffectPipeline pipeline);
   std::shared_ptr<const EffectPipeline> get(const EffectHandle& handle) const;
   EffectTextureHandle define_texture(EffectTexture texture);
@@ -37,5 +42,9 @@ private:
   std::unordered_map<uint64_t, std::shared_ptr<const EffectTexture>> textures;
   std::unordered_map<std::string, EffectTextureHandle> texture_names;
 };
+
+inline EffectRegistry& effect_registry() {
+  return resource<EffectRegistry>();
+}
 
 } // namespace ura

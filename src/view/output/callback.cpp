@@ -1,4 +1,6 @@
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat_state.hpp"
+#include "view/scene_state.hpp"
 #include "core/callback.hpp"
 #include "core/runtime.hpp"
 #include "view/output.hpp"
@@ -16,48 +18,42 @@ void on_new_output(wl_listener* listener, void* data) {
 }
 
 void on_output_frame(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto output = server->runtime->fetch<UraOutput*>(listener);
+  auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
   output->commit();
 }
 
 void on_output_request_state(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto output = server->runtime->fetch<UraOutput*>(listener);
+  auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
   auto event = static_cast<wlr_output_event_request_state*>(data);
   wlr_output_commit_state(output->output, event->state);
 }
 
 void on_output_damage(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto output = server->runtime->fetch<UraOutput*>(listener);
+  auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
   auto event = static_cast<wlr_output_event_damage*>(data);
   if (!output->output || !output->output->enabled || !event->damage)
     return;
   wlr_damage_ring_add(output->damage_ring(), event->damage);
-  server->view->frame_scheduler->mark_output_damage(output);
+  scene_state().view->frame_scheduler->mark_output_damage(output);
   wlr_output_schedule_frame(output->output);
 }
 
 void on_output_needs_frame(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto output = server->runtime->fetch<UraOutput*>(listener);
+  auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
   if (output->output && output->output->enabled)
     wlr_output_schedule_frame(output->output);
 }
 
 void on_output_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto output = server->runtime->fetch<UraOutput*>(listener);
+  auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
   output->destroy();
   delete output;
 }
 
 void on_output_manager_apply(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
   auto config = static_cast<wlr_output_configuration_v1*>(data);
-  if (!server->view->outputs.empty()) {
-    server->view->outputs.begin()->second->apply(config);
+  if (!scene_state().view->outputs.empty()) {
+    scene_state().view->outputs.begin()->second->apply(config);
     return;
   }
   wlr_output_configuration_v1_send_failed(config);
@@ -65,11 +61,11 @@ void on_output_manager_apply(wl_listener* listener, void* data) {
 }
 
 void on_output_layout_change(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  for (auto [_, output] : server->view->outputs) output->refresh_geometry();
+  for (auto [_, output] : scene_state().view->outputs)
+    output->refresh_geometry();
 
   bool needs_refocus = false;
-  for (auto toplevel : server->view->toplevels) {
+  for (auto toplevel : scene_state().view->toplevels) {
     toplevel->update_output();
     if (!toplevel->xdg_toplevel->base->surface->mapped)
       continue;
@@ -82,7 +78,7 @@ void on_output_layout_change(wl_listener* listener, void* data) {
     }
   }
   if (needs_refocus)
-    server->seat->focus_lru();
+    seat_state().seat->focus_lru();
 }
 
 void on_output_power_manager_set_mode(wl_listener* listener, void* data) {

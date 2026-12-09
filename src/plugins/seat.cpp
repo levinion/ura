@@ -1,10 +1,11 @@
 #include "plugins/plugins.hpp"
 
 #include "core/callback.hpp"
-#include "core/runtime.hpp"
-#include "core/server.hpp"
-#include "seat/seat.hpp"
+#include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
+#include "seat/seat.hpp"
+#include "seat/seat_state.hpp"
+#include "wayland_state.hpp"
 
 namespace ura {
 
@@ -20,64 +21,67 @@ std::vector<hierro::PluginId> SeatPlugin::requires_plugins() const {
 }
 
 hierro::Status SeatPlugin::build(hierro::App& app) {
-  (void)app;
-  auto* server = UraServer::get_instance();
-  if (!server->display || !server->runtime || !server->backend)
+  auto* wayland = app.world().try_resource<WaylandState>();
+  auto* runtime = app.world().try_resource<RuntimeState>();
+  if (
+    !wayland || !wayland->display || !wayland->backend || !runtime
+    || !runtime->runtime
+  )
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
-  server->seat = std::make_unique<UraSeat>();
-  server->seat->init();
-  auto& runtime = *server->runtime;
+  auto& state = app.world().ensure_resource<SeatState>();
+  state.seat = std::make_unique<UraSeat>();
+  state.seat->init();
+  auto& callbacks = *runtime->runtime;
 
-  server->keyboard_shortcuts_inhibit_manager =
-    wlr_keyboard_shortcuts_inhibit_v1_create(server->display);
-  runtime.register_callback(
-    &server->keyboard_shortcuts_inhibit_manager->events.new_inhibitor,
+  state.keyboard_shortcuts_inhibit_manager =
+    wlr_keyboard_shortcuts_inhibit_v1_create(wayland->display);
+  callbacks.register_callback(
+    &state.keyboard_shortcuts_inhibit_manager->events.new_inhibitor,
     on_new_keyboard_shortcuts_inhibitor,
     nullptr
   );
 
-  server->relative_pointer_manager =
-    wlr_relative_pointer_manager_v1_create(server->display);
+  state.relative_pointer_manager =
+    wlr_relative_pointer_manager_v1_create(wayland->display);
 
-  server->pointer_constraints =
-    wlr_pointer_constraints_v1_create(server->display);
-  runtime.register_callback(
-    &server->pointer_constraints->events.new_constraint,
+  state.pointer_constraints =
+    wlr_pointer_constraints_v1_create(wayland->display);
+  callbacks.register_callback(
+    &state.pointer_constraints->events.new_constraint,
     on_pointer_constraints_new_constraint,
     nullptr
   );
 
-  server->tablet_manager = wlr_tablet_v2_create(server->display);
+  state.tablet_manager = wlr_tablet_v2_create(wayland->display);
 
-  server->virtual_pointer_manager =
-    wlr_virtual_pointer_manager_v1_create(server->display);
-  runtime.register_callback(
-    &server->virtual_pointer_manager->events.new_virtual_pointer,
+  state.virtual_pointer_manager =
+    wlr_virtual_pointer_manager_v1_create(wayland->display);
+  callbacks.register_callback(
+    &state.virtual_pointer_manager->events.new_virtual_pointer,
     on_new_virtual_pointer,
     nullptr
   );
 
-  server->text_input_manager =
-    wlr_text_input_manager_v3_create(server->display);
-  runtime.register_callback(
-    &server->text_input_manager->events.new_text_input,
+  state.text_input_manager = wlr_text_input_manager_v3_create(wayland->display);
+  callbacks.register_callback(
+    &state.text_input_manager->events.new_text_input,
     on_new_text_input,
     nullptr
   );
 
-  server->input_method_manager =
-    wlr_input_method_manager_v2_create(server->display);
-  runtime.register_callback(
-    &server->input_method_manager->events.new_input_method,
+  state.input_method_manager =
+    wlr_input_method_manager_v2_create(wayland->display);
+  callbacks.register_callback(
+    &state.input_method_manager->events.new_input_method,
     on_new_input_method,
     nullptr
   );
 
-  server->virtual_keyboard_manager =
-    wlr_virtual_keyboard_manager_v1_create(server->display);
-  runtime.register_callback(
-    &server->virtual_keyboard_manager->events.new_virtual_keyboard,
+  state.virtual_keyboard_manager =
+    wlr_virtual_keyboard_manager_v1_create(wayland->display);
+  callbacks.register_callback(
+    &state.virtual_keyboard_manager->events.new_virtual_keyboard,
     on_new_virtual_keyboard,
     nullptr
   );

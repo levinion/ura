@@ -5,6 +5,8 @@
 #include <iostream>
 #include <string_view>
 #include <vector>
+#include <hierro/core/world.hpp>
+
 #include "internal/wlr_headers.hpp"
 
 namespace {
@@ -26,7 +28,8 @@ ura::UraSessionLockSurface* fake_session_lock(uintptr_t value) {
 }
 
 bool test_snapshot_order() {
-  ura::UraEntityRegistry entities;
+  hierro::World world;
+  ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(entities);
 
   auto first = entities.create_toplevel(fake_toplevel(0x1000));
@@ -64,7 +67,8 @@ bool test_snapshot_order() {
 }
 
 bool test_epoch_and_stale_handle() {
-  ura::UraEntityRegistry entities;
+  hierro::World world;
+  ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(entities);
   auto entity = entities.create_toplevel(fake_toplevel(0x3000));
 
@@ -93,7 +97,8 @@ bool test_epoch_and_stale_handle() {
 }
 
 bool test_layer_shell_order() {
-  ura::UraEntityRegistry entities;
+  hierro::World world;
+  ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(entities);
 
   auto toplevel = entities.create_toplevel(fake_toplevel(0x5000));
@@ -128,7 +133,8 @@ bool test_layer_shell_order() {
 }
 
 bool test_snapshot_cache() {
-  ura::UraEntityRegistry entities;
+  hierro::World world;
+  ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(entities);
   auto first = entities.create_toplevel(fake_toplevel(0x7000));
   auto second = entities.create_toplevel(fake_toplevel(0x8000));
@@ -185,7 +191,8 @@ bool test_snapshot_cache() {
 }
 
 bool test_components_and_dirty_state() {
-  ura::UraEntityRegistry entities;
+  hierro::World world;
+  ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(entities);
   auto entity = entities.create_toplevel(fake_toplevel(0x4000));
 
@@ -236,7 +243,8 @@ bool test_components_and_dirty_state() {
 }
 
 bool test_rotation_hit_test() {
-  ura::UraEntityRegistry entities;
+  hierro::World world;
+  ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(entities);
   auto entity = entities.create_toplevel(fake_toplevel(0x9500));
 
@@ -298,7 +306,8 @@ bool test_rect_intersection() {
 }
 
 bool test_session_lock_role() {
-  ura::UraEntityRegistry entities;
+  hierro::World world;
+  ura::UraEntityRegistry entities(world.registry());
   ura::UraScene scene(entities);
   auto entity = entities.create_session_lock(fake_session_lock(0x9000));
 

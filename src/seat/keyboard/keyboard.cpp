@@ -1,4 +1,8 @@
 #include "core/callback.hpp"
+#include "wayland_state.hpp"
+#include "core/lua_state.hpp"
+#include "seat/seat_state.hpp"
+#include "core/runtime_state.hpp"
 #include "core/runtime.hpp"
 #include "core/lua.hpp"
 #include "seat/seat.hpp"
@@ -11,7 +15,7 @@
 namespace ura {
 
 UraKeyboard* UraKeyboard::from(wlr_keyboard* keyboard) {
-  auto& keyboards = UraServer::get_instance()->seat->keyboards;
+  auto& keyboards = seat_state().seat->keyboards;
   return *std::find_if(keyboards.begin(), keyboards.end(), [&](auto i) {
     return i->keyboard == keyboard;
   });
@@ -34,30 +38,30 @@ void UraKeyboard::init(wlr_input_device* device) {
   // set repeat rate
   wlr_keyboard_set_repeat_info(keyboard, 40, 300);
   // register callbacks
-  auto server = UraServer::get_instance();
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &keyboard->events.modifiers,
     on_keyboard_modifiers,
     this
   );
-  server->runtime
-    ->register_callback(&keyboard->events.key, on_keyboard_key, this);
-  server->runtime
-    ->register_callback(&device->events.destroy, on_keyboard_destroy, this);
+  runtime_state()
+    .runtime->register_callback(&keyboard->events.key, on_keyboard_key, this);
+  runtime_state().runtime->register_callback(
+    &device->events.destroy,
+    on_keyboard_destroy,
+    this
+  );
   // attach this keyboard to seat
-  wlr_seat_set_keyboard(server->seat->seat, keyboard);
+  wlr_seat_set_keyboard(seat_state().seat->seat, keyboard);
 }
 
 void UraKeyboard::process_modifiers() {
-  auto server = UraServer::get_instance();
-
   // disable virtual keyboard if seat is locked
-  if (server->seat->locked && this->virt)
+  if (seat_state().seat->locked && this->virt)
     return;
 
-  server->seat->notify_idle_activity();
+  seat_state().seat->notify_idle_activity();
 
-  if (!server->seat->locked) {
+  if (!seat_state().seat->locked) {
     // send modifier to im grab
     auto kb_grab = this->get_im_grab();
     if (kb_grab) {
@@ -70,21 +74,19 @@ void UraKeyboard::process_modifiers() {
     }
   }
   // send modifier to client
-  wlr_seat_set_keyboard(server->seat->seat, this->keyboard);
+  wlr_seat_set_keyboard(seat_state().seat->seat, this->keyboard);
   wlr_seat_keyboard_notify_modifiers(
-    server->seat->seat,
+    seat_state().seat->seat,
     &this->keyboard->modifiers
   );
 }
 
 void UraKeyboard::process_key(wlr_keyboard_key_event* event) {
-  auto server = UraServer::get_instance();
-
   // ignore virtual keyboard events if seat is locked
-  if (server->seat->locked && this->virt)
+  if (seat_state().seat->locked && this->virt)
     return;
 
-  server->seat->notify_idle_activity();
+  seat_state().seat->notify_idle_activity();
 
   // order: tty > keybinding > input_method > client
   // if seat is locked: tty > client
@@ -92,7 +94,7 @@ void UraKeyboard::process_key(wlr_keyboard_key_event* event) {
   // switch tty
   uint32_t keycode = event->keycode + 8; // xkeycode = libinput keycode + 8
   auto sym = xkb_state_key_get_one_sym(this->keyboard->xkb_state, keycode);
-  auto modifiers = server->seat->get_modifiers();
+  auto modifiers = seat_state().seat->get_modifiers();
   auto id = util::construct_keybinding_id(modifiers, sym);
 
   // With Shift held, xkb reports the shifted keysym (e.g. "#" for Shift+3 on
@@ -124,33 +126,39 @@ void UraKeyboard::process_key(wlr_keyboard_key_event* event) {
     event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? "pressed" : "released"
   );
   auto results =
-    server->lua->emit_hook<std::vector<bool>>("keyboard-key", args);
-  if (results
-      && std::find(results->begin(), results->end(), false) != results->end())
+    lua_state().lua->emit_hook<std::vector<bool>>("keyboard-key", args);
+  if (
+    results
+    && std::find(results->begin(), results->end(), false) != results->end()
+  )
     return;
 
-  if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED
-      && !server->seat->keyboard_shortcuts_inhibited) {
+  if (
+    event->state == WL_KEYBOARD_KEY_STATE_PRESSED
+    && !seat_state().seat->keyboard_shortcuts_inhibited
+  ) {
     if (sym >= XKB_KEY_XF86Switch_VT_1 && sym <= XKB_KEY_XF86Switch_VT_12) {
       auto vt = sym - XKB_KEY_XF86Switch_VT_1 + 1;
-      wlr_session_change_vt(server->session, vt);
+      wlr_session_change_vt(wayland_state().session, vt);
       return;
     }
   }
 
-  if (!server->seat->locked) {
-    if (!server->seat->keyboard_shortcuts_inhibited) {
+  if (!seat_state().seat->locked) {
+    if (!seat_state().seat->keyboard_shortcuts_inhibited) {
       // exec keybinding
       if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-        if (server->lua->emit_keybinding(id))
+        if (lua_state().lua->emit_keybinding(id))
           return;
-        if (unshifted_id != id && server->lua->emit_keybinding(unshifted_id))
+        if (
+          unshifted_id != id && lua_state().lua->emit_keybinding(unshifted_id)
+        )
           return;
       } else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
         // ignore release event in codition
         if (
-          server->lua->contains_keybinding(id)
-          || (unshifted_id != id && server->lua->contains_keybinding(unshifted_id))
+          lua_state().lua->contains_keybinding(id)
+          || (unshifted_id != id && lua_state().lua->contains_keybinding(unshifted_id))
         )
           return;
       }
@@ -171,9 +179,9 @@ void UraKeyboard::process_key(wlr_keyboard_key_event* event) {
   }
 
   // notify client
-  wlr_seat_set_keyboard(server->seat->seat, this->keyboard);
+  wlr_seat_set_keyboard(seat_state().seat->seat, this->keyboard);
   wlr_seat_keyboard_notify_key(
-    server->seat->seat,
+    seat_state().seat->seat,
     event->time_msec,
     event->keycode,
     event->state
@@ -181,8 +189,7 @@ void UraKeyboard::process_key(wlr_keyboard_key_event* event) {
 }
 
 wlr_input_method_keyboard_grab_v2* UraKeyboard::get_im_grab() {
-  auto server = UraServer::get_instance();
-  auto input_method = server->seat->text_input->input_method;
+  auto input_method = seat_state().seat->text_input->input_method;
   auto virtual_keyboard =
     wlr_input_device_get_virtual_keyboard(&this->keyboard->base);
   if (!input_method || !input_method->keyboard_grab || (virtual_keyboard &&

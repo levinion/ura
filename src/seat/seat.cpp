@@ -1,6 +1,11 @@
 #include "internal/wlr_headers.hpp"
 #include "util/flexible.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat_state.hpp"
+#include "view/scene_state.hpp"
+#include "core/lua_state.hpp"
+#include "wayland_state.hpp"
+#include "shell_state.hpp"
 #include "core/runtime.hpp"
 #include "core/callback.hpp"
 #include "view/client.hpp"
@@ -15,34 +20,33 @@
 
 namespace ura {
 void UraSeat::init() {
-  auto server = UraServer::get_instance();
-  this->seat = wlr_seat_create(server->display, "seat0");
-  server->runtime->register_callback(
-    &server->backend->events.new_input,
+  this->seat = wlr_seat_create(wayland_state().display, "seat0");
+  runtime_state().runtime->register_callback(
+    &wayland_state().backend->events.new_input,
     on_new_input,
     nullptr
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->seat->events.request_set_cursor,
     on_seat_request_cursor,
     nullptr
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->seat->events.request_set_selection,
     on_seat_request_set_selection,
     nullptr
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->seat->events.request_set_primary_selection,
     on_seat_request_set_primary_selection,
     nullptr
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->seat->events.request_start_drag,
     on_seat_request_start_drag,
     nullptr
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->seat->events.start_drag,
     on_seat_start_drag,
     nullptr
@@ -74,7 +78,6 @@ std::optional<UraClient> UraSeat::focused_client() {
 
 // this function only handles keyboard focus. pointer focus is handled by cursor
 void UraSeat::unfocus() {
-  auto server = UraServer::get_instance();
   auto client = this->focused_client();
   if (client) {
     if (client->type == UraSurfaceType::Toplevel)
@@ -83,7 +86,7 @@ void UraSeat::unfocus() {
       client->transform<UraLayerShell>()->unfocus();
     else if (client->type == UraSurfaceType::Popup)
       client->transform<UraPopup>()->unfocus();
-    server->seat->cursor->set_xcursor("left_ptr");
+    seat_state().seat->cursor->set_xcursor("left_ptr");
   }
   this->logical_focused = nullptr;
   if (this->seat->keyboard_state.focused_surface)
@@ -128,15 +131,14 @@ void UraSeat::focus(UraLayerShell* layer_shell) {
 }
 
 void UraSeat::focus_lru() {
-  auto server = UraServer::get_instance();
-  auto toplevels = server->view->toplevels
+  auto toplevels = scene_state().view->toplevels
     | std::views::filter([](auto v) { return v->mapped(); })
     | std::ranges::to<std::vector<UraToplevel*>>();
   auto toplevel =
     std::max_element(toplevels.begin(), toplevels.end(), [](auto a, auto b) {
       return a->lru < b->lru;
     });
-  // auto layer_shells = server->view->layer_shells()
+  // auto layer_shells = scene_state().view->layer_shells()
   //   | std::views::filter([](auto v) { return v->focusable(); })
   //   | std::ranges::to<std::vector<UraLayerShell*>>();
   // auto layer_shell = std::max_element(
@@ -146,26 +148,25 @@ void UraSeat::focus_lru() {
   // );
   // if (toplevel != toplevels.end() && layer_shell != layer_shells.end()) {
   //   if ((*toplevel)->lru > (*layer_shell)->lru)
-  //     server->seat->focus(*toplevel);
+  //     seat_state().seat->focus(*toplevel);
   //   else {
-  //     server->seat->focus(*layer_shell);
+  //     seat_state().seat->focus(*layer_shell);
   //   }
   // } else if (toplevel != toplevels.end()) {
-  //   server->seat->focus(*toplevel);
+  //   seat_state().seat->focus(*toplevel);
   // } else if (layer_shell != layer_shells.end()) {
-  //   server->seat->focus(*layer_shell);
+  //   seat_state().seat->focus(*layer_shell);
   // }
   if (toplevel != toplevels.end())
-    server->seat->focus(*toplevel);
+    seat_state().seat->focus(*toplevel);
   else
     this->logical_focused = nullptr;
 }
 
 void UraSeat::notify_idle_activity() {
-  auto server = UraServer::get_instance();
-  server->view->wake_outputs();
+  scene_state().view->wake_outputs();
   this->cursor->notify_activity();
-  wlr_idle_notifier_v1_notify_activity(server->idle_notifier, this->seat);
+  wlr_idle_notifier_v1_notify_activity(shell_state().idle_notifier, this->seat);
 
   if (this->idle) {
     this->idle = false;
@@ -190,15 +191,14 @@ void UraSeat::notify_idle_activity() {
         log::error("[lua] idle resume callback: {}", err.what());
       }
     }
-    server->lua->emit_hook("resume", args);
+    lua_state().lua->emit_hook("resume", args);
   }
   this->restart_idle_timers();
 }
 
 void UraSeat::set_idle_inhibitor(bool flag) {
-  auto server = UraServer::get_instance();
   this->idle_inhibited = flag;
-  wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, flag);
+  wlr_idle_notifier_v1_set_inhibited(shell_state().idle_notifier, flag);
   if (flag)
     this->cancel_idle_timers();
   else
@@ -265,10 +265,9 @@ bool UraSeat::is_idle() const {
 }
 
 void UraSeat::cancel_idle_timers() {
-  auto server = UraServer::get_instance();
   for (auto& stage : this->idle_timeouts) {
     if (stage.timer != -1) {
-      server->dispatcher->clear_timer(stage.timer);
+      runtime_state().dispatcher->clear_timer(stage.timer);
       stage.timer = -1;
     }
     stage.fired = false;
@@ -280,12 +279,11 @@ void UraSeat::restart_idle_timers() {
   if (this->idle_inhibited || this->idle)
     return;
 
-  auto server = UraServer::get_instance();
   for (auto& stage : this->idle_timeouts) {
     if (stage.timeout.count() <= 0)
       continue;
     auto name = stage.name;
-    stage.timer = server->dispatcher->set_timeout(
+    stage.timer = runtime_state().dispatcher->set_timeout(
       [this, name]() { this->on_idle_stage(name); },
       stage.timeout
     );
@@ -306,7 +304,6 @@ void UraSeat::on_idle_stage(const std::string& name) {
     this->idle_since = std::chrono::steady_clock::now();
   }
 
-  auto server = UraServer::get_instance();
   auto args = flexible::create_table();
   args.set("name", it->name);
   args.set("timeout", std::chrono::duration<double>(it->timeout).count());
@@ -317,7 +314,7 @@ void UraSeat::on_idle_stage(const std::string& name) {
       log::error("[lua] idle callback: {}", err.what());
     }
   }
-  server->lua->emit_hook("idle", args);
+  lua_state().lua->emit_hook("idle", args);
 }
 
 void UraSeat::update_capability() {
@@ -354,8 +351,6 @@ void UraSeat::attach_new_input(wlr_input_device* device) {
   //   }
   // }
 
-  auto server = UraServer::get_instance();
-
   switch (device->type) {
     case WLR_INPUT_DEVICE_KEYBOARD: {
       auto keyboard = new UraKeyboard {};
@@ -378,18 +373,18 @@ void UraSeat::attach_new_input(wlr_input_device* device) {
       break;
     }
     case WLR_INPUT_DEVICE_TOUCH: {
-      server->seat->cursor->attach_device(device);
+      seat_state().seat->cursor->attach_device(device);
       break;
     }
     default:
       break;
   }
 
-  server->seat->update_capability();
+  seat_state().seat->update_capability();
 
   auto args = flexible::create_table();
   args.set("name", device->name);
-  server->lua->emit_hook("new-input", args);
+  lua_state().lua->emit_hook("new-input", args);
 }
 
 uint32_t UraSeat::get_modifiers() {

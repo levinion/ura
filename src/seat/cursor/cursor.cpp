@@ -5,46 +5,54 @@
 #include "view/client.hpp"
 #include "view/view.hpp"
 #include "core/runtime.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat_state.hpp"
+#include "view/scene_state.hpp"
+#include "core/lua_state.hpp"
+#include "wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "core/callback.hpp"
 #include "seat/seat.hpp"
-#include "view/view.hpp"
 #include "core/lua.hpp"
 
 namespace ura {
 
 void UraCursor::init() {
-  auto server = UraServer::get_instance();
   auto cursor = wlr_cursor_create();
-  wlr_cursor_attach_output_layout(cursor, server->output_layout);
+  wlr_cursor_attach_output_layout(cursor, wayland_state().output_layout);
   auto cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
   this->cursor = cursor;
   this->cursor_mgr = cursor_mgr;
   // register callbacks
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->cursor->events.motion,
     on_cursor_motion,
     this
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->cursor->events.motion_absolute,
     on_cursor_motion_absolute,
     this
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->cursor->events.button,
     on_cursor_button,
     this
   );
-  server->runtime
-    ->register_callback(&this->cursor->events.axis, on_cursor_axis, this);
-  server->runtime
-    ->register_callback(&this->cursor->events.frame, on_cursor_frame, this);
-  server->cursor_shape_manager =
-    wlr_cursor_shape_manager_v1_create(server->display, 1);
-  server->runtime->register_callback(
-    &server->cursor_shape_manager->events.request_set_shape,
+  runtime_state().runtime->register_callback(
+    &this->cursor->events.axis,
+    on_cursor_axis,
+    this
+  );
+  runtime_state().runtime->register_callback(
+    &this->cursor->events.frame,
+    on_cursor_frame,
+    this
+  );
+  seat_state().cursor_shape_manager =
+    wlr_cursor_shape_manager_v1_create(wayland_state().display, 1);
+  runtime_state().runtime->register_callback(
+    &seat_state().cursor_shape_manager->events.request_set_shape,
     on_cursor_request_set_shape,
     this
   );
@@ -65,13 +73,11 @@ void UraCursor::relative_move(wlr_pointer_motion_event* event) {
     event->unaccel_dy
   );
 
-  auto server = UraServer::get_instance();
-  server->seat->notify_idle_activity();
+  seat_state().seat->notify_idle_activity();
 }
 
 void UraCursor::absolute_move(wlr_pointer_motion_absolute_event* event) {
-  auto server = UraServer::get_instance();
-  server->seat->notify_idle_activity();
+  seat_state().seat->notify_idle_activity();
   wlr_cursor_warp_absolute(
     this->cursor,
     &event->pointer->base,
@@ -102,7 +108,7 @@ void UraCursor::set_xcursor(std::string name) {
   this->visible = true;
   this->idle_hidden = false;
   if (!was_visible)
-    UraServer::get_instance()->view->schedule_frames();
+    scene_state().view->schedule_frames();
 }
 
 void UraCursor::set_visible(bool flag, bool from_idle) {
@@ -124,7 +130,7 @@ void UraCursor::set_visible(bool flag, bool from_idle) {
   if (!flag)
     wlr_cursor_unset_image(this->cursor);
   this->visible = flag;
-  UraServer::get_instance()->view->schedule_frames();
+  scene_state().view->schedule_frames();
 }
 
 void UraCursor::notify_activity() {
@@ -142,18 +148,17 @@ void UraCursor::process_motion(
   double dx_unaccel,
   double dy_unaccel
 ) {
-  auto server = UraServer::get_instance();
-  auto seat = server->seat->seat;
+  auto seat = seat_state().seat->seat;
 
   // get foreground surface
-  auto client = server->view->foreground_client();
+  auto client = scene_state().view->foreground_client();
   auto surface = client ? client.value().surface : nullptr;
 
   // send enter if move to another surface
-  if (surface != server->seat->seat->pointer_state.focused_surface) {
+  if (surface != seat_state().seat->seat->pointer_state.focused_surface) {
     if (!surface) {
       wlr_seat_pointer_notify_clear_focus(seat);
-      server->seat->cursor->set_xcursor("left_ptr");
+      seat_state().seat->cursor->set_xcursor("left_ptr");
     } else
       wlr_seat_pointer_notify_enter(
         seat,
@@ -172,8 +177,8 @@ void UraCursor::process_motion(
     );
 
     wlr_relative_pointer_manager_v1_send_relative_motion(
-      server->relative_pointer_manager,
-      server->seat->seat,
+      seat_state().relative_pointer_manager,
+      seat_state().seat->seat,
       static_cast<uint64_t>(time_msec) * 1000,
       dx,
       dy,
@@ -182,34 +187,37 @@ void UraCursor::process_motion(
     );
   }
 
-  if (surface == server->seat->seat->keyboard_state.focused_surface)
+  if (surface == seat_state().seat->seat->keyboard_state.focused_surface)
     return;
 
   auto focus_follow_mouse =
-    server->lua->get_option<bool>("focus_follow_mouse").value_or(true);
+    lua_state().lua->get_option<bool>("focus_follow_mouse").value_or(true);
 
   // focus if move to another surface
   if (focus_follow_mouse) {
     auto callback = [=]() {
-      auto client = server->view->foreground_client();
+      auto client = scene_state().view->foreground_client();
       auto surface = client ? client.value().surface : nullptr;
-      if (surface == server->seat->seat->keyboard_state.focused_surface)
+      if (surface == seat_state().seat->seat->keyboard_state.focused_surface)
         return;
       if (!surface) {
-        if (server->lua->get_option<bool>("unfocus_on_leave").value_or(false))
-          server->seat->unfocus();
+        if (
+          lua_state().lua->get_option<bool>("unfocus_on_leave").value_or(false)
+        )
+          seat_state().seat->unfocus();
       } else {
-        server->seat->focus(client.value());
+        seat_state().seat->focus(client.value());
       }
     };
 
-    auto delay = server->lua->get_option<int64_t>("focus_delay").value_or(5);
+    auto delay =
+      lua_state().lua->get_option<int64_t>("focus_delay").value_or(5);
     if (delay <= 0) {
       callback();
     } else {
       static auto timer = -1;
-      server->dispatcher->clear_timer(timer);
-      timer = server->dispatcher->set_timeout(
+      runtime_state().dispatcher->clear_timer(timer);
+      timer = runtime_state().dispatcher->set_timeout(
         [=]() {
           // the timeout removes itself from the dispatcher when it fires,
           // leaving `timer` with a stale fd; reset it so the next
@@ -225,12 +233,10 @@ void UraCursor::process_motion(
 }
 
 void UraCursor::process_button(wlr_pointer_button_event* event) {
-  auto server = UraServer::get_instance();
-
-  if (server->seat->locked)
+  if (seat_state().seat->locked)
     return;
 
-  auto modifiers = server->seat->get_modifiers();
+  auto modifiers = seat_state().seat->get_modifiers();
   auto id = util::construct_keybinding_id(
     modifiers,
     util::UraKeybindingDeviceType::Mouse | event->button
@@ -243,7 +249,8 @@ void UraCursor::process_button(wlr_pointer_button_event* event) {
     event->state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released"
   );
 
-  auto results = server->lua->emit_hook<std::vector<bool>>("mouse-key", args);
+  auto results =
+    lua_state().lua->emit_hook<std::vector<bool>>("mouse-key", args);
   if (
     results
     && std::find(results->begin(), results->end(), false) != results->end()
@@ -251,17 +258,17 @@ void UraCursor::process_button(wlr_pointer_button_event* event) {
     return;
 
   if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    if (server->lua->emit_keybinding(id))
+    if (lua_state().lua->emit_keybinding(id))
       return;
   } else if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
     // ignore release event
-    if (server->lua->contains_keybinding(id))
+    if (lua_state().lua->contains_keybinding(id))
       return;
   }
 
   // notify focused client with button pressed event
   wlr_seat_pointer_notify_button(
-    server->seat->seat,
+    seat_state().seat->seat,
     event->time_msec,
     event->button,
     event->state
@@ -269,26 +276,25 @@ void UraCursor::process_button(wlr_pointer_button_event* event) {
 
   // focus pressed toplevel if focus_follow_mouse is not enabled
   auto focus_follow_mouse =
-    server->lua->get_option<bool>("focus_follow_mouse").value_or(true);
+    lua_state().lua->get_option<bool>("focus_follow_mouse").value_or(true);
   // only works when focus_follow_mouse is disabled
   if (!focus_follow_mouse && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    auto client = server->view->foreground_client();
+    auto client = scene_state().view->foreground_client();
     // unfocus if there's no surface under cursor
     if ((!client || !client.value().surface)) {
-      server->seat->unfocus();
+      seat_state().seat->unfocus();
     } else {
       // focus the client under cursor
-      server->seat->focus(client.value());
+      seat_state().seat->focus(client.value());
     }
   }
 
-  server->seat->notify_idle_activity();
+  seat_state().seat->notify_idle_activity();
 }
 
 void UraCursor::destroy() {
-  auto* server = UraServer::get_instance();
-  if (server->runtime)
-    server->runtime->remove(this);
+  if (runtime_state().runtime)
+    runtime_state().runtime->remove(this);
   wlr_xcursor_manager_destroy(this->cursor_mgr);
   wlr_cursor_destroy(this->cursor);
 }
@@ -310,9 +316,7 @@ void UraCursor::attach_device(wlr_input_device* device) {
 }
 
 void UraCursor::process_axis(wlr_pointer_axis_event* event) {
-  auto server = UraServer::get_instance();
-
-  if (server->seat->locked)
+  if (seat_state().seat->locked)
     return;
 
   uint32_t keycode = 0;
@@ -331,7 +335,7 @@ void UraCursor::process_axis(wlr_pointer_axis_event* event) {
   }
 
   if (keycode != 0) {
-    auto modifiers = server->seat->get_modifiers();
+    auto modifiers = seat_state().seat->get_modifiers();
     auto id = util::construct_keybinding_id(
       modifiers,
       util::UraKeybindingDeviceType::Mouse | keycode
@@ -340,20 +344,20 @@ void UraCursor::process_axis(wlr_pointer_axis_event* event) {
     auto args = flexible::create_table();
     args.set("id", id);
     auto results =
-      server->lua->emit_hook<std::vector<bool>>("mouse-axis", args);
+      lua_state().lua->emit_hook<std::vector<bool>>("mouse-axis", args);
     if (
       results
       && std::find(results->begin(), results->end(), false) != results->end()
     )
       return;
 
-    if (server->lua->emit_keybinding(id)) {
+    if (lua_state().lua->emit_keybinding(id)) {
       return;
     }
   }
 
   wlr_seat_pointer_notify_axis(
-    server->seat->seat,
+    seat_state().seat->seat,
     event->time_msec,
     event->orientation,
     event->delta,
@@ -361,7 +365,7 @@ void UraCursor::process_axis(wlr_pointer_axis_event* event) {
     event->source,
     event->relative_direction
   );
-  server->seat->notify_idle_activity();
+  seat_state().seat->notify_idle_activity();
 } // namespace ura
 
 std::string UraCursor::get_theme() {

@@ -1,9 +1,10 @@
 #include "plugins/plugins.hpp"
 
 #include "core/log.hpp"
-#include "core/server.hpp"
-#include "render/backend.hpp"
 #include "internal/wlr_headers.hpp"
+#include "render/backend.hpp"
+#include "render_state.hpp"
+#include "wayland_state.hpp"
 
 namespace ura {
 
@@ -16,34 +17,29 @@ std::vector<hierro::PluginId> HierroRenderPlugin::requires_plugins() const {
 }
 
 hierro::Status HierroRenderPlugin::build(hierro::App& app) {
-  (void)app;
-  auto* server = UraServer::get_instance();
-  if (!server->display || !server->backend)
+  auto* wayland = app.world().try_resource<WaylandState>();
+  if (!wayland || !wayland->display || !wayland->backend)
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
-  server->renderer = ura_renderer_create(server->backend);
-  if (!server->renderer)
+  auto& state = app.world().ensure_resource<RenderState>();
+  state.renderer = ura_renderer_create(wayland->backend);
+  if (!state.renderer)
     return hierro::DeviceError("failed to create hierro Vulkan renderer");
 
-  server->allocator =
-    wlr_allocator_autocreate(server->backend, server->renderer);
-  if (!server->allocator)
+  state.allocator = wlr_allocator_autocreate(wayland->backend, state.renderer);
+  if (!state.allocator)
     return hierro::ResourceExhausted("failed to create wlroots allocator");
 
-  wlr_compositor_create(server->display, 5, server->renderer);
-  wlr_subcompositor_create(server->display);
-  wlr_drm_lease_v1_manager_create(server->display, server->backend);
+  wlr_compositor_create(wayland->display, 5, state.renderer);
+  wlr_subcompositor_create(wayland->display);
+  wlr_drm_lease_v1_manager_create(wayland->display, wayland->backend);
 
-  auto drm_fd = wlr_renderer_get_drm_fd(server->renderer);
+  auto drm_fd = wlr_renderer_get_drm_fd(state.renderer);
   if (drm_fd > 0)
-    wlr_linux_drm_syncobj_manager_v1_create(server->display, 1, drm_fd);
-  wlr_linux_dmabuf_v1_create_with_renderer(
-    server->display,
-    4,
-    server->renderer
-  );
-  wlr_shm_create_with_renderer(server->display, 2, server->renderer);
-  wlr_presentation_create(server->display, server->backend, 2);
+    wlr_linux_drm_syncobj_manager_v1_create(wayland->display, 1, drm_fd);
+  wlr_linux_dmabuf_v1_create_with_renderer(wayland->display, 4, state.renderer);
+  wlr_shm_create_with_renderer(wayland->display, 2, state.renderer);
+  wlr_presentation_create(wayland->display, wayland->backend, 2);
 
   log::info("Using hierro/Vulkan renderer backend");
   return hierro::Ok();

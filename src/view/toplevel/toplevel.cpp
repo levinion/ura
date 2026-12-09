@@ -9,7 +9,13 @@
 #include "util/rgb.hpp"
 #include "util/vec.hpp"
 #include "core/runtime.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat_state.hpp"
+#include "view/scene_state.hpp"
+#include "core/lua_state.hpp"
+#include "wayland_state.hpp"
+#include "shell_state.hpp"
+#include "core/entity.hpp"
 #include "view/output.hpp"
 #include "ext_workspace.hpp"
 #include "core/callback.hpp"
@@ -38,7 +44,7 @@ namespace {
 } // namespace
 
 UraScene& UraToplevel::scene_model() {
-  return *UraServer::get_instance()->view->scene;
+  return *scene_state().view->scene;
 }
 
 const WindowLayout& UraToplevel::layout() {
@@ -70,7 +76,6 @@ const Opacity& UraToplevel::opacity() {
 }
 
 void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
-  auto server = UraServer::get_instance();
   this->xdg_toplevel = xdg_toplevel;
   this->cached_title = xdg_toplevel->title ? xdg_toplevel->title : "";
   this->cached_app_id = xdg_toplevel->app_id ? xdg_toplevel->app_id : "";
@@ -83,14 +88,14 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
       this->client_pid = static_cast<int>(client_pid);
     }
   }
-  this->entity = server->entities->create_toplevel(this);
+  this->entity = entity_registry().create_toplevel(this);
 
-  auto output = server->view->current_output();
+  auto output = scene_state().view->current_output();
   WindowTags tags;
   if (output)
     tags.values = output->tags;
 
-  server->view->scene->attach_toplevel(
+  scene_state().view->scene->attach_toplevel(
     this->entity,
     Rect<double> {},
     std::move(tags),
@@ -99,53 +104,53 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
   xdg_toplevel->base->surface->data = this;
   this->set_scale(this->scale());
 
-  server->view->toplevels.push_back(this);
-  if (server->ext_workspace)
-    server->ext_workspace->refresh();
+  scene_state().view->toplevels.push_back(this);
+  if (wayland_state().ext_workspace)
+    wayland_state().ext_workspace->refresh();
 
   // register callback
   {
-    server->runtime->register_callback(
+    runtime_state().runtime->register_callback(
       &xdg_toplevel->base->surface->events.map,
       on_toplevel_map,
       this
     );
-    server->runtime->register_callback(
+    runtime_state().runtime->register_callback(
       &xdg_toplevel->base->surface->events.unmap,
       on_toplevel_unmap,
       this
     );
-    server->runtime->register_callback(
+    runtime_state().runtime->register_callback(
       &xdg_toplevel->base->surface->events.commit,
       on_toplevel_commit,
       this
     );
-    server->runtime->register_callback(
+    runtime_state().runtime->register_callback(
       &xdg_toplevel->events.destroy,
       on_toplevel_destroy,
       this
     );
-    // server->runtime->register_callback(
+    // runtime_state().runtime->register_callback(
     //   &xdg_toplevel->events.request_resize,
     //   on_toplevel_request_resize,
     //   toplevel
     // );
-    server->runtime->register_callback(
+    runtime_state().runtime->register_callback(
       &xdg_toplevel->events.request_maximize,
       on_toplevel_request_maximize,
       this
     );
-    server->runtime->register_callback(
+    runtime_state().runtime->register_callback(
       &xdg_toplevel->events.request_fullscreen,
       on_toplevel_request_fullscreen,
       this
     );
-    server->runtime->register_callback(
+    runtime_state().runtime->register_callback(
       &xdg_toplevel->events.set_app_id,
       on_toplevel_set_app_id,
       this
     );
-    server->runtime->register_callback(
+    runtime_state().runtime->register_callback(
       &xdg_toplevel->events.set_title,
       on_toplevel_set_title,
       this
@@ -154,15 +159,15 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
 
   // forign toplevel handle
   this->foreign_handle =
-    wlr_foreign_toplevel_handle_v1_create(server->foreign_manager);
+    wlr_foreign_toplevel_handle_v1_create(shell_state().foreign_manager);
   this->foreign_handle->data = this;
 
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->foreign_handle->events.request_fullscreen,
     on_foreign_toplevel_handle_request_fullscreen,
     this
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->foreign_handle->events.request_activate,
     on_foreign_toplevel_handle_request_activate,
     this
@@ -170,35 +175,34 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
 }
 
 void UraToplevel::destroy() {
-  auto server = UraServer::get_instance();
   this->destroying = true;
   this->cancel_transition_timer();
   if (this->icon) {
     wlr_xdg_toplevel_icon_v1_unref(this->icon);
     this->icon = nullptr;
   }
-  for (auto* popup : server->seat->text_input->popups) {
+  for (auto* popup : seat_state().seat->text_input->popups) {
     if (popup->parent == this)
       popup->parent = nullptr;
   }
-  server->view->toplevels.remove(this);
-  if (server->ext_workspace)
-    server->ext_workspace->refresh();
+  scene_state().view->toplevels.remove(this);
+  if (wayland_state().ext_workspace)
+    wayland_state().ext_workspace->refresh();
   if (this->is_focused()) {
-    server->seat->focus_lru();
+    seat_state().seat->focus_lru();
   }
-  server->runtime->remove(this);
+  runtime_state().runtime->remove(this);
   wlr_foreign_toplevel_handle_v1_destroy(this->foreign_handle);
   this->dismiss_popups();
 
   auto args = flexible::create_table();
   args.set("id", this->id());
-  server->lua->emit_hook("window-close", args);
+  lua_state().lua->emit_hook("window-close", args);
 
   // Close animations are opt-in. A plugin requests one from the window-close
   // hook with ura.api.animate_window_close(); the request captured the final
   // committed content while it was still alive.
-  auto* animations = server->view->animations.get();
+  auto* animations = scene_state().view->animations.get();
   auto close_target = this->pending_close_target;
   auto close_bounds = this->pending_close_bounds;
   auto close_options = this->pending_close_options;
@@ -206,8 +210,8 @@ void UraToplevel::destroy() {
   auto close_opacity = this->pending_close_opacity;
 
   if (animations && close_target != 0 && close_options.duration.count() > 0) {
-    auto ghost = server->entities->create_scene_node();
-    auto& registry = server->entities->raw();
+    auto ghost = entity_registry().create_scene_node();
+    auto& registry = entity_registry().raw();
     auto& scene = this->scene_model();
     registry.emplace_or_replace<WindowLayout>(ghost, this->layout());
     registry.emplace_or_replace<SurfaceContent>(ghost, this->content());
@@ -253,21 +257,20 @@ void UraToplevel::destroy() {
     ) {
       animation->destroy_on_finish = true;
     } else {
-      server->view->destroy_scene_entity(ghost);
+      scene_state().view->destroy_scene_entity(ghost);
     }
   } else if (close_target != 0) {
-    server->view->release_render_target(close_target);
+    scene_state().view->release_render_target(close_target);
   }
   this->pending_close_target = 0;
 
   // Keep the entity resolvable while window-close runs, then invalidate it.
-  server->entities->destroy(this->entity);
+  entity_registry().destroy(this->entity);
   this->entity = entt::null;
-  server->view->schedule_frames();
+  scene_state().view->schedule_frames();
 }
 
 void UraToplevel::commit() {
-  auto server = UraServer::get_instance();
   UraOutput* output = nullptr;
   if (
     this->xdg_toplevel->requested.fullscreen
@@ -278,7 +281,7 @@ void UraToplevel::commit() {
   if (!output)
     output = this->output();
   if (!output)
-    output = server->view->current_output();
+    output = scene_state().view->current_output();
   if (!output || !this->xdg_toplevel->base->initialized) {
     return;
   }
@@ -324,7 +327,7 @@ void UraToplevel::commit() {
           this->xdg_toplevel->base->current.geometry.height
         );
       }
-      server->view->scene->set_layout_target(this->entity, target);
+      scene_state().view->scene->set_layout_target(this->entity, target);
     }
     if (this->xdg_toplevel->requested.fullscreen) {
       auto geo = output->logical_geometry();
@@ -344,7 +347,7 @@ void UraToplevel::commit() {
     auto args = flexible::create_table();
     args.set("id", this->id());
     args.set("pid", this->pid());
-    server->lua->emit_hook("window-new", args);
+    lua_state().lua->emit_hook("window-new", args);
   }
 
   auto started_transition = this->check_transition_commit();
@@ -356,7 +359,7 @@ void UraToplevel::commit() {
     if (!waiting) {
       auto* animation =
         this->scene_model().try_get<WindowAnimation>(this->entity);
-      auto* animations = server->view->animations.get();
+      auto* animations = scene_state().view->animations.get();
       if (animation && animation->running && animations) {
         auto now = AnimationClock::now();
         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -391,11 +394,10 @@ void UraToplevel::focus() {
   )
     return;
 
-  auto server = UraServer::get_instance();
-  auto seat = server->seat->seat;
+  auto seat = seat_state().seat->seat;
   auto surface = this->xdg_toplevel->base->surface;
 
-  server->view->scene->raise(this->entity);
+  scene_state().view->scene->raise(this->entity);
   wlr_xdg_toplevel_set_activated(this->xdg_toplevel, true);
   wlr_foreign_toplevel_handle_v1_set_activated(this->foreign_handle, true);
   auto keyboard = wlr_seat_get_keyboard(seat);
@@ -408,12 +410,12 @@ void UraToplevel::focus() {
       &keyboard->modifiers
     );
   }
-  server->seat->text_input->focus_text_input(surface);
+  seat_state().seat->text_input->focus_text_input(surface);
   this->lru = std::chrono::steady_clock::now().time_since_epoch().count();
 
   auto args = flexible::create_table();
   args.set("id", this->id());
-  server->lua->emit_hook("window-focus", args);
+  lua_state().lua->emit_hook("window-focus", args);
 }
 
 void UraToplevel::unfocus() {
@@ -428,14 +430,13 @@ void UraToplevel::unfocus() {
   if (!focused)
     return;
 
-  auto server = UraServer::get_instance();
-  server->seat->text_input->unfocus_active_text_input();
+  seat_state().seat->text_input->unfocus_active_text_input();
 
   this->dismiss_popups();
 
   auto args = flexible::create_table();
   args.set("id", this->id());
-  server->lua->emit_hook("window-unfocus", args);
+  lua_state().lua->emit_hook("window-unfocus", args);
 }
 
 // get toplevel instance from wlr_surface, it asserts the surface's role is xdg_toplevel
@@ -444,16 +445,15 @@ UraToplevel* UraToplevel::from(wlr_surface* surface) {
 }
 
 UraToplevel* UraToplevel::from(uint64_t id) {
-  return UraServer::get_instance()->entities->toplevel(id);
+  return entity_registry().toplevel(id);
 }
 
 void UraToplevel::activate() {
-  auto server = UraServer::get_instance();
   auto args = flexible::create_table();
   args.set("id", this->id());
 
   auto results =
-    server->lua->emit_hook<std::vector<bool>>("pre-window-activate", args);
+    lua_state().lua->emit_hook<std::vector<bool>>("pre-window-activate", args);
   if (
     results
     && std::find(results->begin(), results->end(), false) != results->end()
@@ -465,8 +465,8 @@ void UraToplevel::activate() {
     return;
   auto tags = this->tags().values;
   output->set_tags(std::move(tags));
-  server->seat->focus(this);
-  server->lua->emit_hook("window-activate", args);
+  seat_state().seat->focus(this);
+  lua_state().lua->emit_hook("window-activate", args);
 }
 
 bool UraToplevel::move(int x, int y) {
@@ -492,12 +492,11 @@ bool UraToplevel::move(int x, int y, const AnimationOptions& options) {
         auto refocus = this->is_focused();
         this->unmap();
         if (refocus)
-          UraServer::get_instance()->seat->focus_lru();
+          seat_state().seat->focus_lru();
       }
     }
   }
 
-  auto server = UraServer::get_instance();
   auto* scene = &this->scene_model();
   if (this->prepared && this->visibility().visible) {
     auto* transition = scene->try_get<WindowTransition>(this->entity);
@@ -514,7 +513,7 @@ bool UraToplevel::move(int x, int y, const AnimationOptions& options) {
       // move rule is animated, the resize transition must inherit its timing;
       // otherwise the commit would complete with a zero-duration snap.
       transition->inherit(options);
-    } else if (auto* animations = server->view->animations.get()) {
+    } else if (auto* animations = scene_state().view->animations.get()) {
       animations->settle(this->entity);
       auto from = scene->node_bounds(this->entity);
       auto content = this->content();
@@ -536,7 +535,7 @@ bool UraToplevel::move(int x, int y, const AnimationOptions& options) {
 
   auto args = flexible::create_table();
   args.set("id", this->id());
-  server->lua->emit_hook("window-move", args);
+  lua_state().lua->emit_hook("window-move", args);
 
   return true;
 }
@@ -576,7 +575,6 @@ bool UraToplevel::resize(
   )
     return false;
 
-  auto server = UraServer::get_instance();
   auto* scene = &this->scene_model();
   auto* transition = scene->try_get<WindowTransition>(this->entity);
   auto previous_request =
@@ -602,14 +600,14 @@ bool UraToplevel::resize(
 
     auto args = flexible::create_table();
     args.set("id", this->id());
-    server->lua->emit_hook("window-resize", args);
+    lua_state().lua->emit_hook("window-resize", args);
     return true;
   }
 
   if (!transition)
     transition = &scene->ensure_window_transition(this->entity);
 
-  auto* animations = server->view->animations.get();
+  auto* animations = scene_state().view->animations.get();
   if (animations)
     animations->settle(this->entity);
 
@@ -666,7 +664,7 @@ bool UraToplevel::resize(
 
   auto args = flexible::create_table();
   args.set("id", this->id());
-  server->lua->emit_hook("window-resize", args);
+  lua_state().lua->emit_hook("window-resize", args);
   return true;
 }
 
@@ -675,14 +673,13 @@ void UraToplevel::animate_opacity(
   const AnimationOptions& options
 ) {
   auto opacity_value = std::clamp(opacity, 0.f, 1.f);
-  auto server = UraServer::get_instance();
   auto* scene = &this->scene_model();
   if (!this->prepared || !this->visibility().visible) {
     scene->set_opacity(this->entity, opacity_value);
     return;
   }
 
-  auto* animations = server->view->animations.get();
+  auto* animations = scene_state().view->animations.get();
   if (!animations) {
     scene->set_opacity(this->entity, opacity_value);
     return;
@@ -708,8 +705,7 @@ void UraToplevel::animate_open(
   float to_opacity,
   float to_rotation
 ) {
-  auto server = UraServer::get_instance();
-  auto* animations = server->view->animations.get();
+  auto* animations = scene_state().view->animations.get();
   auto* scene = &this->scene_model();
   if (!animations || !this->prepared || !this->visibility().visible)
     return;
@@ -742,12 +738,11 @@ void UraToplevel::request_close_animation(
   )
     return;
 
-  auto server = UraServer::get_instance();
   if (this->pending_close_target != 0)
-    server->view->release_render_target(this->pending_close_target);
+    scene_state().view->release_render_target(this->pending_close_target);
 
   auto content = this->content();
-  auto handle = server->view->capture_surface(
+  auto handle = scene_state().view->capture_surface(
     this->xdg_toplevel->base->surface,
     content.geometry.x,
     content.geometry.y
@@ -774,25 +769,23 @@ void UraToplevel::map() {
   )
     return;
 
-  auto server = UraServer::get_instance();
-
   auto args = flexible::create_table();
   args.set("id", this->id());
   args.set("initial", this->initial_map);
   args.set("pid", this->pid());
 
-  server->lua->emit_hook("pre-window-map", args);
+  lua_state().lua->emit_hook("pre-window-map", args);
 
   this->scene_model().set_visible(this->entity, true);
   this->scene_model().sync_scene_node(this->entity);
   if (this->pending_close_target != 0) {
-    server->view->release_render_target(this->pending_close_target);
+    scene_state().view->release_render_target(this->pending_close_target);
     this->pending_close_target = 0;
     this->pending_close_options = {};
     this->pending_close_bounds = {};
   }
 
-  server->lua->emit_hook("window-map", args);
+  lua_state().lua->emit_hook("window-map", args);
 
   this->initial_map = false;
 }
@@ -805,19 +798,16 @@ void UraToplevel::unmap() {
   // The surface's mapped flag may already be false when the unmap signal is
   // emitted, so use our scene visibility as the source of truth here.
   if (!this->visibility().visible) {
-    auto server = UraServer::get_instance();
-    if (server->seat->focused_toplevel() == this) {
-      server->seat->unfocus();
-      server->seat->focus_lru();
+    if (seat_state().seat->focused_toplevel() == this) {
+      seat_state().seat->unfocus();
+      seat_state().seat->focus_lru();
     }
     return;
   }
 
-  auto server = UraServer::get_instance();
-
   auto args = flexible::create_table();
   args.set("id", this->id());
-  server->lua->emit_hook("pre-window-unmap", args);
+  lua_state().lua->emit_hook("pre-window-unmap", args);
 
   // Hidden windows must not keep a pending commit transition or a running
   // layout animation alive. They are re-synchronized on the next map/commit.
@@ -829,20 +819,20 @@ void UraToplevel::unmap() {
     transition->phase = WindowTransitionPhase::Idle;
     transition->generation++;
   }
-  if (auto* animations = server->view->animations.get())
+  if (auto* animations = scene_state().view->animations.get())
     animations->cancel(this->entity);
 
   this->scene_model().set_visible(this->entity, false);
 
-  if (server->seat->focused_toplevel() == this) {
-    server->seat->unfocus();
+  if (seat_state().seat->focused_toplevel() == this) {
+    seat_state().seat->unfocus();
     // The client may unmap as part of surface destruction before the
     // xdg_toplevel destroy event. Move keyboard focus immediately so a
     // closing/hidden window does not leave the seat without a focus.
-    server->seat->focus_lru();
+    seat_state().seat->focus_lru();
   }
 
-  server->lua->emit_hook("window-unmap", args);
+  lua_state().lua->emit_hook("window-unmap", args);
 }
 
 std::string UraToplevel::title() {
@@ -863,10 +853,9 @@ void UraToplevel::set_icon(wlr_xdg_toplevel_icon_v1* next) {
   if (this->icon)
     wlr_xdg_toplevel_icon_v1_unref(this->icon);
   this->icon = next;
-  auto server = UraServer::get_instance();
   auto args = flexible::create_table();
   args.set("id", this->id());
-  server->lua->emit_hook("window-icon-change", args);
+  lua_state().lua->emit_hook("window-icon-change", args);
 }
 
 std::string UraToplevel::icon_name() {
@@ -896,10 +885,9 @@ std::vector<std::array<int, 3>> UraToplevel::icon_buffers() {
 void UraToplevel::set_title(std::string title) {
   this->cached_title = title;
   wlr_foreign_toplevel_handle_v1_set_title(this->foreign_handle, title.data());
-  auto server = UraServer::get_instance();
   auto args = flexible::create_table();
   args.set("id", this->id());
-  server->lua->emit_hook("window-title-change", args);
+  lua_state().lua->emit_hook("window-title-change", args);
 }
 
 void UraToplevel::set_app_id(std::string app_id) {
@@ -908,10 +896,9 @@ void UraToplevel::set_app_id(std::string app_id) {
     this->foreign_handle,
     app_id.data()
   );
-  auto server = UraServer::get_instance();
   auto args = flexible::create_table();
   args.set("id", this->id());
-  server->lua->emit_hook("window-app_id-change", args);
+  lua_state().lua->emit_hook("window-app_id-change", args);
 }
 
 void UraToplevel::set_z_index(int z_index) {
@@ -921,8 +908,7 @@ void UraToplevel::set_z_index(int z_index) {
 }
 
 bool UraToplevel::is_focused() {
-  auto server = UraServer::get_instance();
-  return server->seat->focused_toplevel() == this;
+  return seat_state().seat->focused_toplevel() == this;
 }
 
 void UraToplevel::center() {
@@ -1022,8 +1008,7 @@ void UraToplevel::start_window_animation(bool timed_out) {
   transition->phase = WindowTransitionPhase::Animating;
   this->cancel_transition_timer();
 
-  auto* server = UraServer::get_instance();
-  if (auto* animations = server->view->animations.get()) {
+  if (auto* animations = scene_state().view->animations.get()) {
     animations->animate_from(
       this->entity,
       transition->from,
@@ -1036,19 +1021,17 @@ void UraToplevel::start_window_animation(bool timed_out) {
 void UraToplevel::cancel_transition_timer() {
   if (this->transition_timer < 0)
     return;
-  auto* server = UraServer::get_instance();
-  if (server->dispatcher)
-    server->dispatcher->clear_timer(this->transition_timer);
+  if (runtime_state().dispatcher)
+    runtime_state().dispatcher->clear_timer(this->transition_timer);
   this->transition_timer = -1;
 }
 
 void UraToplevel::schedule_transition_timeout(uint64_t generation) {
   this->cancel_transition_timer();
-  auto* server = UraServer::get_instance();
-  if (!server->dispatcher)
+  if (!runtime_state().dispatcher)
     return;
 
-  this->transition_timer = server->dispatcher->set_timeout(
+  this->transition_timer = runtime_state().dispatcher->set_timeout(
     [this, generation]() {
       this->transition_timer = -1;
       if (this->entity == entt::null)
@@ -1131,9 +1114,8 @@ void UraToplevel::apply_fullscreen_output(
 void UraToplevel::apply_pending_fullscreen_output() {
   if (this->pending_fullscreen_output.empty())
     return;
-  auto server = UraServer::get_instance();
   auto output =
-    server->view->get_output_by_name(this->pending_fullscreen_output);
+    scene_state().view->get_output_by_name(this->pending_fullscreen_output);
   this->pending_fullscreen_output.clear();
   if (output)
     this->apply_fullscreen_output(output, false);
@@ -1182,25 +1164,28 @@ bool UraToplevel::mapped() {
 }
 
 UraOutput* UraToplevel::output() {
-  auto server = UraServer::get_instance();
   auto target = this->layout().target;
   if (target.width <= 0 || target.height <= 0)
-    return server->view->current_output();
+    return scene_state().view->current_output();
 
   auto x = static_cast<int>(std::lround(target.x));
   auto y = static_cast<int>(std::lround(target.y));
-  auto output = wlr_output_layout_output_at(server->output_layout, x, y);
+  auto output =
+    wlr_output_layout_output_at(wayland_state().output_layout, x, y);
   if (!output) {
     auto center_x =
       static_cast<int>(std::lround(target.x + target.width / 2.0));
     auto center_y =
       static_cast<int>(std::lround(target.y + target.height / 2.0));
-    output =
-      wlr_output_layout_output_at(server->output_layout, center_x, center_y);
+    output = wlr_output_layout_output_at(
+      wayland_state().output_layout,
+      center_x,
+      center_y
+    );
   }
   if (output)
     return UraOutput::from(output);
-  return server->view->current_output();
+  return scene_state().view->current_output();
 }
 
 void UraToplevel::set_output(UraOutput* output) {
@@ -1242,8 +1227,7 @@ void UraToplevel::set_scale(double scale) {
   if (this->preferred_scale == scale)
     return;
   this->preferred_scale = scale;
-  auto server = UraServer::get_instance();
-  server->view->notify_scale(this->xdg_toplevel->base->surface, scale);
+  scene_state().view->notify_scale(this->xdg_toplevel->base->surface, scale);
 }
 
 void UraToplevel::set_tags(std::vector<Tag>&& tags) {
@@ -1253,16 +1237,15 @@ void UraToplevel::set_tags(std::vector<Tag>&& tags) {
   std::ranges::sort(next_tags.values, TagLess {});
   this->scene_model().set_tags(this->entity, std::move(next_tags));
 
-  auto server = UraServer::get_instance();
-  if (server->ext_workspace)
-    server->ext_workspace->refresh();
+  if (wayland_state().ext_workspace)
+    wayland_state().ext_workspace->refresh();
 
   if (this->is_tag_matched()) {
     this->map();
-    server->seat->focus(this);
+    seat_state().seat->focus(this);
   } else {
     this->unmap();
-    server->seat->focus_lru();
+    seat_state().seat->focus_lru();
   }
 
   auto args = flexible::create_table();
@@ -1275,7 +1258,7 @@ void UraToplevel::set_tags(std::vector<Tag>&& tags) {
   };
   args.set("from", sol::as_table(tag_names(old_tags)));
   args.set("to", sol::as_table(tag_names(this->tags().values)));
-  server->lua->emit_hook("window-tags-change", args);
+  lua_state().lua->emit_hook("window-tags-change", args);
 }
 
 bool UraToplevel::is_tag_matched() {
@@ -1312,7 +1295,7 @@ void UraToplevel::set_border_color(std::string_view color) {
   if (!util::hex2rgba(color))
     return;
   this->border_color = color;
-  UraServer::get_instance()->view->schedule_frames();
+  scene_state().view->schedule_frames();
 }
 
 } // namespace ura

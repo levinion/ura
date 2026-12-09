@@ -1,6 +1,6 @@
 #include "view/toplevel.hpp"
 #include "view/output.hpp"
-#include "core/server.hpp"
+#include "core/lua_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "core/callback.hpp"
 #include "core/lua.hpp"
@@ -23,7 +23,6 @@ void on_foreign_toplevel_handle_request_fullscreen(
 ) {
   auto event =
     static_cast<wlr_foreign_toplevel_handle_v1_fullscreen_event*>(data);
-  auto server = UraServer::get_instance();
   auto toplevel = static_cast<UraToplevel*>(event->toplevel->data);
 
   auto args = flexible::create_table();
@@ -34,6 +33,6 @@ void on_foreign_toplevel_handle_request_fullscreen(
     if (event->fullscreen)
       toplevel->set_fullscreen_output(output);
   }
-  server->lua->emit_hook("window-request-fullscreen", args);
+  lua_state().lua->emit_hook("window-request-fullscreen", args);
 }
 } // namespace ura

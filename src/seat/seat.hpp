@@ -16,6 +16,8 @@
 
 namespace ura {
 
+class UraClient;
+
 class UraSeat {
 public:
   std::unique_ptr<UraCursor> cursor;

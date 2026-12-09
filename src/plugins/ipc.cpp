@@ -1,9 +1,10 @@
 #include "plugins/plugins.hpp"
 
 #include "core/callback.hpp"
-#include "core/runtime.hpp"
-#include "core/server.hpp"
+#include "core/ipc_state.hpp"
+#include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
+#include "wayland_state.hpp"
 
 namespace ura {
 
@@ -16,16 +17,17 @@ std::vector<hierro::PluginId> IpcPlugin::requires_plugins() const {
 }
 
 hierro::Status IpcPlugin::build(hierro::App& app) {
-  (void)app;
-  auto* server = UraServer::get_instance();
-  if (!server->display || !server->runtime)
+  auto* wayland = app.world().try_resource<WaylandState>();
+  auto* runtime = app.world().try_resource<RuntimeState>();
+  if (!wayland || !wayland->display || !runtime || !runtime->runtime)
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
-  server->ipc = ura_ipc_create(server->display);
-  if (!server->ipc)
+  auto& state = app.world().ensure_resource<IpcState>();
+  state.ipc = ura_ipc_create(wayland->display);
+  if (!state.ipc)
     return hierro::ResourceExhausted("failed to create ura IPC global");
-  server->runtime->register_callback(
-    &server->ipc->events.request,
+  runtime->runtime->register_callback(
+    &state.ipc->events.request,
     on_ura_ipc_request,
     nullptr
   );

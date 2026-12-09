@@ -5,6 +5,7 @@
 #include <optional>
 #include <string_view>
 #include <entt/entt.hpp>
+#include "core/world_context.hpp"
 #include "util/flexible.hpp"
 
 namespace ura {
@@ -41,6 +42,9 @@ struct LuaUserdata {
 
 class UraEntityRegistry {
 public:
+  explicit UraEntityRegistry(hierro::World& world);
+  explicit UraEntityRegistry(entt::registry& registry);
+
   entt::entity create_toplevel(UraToplevel* object);
   entt::entity create_output(UraOutput* object);
   entt::entity create_popup(UraPopup* object);
@@ -74,7 +78,7 @@ public:
     auto entity = from_id(id);
     if (!this->contains(entity))
       return {};
-    auto* data = this->registry.try_get<LuaUserdata>(entity);
+    auto* data = this->registry->try_get<LuaUserdata>(entity);
     if (!data || !data->value.is<sol::table>())
       return {};
     return data->value.as<sol::table>().get<std::optional<T>>(name);
@@ -87,8 +91,12 @@ public:
   const entt::registry& raw() const;
 
 private:
-  entt::registry registry;
+  entt::registry* registry;
   std::function<void()> destroy_callback;
 };
+
+inline UraEntityRegistry& entity_registry() {
+  return resource<UraEntityRegistry>();
+}
 
 } // namespace ura

@@ -3,7 +3,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "core/server.hpp"
+#include "view/scene_state.hpp"
 #include "view/output.hpp"
 #include "view/view.hpp"
 #include "internal/wlr_headers.hpp"
@@ -22,9 +22,8 @@ void UraFramePlanner::finish_plan(UraOutput* output, FramePlan& plan) {
   };
 
   std::vector<Candidate> candidates;
-  auto* server = UraServer::get_instance();
-  candidates.reserve(server->view->outputs.size());
-  for (auto& [name, candidate] : server->view->outputs) {
+  candidates.reserve(scene_state().view->outputs.size());
+  for (auto& [name, candidate] : scene_state().view->outputs) {
     if (!candidate->output || !candidate->output->enabled)
       continue;
     candidates.push_back(
@@ -54,7 +53,7 @@ void UraFramePlanner::finish_plan(UraOutput* output, FramePlan& plan) {
   std::unordered_set<wlr_surface*> entered_surfaces;
   entered_surfaces.reserve(plan.surfaces.size());
 
-  auto* view = server->view.get();
+  auto* view = scene_state().view.get();
   auto scale = output->output ? output->output->scale : 1.f;
   for (auto& surface : plan.surfaces) {
     surface.primary_output = primary_output_for_box(surface.dst_box) == output;

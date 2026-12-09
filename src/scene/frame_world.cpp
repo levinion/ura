@@ -5,7 +5,9 @@
 #include <string_view>
 #include <vector>
 
-#include "core/server.hpp"
+#include "seat/seat_state.hpp"
+#include "view/scene_state.hpp"
+#include "core/entity.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
@@ -146,8 +148,7 @@ void UraFrameWorldBuilder::emit_toplevel(
   const UraScene& scene,
   entt::entity entity
 ) {
-  auto* server = UraServer::get_instance();
-  auto* toplevel = server->entities->toplevel(entity);
+  auto* toplevel = entity_registry().toplevel(entity);
   if (!toplevel || !toplevel->mapped())
     return;
 
@@ -190,7 +191,7 @@ void UraFrameWorldBuilder::emit_toplevel(
   );
 
   // Input method popups sit above the regular xdg surface tree.
-  for (auto* popup : server->seat->text_input->popups) {
+  for (auto* popup : seat_state().seat->text_input->popups) {
     if (popup->parent != toplevel)
       continue;
     auto* surface = popup->popup_surface->surface;
@@ -223,8 +224,7 @@ void UraFrameWorldBuilder::emit_layer_shell(
   const UraScene& scene,
   entt::entity entity
 ) {
-  auto* server = UraServer::get_instance();
-  auto* layer_shell = server->entities->layer_shell(entity);
+  auto* layer_shell = entity_registry().layer_shell(entity);
   if (!layer_shell || !layer_shell->layer_surface->surface->mapped)
     return;
 
@@ -267,8 +267,7 @@ void UraFrameWorldBuilder::emit_session_lock(
   const UraScene& scene,
   entt::entity entity
 ) {
-  auto* server = UraServer::get_instance();
-  auto* session_lock = server->entities->session_lock(entity);
+  auto* session_lock = entity_registry().session_lock(entity);
   if (
     !session_lock || !session_lock->output
     || !session_lock->surface->surface->mapped
@@ -302,8 +301,7 @@ void UraFrameWorldBuilder::emit_frozen(
   entt::entity entity,
   uint64_t resource_id
 ) {
-  auto* server = UraServer::get_instance();
-  auto* resource = server->view->render_target(resource_id);
+  auto* resource = scene_state().view->render_target(resource_id);
   if (!resource)
     return;
 
@@ -384,10 +382,9 @@ void UraFrameWorldBuilder::emit_entity(
 void UraFrameWorldBuilder::build(FrameScene& out) {
   out.clear();
 
-  auto* server = UraServer::get_instance();
-  out.locked = server->seat->locked;
+  out.locked = seat_state().seat->locked;
 
-  auto* scene = server->view->scene.get();
+  auto* scene = scene_state().view->scene.get();
   auto& order = scene->ordered_entities();
   out.surfaces.reserve(out.surfaces.size() + order.size());
   out.rects.reserve(out.rects.size() + order.size());

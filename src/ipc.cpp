@@ -1,6 +1,6 @@
 #include "core/ipc.hpp"
 #include "ura-ipc-protocol.h"
-#include "core/server.hpp"
+#include "core/lua_state.hpp"
 #include "core/lua.hpp"
 #include "internal/wlr_headers.hpp"
 
@@ -71,8 +71,7 @@ ura_ipc* ura_ipc_create(wl_display* display) {
 
 void on_ura_ipc_request(wl_listener* listener, void* data) {
   auto event = static_cast<ura_ipc_request_event*>(data);
-  auto server = UraServer::get_instance();
-  auto result = server->lua->execute(event->script);
+  auto result = lua_state().lua->execute(event->script);
   if (result) {
     ura_ipc_send_reply(event->resource, 0, result.value().c_str());
   } else {

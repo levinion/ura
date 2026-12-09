@@ -2,7 +2,9 @@
 #include <utility>
 #include "core/runtime.hpp"
 #include "seat/seat.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat_state.hpp"
+#include "view/scene_state.hpp"
 #include "view/client.hpp"
 #include "view/view.hpp"
 #include "internal/wlr_headers.hpp"
@@ -69,12 +71,10 @@ void on_tablet_proximity(wl_listener* listener, void* data) {
     return;
   auto tablet = static_cast<wlr_tablet_v2_tablet*>(event->tablet->data);
 
-  auto server = UraServer::get_instance();
-
   if (!event->tool->data) {
     event->tool->data = wlr_tablet_tool_create(
-      server->tablet_manager,
-      server->seat->seat,
+      seat_state().tablet_manager,
+      seat_state().seat->seat,
       event->tool
     );
   }
@@ -83,7 +83,7 @@ void on_tablet_proximity(wl_listener* listener, void* data) {
 
   switch (event->state) {
     case WLR_TABLET_TOOL_PROXIMITY_IN: {
-      auto client = server->view->foreground_client();
+      auto client = scene_state().view->foreground_client();
       if (!client)
         return;
       wlr_tablet_v2_tablet_tool_notify_proximity_in(
@@ -101,10 +101,9 @@ void on_tablet_proximity(wl_listener* listener, void* data) {
 }
 
 void on_tablet_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto tablet = server->runtime->fetch<UraTablet*>(listener);
-  server->runtime->remove(tablet);
-  server->seat->tablets.remove(tablet);
+  auto tablet = runtime_state().runtime->fetch<UraTablet*>(listener);
+  runtime_state().runtime->remove(tablet);
+  seat_state().seat->tablets.remove(tablet);
   delete tablet;
 }
 } // namespace ura

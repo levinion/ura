@@ -1,5 +1,5 @@
 #include "core/callback.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
 #include "core/runtime.hpp"
 #include "view/layer_shell.hpp"
 #include "view/output.hpp"
@@ -13,27 +13,23 @@ void on_layer_shell_new_surface(wl_listener* listener, void* data) {
 }
 
 void on_layer_shell_surface_commit(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto layer_shell = server->runtime->fetch<UraLayerShell*>(listener);
+  auto layer_shell = runtime_state().runtime->fetch<UraLayerShell*>(listener);
   layer_shell->commit();
 }
 
 void on_layer_shell_surface_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto layer_shell = server->runtime->fetch<UraLayerShell*>(listener);
+  auto layer_shell = runtime_state().runtime->fetch<UraLayerShell*>(listener);
   layer_shell->destroy();
   delete layer_shell;
 }
 
 void on_layer_shell_surface_map(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto layer_shell = server->runtime->fetch<UraLayerShell*>(listener);
+  auto layer_shell = runtime_state().runtime->fetch<UraLayerShell*>(listener);
   layer_shell->map();
 }
 
 void on_layer_shell_surface_unmap(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto layer_shell = server->runtime->fetch<UraLayerShell*>(listener);
+  auto layer_shell = runtime_state().runtime->fetch<UraLayerShell*>(listener);
   layer_shell->unmap();
 }
 

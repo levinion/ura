@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -15,10 +16,9 @@
 
 #include "core/dispatcher.hpp"
 #include "core/status.hpp"
+#include "core/teardown.hpp"
 
 namespace ura {
-
-class UraServer;
 
 // Startup systems run in this order: Lua prepare hook, Wayland/backend start,
 // then the Lua ready hook.
@@ -30,43 +30,12 @@ struct UraStartupSet {
   struct ReadyLua {};
 };
 
-struct ServerState {
-  UraServer* server = nullptr;
-};
-
-struct DispatcherResource {
-  UraDispatcher<128>* dispatcher = nullptr;
-};
-
-// Destructor guarantees compositor teardown even when an embedding caller
-// stops driving App without calling UraServer::destroy() explicitly.
-struct UraShutdown {
-  bool active = true;
-
-  UraShutdown() = default;
-  UraShutdown(const UraShutdown&) = delete;
-  UraShutdown& operator=(const UraShutdown&) = delete;
-
-  UraShutdown(UraShutdown&& other) noexcept : active(other.active) {
-    other.active = false;
-  }
-
-  UraShutdown& operator=(UraShutdown&& other) noexcept {
-    if (this != &other) {
-      this->active = other.active;
-      other.active = false;
-    }
-    return *this;
-  }
-
-  ~UraShutdown();
-};
-
 hierro::Status to_hierro_status(const ura::Status& status);
 hierro::Status to_hierro_status(const ura::Error& error);
 
 class CorePlugin final: public hierro::Plugin {
 public:
+  ~CorePlugin() override;
   std::string_view name() const override;
   hierro::Status build(hierro::App& app) override;
 };

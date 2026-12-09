@@ -24,35 +24,41 @@ namespace {
 
 } // namespace
 
+UraEntityRegistry::UraEntityRegistry(hierro::World& world) :
+  registry(&world.registry()) {}
+
+UraEntityRegistry::UraEntityRegistry(entt::registry& registry) :
+  registry(&registry) {}
+
 entt::entity UraEntityRegistry::create_toplevel(UraToplevel* object) {
-  return create_ref(this->registry, ToplevelRef { object });
+  return create_ref(*this->registry, ToplevelRef { object });
 }
 
 entt::entity UraEntityRegistry::create_output(UraOutput* object) {
-  return create_ref(this->registry, OutputRef { object });
+  return create_ref(*this->registry, OutputRef { object });
 }
 
 entt::entity UraEntityRegistry::create_popup(UraPopup* object) {
-  return create_ref(this->registry, PopupRef { object });
+  return create_ref(*this->registry, PopupRef { object });
 }
 
 entt::entity UraEntityRegistry::create_layer_shell(UraLayerShell* object) {
-  return create_ref(this->registry, LayerShellRef { object });
+  return create_ref(*this->registry, LayerShellRef { object });
 }
 
 entt::entity
 UraEntityRegistry::create_session_lock(UraSessionLockSurface* object) {
-  return create_ref(this->registry, SessionLockRef { object });
+  return create_ref(*this->registry, SessionLockRef { object });
 }
 
 entt::entity UraEntityRegistry::create_scene_node() {
-  auto entity = this->registry.create();
-  this->registry.emplace<LuaUserdata>(entity);
+  auto entity = this->registry->create();
+  this->registry->emplace<LuaUserdata>(entity);
   return entity;
 }
 
 UraToplevel* UraEntityRegistry::toplevel(entt::entity entity) const {
-  return lookup<ToplevelRef, UraToplevel>(this->registry, entity);
+  return lookup<ToplevelRef, UraToplevel>(*this->registry, entity);
 }
 
 UraToplevel* UraEntityRegistry::toplevel(uint64_t id) const {
@@ -60,7 +66,7 @@ UraToplevel* UraEntityRegistry::toplevel(uint64_t id) const {
 }
 
 UraOutput* UraEntityRegistry::output(entt::entity entity) const {
-  return lookup<OutputRef, UraOutput>(this->registry, entity);
+  return lookup<OutputRef, UraOutput>(*this->registry, entity);
 }
 
 UraOutput* UraEntityRegistry::output(uint64_t id) const {
@@ -68,7 +74,7 @@ UraOutput* UraEntityRegistry::output(uint64_t id) const {
 }
 
 UraPopup* UraEntityRegistry::popup(entt::entity entity) const {
-  return lookup<PopupRef, UraPopup>(this->registry, entity);
+  return lookup<PopupRef, UraPopup>(*this->registry, entity);
 }
 
 UraPopup* UraEntityRegistry::popup(uint64_t id) const {
@@ -76,7 +82,7 @@ UraPopup* UraEntityRegistry::popup(uint64_t id) const {
 }
 
 UraLayerShell* UraEntityRegistry::layer_shell(entt::entity entity) const {
-  return lookup<LayerShellRef, UraLayerShell>(this->registry, entity);
+  return lookup<LayerShellRef, UraLayerShell>(*this->registry, entity);
 }
 
 UraLayerShell* UraEntityRegistry::layer_shell(uint64_t id) const {
@@ -85,7 +91,7 @@ UraLayerShell* UraEntityRegistry::layer_shell(uint64_t id) const {
 
 UraSessionLockSurface*
 UraEntityRegistry::session_lock(entt::entity entity) const {
-  return lookup<SessionLockRef, UraSessionLockSurface>(this->registry, entity);
+  return lookup<SessionLockRef, UraSessionLockSurface>(*this->registry, entity);
 }
 
 UraSessionLockSurface* UraEntityRegistry::session_lock(uint64_t id) const {
@@ -93,7 +99,7 @@ UraSessionLockSurface* UraEntityRegistry::session_lock(uint64_t id) const {
 }
 
 bool UraEntityRegistry::contains(entt::entity entity) const {
-  return entity != entt::null && this->registry.valid(entity);
+  return entity != entt::null && this->registry->valid(entity);
 }
 
 bool UraEntityRegistry::contains(uint64_t id) const {
@@ -105,13 +111,13 @@ void UraEntityRegistry::destroy(entt::entity entity) {
     return;
   if (this->destroy_callback)
     this->destroy_callback();
-  this->registry.destroy(entity);
+  this->registry->destroy(entity);
 }
 
 void UraEntityRegistry::clear() {
   if (this->destroy_callback)
     this->destroy_callback();
-  this->registry.clear();
+  this->registry->clear();
 }
 
 void UraEntityRegistry::set_destroy_callback(std::function<void()> callback) {
@@ -122,7 +128,7 @@ flexible::object UraEntityRegistry::userdata(uint64_t id) const {
   auto entity = from_id(id);
   if (!this->contains(entity))
     return {};
-  auto* data = this->registry.try_get<LuaUserdata>(entity);
+  auto* data = this->registry->try_get<LuaUserdata>(entity);
   return data ? data->value : flexible::object {};
 }
 
@@ -130,11 +136,11 @@ void UraEntityRegistry::set_userdata(uint64_t id, flexible::object value) {
   auto entity = from_id(id);
   if (!this->contains(entity))
     return;
-  if (auto* data = this->registry.try_get<LuaUserdata>(entity)) {
+  if (auto* data = this->registry->try_get<LuaUserdata>(entity)) {
     data->value = value;
     return;
   }
-  this->registry.emplace<LuaUserdata>(entity, value);
+  this->registry->emplace<LuaUserdata>(entity, value);
 }
 
 entt::entity UraEntityRegistry::from_id(uint64_t id) {
@@ -153,11 +159,11 @@ uint64_t UraEntityRegistry::to_id(entt::entity entity) {
 }
 
 entt::registry& UraEntityRegistry::raw() {
-  return this->registry;
+  return *this->registry;
 }
 
 const entt::registry& UraEntityRegistry::raw() const {
-  return this->registry;
+  return *this->registry;
 }
 
 } // namespace ura

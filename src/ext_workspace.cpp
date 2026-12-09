@@ -1,6 +1,6 @@
 #include "ext_workspace.hpp"
 
-#include "core/server.hpp"
+#include "view/scene_state.hpp"
 #include "view/output.hpp"
 #include "view/toplevel.hpp"
 #include "view/view.hpp"
@@ -130,14 +130,13 @@ void UraExtWorkspace::remove_output(UraOutput* output) {
 
 void UraExtWorkspace::refresh() {
   std::set<Tag, TagLess> current;
-  auto* server = UraServer::get_instance();
-  if (server->view) {
-    for (auto& [_, output] : server->view->outputs) {
+  if (scene_state().view) {
+    for (auto& [_, output] : scene_state().view->outputs) {
       if (!output)
         continue;
       current.insert(output->tags.begin(), output->tags.end());
     }
-    for (auto* toplevel : server->view->toplevels) {
+    for (auto* toplevel : scene_state().view->toplevels) {
       if (!toplevel)
         continue;
       auto& tags = toplevel->tags().values;

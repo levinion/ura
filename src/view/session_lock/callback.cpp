@@ -1,5 +1,9 @@
 #include "core/callback.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat_state.hpp"
+#include "view/scene_state.hpp"
+#include "core/lua_state.hpp"
+#include "core/entity.hpp"
 #include "core/runtime.hpp"
 #include "view/session_lock.hpp"
 #include "view/output.hpp"
@@ -11,41 +15,39 @@
 namespace ura {
 namespace {
   void restore_session_after_unlock(UraSessionLock* lock) {
-    auto server = UraServer::get_instance();
-    auto was_locked = server->seat->locked;
-    server->seat->locked = false;
-    server->seat->unfocus();
-    server->seat->cursor->set_visible(true);
-    server->seat->focus_lru();
+    auto was_locked = seat_state().seat->locked;
+    seat_state().seat->locked = false;
+    seat_state().seat->unfocus();
+    seat_state().seat->cursor->set_visible(true);
+    seat_state().seat->focus_lru();
     // Do not leave a stale lock surface over the desktop if the lock client
     // has not destroyed it yet.
-    for (auto& [_, output] : server->view->outputs) {
+    for (auto& [_, output] : scene_state().view->outputs) {
       auto* lock_surface = output ? output->session_lock_surface : nullptr;
       if (lock_surface && lock_surface->entity != entt::null)
-        server->view->scene->set_visible(lock_surface->entity, false);
+        scene_state().view->scene->set_visible(lock_surface->entity, false);
     }
-    server->view->schedule_frames();
-    if (was_locked && server->lua)
-      server->lua->emit_hook("session-unlock", {});
+    scene_state().view->schedule_frames();
+    if (was_locked && lua_state().lua)
+      lua_state().lua->emit_hook("session-unlock", {});
   }
 } // namespace
 
 void on_new_session_lock(wl_listener* listener, void* data) {
   auto session_lock = static_cast<wlr_session_lock_v1*>(data);
-  auto server = UraServer::get_instance();
   auto lock = new UraSessionLock;
   lock->lock = session_lock;
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &session_lock->events.new_surface,
     on_session_lock_new_surface,
     lock
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &session_lock->events.unlock,
     on_session_lock_unlock,
     lock
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &session_lock->events.destroy,
     on_session_lock_destroy,
     lock
@@ -54,23 +56,20 @@ void on_new_session_lock(wl_listener* listener, void* data) {
 }
 
 void on_session_lock_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto lock = server->runtime->fetch<UraSessionLock*>(listener);
+  auto lock = runtime_state().runtime->fetch<UraSessionLock*>(listener);
   // A killed lock client may be destroyed without sending the unlock event.
-  if (server->seat->locked)
+  if (seat_state().seat->locked)
     restore_session_after_unlock(lock);
-  server->runtime->remove(lock);
+  runtime_state().runtime->remove(lock);
   delete lock;
 }
 
 void on_session_lock_unlock(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto lock = server->runtime->fetch<UraSessionLock*>(listener);
+  auto lock = runtime_state().runtime->fetch<UraSessionLock*>(listener);
   restore_session_after_unlock(lock);
 }
 
 void on_session_lock_new_surface(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
   auto surface = static_cast<wlr_session_lock_surface_v1*>(data);
 
   auto output = UraOutput::from(surface->output);
@@ -80,7 +79,7 @@ void on_session_lock_new_surface(wl_listener* listener, void* data) {
   auto lock_surface = new UraSessionLockSurface;
   lock_surface->surface = surface;
   lock_surface->output = output;
-  lock_surface->entity = server->entities->create_session_lock(lock_surface);
+  lock_surface->entity = entity_registry().create_session_lock(lock_surface);
   output->session_lock_surface = lock_surface;
 
   surface->surface->data = lock_surface;
@@ -92,46 +91,46 @@ void on_session_lock_new_surface(wl_listener* listener, void* data) {
     .width = static_cast<double>(geo.width),
     .height = static_cast<double>(geo.height),
   };
-  server->view->scene->attach_session_lock(lock_surface->entity, bounds);
+  scene_state().view->scene->attach_session_lock(lock_surface->entity, bounds);
   wlr_session_lock_surface_v1_configure(surface, geo.width, geo.height);
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &surface->events.destroy,
     on_session_lock_surface_destroy,
     lock_surface
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &surface->surface->events.commit,
     on_session_lock_surface_commit,
     lock_surface
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &surface->surface->events.map,
     on_session_lock_surface_commit,
     lock_surface
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &surface->surface->events.unmap,
     on_session_lock_surface_commit,
     lock_surface
   );
 
-  auto was_locked = server->seat->locked;
-  server->seat->unfocus();
-  server->seat->cursor->set_visible(false);
-  server->seat->locked = true;
+  auto was_locked = seat_state().seat->locked;
+  seat_state().seat->unfocus();
+  seat_state().seat->cursor->set_visible(false);
+  seat_state().seat->locked = true;
   lock_surface->focus();
-  server->view->schedule_frames();
-  if (!was_locked && server->lua)
-    server->lua->emit_hook("session-lock", {});
+  scene_state().view->schedule_frames();
+  if (!was_locked && lua_state().lua)
+    lua_state().lua->emit_hook("session-lock", {});
 }
 
 void on_session_lock_surface_commit(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto lock_surface = server->runtime->fetch<UraSessionLockSurface*>(listener);
+  auto lock_surface =
+    runtime_state().runtime->fetch<UraSessionLockSurface*>(listener);
   auto* output = lock_surface->output;
 
   if (lock_surface->entity != entt::null) {
-    auto* scene = server->view->scene.get();
+    auto* scene = scene_state().view->scene.get();
     lock_surface->update_scene_geometry();
     auto* state = &lock_surface->surface->surface->current;
     if (state->width > 0 && state->height > 0) {
@@ -150,28 +149,28 @@ void on_session_lock_surface_commit(wl_listener* listener, void* data) {
   }
 
   if (!output || !output->output || !output->output->enabled) {
-    server->view->schedule_frames();
+    scene_state().view->schedule_frames();
     return;
   }
 
   // Lock surfaces live outside the regular Scene commit path, so their
   // per-commit damage still needs an explicit schedule.
-  server->view->frame_scheduler->mark_output_dirty(output);
+  scene_state().view->frame_scheduler->mark_output_dirty(output);
   wlr_output_schedule_frame(output->output);
 }
 
 void on_session_lock_surface_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto lock_surface = server->runtime->fetch<UraSessionLockSurface*>(listener);
+  auto lock_surface =
+    runtime_state().runtime->fetch<UraSessionLockSurface*>(listener);
   if (lock_surface->output)
     lock_surface->output->session_lock_surface = nullptr;
-  server->runtime->remove(lock_surface);
+  runtime_state().runtime->remove(lock_surface);
   if (lock_surface->entity != entt::null) {
-    server->view->scene->set_visible(lock_surface->entity, false);
-    server->entities->destroy(lock_surface->entity);
+    scene_state().view->scene->set_visible(lock_surface->entity, false);
+    entity_registry().destroy(lock_surface->entity);
     lock_surface->entity = entt::null;
   }
   delete lock_surface;
-  server->view->schedule_frames();
+  scene_state().view->schedule_frames();
 }
 } // namespace ura

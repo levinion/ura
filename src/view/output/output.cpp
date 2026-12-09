@@ -4,7 +4,14 @@
 #include "render/frame_renderer.hpp"
 #include "scene/frame_planner.hpp"
 #include "util/flexible.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat_state.hpp"
+#include "view/scene_state.hpp"
+#include "core/lua_state.hpp"
+#include "wayland_state.hpp"
+#include "render_state.hpp"
+#include "shell_state.hpp"
+#include "core/entity.hpp"
 #include "core/runtime.hpp"
 #include "core/callback.hpp"
 #include "internal/wlr_headers.hpp"
@@ -57,14 +64,13 @@ UraOutput::~UraOutput() {
 }
 
 void UraOutput::init(wlr_output* _wlr_output) {
-  auto server = UraServer::get_instance();
-
   this->output = _wlr_output;
   this->output->data = this;
   this->name = this->output->name;
-  this->entity = server->entities->create_output(this);
+  this->entity = entity_registry().create_output(this);
   auto default_tags =
-    server->lua->get_option<std::vector<std::string>>("default_output_tags")
+    lua_state()
+      .lua->get_option<std::vector<std::string>>("default_output_tags")
       .value_or(std::vector<std::string> { ":1" });
   this->tags.clear();
   for (auto& value : default_tags) {
@@ -80,14 +86,18 @@ void UraOutput::init(wlr_output* _wlr_output) {
   wlr_damage_ring_init(this->frame_damage_ring.get());
 
   // bind render and allocator to this output
-  wlr_output_init_render(_wlr_output, server->allocator, server->renderer);
+  wlr_output_init_render(
+    _wlr_output,
+    render_state().allocator,
+    render_state().renderer
+  );
 
   if (
     wlr_backend_is_drm(_wlr_output->backend)
     && _wlr_output->backend->features.timeline
-    && server->renderer->features.timeline
+    && render_state().renderer->features.timeline
   ) {
-    int drm_fd = wlr_renderer_get_drm_fd(server->renderer);
+    int drm_fd = wlr_renderer_get_drm_fd(render_state().renderer);
     if (drm_fd >= 0)
       this->render_timeline = wlr_drm_syncobj_timeline_create(drm_fd);
   }
@@ -99,32 +109,41 @@ void UraOutput::init(wlr_output* _wlr_output) {
   this->last_notified_scale = this->scale();
 
   // register callback
-  server->runtime
-    ->register_callback(&this->output->events.frame, on_output_frame, this);
-  server->runtime
-    ->register_callback(&this->output->events.damage, on_output_damage, this);
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
+    &this->output->events.frame,
+    on_output_frame,
+    this
+  );
+  runtime_state().runtime->register_callback(
+    &this->output->events.damage,
+    on_output_damage,
+    this
+  );
+  runtime_state().runtime->register_callback(
     &this->output->events.needs_frame,
     on_output_needs_frame,
     this
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &this->output->events.request_state,
     on_output_request_state,
     this
   );
-  server->runtime
-    ->register_callback(&this->output->events.destroy, on_output_destroy, this);
+  runtime_state().runtime->register_callback(
+    &this->output->events.destroy,
+    on_output_destroy,
+    this
+  );
 
   if (resume && restored_geometry.width > 0 && restored_geometry.height > 0) {
     wlr_output_layout_add(
-      server->output_layout,
+      wayland_state().output_layout,
       this->output,
       restored_geometry.x,
       restored_geometry.y
     );
   } else {
-    wlr_output_layout_add_auto(server->output_layout, this->output);
+    wlr_output_layout_add_auto(wayland_state().output_layout, this->output);
   }
 
   // set usable area to full area
@@ -133,31 +152,31 @@ void UraOutput::init(wlr_output* _wlr_output) {
   this->last_geometry_enabled =
     this->usable_area.width > 0 && this->usable_area.height > 0;
 
-  server->view->outputs[this->name] = this;
+  scene_state().view->outputs[this->name] = this;
   this->attach_layer_shells();
   this->refresh_geometry();
 
   auto configuration = wlr_output_configuration_v1_create();
-  for (auto [_, output] : server->view->outputs) {
+  for (auto [_, output] : scene_state().view->outputs) {
     wlr_output_configuration_head_v1_create(configuration, output->output);
   }
   wlr_output_manager_v1_set_configuration(
-    server->output_manager,
+    shell_state().output_manager,
     configuration
   );
 
-  if (server->ext_workspace) {
-    server->ext_workspace->add_output(this);
-    server->ext_workspace->refresh();
+  if (wayland_state().ext_workspace) {
+    wayland_state().ext_workspace->add_output(this);
+    wayland_state().ext_workspace->refresh();
   }
 
   auto args = flexible::create_table();
   args.set("id", this->id());
 
   if (resume)
-    server->lua->emit_hook("output-resume", args);
+    lua_state().lua->emit_hook("output-resume", args);
   else {
-    server->lua->emit_hook("output-new", args);
+    lua_state().lua->emit_hook("output-new", args);
   }
 }
 
@@ -166,12 +185,11 @@ UraOutput* UraOutput::from(wlr_output* output) {
 }
 
 UraOutput* UraOutput::from(uint64_t id) {
-  return UraServer::get_instance()->entities->output(id);
+  return entity_registry().output(id);
 }
 
 UraOutput* UraOutput::from(std::string_view name) {
-  auto server = UraServer::get_instance();
-  return server->view->get_output_by_name(name);
+  return scene_state().view->get_output_by_name(name);
 }
 
 void UraOutput::set_scale(float scale) {
@@ -181,8 +199,7 @@ void UraOutput::set_scale(float scale) {
   this->output->scale = scale;
   this->refresh_geometry();
 
-  auto server = UraServer::get_instance();
-  for (auto toplevel : server->view->toplevels) {
+  for (auto toplevel : scene_state().view->toplevels) {
     if (toplevel->output() == this)
       toplevel->set_scale(scale);
   }
@@ -198,11 +215,10 @@ void UraOutput::refresh_geometry() {
   if (enabled)
     this->last_logical_geometry = geometry;
 
-  auto server = UraServer::get_instance();
   for (auto layer_shell : this->layer_shells()) {
     layer_shell->refresh_visibility(enabled);
     if (enabled && scale_changed) {
-      server->view->notify_scale(
+      scene_state().view->notify_scale(
         layer_shell->layer_surface->surface,
         this->scale()
       );
@@ -221,8 +237,8 @@ void UraOutput::refresh_geometry() {
   }
   this->configure_layers();
   if (!enabled)
-    server->view->frame_scheduler->invalidate_output(this);
-  server->view->schedule_frames();
+    scene_state().view->frame_scheduler->invalidate_output(this);
+  scene_state().view->schedule_frames();
 }
 
 float UraOutput::scale() {
@@ -238,8 +254,7 @@ std::array<wlr_buffer*, 2>* UraOutput::retained_buffers() {
 }
 
 void UraOutput::commit() {
-  auto server = UraServer::get_instance();
-  auto* view = server->view.get();
+  auto* view = scene_state().view.get();
   view->begin_frame(AnimationClock::now());
   // Close animations may finish during the tick above. Keep their SceneNode
   // and render-target alive until this output has finished planning and
@@ -268,22 +283,22 @@ void UraOutput::commit() {
     plan.render_timeline = this->render_timeline;
     plan.render_point = ++this->render_point;
   }
-  auto* profiler = server->view->frame_profiler.get();
+  auto* profiler = scene_state().view->frame_profiler.get();
   if (plan.logical_box.width <= 0 || plan.logical_box.height <= 0) {
-    server->view->frame_scheduler->invalidate_output(this);
+    scene_state().view->frame_scheduler->invalidate_output(this);
     profiler->record_skip();
     profiler->maybe_report();
     return;
   }
   if (!plan.full_redraw && plan.damage.empty()) {
-    server->view->frame_scheduler->commit(this);
+    scene_state().view->frame_scheduler->commit(this);
     profiler->record_skip();
     profiler->maybe_report();
     return;
   }
 
   auto render_start = UraFrameProfiler::Clock::now();
-  bool rendered = render_frame(server->renderer, plan);
+  bool rendered = render_frame(render_state().renderer, plan);
   profiler->record_render(
     UraFrameProfiler::Clock::now() - render_start,
     plan.surfaces.size(),
@@ -295,10 +310,10 @@ void UraOutput::commit() {
   profiler->maybe_report();
   if (!rendered) {
     log::error("Ura frame renderer failed");
-    server->view->frame_scheduler->abort_frame(this);
+    scene_state().view->frame_scheduler->abort_frame(this);
     return;
   }
-  server->view->frame_scheduler->commit(this);
+  scene_state().view->frame_scheduler->commit(this);
 
   timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
@@ -321,10 +336,9 @@ void UraOutput::commit() {
 }
 
 void UraOutput::destroy() {
-  auto server = UraServer::get_instance();
-  if (server->ext_workspace)
-    server->ext_workspace->remove_output(this);
-  for (auto toplevel : server->view->toplevels)
+  if (wayland_state().ext_workspace)
+    wayland_state().ext_workspace->remove_output(this);
+  for (auto toplevel : scene_state().view->toplevels)
     toplevel->output_destroyed(this);
   this->detach_layer_shells();
   if (this->session_lock_surface) {
@@ -349,18 +363,17 @@ void UraOutput::destroy() {
     wlr_damage_ring_finish(this->frame_damage_ring.get());
     this->frame_damage_ring.reset();
   }
-  server->view->frame_scheduler->remove(this);
-  server->runtime->remove(this);
-  server->view->outputs.erase(this->name);
-  if (server->ext_workspace)
-    server->ext_workspace->refresh();
-  server->entities->destroy(this->entity);
+  scene_state().view->frame_scheduler->remove(this);
+  runtime_state().runtime->remove(this);
+  scene_state().view->outputs.erase(this->name);
+  if (wayland_state().ext_workspace)
+    wayland_state().ext_workspace->refresh();
+  entity_registry().destroy(this->entity);
   this->entity = entt::null;
 }
 
 void UraOutput::attach_layer_shells() {
-  auto server = UraServer::get_instance();
-  for (auto layer_shell : server->view->layer_shell_surfaces) {
+  for (auto layer_shell : scene_state().view->layer_shell_surfaces) {
     if (layer_shell->output != this->name)
       continue;
     if (layer_shell->layer_surface->initialized)
@@ -371,7 +384,7 @@ void UraOutput::attach_layer_shells() {
     if (!layer.contains(layer_shell))
       layer.push_back(layer_shell);
     layer_shell->set_scene_layer(
-      server->view->get_z_index_by_type(layer_shell->layer)
+      scene_state().view->get_z_index_by_type(layer_shell->layer)
     );
     layer_shell->refresh_visibility(true);
     layer_shell->layer_surface->output = this->output;
@@ -434,7 +447,6 @@ void UraOutput::configure_layer(
 }
 
 bool UraOutput::configure_layers() {
-  auto server = UraServer::get_instance();
   auto geometry = this->logical_geometry();
   if (geometry.width <= 0 || geometry.height <= 0) {
     for (auto layer_shell : this->layer_shells())
@@ -444,7 +456,7 @@ bool UraOutput::configure_layers() {
     this->usable_area = {};
     auto args = flexible::create_table();
     args.set("id", this->id());
-    server->lua->emit_hook("output-usable-geometry-change", args);
+    lua_state().lua->emit_hook("output-usable-geometry-change", args);
     return true;
   }
 
@@ -488,7 +500,7 @@ bool UraOutput::configure_layers() {
     this->usable_area = Rect<int>::from(usable_area);
     auto args = flexible::create_table();
     args.set("id", this->id());
-    server->lua->emit_hook("output-usable-geometry-change", args);
+    lua_state().lua->emit_hook("output-usable-geometry-change", args);
     return true;
   }
   return false;
@@ -499,11 +511,10 @@ Rect<int> UraOutput::physical_geometry() {
 }
 
 Rect<int> UraOutput::logical_geometry() {
-  auto server = UraServer::get_instance();
   wlr_box box {};
-  if (!wlr_output_layout_get(server->output_layout, this->output))
+  if (!wlr_output_layout_get(wayland_state().output_layout, this->output))
     return {};
-  wlr_output_layout_get_box(server->output_layout, this->output, &box);
+  wlr_output_layout_get_box(wayland_state().output_layout, this->output, &box);
   return { box.x, box.y, box.width, box.height };
 }
 
@@ -525,13 +536,12 @@ void UraOutput::set_dpms_mode(bool flag) {
     return;
   }
   this->dpms_off = !flag;
-  auto server = UraServer::get_instance();
   // Disabling an output can make the lock/layer surface invisible on its next
   // commit. Refresh the scene state and invalidate cached plans before the
   // wake frame so the lock surface is visible again immediately.
   this->refresh_geometry();
-  server->view->frame_scheduler->invalidate_output(this);
-  server->view->schedule_frames();
+  scene_state().view->frame_scheduler->invalidate_output(this);
+  scene_state().view->schedule_frames();
 }
 
 uint64_t UraOutput::id() {
@@ -543,10 +553,9 @@ void UraOutput::set_tags(std::vector<Tag>&& tags) {
   auto next_tags = std::move(tags);
   std::ranges::sort(next_tags, TagLess {});
   this->tags = std::move(next_tags);
-  auto server = UraServer::get_instance();
-  if (server->ext_workspace)
-    server->ext_workspace->refresh();
-  for (auto toplevel : server->view->toplevels
+  if (wayland_state().ext_workspace)
+    wayland_state().ext_workspace->refresh();
+  for (auto toplevel : scene_state().view->toplevels
          | std::views::filter([this](auto v) { return v->output() == this; })) {
     if (toplevel->is_tag_matched()) {
       toplevel->map();
@@ -554,7 +563,7 @@ void UraOutput::set_tags(std::vector<Tag>&& tags) {
       toplevel->unmap();
     }
   }
-  server->seat->focus_lru();
+  seat_state().seat->focus_lru();
 
   auto args = flexible::create_table();
   args.set("id", this->id());
@@ -566,7 +575,7 @@ void UraOutput::set_tags(std::vector<Tag>&& tags) {
   };
   args.set("from", sol::as_table(tag_names(old_tags)));
   args.set("to", sol::as_table(tag_names(this->tags)));
-  server->lua->emit_hook("output-tags-change", args);
+  lua_state().lua->emit_hook("output-tags-change", args);
 }
 
 void UraOutput::apply(wlr_output_configuration_v1* config) {
@@ -578,11 +587,13 @@ void UraOutput::apply(wlr_output_configuration_v1* config) {
     wlr_output_configuration_v1_destroy(config);
     return;
   }
-  auto server = UraServer::get_instance();
-  if (wlr_backend_commit(server->backend, states, states_len)) {
+  if (wlr_backend_commit(wayland_state().backend, states, states_len)) {
     this->apply_layout(config);
     wlr_output_configuration_v1_send_succeeded(config);
-    wlr_output_manager_v1_set_configuration(server->output_manager, config);
+    wlr_output_manager_v1_set_configuration(
+      shell_state().output_manager,
+      config
+    );
   } else {
     wlr_output_configuration_v1_send_failed(config);
     wlr_output_configuration_v1_destroy(config);
@@ -591,17 +602,19 @@ void UraOutput::apply(wlr_output_configuration_v1* config) {
 }
 
 void UraOutput::apply_layout(wlr_output_configuration_v1* config) {
-  auto server = UraServer::get_instance();
   wlr_output_configuration_head_v1* head;
   wl_list_for_each(head, &config->heads, link) {
     if (!head->state.enabled) {
-      wlr_output_layout_remove(server->output_layout, head->state.output);
+      wlr_output_layout_remove(
+        wayland_state().output_layout,
+        head->state.output
+      );
       continue;
     }
     bool was_in_layout =
-      wlr_output_layout_get(server->output_layout, head->state.output);
+      wlr_output_layout_get(wayland_state().output_layout, head->state.output);
     auto layout_output = wlr_output_layout_add(
-      server->output_layout,
+      wayland_state().output_layout,
       head->state.output,
       head->state.x,
       head->state.y
@@ -612,14 +625,12 @@ void UraOutput::apply_layout(wlr_output_configuration_v1* config) {
 }
 
 void UraOutput::save_context() {
-  auto server = UraServer::get_instance();
-  server->view->output_contexts[this->name] = this->context();
+  scene_state().view->output_contexts[this->name] = this->context();
 }
 
 std::optional<UraOutputContext> UraOutput::restore_context() {
-  auto server = UraServer::get_instance();
-  auto context = server->view->output_contexts.find(this->name);
-  if (context == server->view->output_contexts.end())
+  auto context = scene_state().view->output_contexts.find(this->name);
+  if (context == scene_state().view->output_contexts.end())
     return {};
   this->tags = context->second.tags;
   this->output->scale = context->second.scale;

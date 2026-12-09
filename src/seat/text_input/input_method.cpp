@@ -1,4 +1,4 @@
-#include "core/server.hpp"
+#include "view/scene_state.hpp"
 
 #include <cmath>
 #include "seat/text_input.hpp"
@@ -47,7 +47,7 @@ void UraInputMethodPopup::constrain(wlr_text_input_v3* text_input) {
 
   if (this->geometry != popup_rect) {
     this->geometry = popup_rect;
-    UraServer::get_instance()->view->schedule_frames();
+    scene_state().view->schedule_frames();
   }
 }
 } // namespace ura

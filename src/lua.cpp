@@ -1,7 +1,6 @@
 #include "core/lua.hpp"
 #include "api.hpp"
 #include "core/log.hpp"
-#include "core/server.hpp"
 #include "util/string.hpp"
 #include <filesystem>
 #include <format>

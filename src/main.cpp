@@ -1,6 +1,5 @@
 #include "plugins/plugins.hpp"
 #include "core/log.hpp"
-#include "core/server.hpp"
 
 #include <cstdint>
 #include <print>
@@ -53,10 +52,8 @@ int main(int argc, char** argv) {
       hierro::to_string(status.error().code),
       status.error().message
     );
-    ura::UraServer::get_instance()->destroy();
     return 1;
   }
 
-  ura::UraServer::get_instance()->destroy();
   return 0;
 }

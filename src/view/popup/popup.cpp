@@ -1,5 +1,7 @@
 #include "core/runtime.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "view/scene_state.hpp"
+#include "core/entity.hpp"
 #include "core/callback.hpp"
 #include "view/popup.hpp"
 #include <cmath>
@@ -14,7 +16,6 @@
 namespace ura {
 
 bool UraPopup::init(wlr_xdg_popup* xdg_popup) {
-  auto server = UraServer::get_instance();
   if (xdg_popup->parent) {
     auto client = UraClient::from(xdg_popup->parent);
     this->parent = std::make_unique<UraClient>(client);
@@ -22,16 +23,19 @@ bool UraPopup::init(wlr_xdg_popup* xdg_popup) {
 
   this->xdg_popup = xdg_popup;
   this->xdg_popup->base->surface->data = this;
-  this->entity = server->entities->create_popup(this);
+  this->entity = entity_registry().create_popup(this);
 
   // callbacks
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &xdg_popup->base->surface->events.commit,
     on_popup_commit,
     this
   );
-  server->runtime
-    ->register_callback(&xdg_popup->events.destroy, on_popup_destroy, this);
+  runtime_state().runtime->register_callback(
+    &xdg_popup->events.destroy,
+    on_popup_destroy,
+    this
+  );
 
   return true;
 }
@@ -41,7 +45,7 @@ UraPopup* UraPopup::from(wlr_surface* surface) {
 }
 
 UraPopup* UraPopup::from(uint64_t id) {
-  return UraServer::get_instance()->entities->popup(id);
+  return entity_registry().popup(id);
 }
 
 UraOutput* UraPopup::output() {
@@ -63,7 +67,7 @@ UraOutput* UraPopup::output() {
       break;
     }
   }
-  return UraServer::get_instance()->view->current_output();
+  return scene_state().view->current_output();
 }
 
 void UraPopup::unconstrain() {
@@ -113,15 +117,14 @@ void UraPopup::commit() {
 }
 
 void UraPopup::destroy() {
-  auto server = UraServer::get_instance();
-  server->runtime->remove(this);
+  runtime_state().runtime->remove(this);
   wlr_xdg_popup *_popup, *tmp;
   wl_list_for_each_safe(_popup, tmp, &this->xdg_popup->base->popups, link) {
     wlr_xdg_popup_destroy(_popup);
   }
-  server->entities->destroy(this->entity);
+  entity_registry().destroy(this->entity);
   this->entity = entt::null;
-  server->view->schedule_frames();
+  scene_state().view->schedule_frames();
 }
 
 uint64_t UraPopup::id() {

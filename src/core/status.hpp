@@ -111,6 +111,12 @@ inline std::unexpected<Error> Internal(std::string message) {
 
 } // namespace ura
 
+// ura and hierro both expose convenience macros with these names. ura code
+// always uses the versions below; undef any hierro definitions first.
+#undef RETURN_IF_ERROR
+#undef ASSIGN_OR_RETURN
+#undef EXIT_IF_ERROR
+
 #define URA_DETAIL_CONCAT_INNER(x, y) x##y
 #define URA_DETAIL_CONCAT(x, y) URA_DETAIL_CONCAT_INNER(x, y)
 

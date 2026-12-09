@@ -3,9 +3,11 @@
 #include <signal.h>
 #include <sys/wait.h>
 
+#include "core/entity.hpp"
 #include "core/log.hpp"
 #include "core/runtime.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "core/teardown.hpp"
 #include "render/effect_registry.hpp"
 
 namespace ura {
@@ -23,6 +25,18 @@ namespace {
 
 } // namespace
 
+CorePlugin::~CorePlugin() {
+  // App destroys plugins before World. Removing the teardown resource here
+  // runs the reverse dependency order while every domain resource is alive.
+  if (WorldContext::bound()) {
+    auto& world = ura::world();
+    if (auto* teardown = world.try_resource<UraTeardown>()) {
+      teardown->shutdown();
+      world.remove_resource<UraTeardown>();
+    }
+  }
+}
+
 std::string_view CorePlugin::name() const {
   return "ura_core";
 }
@@ -30,32 +44,28 @@ std::string_view CorePlugin::name() const {
 hierro::Status CorePlugin::build(hierro::App& app) {
   setup_signal();
 
-  auto* server = UraServer::get_instance();
-  server->logger = UraLogger::init();
-  if (!server->logger)
+  app.world().ensure_resource<RuntimeState>();
+  app.world().ensure_resource<UraEntityRegistry>(app.world());
+  app.world().ensure_resource<EffectRegistry>();
+
+  // Fetch the reference only after all Core resources have been inserted; the
+  // World resource map may relocate its storage during insertion.
+  auto& state = app.world().resource<RuntimeState>();
+  state.logger = UraLogger::init();
+  if (!state.logger)
     return hierro::ResourceExhausted("failed to initialize logger");
 
-  server->runtime = UraRuntime::init();
-  server->entities = std::make_unique<UraEntityRegistry>();
-  server->effects = std::make_unique<EffectRegistry>();
+  state.runtime = UraRuntime::init();
 
   auto dispatcher = UraDispatcher<128>::init();
   if (!dispatcher)
     return to_hierro_status(dispatcher.error());
-  server->dispatcher = std::move(*dispatcher);
-  RETURN_IF_ERROR(to_hierro_status(server->dispatcher->init_wakeup()));
+  state.dispatcher = std::move(*dispatcher);
+  RETURN_IF_ERROR(to_hierro_status(state.dispatcher->init_wakeup()));
 
-  app.insert_resource<ServerState>(ServerState { .server = server });
-  app.insert_resource<UraShutdown>(UraShutdown {});
-  app.insert_resource<DispatcherResource>(DispatcherResource {
-    .dispatcher = server->dispatcher.get() });
+  app.world().ensure_resource<UraTeardown>(app.world());
   log::info("Ura core plugin initialized");
   return hierro::Ok();
-}
-
-UraShutdown::~UraShutdown() {
-  if (this->active)
-    UraServer::get_instance()->destroy();
 }
 
 } // namespace ura

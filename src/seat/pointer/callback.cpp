@@ -1,5 +1,6 @@
 #include "core/callback.hpp"
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
+#include "seat/seat_state.hpp"
 #include "core/runtime.hpp"
 #include "seat/pointer.hpp"
 #include "seat/seat.hpp"
@@ -10,13 +11,12 @@ namespace ura {
 // TODO: impl pointer constraints protocol
 void on_pointer_constraints_new_constraint(wl_listener* listener, void* data) {
   auto constraint = static_cast<wlr_pointer_constraint_v1*>(data);
-  auto server = UraServer::get_instance();
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &constraint->events.set_region,
     on_pointer_constraints_constraint_set_region,
     constraint
   );
-  server->runtime->register_callback(
+  runtime_state().runtime->register_callback(
     &constraint->events.destroy,
     on_pointer_constraints_constraint_destroy,
     constraint
@@ -33,10 +33,9 @@ void on_pointer_constraints_constraint_destroy(
   wl_listener* listener,
   void* data
 ) {
-  auto server = UraServer::get_instance();
   auto constraint =
-    server->runtime->fetch<wlr_pointer_constraint_v1*>(listener);
-  server->runtime->remove(constraint);
+    runtime_state().runtime->fetch<wlr_pointer_constraint_v1*>(listener);
+  runtime_state().runtime->remove(constraint);
 }
 
 void on_new_virtual_pointer(wl_listener* listener, void* data) {
@@ -46,8 +45,7 @@ void on_new_virtual_pointer(wl_listener* listener, void* data) {
   auto pointer = new UraPointer {};
   pointer->virt = true;
   pointer->init(device);
-  auto server = UraServer::get_instance();
-  server->seat->pointers.push_back(pointer);
-  server->seat->cursor->attach_device(device);
+  seat_state().seat->pointers.push_back(pointer);
+  seat_state().seat->cursor->attach_device(device);
 }
 } // namespace ura

@@ -2,21 +2,14 @@
 
 #include <cstdlib>
 
-#include "core/server.hpp"
 #include "core/log.hpp"
+#include "core/runtime_state.hpp"
 #include "ext_workspace.hpp"
-#include "view/view.hpp"
 #include "internal/wlr_headers.hpp"
+#include "view/scene_state.hpp"
+#include "wayland_state.hpp"
 
 namespace ura {
-namespace {
-
-  UraServer* server_from(const hierro::World& world) {
-    const auto* state = world.try_resource<ServerState>();
-    return state ? state->server : nullptr;
-  }
-
-} // namespace
 
 std::string_view WaylandPlugin::name() const {
   return "ura_wayland";
@@ -27,78 +20,82 @@ std::vector<hierro::PluginId> WaylandPlugin::requires_plugins() const {
 }
 
 hierro::Status WaylandPlugin::build(hierro::App& app) {
-  auto* server = UraServer::get_instance();
-  if (!server->runtime)
+  auto& runtime = app.world().resource<RuntimeState>();
+  if (!runtime.runtime)
     return hierro::FailedPrecondition("core plugin must be built first");
 
-  server->display = wl_display_create();
-  if (!server->display)
+  auto& state = app.world().ensure_resource<WaylandState>();
+  state.display = wl_display_create();
+  if (!state.display)
     return hierro::ResourceExhausted("failed to create Wayland display");
 
-  server->ext_workspace = UraExtWorkspace::create(server->display);
-  auto* loop = wl_display_get_event_loop(server->display);
-  server->backend = wlr_backend_autocreate(loop, &server->session);
-  if (!server->backend)
+  state.ext_workspace = UraExtWorkspace::create(state.display);
+  auto* loop = wl_display_get_event_loop(state.display);
+  state.backend = wlr_backend_autocreate(loop, &state.session);
+  if (!state.backend)
     return hierro::DeviceError("failed to create wlroots backend");
 
-  server->output_layout = wlr_output_layout_create(server->display);
+  state.output_layout = wlr_output_layout_create(state.display);
 
   app.configure_set<UraStartupSet::StartBackend>(hierro::Stage::Startup)
     .after<UraStartupSet::PrepareLua>()
     .before<UraStartupSet::ReadyLua>();
 
-  app.add_system(
-       hierro::Stage::Startup,
-       [](hierro::World& world) -> hierro::Status {
-         auto* server = server_from(world);
-         if (!server || !server->display || !server->backend)
-           return hierro::NotInitialized("Wayland plugin is not initialized");
+  app
+    .add_system(
+      hierro::Stage::Startup,
+      [](hierro::World& world) -> hierro::Status {
+        auto* wayland = world.try_resource<WaylandState>();
+        auto* runtime = world.try_resource<RuntimeState>();
+        auto* scene = world.try_resource<SceneState>();
+        if (
+          !wayland || !wayland->display || !wayland->backend || !runtime
+          || !runtime->dispatcher || !scene
+        )
+          return hierro::NotInitialized("Wayland plugin is not initialized");
 
-         auto* socket = wl_display_add_socket_auto(server->display);
-         if (!socket)
-           return hierro::IoError("failed to create Wayland socket");
-         if (!wlr_backend_start(server->backend))
-           return hierro::DeviceError("failed to start wlroots backend");
+        auto* socket = wl_display_add_socket_auto(wayland->display);
+        if (!socket)
+          return hierro::IoError("failed to create Wayland socket");
+        if (!wlr_backend_start(wayland->backend))
+          return hierro::DeviceError("failed to start wlroots backend");
 
-         setenv("WAYLAND_DISPLAY", socket, true);
-         log::info(
-           "Running Wayland compositor on WAYLAND_DISPLAY={}",
-           socket
-         );
+        setenv("WAYLAND_DISPLAY", socket, true);
+        log::info("Running Wayland compositor on WAYLAND_DISPLAY={}", socket);
 
-         auto* loop = wl_display_get_event_loop(server->display);
-         RETURN_IF_ERROR(to_hierro_status(
-           server->dispatcher->add_task(
-             wl_event_loop_get_fd(loop),
-             [server, loop]() {
-               if (!server->view)
-                 return false;
-               server->view->advance_frame_epoch();
-               if (wl_event_loop_dispatch(loop, 0) == -1)
-                 return false;
-               wl_display_flush_clients(server->display);
-               return true;
-             }
-           )
-         ));
-         return hierro::Ok();
-       }
-     )
+        auto* loop = wl_display_get_event_loop(wayland->display);
+        auto* dispatch_state = wayland;
+        auto* dispatch_scene = scene;
+        RETURN_IF_ERROR(to_hierro_status(runtime->dispatcher->add_task(
+          wl_event_loop_get_fd(loop),
+          [dispatch_state, dispatch_scene, loop]() {
+            if (!dispatch_scene->view)
+              return false;
+            dispatch_scene->view->advance_frame_epoch();
+            if (wl_event_loop_dispatch(loop, 0) == -1)
+              return false;
+            wl_display_flush_clients(dispatch_state->display);
+            return true;
+          }
+        )));
+        return hierro::Ok();
+      }
+    )
     .in_set<UraStartupSet::StartBackend>();
 
   app.add_system(
     hierro::Stage::Update,
     [](hierro::World& world) -> hierro::Status {
-      auto* server = server_from(world);
-      if (!server || !server->dispatcher)
+      auto* runtime = world.try_resource<RuntimeState>();
+      if (!runtime || !runtime->dispatcher)
         return hierro::NotInitialized("Wayland plugin is not initialized");
 
-      if (server->quit) {
+      if (runtime->quit) {
         world.send_event(hierro::AppExit {});
         return hierro::Ok();
       }
-      RETURN_IF_ERROR(to_hierro_status(server->dispatcher->dispatch()));
-      if (server->quit)
+      RETURN_IF_ERROR(to_hierro_status(runtime->dispatcher->dispatch()));
+      if (runtime->quit)
         world.send_event(hierro::AppExit {});
       return hierro::Ok();
     }

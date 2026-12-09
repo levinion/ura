@@ -2,12 +2,15 @@
 #include <iostream>
 #include <string_view>
 #include <sol/sol.hpp>
+#include <hierro/core/world.hpp>
+
 #include "internal/wlr_headers.hpp"
 
 namespace {
 
 bool test_identity() {
-  ura::UraEntityRegistry registry;
+  hierro::World world;
+  ura::UraEntityRegistry registry(world.registry());
   auto* toplevel = reinterpret_cast<ura::UraToplevel*>(0x1000);
   auto toplevel_entity = registry.create_toplevel(toplevel);
   auto toplevel_id = ura::UraEntityRegistry::to_id(toplevel_entity);
@@ -32,7 +35,8 @@ bool test_identity() {
 }
 
 bool test_stale_handle() {
-  ura::UraEntityRegistry registry;
+  hierro::World world;
+  ura::UraEntityRegistry registry(world.registry());
   auto* first = reinterpret_cast<ura::UraToplevel*>(0x3000);
   auto first_entity = registry.create_toplevel(first);
   auto first_id = ura::UraEntityRegistry::to_id(first_entity);
@@ -54,7 +58,8 @@ bool test_userdata() {
   sol::state lua;
   lua.open_libraries(sol::lib::base);
 
-  ura::UraEntityRegistry registry;
+  hierro::World world;
+  ura::UraEntityRegistry registry(world.registry());
   auto* output = reinterpret_cast<ura::UraOutput*>(0x5000);
   auto entity = registry.create_output(output);
   auto id = ura::UraEntityRegistry::to_id(entity);
@@ -67,7 +72,9 @@ bool test_userdata() {
   auto missing = registry.get_userdata<unsigned int>(id, "missing");
   auto stored = registry.userdata(id);
 
-  if (!border_width || *border_width != 4 || missing || !stored.is<sol::table>())
+  if (
+    !border_width || *border_width != 4 || missing || !stored.is<sol::table>()
+  )
     return false;
 
   registry.destroy(entity);

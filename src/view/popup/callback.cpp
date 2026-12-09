@@ -1,4 +1,4 @@
-#include "core/server.hpp"
+#include "core/runtime_state.hpp"
 #include "view/popup.hpp"
 #include "core/callback.hpp"
 #include "core/runtime.hpp"
@@ -15,14 +15,12 @@ void on_new_popup(wl_listener* listener, void* data) {
 }
 
 void on_popup_commit(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto popup = server->runtime->fetch<UraPopup*>(listener);
+  auto popup = runtime_state().runtime->fetch<UraPopup*>(listener);
   popup->commit();
 }
 
 void on_popup_destroy(wl_listener* listener, void* data) {
-  auto server = UraServer::get_instance();
-  auto popup = server->runtime->fetch<UraPopup*>(listener);
+  auto popup = runtime_state().runtime->fetch<UraPopup*>(listener);
   popup->destroy();
   delete popup;
 }

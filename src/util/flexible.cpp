@@ -1,6 +1,6 @@
 #include "util/flexible.hpp"
 #include <glaze/json/generic.hpp>
-#include "core/server.hpp"
+#include "core/lua_state.hpp"
 #include "core/lua.hpp"
 #include "internal/wlr_headers.hpp"
 
@@ -11,7 +11,7 @@ sol::nil_t nil() {
 }
 
 sol::table create_table() {
-  return ura::UraServer::get_instance()->lua->state.create_table();
+  return ura::lua_state().lua->state.create_table();
 }
 
 json to_json(object& obj) {
@@ -22,9 +22,11 @@ json to_json(object& obj) {
   if (obj.get_type() == sol::type::number) {
     double val = obj.as<double>();
     double iptr;
-    if (std::modf(val, &iptr) == 0.0
-        && val >= static_cast<double>(std::numeric_limits<int64_t>::min())
-        && val <= static_cast<double>(std::numeric_limits<int64_t>::max())) {
+    if (
+      std::modf(val, &iptr) == 0.0
+      && val >= static_cast<double>(std::numeric_limits<int64_t>::min())
+      && val <= static_cast<double>(std::numeric_limits<int64_t>::max())
+    ) {
       return static_cast<int64_t>(val);
     } else {
       return val;
@@ -44,7 +46,7 @@ json to_json(object& obj) {
       }
     }
     if (!is_array) {
-      auto dst = json::object_t{};
+      auto dst = json::object_t {};
       for (auto& [key, v] : src) {
         if (key.is<std::string>())
           dst[key.as<std::string>()] = to_json(v);
@@ -54,7 +56,7 @@ json to_json(object& obj) {
       }
       return dst;
     } else {
-      auto dst = json::array_t{};
+      auto dst = json::array_t {};
       for (auto& [_, v] : src) {
         dst.push_back(to_json(v));
       }
@@ -65,7 +67,7 @@ json to_json(object& obj) {
 }
 
 flexible::object from(json& j) {
-  auto state = ura::UraServer::get_instance()->lua->state.lua_state();
+  auto state = ura::lua_state().lua->state.lua_state();
   if (j.is_null())
     return sol::nil;
   if (j.is_boolean())

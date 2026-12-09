@@ -4,9 +4,21 @@
 #include <sys/stat.h>
 
 #include "plugins/plugins.hpp"
-#include "core/server.hpp"
 
 #include <hierro/core/app.hpp>
+
+#include "core/entity.hpp"
+#include "core/ipc_state.hpp"
+#include "core/lua_state.hpp"
+#include "core/runtime_state.hpp"
+#include "core/teardown.hpp"
+#include "core/world_context.hpp"
+#include "render/effect_registry.hpp"
+#include "render_state.hpp"
+#include "seat/seat_state.hpp"
+#include "shell_state.hpp"
+#include "view/scene_state.hpp"
+#include "wayland_state.hpp"
 
 namespace {
 
@@ -25,9 +37,9 @@ public:
       .add_system(
         hierro::Stage::Startup,
         [](hierro::World& world) -> hierro::Status {
-          auto* state = world.try_resource<ura::ServerState>();
-          if (state && state->server)
-            state->server->quit = true;
+          auto* runtime = world.try_resource<ura::RuntimeState>();
+          if (runtime)
+            runtime->quit = true;
           return hierro::Ok();
         }
       )
@@ -35,6 +47,78 @@ public:
     return hierro::Ok();
   }
 };
+
+bool has_default_resources(hierro::World& world) {
+  return world.has_resource<ura::RuntimeState>()
+    && world.has_resource<ura::UraEntityRegistry>()
+    && world.has_resource<ura::EffectRegistry>()
+    && world.has_resource<ura::WaylandState>()
+    && world.has_resource<ura::RenderState>()
+    && world.has_resource<ura::SceneState>()
+    && world.has_resource<ura::ShellState>()
+    && world.has_resource<ura::SeatState>()
+    && world.has_resource<ura::IpcState>()
+    && world.has_resource<ura::LuaState>();
+}
+
+int run_app(bool stop_immediately) {
+  hierro::App app;
+  app.add_plugins(ura::UraDefaultPlugins {});
+  if (stop_immediately)
+    app.add_plugin<StopPlugin>();
+
+  auto finish_status = app.finish();
+  if (!finish_status) {
+    fprintf(
+      stderr,
+      "plugin graph failed: %s: %s\n",
+      hierro::to_string(finish_status.error().code),
+      finish_status.error().message.c_str()
+    );
+    return 77;
+  }
+
+  if (stop_immediately) {
+    auto status = app.run();
+    if (!status) {
+      fprintf(
+        stderr,
+        "plugin run failed: %s: %s\n",
+        hierro::to_string(status.error().code),
+        status.error().message.c_str()
+      );
+      return 1;
+    }
+  }
+
+  if (!ura::WorldContext::bound()) {
+    fprintf(stderr, "WorldContext is not bound while App is alive\n");
+    return 1;
+  }
+
+  auto& entities = app.world().resource<ura::UraEntityRegistry>();
+  if (&entities.raw() != &app.world().registry()) {
+    fprintf(stderr, "entity registry is not the World registry\n");
+    return 1;
+  }
+
+  if (!has_default_resources(app.world())) {
+    fprintf(stderr, "default plugin resources are incomplete\n");
+    return 1;
+  }
+
+  bool ok = app.has_plugin<ura::CorePlugin>()
+    && app.has_plugin<ura::WaylandPlugin>()
+    && app.has_plugin<ura::HierroRenderPlugin>()
+    && app.has_plugin<ura::ScenePlugin>() && app.has_plugin<ura::ShellPlugin>()
+    && app.has_plugin<ura::SeatPlugin>() && app.has_plugin<ura::IpcPlugin>()
+    && app.has_plugin<ura::LuaPlugin>();
+  if (!ok) {
+    fprintf(stderr, "default plugin set is incomplete\n");
+    return 1;
+  }
+  return 0;
+}
 
 } // namespace
 
@@ -59,53 +143,24 @@ int main() {
   setenv("WLR_HEADLESS_OUTPUTS", "1", 1);
   setenv("WLR_LIBINPUT_NO_DEVICES", "1", 1);
 
-  hierro::App app;
-  app.add_plugins(ura::UraDefaultPlugins {});
-  app.add_plugin<StopPlugin>();
+  {
+    auto first = run_app(true);
+    if (first != 0)
+      return first;
+  }
 
-  auto finish_status = app.finish();
-  if (!finish_status) {
-    fprintf(
-      stderr,
-      "plugin graph failed: %s: %s\n",
-      hierro::to_string(finish_status.error().code),
-      finish_status.error().message.c_str()
-    );
-    ura::UraServer::get_instance()->destroy();
-    if (
-      finish_status.error().code == hierro::Code::Unsupported
-      || finish_status.error().code == hierro::Code::DeviceError
-      || finish_status.error().code == hierro::Code::NotFound
-    ) {
-      return 77;
-    }
+  if (ura::WorldContext::bound()) {
+    fprintf(stderr, "WorldContext leaked after App destruction\n");
     return 1;
   }
 
-  auto status = app.run();
-  if (!status) {
-    fprintf(
-      stderr,
-      "plugin run failed: %s: %s\n",
-      hierro::to_string(status.error().code),
-      status.error().message.c_str()
-    );
-    ura::UraServer::get_instance()->destroy();
+  auto second = run_app(false);
+  if (second != 0)
+    return second;
+
+  if (ura::WorldContext::bound()) {
+    fprintf(stderr, "WorldContext leaked after second App destruction\n");
     return 1;
   }
-
-  bool ok = app.has_plugin<ura::CorePlugin>()
-    && app.has_plugin<ura::WaylandPlugin>()
-    && app.has_plugin<ura::HierroRenderPlugin>()
-    && app.has_plugin<ura::ScenePlugin>() && app.has_plugin<ura::ShellPlugin>()
-    && app.has_plugin<ura::SeatPlugin>() && app.has_plugin<ura::IpcPlugin>()
-    && app.has_plugin<ura::LuaPlugin>() && app.has_plugin<StopPlugin>();
-  if (!ok) {
-    fprintf(stderr, "default plugin set is incomplete\n");
-    ura::UraServer::get_instance()->destroy();
-    return 1;
-  }
-
-  ura::UraServer::get_instance()->destroy();
   return 0;
 }

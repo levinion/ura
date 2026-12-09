@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/entity.hpp"
-#include "core/server.hpp"
 #include "scene/components.hpp"
 #include "wlr_fwd.hpp"
 #include "util/rect.hpp"
@@ -133,8 +132,7 @@ private:
 
   template<typename T>
   std::optional<T> get_userdata(std::string_view name) const {
-    auto server = UraServer::get_instance();
-    return server->entities->get_userdata<T>(this->id(), name);
+    return entity_registry().get_userdata<T>(this->id(), name);
   }
 };
 

@@ -9,7 +9,10 @@
 #include "seat/cursor.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
-#include "core/server.hpp"
+#include "seat/seat_state.hpp"
+#include "wayland_state.hpp"
+#include "render_state.hpp"
+#include "core/entity.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
@@ -72,8 +75,7 @@ namespace {
 
     auto* buffer = surface->buffer->source ? surface->buffer->source
                                            : &surface->buffer->base;
-    auto* server = UraServer::get_instance();
-    auto* texture = wlr_texture_from_buffer(server->renderer, buffer);
+    auto* texture = wlr_texture_from_buffer(render_state().renderer, buffer);
     if (!texture)
       return;
 
@@ -291,20 +293,20 @@ void UraView::schedule_animation_frame() {
 }
 
 UraOutput* UraView::current_output() {
-  auto server = UraServer::get_instance();
-  auto [px, py] = server->seat->cursor->position();
-  auto output = wlr_output_layout_output_at(server->output_layout, px, py);
+  auto [px, py] = seat_state().seat->cursor->position();
+  auto output =
+    wlr_output_layout_output_at(wayland_state().output_layout, px, py);
   if (!output) {
     double x, y;
     wlr_output_layout_closest_point(
-      server->output_layout,
+      wayland_state().output_layout,
       nullptr,
       px,
       py,
       &x,
       &y
     );
-    output = wlr_output_layout_output_at(server->output_layout, x, y);
+    output = wlr_output_layout_output_at(wayland_state().output_layout, x, y);
   }
   return output ? UraOutput::from(output) : nullptr;
 }
@@ -316,14 +318,11 @@ UraOutput* UraView::get_output_by_name(std::string_view name) {
 }
 
 std::optional<UraClient> UraView::foreground_client() {
-  auto server = UraServer::get_instance();
-  auto [x, y] = server->seat->cursor->position();
+  auto [x, y] = seat_state().seat->cursor->position();
   return this->client_at(x, y);
 }
 
 std::optional<UraClient> UraView::client_at(double lx, double ly) {
-  auto server = UraServer::get_instance();
-
   auto make_client =
     [](wlr_surface* surface, double sx, double sy) -> std::optional<UraClient> {
     if (!surface)
@@ -342,7 +341,7 @@ std::optional<UraClient> UraView::client_at(double lx, double ly) {
 
     auto role = this->scene->role_of(*entity);
     auto is_lock = role == SceneRole::SessionLock;
-    if (server->seat->locked != is_lock)
+    if (seat_state().seat->locked != is_lock)
       continue;
 
     auto* node = this->scene->try_get<SceneNode>(*entity);
@@ -363,7 +362,7 @@ std::optional<UraClient> UraView::client_at(double lx, double ly) {
       : 1.0;
 
     if (role == SceneRole::Toplevel) {
-      auto* toplevel = server->entities->toplevel(*entity);
+      auto* toplevel = entity_registry().toplevel(*entity);
       if (!toplevel || !toplevel->mapped())
         continue;
 
@@ -371,7 +370,7 @@ std::optional<UraClient> UraView::client_at(double lx, double ly) {
       auto local_y = (ly - bounds.y) / scale_y;
 
       // Input method popups sit above the regular xdg surface tree.
-      auto* text_input = server->seat->text_input.get();
+      auto* text_input = seat_state().seat->text_input.get();
       for (auto popup = text_input->popups.rbegin();
            popup != text_input->popups.rend();
            ++popup) {
@@ -403,7 +402,7 @@ std::optional<UraClient> UraView::client_at(double lx, double ly) {
       if (surface)
         return make_client(surface, sx, sy);
     } else if (role == SceneRole::LayerShell) {
-      auto* layer_shell = server->entities->layer_shell(*entity);
+      auto* layer_shell = entity_registry().layer_shell(*entity);
       if (!layer_shell || !layer_shell->layer_surface->surface->mapped)
         continue;
 
@@ -417,7 +416,7 @@ std::optional<UraClient> UraView::client_at(double lx, double ly) {
       if (surface)
         return make_client(surface, sx, sy);
     } else if (role == SceneRole::SessionLock) {
-      auto* session_lock = server->entities->session_lock(*entity);
+      auto* session_lock = entity_registry().session_lock(*entity);
       if (!session_lock || !session_lock->surface->surface->mapped)
         continue;
 
