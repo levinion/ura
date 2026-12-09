@@ -39,10 +39,12 @@ Build dependencies include:
 - cargo (optional, for `ura-shell`)
 - make (optional wrapper)
 
-[Hierro](https://github.com/levinion/hierro) and sol2 are fetched with CMake
-`FetchContent` when they are not installed system-wide. To build against a
-local checkout, pass `-DFETCHCONTENT_SOURCE_DIR_HIERRO=/path/to/hierro` (and
-the corresponding `SOL2` variable when needed).
+[Hierro](https://github.com/levinion/hierro) and sol2 are managed with
+[CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) and fetched when they are
+not installed system-wide. Set `CPM_SOURCE_CACHE` to share downloaded sources
+between build trees. To build against a local hierro checkout, pass
+`-DCPM_hierro_SOURCE=/path/to/hierro` (and the corresponding
+`CPM_sol2_SOURCE` when needed).
 
 ```shell
 git clone https://github.com/levinion/ura.git

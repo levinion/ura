@@ -21,7 +21,7 @@ setup:
 test: build
 	$(CTEST) --test-dir "$(BUILD_DIR)" --output-on-failure
 
-install: setup
+install: build
 	DESTDIR="$(DESTDIR)" $(CMAKE) --install "$(BUILD_DIR)"
 
 clean:

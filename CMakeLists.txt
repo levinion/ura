@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(ura VERSION 0.3.3 LANGUAGES C CXX)
 
-include(FetchContent)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake)
 
 # Match the Meson installation layout: binaries and data under /usr, system
 # configuration under /etc even when the install prefix is /usr.
@@ -83,18 +83,19 @@ else()
   if(TARGET PkgConfig::SOL2)
     set(URA_SOL2_TARGET PkgConfig::SOL2)
   else()
-    set(SOL2_TESTS OFF CACHE BOOL "" FORCE)
-    set(SOL2_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(SOL2_INTEROP_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(SOL2_DOCS OFF CACHE BOOL "" FORCE)
-    set(SOL2_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(
-      sol2
-      GIT_REPOSITORY https://github.com/ThePhD/sol2.git
+    CPMFindPackage(
+      NAME sol2
+      GITHUB_REPOSITORY ThePhD/sol2
       GIT_TAG c1f95a773c6f8f4fde8ca3efe872e7286afe4444
       GIT_SHALLOW TRUE
+      EXCLUDE_FROM_ALL YES
+      OPTIONS
+        "SOL2_TESTS OFF"
+        "SOL2_EXAMPLES OFF"
+        "SOL2_INTEROP_EXAMPLES OFF"
+        "SOL2_DOCS OFF"
+        "SOL2_ENABLE_INSTALL OFF"
     )
-    FetchContent_MakeAvailable(sol2)
     set(URA_SOL2_TARGET sol2::sol2)
   endif()
 endif()
@@ -103,38 +104,21 @@ pkg_check_modules(HIERRO_NATIVE QUIET IMPORTED_TARGET hierro-native)
 if(HIERRO_NATIVE_FOUND)
   set(URA_HIERRO_TARGETS PkgConfig::HIERRO_NATIVE)
 else()
-  find_package(hierro CONFIG QUIET)
-  if(TARGET hierro_vulkan_native AND TARGET hierro)
-    set(URA_HIERRO_TARGETS hierro_vulkan_native hierro)
-  else()
-    set(HIERRO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(HIERRO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(HIERRO_BUILD_SCENE OFF CACHE BOOL "" FORCE)
-    set(HIERRO_BUILD_DEBUG_UI OFF CACHE BOOL "" FORCE)
-    set(HIERRO_BUILD_AUDIO OFF CACHE BOOL "" FORCE)
-    set(HIERRO_BUILD_PHYSICS2D OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(
-      hierro
-      GIT_REPOSITORY https://github.com/levinion/hierro.git
-      GIT_TAG main
-      GIT_SHALLOW TRUE
-    )
-    FetchContent_GetProperties(hierro)
-    if(NOT hierro_POPULATED)
-      if(POLICY CMP0169)
-        cmake_policy(PUSH)
-        cmake_policy(SET CMP0169 OLD)
-      endif()
-      FetchContent_Populate(hierro)
-      if(POLICY CMP0169)
-        cmake_policy(POP)
-      endif()
-    endif()
-    # EXCLUDE_FROM_ALL keeps hierro's own install rules out of ura's install
-    # tree while still building the linked targets as dependencies.
-    add_subdirectory(${hierro_SOURCE_DIR} ${hierro_BINARY_DIR} EXCLUDE_FROM_ALL)
-    set(URA_HIERRO_TARGETS hierro_vulkan_native hierro)
-  endif()
+  CPMFindPackage(
+    NAME hierro
+    GITHUB_REPOSITORY levinion/hierro
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+    EXCLUDE_FROM_ALL YES
+    OPTIONS
+      "HIERRO_BUILD_TESTS OFF"
+      "HIERRO_BUILD_EXAMPLES OFF"
+      "HIERRO_BUILD_SCENE OFF"
+      "HIERRO_BUILD_DEBUG_UI OFF"
+      "HIERRO_BUILD_AUDIO OFF"
+      "HIERRO_BUILD_PHYSICS2D OFF"
+  )
+  set(URA_HIERRO_TARGETS hierro_vulkan_native hierro)
 endif()
 
 set(URA_LINK_LIBRARIES
