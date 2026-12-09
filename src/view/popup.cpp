@@ -10,7 +10,7 @@
 #include "core/wlr_headers.hpp"
 #include "scene/scene.hpp"
 #include "view/client.hpp"
-#include "render/frame_plugin.hpp"
+#include "render/plugin.hpp"
 #include "view/layer_shell.hpp"
 #include "view/output.hpp"
 #include "view/session_lock.hpp"

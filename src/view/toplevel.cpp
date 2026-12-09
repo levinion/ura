@@ -22,7 +22,7 @@
 #include "seat/text_input.hpp"
 #include "lua/lua.hpp"
 #include "view/frozen_surface_store.hpp"
-#include "render/frame_plugin.hpp"
+#include "render/plugin.hpp"
 #include "view/surface_extensions.hpp"
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"

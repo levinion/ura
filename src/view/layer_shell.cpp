@@ -12,7 +12,7 @@
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
 #include "seat/seat.hpp"
-#include "render/frame_plugin.hpp"
+#include "render/plugin.hpp"
 #include "view/output.hpp"
 #include "view/surface_extensions.hpp"
 #include "view/client.hpp"

@@ -100,13 +100,6 @@ public:
   std::vector<hierro::PluginId> requires_plugins() const override;
 };
 
-class HierroRenderPlugin final: public hierro::Plugin {
-public:
-  std::string_view name() const override;
-  hierro::Status build(hierro::App& app) override;
-  std::vector<hierro::PluginId> requires_plugins() const override;
-};
-
 class ScenePlugin final: public hierro::Plugin {
 public:
   std::string_view name() const override;

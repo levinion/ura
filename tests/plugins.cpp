@@ -4,8 +4,8 @@
 #include <sys/stat.h>
 
 #include "core/app.hpp"
-#include "render/frame_plugin.hpp"
-#include "render/frame_plan.hpp"
+#include "render/plugin.hpp"
+#include "render/plan.hpp"
 
 #include <hierro/core/app.hpp>
 
@@ -16,7 +16,7 @@
 #include "core/world_context.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/components.hpp"
-#include "render/frame_profiler.hpp"
+#include "render/profiler.hpp"
 #include "scene/scene.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/layer_shell.hpp"

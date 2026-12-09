@@ -1,6 +1,6 @@
 #include "view/protocols.hpp"
 #include "core/wlr_headers.hpp"
-#include "render/frame_plugin.hpp"
+#include "render/plugin.hpp"
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
 #include "view/toplevel.hpp"

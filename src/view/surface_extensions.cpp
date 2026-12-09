@@ -3,7 +3,7 @@
 
 #include <cmath>
 
-#include "render/frame_planner.hpp"
+#include "render/planner.hpp"
 #include "core/wlr_headers.hpp"
 #include "view/protocols.hpp"
 #include "scene/components.hpp"

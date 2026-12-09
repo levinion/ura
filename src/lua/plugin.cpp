@@ -1,4 +1,4 @@
-#include "render/frame_plugin.hpp"
+#include "render/plugin.hpp"
 #include "core/app.hpp"
 
 #include "lua/lua.hpp"

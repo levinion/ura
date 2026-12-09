@@ -5,7 +5,7 @@
 
 #include <hierro/core/log.hpp>
 
-#include "render/frame_plugin.hpp"
+#include "render/plugin.hpp"
 
 namespace ura {
 

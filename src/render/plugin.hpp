@@ -3,13 +3,13 @@
 #include <string_view>
 #include <vector>
 
+#include <entt/entt.hpp>
 #include <hierro/core/app.hpp>
 #include <hierro/core/plugin.hpp>
 
-#include <entt/entt.hpp>
-
-#include "util/rect.hpp"
+#include "core/app.hpp"
 #include "core/wlr_fwd.hpp"
+#include "util/rect.hpp"
 
 namespace ura {
 
@@ -23,6 +23,13 @@ void schedule_visual_change(
 );
 void wake_outputs(hierro::World& world);
 void drain_output_frame_requests(hierro::World& world);
+
+class HierroRenderPlugin final: public hierro::Plugin {
+public:
+  std::string_view name() const override;
+  hierro::Status build(hierro::App& app) override;
+  std::vector<hierro::PluginId> requires_plugins() const override;
+};
 
 class FramePlugin final: public hierro::Plugin {
 public:

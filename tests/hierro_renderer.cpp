@@ -5,7 +5,7 @@
 #include <unistd.h>
 
 #include "render/renderer.hpp"
-#include "render/frame_renderer.hpp"
+#include "render/compositor.hpp"
 #include "core/wlr_headers.hpp"
 
 extern "C" {

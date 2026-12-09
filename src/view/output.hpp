@@ -18,7 +18,7 @@ extern "C" {
 
 #include "core/entity.hpp"
 #include "core/world_context.hpp"
-#include "render/frame_plan.hpp"
+#include "render/plan.hpp"
 #include "util/rect.hpp"
 #include "util/rect.hpp"
 #include "scene/components.hpp"

@@ -4,7 +4,7 @@
 #include "scene/animation_system.hpp"
 #include "scene/components.hpp"
 #include "scene/scene.hpp"
-#include "render/frame_plugin.hpp"
+#include "render/plugin.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/layer_shell.hpp"
 #include "view/output.hpp"

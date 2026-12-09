@@ -1,4 +1,4 @@
-#include "render/frame_planner.hpp"
+#include "render/planner.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -238,7 +238,7 @@ file(GLOB_RECURSE URA_RENDER_SOURCES CONFIGURE_DEPENDS
   ${CMAKE_CURRENT_SOURCE_DIR}/src/render/*.cpp
 )
 list(FILTER URA_RENDER_SOURCES EXCLUDE REGEX
-  "/src/render/(render_plugin|frame_plugin)\\.cpp$")
+  "/src/render/plugin\\.cpp$")
 
 set(URA_PLUGIN_SOURCES ${URA_APP_SOURCES})
 list(REMOVE_ITEM URA_PLUGIN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)

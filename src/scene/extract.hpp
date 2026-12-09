@@ -2,7 +2,7 @@
 
 #include <hierro/core/world.hpp>
 
-#include "render/frame_plan.hpp"
+#include "render/plan.hpp"
 #include "scene/scene.hpp"
 
 namespace ura {

@@ -1,5 +1,5 @@
 #include "core/wlr.hpp"
-#include "render/frame_renderer.hpp"
+#include "render/compositor.hpp"
 #include "render/bridge/internal.hpp"
 #include "render/renderer.hpp"
 

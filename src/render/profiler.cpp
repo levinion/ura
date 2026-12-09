@@ -1,4 +1,4 @@
-#include "render/frame_profiler.hpp"
+#include "render/profiler.hpp"
 #include "core/log.hpp"
 
 #include <cstdlib>
