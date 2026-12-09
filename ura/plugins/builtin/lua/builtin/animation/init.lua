@@ -126,29 +126,6 @@ function M.resolve(name, event, fallback_enabled)
   return spec
 end
 
-local function apply_effect(win, spec)
-  local effect = spec.effect
-  if type(effect) == "string" then
-    effect = ura.render.effect.get(effect)
-  end
-  if type(effect) ~= "table" or not effect.id then
-    return
-  end
-  pcall(function()
-    win:set_effect(effect, spec.effect_uniforms or {})
-  end)
-end
-
-local function animate_uniforms(win, spec)
-  if type(spec.uniforms) ~= "table" then
-    return
-  end
-  win:animate_effect_uniforms(spec.uniforms, {
-    duration = spec.duration,
-    easing = spec.easing,
-  })
-end
-
 ura.animation = M
 
 --- Install the optional open/close hook wiring. Definitions are still
@@ -170,14 +147,12 @@ function M.setup(opt)
         kind = "window-open",
       }, false)
       if spec.enabled and (spec.duration or 0) > 0 then
-        apply_effect(win, spec)
         ura.api.animate_window_open(
           event.id,
           spec.duration,
           spec.easing,
           spec
         )
-        animate_uniforms(win, spec)
       end
     end, { ns = "builtin.animation", priority = ura.g.priority.slow })
   end
@@ -192,8 +167,6 @@ function M.setup(opt)
         kind = "window-close",
       }, false)
       if spec.enabled and (spec.duration or 0) > 0 then
-        apply_effect(win, spec)
-        animate_uniforms(win, spec)
         ura.api.animate_window_close(
           event.id,
           spec.duration,

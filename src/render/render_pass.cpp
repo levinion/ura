@@ -256,6 +256,39 @@ namespace {
     .add_rect = add_rect_cb,
   };
 
+  wlr_box rotated_box(
+    const wlr_box& box,
+    float rotation,
+    double center_x,
+    double center_y
+  ) {
+    if (rotation == 0.f)
+      return box;
+    auto c = std::cos(rotation);
+    auto s = std::sin(rotation);
+    auto rotate = [&](double x, double y) {
+      auto dx = x - center_x;
+      auto dy = y - center_y;
+      return std::array<double, 2> {
+        center_x + dx * c - dy * s,
+        center_y + dx * s + dy * c,
+      };
+    };
+    auto p0 = rotate(box.x, box.y);
+    auto p1 = rotate(box.x + box.width, box.y);
+    auto p2 = rotate(box.x + box.width, box.y + box.height);
+    auto p3 = rotate(box.x, box.y + box.height);
+    auto left = std::min({ p0[0], p1[0], p2[0], p3[0] });
+    auto top = std::min({ p0[1], p1[1], p2[1], p3[1] });
+    auto right = std::max({ p0[0], p1[0], p2[0], p3[0] });
+    auto bottom = std::max({ p0[1], p1[1], p2[1], p3[1] });
+    int x = static_cast<int>(std::floor(left));
+    int y = static_cast<int>(std::floor(top));
+    int w = static_cast<int>(std::ceil(right)) - x;
+    int h = static_cast<int>(std::ceil(bottom)) - y;
+    return { x, y, w, h };
+  }
+
 } // namespace
 
 RenderPass* RenderPass::try_from(wlr_render_pass* base) {
@@ -265,8 +298,6 @@ RenderPass* RenderPass::try_from(wlr_render_pass* base) {
 }
 
 RenderPass::~RenderPass() {
-  if (this->renderer && this->renderer->effects)
-    this->renderer->effects->release(*this);
   if (this->shm_access && this->buffer)
     wlr_buffer_end_data_ptr_access(this->buffer);
   if (this->signal_timeline)
@@ -425,6 +456,37 @@ void RenderPass::add_rect(const wlr_render_rect_options* options) {
     this->commands.push_back(std::move(command));
 }
 
+void RenderPass::add_rect_rotated(
+  const wlr_render_rect_options* options,
+  float rotation,
+  double center_x,
+  double center_y
+) {
+  auto size = this->commands.size();
+  this->add_rect(options);
+  if (rotation == 0.f || this->commands.size() == size)
+    return;
+  auto& command = this->commands.back();
+  wlr_box box {};
+  wlr_render_rect_options_get_box(options, this->buffer, &box);
+  auto bounds = rotated_box(box, rotation, center_x, center_y);
+  command.instance.transform[0] = static_cast<float>(center_x);
+  command.instance.transform[1] = static_cast<float>(center_y);
+  command.instance.transform[2] = std::cos(rotation);
+  command.instance.transform[3] = std::sin(rotation);
+  command.scissors.clear();
+  append_scissors(
+    command.scissors,
+    bounds.x,
+    bounds.y,
+    bounds.width,
+    bounds.height,
+    options->clip,
+    this->width,
+    this->height
+  );
+}
+
 void RenderPass::add_texture(const wlr_render_texture_options* options) {
   if (!options || !options->texture)
     return;
@@ -532,6 +594,37 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
   this->commands.push_back(std::move(command));
 }
 
+void RenderPass::add_texture_rotated(
+  const wlr_render_texture_options* options,
+  float rotation,
+  double center_x,
+  double center_y
+) {
+  auto size = this->commands.size();
+  this->add_texture(options);
+  if (rotation == 0.f || this->commands.size() == size)
+    return;
+  auto& command = this->commands.back();
+  wlr_box box {};
+  wlr_render_texture_options_get_dst_box(options, &box);
+  auto bounds = rotated_box(box, rotation, center_x, center_y);
+  command.instance.transform[0] = static_cast<float>(center_x);
+  command.instance.transform[1] = static_cast<float>(center_y);
+  command.instance.transform[2] = std::cos(rotation);
+  command.instance.transform[3] = std::sin(rotation);
+  command.scissors.clear();
+  append_scissors(
+    command.scissors,
+    bounds.x,
+    bounds.y,
+    bounds.width,
+    bounds.height,
+    options->clip,
+    this->width,
+    this->height
+  );
+}
+
 bool RenderPass::signal_render_timeline() {
   if (!this->signal_timeline || this->signal_point == 0)
     return true;
@@ -547,9 +640,6 @@ bool RenderPass::submit() {
     return false;
   }
 
-  if (this->renderer->effects)
-    this->renderer->effects->prune();
-
   bool ok = false;
   if (this->target_is_dmabuf)
     ok = this->render_dmabuf();
@@ -561,21 +651,8 @@ bool RenderPass::submit() {
     this->timer->started = false;
   }
 
-  if (this->renderer->effects)
-    this->renderer->effects->release(*this);
   delete this;
   return ok;
-}
-
-hierro::Status RenderPass::record_effects(vk::CommandBuffer command) {
-  if (this->effect_jobs.empty())
-    return hierro::Ok();
-  if (
-    !this->renderer->effects || !this->renderer->effects->record(*this, command)
-  ) {
-    return hierro::Internal("failed to record Lua effect passes");
-  }
-  return hierro::Ok();
 }
 
 bool RenderPass::render_dmabuf() {
@@ -589,14 +666,8 @@ bool RenderPass::render_dmabuf() {
     command.pipeline =
       renderer.pipeline_for(this->target->vk_format, command.blend_none);
 
-  std::vector<WaitPoint> all_waits = this->waits;
-  all_waits.insert(
-    all_waits.end(),
-    this->effect_waits.begin(),
-    this->effect_waits.end()
-  );
   ImportedWaits waits;
-  if (!import_waits(renderer, all_waits, waits))
+  if (!import_waits(renderer, this->waits, waits))
     return false;
 
   auto device = renderer.device();
@@ -638,9 +709,6 @@ bool RenderPass::render_dmabuf() {
   sync.wait_semaphores = waits.infos;
   sync.signal_semaphores = signal_infos;
   sync.wait_idle = false;
-  sync.pre_render = [this](vk::CommandBuffer command) {
-    return this->record_effects(command);
-  };
 
   auto status = hierro::native::vulkan::render_frame_to_external(
     *renderer.engine,
@@ -698,14 +766,8 @@ bool RenderPass::render_shm() {
     command.pipeline =
       renderer.pipeline_for(this->target->vk_format, command.blend_none);
 
-  std::vector<WaitPoint> all_waits = this->waits;
-  all_waits.insert(
-    all_waits.end(),
-    this->effect_waits.begin(),
-    this->effect_waits.end()
-  );
   ImportedWaits waits;
-  if (!import_waits(renderer, all_waits, waits))
+  if (!import_waits(renderer, this->waits, waits))
     return false;
 
   renderer.current_commands = &this->commands;
@@ -726,9 +788,6 @@ bool RenderPass::render_shm() {
   hierro::native::vulkan::ExternalSyncDesc sync;
   sync.wait_semaphores = waits.infos;
   sync.wait_idle = false;
-  sync.pre_render = [this](vk::CommandBuffer command) {
-    return this->record_effects(command);
-  };
 
   auto status = hierro::native::vulkan::render_frame_to_external(
     *renderer.engine,

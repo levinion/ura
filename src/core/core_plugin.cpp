@@ -7,7 +7,6 @@
 #include "core/wlr.hpp"
 #include "core/log.hpp"
 #include "core/app.hpp"
-#include "render/effect_registry.hpp"
 
 namespace ura {
 namespace {
@@ -34,7 +33,6 @@ hierro::Status CorePlugin::build(hierro::App& app) {
   setup_signal();
 
   app.world().ensure_resource<RuntimeState>();
-  app.world().ensure_resource<EffectRegistry>();
 
   // Fetch the reference only after all Core resources have been inserted; the
   // World resource map may relocate its storage during insertion.
@@ -52,11 +50,7 @@ hierro::Status CorePlugin::build(hierro::App& app) {
   app
     .add_system(
       hierro::Stage::Shutdown,
-      [](hierro::World& world) -> hierro::Status {
-        if (auto* effects = world.try_resource<EffectRegistry>())
-          effects->clear();
-        return hierro::Ok();
-      }
+      [](hierro::World& world) -> hierro::Status { return hierro::Ok(); }
     )
     .named("core_clear_state")
     .after_system("scene_shutdown")

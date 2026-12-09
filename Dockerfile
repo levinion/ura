@@ -12,7 +12,7 @@ RUN pacman -Syu --noconfirm \
     && pacman -S --noconfirm \
       git libnotify luajit wlroots0.20 wayland-protocols \
       cmake ninja pkgconf sccache glaze cxxopts entt cargo \
-      vulkan-headers vulkan-icd-loader shaderc
+      vulkan-headers vulkan-icd-loader
 
 USER dev
 

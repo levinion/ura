@@ -58,7 +58,6 @@ void Scene::attach_toplevel(
   registry.emplace_or_replace<WindowTags>(entity, std::move(tags));
   registry.emplace_or_replace<WindowTransition>(entity, WindowTransition {});
   registry.emplace_or_replace<WindowAnimation>(entity, WindowAnimation {});
-  registry.emplace_or_replace<ShaderEffect>(entity, ShaderEffect {});
   registry.emplace_or_replace<DirtyState>(
     entity,
     DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
@@ -97,7 +96,6 @@ void Scene::attach_layer_shell(
   registry.emplace_or_replace<Opacity>(entity, Opacity {});
   registry.emplace_or_replace<WindowTransition>(entity, WindowTransition {});
   registry.emplace_or_replace<WindowAnimation>(entity, WindowAnimation {});
-  registry.emplace_or_replace<ShaderEffect>(entity, ShaderEffect {});
   registry.emplace_or_replace<DirtyState>(
     entity,
     DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
@@ -208,13 +206,6 @@ WindowAnimation& Scene::ensure_window_animation(entt::entity entity) {
   return registry_of(this->world_).emplace<WindowAnimation>(entity);
 }
 
-EffectUniformAnimation&
-Scene::ensure_effect_uniform_animation(entt::entity entity) {
-  if (auto* animation = this->try_get<EffectUniformAnimation>(entity))
-    return *animation;
-  return registry_of(this->world_).emplace<EffectUniformAnimation>(entity);
-}
-
 void Scene::set_layer(entt::entity entity, int layer) {
   auto* current = this->try_get<ZOrder>(entity);
   if (!current || current->layer == layer)
@@ -251,32 +242,6 @@ void Scene::set_opacity(entt::entity entity, float opacity) {
   // outputs.
   this->touch(entity, DirtyFlag::Opacity, false);
   this->notify_visual_dirty(entity, bounds, bounds);
-}
-
-void Scene::set_effect(entt::entity entity, const EffectInstance& effect) {
-  auto* current = this->try_get<ShaderEffect>(entity);
-  if (!current)
-    return;
-  if (current->effect == effect)
-    return;
-  auto* node = this->try_get<SceneNode>(entity);
-  auto bounds = node ? node->bounds : Rect<double> {};
-  auto expand = [&](const PaintOutset& outset) {
-    return Rect<double> {
-      .x = bounds.x - outset.left,
-      .y = bounds.y - outset.top,
-      .width = bounds.width + outset.left + outset.right,
-      .height = bounds.height + outset.top + outset.bottom,
-    };
-  };
-  auto previous_bounds = expand(current->effect.outset);
-  current->effect = effect;
-  auto current_bounds = expand(effect.outset);
-  this->touch(entity, DirtyFlag::Effect, false);
-  if (node)
-    this->notify_visual_dirty(entity, previous_bounds, current_bounds);
-  else
-    this->notify_dirty();
 }
 
 void Scene::set_tags(entt::entity entity, WindowTags&& tags) {

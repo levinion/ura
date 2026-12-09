@@ -33,16 +33,6 @@ namespace {
     return static_cast<int>(std::lround(origin + local * scale));
   }
 
-  const EffectInstance& empty_effect() {
-    static const EffectInstance empty;
-    return empty;
-  }
-
-  const EffectInstance& effect_of(const Scene& scene, entt::entity entity) {
-    auto* effect = scene.try_get<ShaderEffect>(entity);
-    return effect ? effect->effect : empty_effect();
-  }
-
 } // namespace
 
 void RenderSceneExtractor::collect_surface_cb(
@@ -90,7 +80,6 @@ void RenderSceneExtractor::collect_surface_cb(
     .transform = state->transform,
     .opacity = 1.f,
     .seq = state->seq,
-    .effect = context->effect ? *context->effect : empty_effect(),
     .rotation = context->rotation,
     .rotation_center_x = context->rotation_center_x,
     .rotation_center_y = context->rotation_center_y,
@@ -112,8 +101,7 @@ void RenderSceneExtractor::collect_surface_cb(
 void RenderSceneExtractor::emit_toplevel_borders(
   FrameScene& out,
   const Toplevel& toplevel,
-  const SceneNode& node,
-  const EffectInstance& effect
+  const SceneNode& node
 ) {
   auto color = util::hex2rgba(toplevel.border_color);
   if (!color || (*color)[3] <= 0.f)
@@ -135,7 +123,6 @@ void RenderSceneExtractor::emit_toplevel_borders(
         .color = *color,
         .owner = owner,
         .index = index,
-        .effect = effect,
         .rotation = node.rotation,
         .rotation_center_x = node.bounds.x + node.bounds.width / 2.0,
         .rotation_center_y = node.bounds.y + node.bounds.height / 2.0,
@@ -161,7 +148,6 @@ void RenderSceneExtractor::emit_toplevel(
   auto surface_start = out.surfaces.size();
   auto& node = scene.get<SceneNode>(entity);
   auto& content = scene.get<SurfaceContent>(entity);
-  auto& effect = effect_of(scene, entity);
   auto& bounds = node.bounds;
   auto scale_x = content.geometry.width > 0
     ? bounds.width / static_cast<double>(content.geometry.width)
@@ -178,7 +164,6 @@ void RenderSceneExtractor::emit_toplevel(
     .scale_y = scale_y,
     .offset_x = -static_cast<double>(content.geometry.x),
     .offset_y = -static_cast<double>(content.geometry.y),
-    .effect = &effect,
     .rotation = node.rotation,
     .rotation_center_x = bounds.x + bounds.width / 2.0,
     .rotation_center_y = bounds.y + bounds.height / 2.0,
@@ -189,7 +174,7 @@ void RenderSceneExtractor::emit_toplevel(
     collect_surface_cb,
     &context
   );
-  emit_toplevel_borders(out, *toplevel, node, effect);
+  emit_toplevel_borders(out, *toplevel, node);
   wlr_xdg_surface_for_each_popup_surface(
     toplevel->handle->base,
     collect_surface_cb,
@@ -211,7 +196,6 @@ void RenderSceneExtractor::emit_toplevel(
       .scale_y = scale_y,
       .offset_x = static_cast<double>(popup->geometry.x),
       .offset_y = static_cast<double>(popup->geometry.y),
-      .effect = &effect,
       .rotation = node.rotation,
       .rotation_center_x = bounds.x + bounds.width / 2.0,
       .rotation_center_y = bounds.y + bounds.height / 2.0,
@@ -239,7 +223,6 @@ void RenderSceneExtractor::emit_layer_shell(
   auto previous_size = out.surfaces.size();
   auto& node = scene.get<SceneNode>(entity);
   auto& content = scene.get<SurfaceContent>(entity);
-  auto& effect = effect_of(scene, entity);
   auto& bounds = node.bounds;
   auto scale_x = content.geometry.width > 0
     ? bounds.width / static_cast<double>(content.geometry.width)
@@ -253,7 +236,6 @@ void RenderSceneExtractor::emit_layer_shell(
     .bounds_y = bounds.y,
     .scale_x = scale_x,
     .scale_y = scale_y,
-    .effect = &effect,
     .rotation = node.rotation,
     .rotation_center_x = bounds.x + bounds.width / 2.0,
     .rotation_center_y = bounds.y + bounds.height / 2.0,
@@ -289,7 +271,6 @@ void RenderSceneExtractor::emit_session_lock(
     .scene = &out,
     .bounds_x = bounds.x,
     .bounds_y = bounds.y,
-    .effect = nullptr,
   };
   wlr_surface_for_each_surface(
     session_lock->surface->surface,
@@ -316,7 +297,6 @@ void RenderSceneExtractor::emit_frozen(
 
   auto& node = scene.get<SceneNode>(entity);
   auto& content = scene.get<SurfaceContent>(entity);
-  auto& effect = effect_of(scene, entity);
   auto* opacity = scene.try_get<Opacity>(entity);
   auto& bounds = node.bounds;
   auto scale_x = content.geometry.width > 0
@@ -358,7 +338,6 @@ void RenderSceneExtractor::emit_frozen(
         .opacity = frozen.opacity * (opacity ? opacity->value : 1.f),
         .seq = 0,
         .content_id = frozen.content_id,
-        .effect = effect,
         .rotation = node.rotation,
         .rotation_center_x = bounds.x + bounds.width / 2.0,
         .rotation_center_y = bounds.y + bounds.height / 2.0,

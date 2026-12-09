@@ -23,7 +23,7 @@ Runtime dependencies include:
 - [libnotify](https://gitlab.gnome.org/GNOME/libnotify)
 - libinput, GBM, libdrm and pixman
 - gdk-pixbuf
-- [Vulkan](https://www.vulkan.org/) and shaderc
+- [Vulkan](https://www.vulkan.org/)
 - [EnTT](https://github.com/skypjack/entt)
 - [Glaze](https://github.com/stephenberry/glaze)
 - [cxxopts](https://github.com/jarro2783/cxxopts)
@@ -104,8 +104,7 @@ paru/yay -S ura-git
 
 Ura uses the [Hierro](https://github.com/levinion/hierro) Vulkan renderer
 through a native `wlr_renderer` implementation in
-[`src/render`](src/render). The compositor owns effect pipelines,
-output frame planning and damage tracking; Hierro handles Vulkan resources,
+[`src/render`](src/render). The compositor owns output frame planning and damage tracking; Hierro handles Vulkan resources,
 render passes, buffer import and explicit timeline synchronization.
 
 The renderer integration and frame planner tests can be run directly:

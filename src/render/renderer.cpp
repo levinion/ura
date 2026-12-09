@@ -281,8 +281,6 @@ Renderer::~Renderer() {
     delete &buffer;
   });
 
-  this->effects.reset();
-
   this->engine.reset();
 
   wlr_drm_format_set_finish(&this->texture_formats);
@@ -476,12 +474,6 @@ bool Renderer::init(wlr_backend* backend) {
 
   if (!this->import_white_texture()) {
     ura::log::error("Failed to create hierro fallback white texture");
-    return false;
-  }
-
-  this->effects = std::make_unique<EffectManager>(*this);
-  if (!this->effects->init()) {
-    ura::log::error("Failed to initialize hierro effect pipeline");
     return false;
   }
 

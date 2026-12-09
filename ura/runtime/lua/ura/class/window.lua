@@ -262,56 +262,6 @@ function UraWindow:set_opacity(opacity, opt)
   ura.api.animate_window_opacity(self.id, opacity, spec.duration, spec.easing)
 end
 
----@param effect table
----@param uniforms table|nil
----@param options table|nil
-function UraWindow:set_effect(effect, uniforms, options)
-  if type(effect) ~= "table" or not effect.id then
-    error("set_effect expects a pipeline returned by ura.render.effect")
-  end
-  local ok = ura.api.set_window_effect_instance(
-    self.id,
-    effect.id,
-    effect.generation or 1,
-    uniforms or {},
-    options or {}
-  )
-  if not ok then
-    error("failed to apply effect")
-  end
-end
-
----@param name string
----@param from number|table|boolean
----@param to number|table|boolean
----@param opt { duration?: integer, easing?: string|table }|nil
-function UraWindow:animate_effect_uniform(name, from, to, opt)
-  opt = opt or {}
-  ura.api.animate_window_effect_uniform(
-    self.id,
-    name,
-    from,
-    to,
-    opt.duration or 200,
-    opt.easing or "in_out_cubic"
-  )
-end
-
-function UraWindow:clear_effect()
-  ura.api.clear_window_effect(self.id)
-end
----@param uniforms table
----@param opt { duration?: integer, easing?: string|table }|nil
-function UraWindow:animate_effect_uniforms(uniforms, opt)
-  opt = opt or {}
-  for name, spec in pairs(uniforms or {}) do
-    if type(spec) == "table" and spec.from ~= nil and spec.to ~= nil then
-      self:animate_effect_uniform(name, spec.from, spec.to, opt)
-    end
-  end
-end
-
-
 ---@return string|nil
 function UraWindow:border_color()
   return ura.api.get_window_border_color(self.id)

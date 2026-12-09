@@ -12,7 +12,6 @@
 #include <entt/entt.hpp>
 
 #include "util/rect.hpp"
-#include "render/effect.hpp"
 #include <wayland-server-core.h>
 
 #include "core/wlr_fwd.hpp"
@@ -37,13 +36,12 @@ struct FrameSurface {
   // Stable identity for surfaces without a wlr_surface (frozen render
   // targets). Zero means the identity is the wlr_surface pointer.
   uint64_t content_id = 0;
-  EffectInstance effect;
   // Whole-SceneNode rotation in radians, around this point in output-layout
   // coordinates.
   float rotation = 0.f;
   double rotation_center_x = 0.0;
   double rotation_center_y = 0.0;
-  // SceneNode identity used to group multiple surfaces into one effect pass.
+  // SceneNode identity used to group multiple surfaces.
   uint64_t owner = 0;
   // Frame callbacks are completed by a single output only.
   bool primary_output = false;
@@ -61,7 +59,6 @@ struct FrameRect {
   std::array<float, 4> color { { 0.f, 0.f, 0.f, 1.f } };
   uint64_t owner = 0;
   int index = 0;
-  EffectInstance effect;
   float rotation = 0.f;
   double rotation_center_x = 0.0;
   double rotation_center_y = 0.0;
@@ -157,25 +154,6 @@ using RenderRect = FrameRect;
 using RenderOp = FrameOperation;
 using RenderScene = FrameScene;
 
-// Lightweight identity of the effect applied to a surface or rect. The frame
-// planner only compares and damages effects, so it records this stamp instead
-// of deep-copying EffectInstance::uniforms into the previous-frame history.
-struct EffectStamp {
-  EffectHandle handle {};
-  uint64_t version = 0;
-  PaintOutset outset {};
-
-  bool operator==(const EffectStamp&) const = default;
-};
-
-inline EffectStamp make_effect_stamp(const EffectInstance& effect) {
-  return EffectStamp {
-    .handle = effect.pipeline ? effect.pipeline->handle : EffectHandle {},
-    .version = effect.version,
-    .outset = effect.outset,
-  };
-}
-
 struct PreviousSurface {
   wlr_surface* surface = nullptr;
   uint64_t content_id = 0;
@@ -184,7 +162,6 @@ struct PreviousSurface {
   float opacity = 1.f;
   uint32_t seq = 0;
   std::size_t order = 0;
-  EffectStamp effect;
   float rotation = 0.f;
   double rotation_center_x = 0.0;
   double rotation_center_y = 0.0;
@@ -196,7 +173,6 @@ struct PreviousRect {
   uint64_t owner = 0;
   int index = 0;
   std::size_t order = 0;
-  EffectStamp effect;
   float rotation = 0.f;
   double rotation_center_x = 0.0;
   double rotation_center_y = 0.0;

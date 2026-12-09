@@ -32,7 +32,6 @@ private:
     // to the parent window geometry.
     double offset_x = 0.0;
     double offset_y = 0.0;
-    const EffectInstance* effect = nullptr;
     float rotation = 0.f;
     double rotation_center_x = 0.0;
     double rotation_center_y = 0.0;
@@ -51,8 +50,7 @@ private:
   void emit_toplevel_borders(
     FrameScene& out,
     const Toplevel& toplevel,
-    const SceneNode& node,
-    const EffectInstance& effect
+    const SceneNode& node
   );
   void
   emit_layer_shell(FrameScene& out, const Scene& scene, entt::entity entity);

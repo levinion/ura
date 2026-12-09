@@ -188,7 +188,6 @@ void AnimationSystem::snap(entt::entity entity, const Rect<double>& to) {
 }
 
 void AnimationSystem::cancel(entt::entity entity) {
-  this->cancel_effect_uniforms(entity);
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   if (!animation)
     return;
@@ -196,67 +195,6 @@ void AnimationSystem::cancel(entt::entity entity) {
   animation->carry_opacity = false;
   animation->carry_rotation = false;
   animation->generation++;
-}
-
-void AnimationSystem::animate_effect_uniform(
-  entt::entity entity,
-  const EffectUniformTrack& track,
-  AnimationTimePoint now
-) {
-  if (
-    track.type == EffectUniformType::Int
-    || track.type == EffectUniformType::Bool
-  )
-    return;
-
-  auto& animation = this->scene.ensure_effect_uniform_animation(entity);
-  std::erase_if(animation.tracks, [&](const EffectUniformTrack& candidate) {
-    return candidate.name == track.name;
-  });
-
-  auto next = track;
-  next.start = now;
-  if (
-    next.options.duration <= std::chrono::milliseconds::zero()
-    || next.from == next.to
-  ) {
-    this->apply_effect_uniform(entity, next, next.to);
-    return;
-  }
-
-  if (!this->apply_effect_uniform(entity, next, next.from))
-    return;
-  animation.tracks.push_back(std::move(next));
-}
-
-void AnimationSystem::cancel_effect_uniforms(entt::entity entity) {
-  auto* animation = this->scene.try_get<EffectUniformAnimation>(entity);
-  if (!animation)
-    return;
-  animation->tracks.clear();
-}
-
-bool AnimationSystem::apply_effect_uniform(
-  entt::entity entity,
-  const EffectUniformTrack& track,
-  const std::array<float, 4>& values
-) {
-  auto* shader_effect = this->scene.try_get<ShaderEffect>(entity);
-  if (!shader_effect || !shader_effect->effect.active())
-    return false;
-
-  auto effect = shader_effect->effect;
-  if (track.slot >= effect.uniforms.size())
-    return false;
-  auto& uniform = effect.uniforms[track.slot];
-  if (uniform.type != track.type)
-    return false;
-  if (uniform.values == values)
-    return true;
-  uniform.values = values;
-  effect.version++;
-  this->scene.set_effect(entity, effect);
-  return true;
 }
 
 bool AnimationSystem::running(entt::entity entity) const {
@@ -299,12 +237,6 @@ bool AnimationSystem::has_active() const {
   auto animations = registry.view<WindowAnimation>();
   for (auto [entity, animation] : animations.each()) {
     if (animation.running)
-      return true;
-  }
-
-  auto effect_animations = registry.view<EffectUniformAnimation>();
-  for (auto [entity, animation] : effect_animations.each()) {
-    if (!animation.tracks.empty())
       return true;
   }
 
@@ -395,54 +327,6 @@ bool AnimationSystem::tick(AnimationTimePoint now) {
         this->scene.world().send_event(
           CloseAnimationFinishedEvent { .entity = entity }
         );
-      }
-    }
-  }
-
-  auto effect_animations = registry.view<EffectUniformAnimation>();
-  for (auto [entity, animation] : effect_animations.each()) {
-    for (auto it = animation.tracks.begin(); it != animation.tracks.end();) {
-      auto& track = *it;
-      if (!track.running) {
-        it = animation.tracks.erase(it);
-        continue;
-      }
-
-      auto duration =
-        std::chrono::duration_cast<AnimationDuration>(track.options.duration);
-      double progress = 1.0;
-      if (duration > AnimationDuration::zero()) {
-        auto elapsed = now - track.start;
-        progress = std::clamp(
-          static_cast<double>(elapsed.count())
-            / static_cast<double>(duration.count()),
-          0.0,
-          1.0
-        );
-      }
-
-      auto eased = static_cast<double>(track.options.easing.sample(progress));
-      auto values = track.from;
-      auto count = track.type == EffectUniformType::Vec4 ? 4
-        : track.type == EffectUniformType::Vec3          ? 3
-        : track.type == EffectUniformType::Vec2          ? 2
-                                                         : 1;
-      for (int i = 0; i < count; ++i) {
-        values[i] = static_cast<float>(
-          track.from[i] + (track.to[i] - track.from[i]) * eased
-        );
-      }
-
-      if (!this->apply_effect_uniform(entity, track, values)) {
-        it = animation.tracks.erase(it);
-        continue;
-      }
-      changed = true;
-
-      if (progress >= 1.0) {
-        it = animation.tracks.erase(it);
-      } else {
-        ++it;
       }
     }
   }

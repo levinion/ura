@@ -239,23 +239,10 @@ void Toplevel::destroy() {
     );
     registry.emplace_or_replace<ZOrder>(ghost, this->z_order());
     registry.emplace_or_replace<Opacity>(ghost, this->opacity());
-    registry.emplace_or_replace<ShaderEffect>(
-      ghost,
-      ShaderEffect { .effect = this->effect() }
-    );
     registry.emplace_or_replace<RenderTarget>(
       ghost,
       RenderTarget { .resource = close_target }
     );
-    if (
-      auto* effect_animation =
-        registry.try_get<EffectUniformAnimation>(this->entity)
-    ) {
-      registry.emplace_or_replace<EffectUniformAnimation>(
-        ghost,
-        *effect_animation
-      );
-    }
     registry.emplace_or_replace<WindowTransition>(ghost, WindowTransition {});
     registry.emplace_or_replace<WindowAnimation>(ghost, WindowAnimation {});
     scene.invalidate();
@@ -1366,14 +1353,6 @@ void Toplevel::set_opacity(float opacity) {
   this->scene_model().set_opacity(this->entity, opacity);
 }
 
-const EffectInstance& Toplevel::effect() {
-  return this->scene_model().get<ShaderEffect>(this->entity).effect;
-}
-
-void Toplevel::set_effect(const EffectInstance& effect) {
-  this->scene_model().set_effect(this->entity, effect);
-}
-
 unsigned int Toplevel::border_width() const {
   return this->get_userdata<unsigned int>("border_width").value_or(1);
 }
@@ -1625,18 +1604,6 @@ namespace toplevel {
 
   void set_opacity(hierro::World& world, entt::entity entity, float opacity) {
     registry_of(world).get<Toplevel>(entity).set_opacity(opacity);
-  }
-
-  const EffectInstance& effect(hierro::World& world, entt::entity entity) {
-    return registry_of(world).get<Toplevel>(entity).effect();
-  }
-
-  void set_effect(
-    hierro::World& world,
-    entt::entity entity,
-    const EffectInstance& value
-  ) {
-    registry_of(world).get<Toplevel>(entity).set_effect(value);
   }
 
   unsigned int border_width(hierro::World& world, entt::entity entity) {

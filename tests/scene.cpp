@@ -205,33 +205,16 @@ bool test_components_and_dirty_state() {
     ura::Rect<double> { .width = 20, .height = 30 }
   );
   scene.set_layer(entity, ura::SceneLayer::Top);
-  auto pipeline = std::make_shared<ura::EffectPipeline>();
-  pipeline->handle = ura::EffectHandle { .id = 300, .generation = 1 };
-  pipeline->max_outset = { .left = 4, .top = 4, .right = 4, .bottom = 4 };
-  scene.set_effect(
-    entity,
-    ura::EffectInstance {
-      .pipeline = pipeline,
-      .version = 1,
-      .outset = pipeline->max_outset,
-      .uniforms = {},
-    }
-  );
-
   auto& opacity = scene.get<ura::Opacity>(entity);
   auto& tags = scene.get<ura::WindowTags>(entity);
   auto& z_order = scene.get<ura::ZOrder>(entity);
 
   auto layout_flag =
     dirty.flags & static_cast<uint32_t>(ura::DirtyFlag::Layout);
-  auto effect_flag =
-    dirty.flags & static_cast<uint32_t>(ura::DirtyFlag::Effect);
-  auto& snapshot = scene.get<ura::ShaderEffect>(entity).effect;
   auto& order = scene.ordered_entities();
   return opacity.value == 1.f && tags.contains(tag("gamma"))
     && !tags.contains(tag("alpha")) && z_order.layer == ura::SceneLayer::Top
-    && layout_flag != 0 && effect_flag != 0 && order.size() == 1
-    && order[0] == entity && snapshot.active() && snapshot.pipeline == pipeline;
+    && layout_flag != 0 && order.size() == 1 && order[0] == entity;
 }
 
 bool test_rotation_hit_test() {

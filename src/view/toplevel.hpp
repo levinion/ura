@@ -123,8 +123,6 @@ public:
   void set_tags(std::vector<Tag>&& tags);
   bool is_tag_matched();
   void set_opacity(float opacity);
-  const EffectInstance& effect();
-  void set_effect(const EffectInstance& effect);
 
   unsigned int border_width() const;
   std::string border_color = "#00000000";
@@ -265,12 +263,6 @@ namespace toplevel {
   set_tags(hierro::World& world, entt::entity entity, std::vector<Tag>&& tags);
   bool is_tag_matched(hierro::World& world, entt::entity entity);
   void set_opacity(hierro::World& world, entt::entity entity, float opacity);
-  const EffectInstance& effect(hierro::World& world, entt::entity entity);
-  void set_effect(
-    hierro::World& world,
-    entt::entity entity,
-    const EffectInstance& effect
-  );
   unsigned int border_width(hierro::World& world, entt::entity entity);
   void set_border_color(
     hierro::World& world,

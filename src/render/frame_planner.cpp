@@ -69,7 +69,7 @@ namespace {
       surface.rotation_center_x,
       surface.rotation_center_y
     );
-    return surface.effect.outset.apply(box);
+    return box;
   }
 
   void append_surface(FramePlan& plan, FrameSurface surface) {
@@ -150,7 +150,6 @@ FramePlan build_frame_plan(
         source.rotation_center_x,
         source.rotation_center_y
       );
-      cull_box = source.effect.outset.apply(cull_box);
       wlr_box intersection;
       if (!wlr_box_intersection(&intersection, &cull_box, &plan.logical_box))
         continue;
@@ -195,7 +194,6 @@ FramePlan build_frame_plan(
         .opacity = surface.opacity,
         .seq = surface.seq,
         .order = i,
-        .effect = make_effect_stamp(surface.effect),
         .rotation = surface.rotation,
         .rotation_center_x = surface.rotation_center_x,
         .rotation_center_y = surface.rotation_center_y,
@@ -219,7 +217,6 @@ FramePlan build_frame_plan(
         .owner = rect.owner,
         .index = rect.index,
         .order = i,
-        .effect = make_effect_stamp(rect.effect),
         .rotation = rect.rotation,
         .rotation_center_x = rect.rotation_center_x,
         .rotation_center_y = rect.rotation_center_y,
@@ -237,12 +234,12 @@ FramePlan build_frame_plan(
       if (current_it == surface_index.end()) {
         add_damage(
           plan,
-          previous.effect.outset.apply(rotated_box(
+          rotated_box(
             previous.dst_box,
             previous.rotation,
             previous.rotation_center_x,
             previous.rotation_center_y
-          ))
+          )
         );
         continue;
       }
@@ -252,20 +249,19 @@ FramePlan build_frame_plan(
       if (
         !same_box(previous.dst_box, surface->dst_box)
         || state.transform != surface->transform
-        || previous.opacity != surface->opacity
-        || previous.effect != make_effect_stamp(surface->effect)
-        || previous.order != order || previous.rotation != surface->rotation
+        || previous.opacity != surface->opacity || previous.order != order
+        || previous.rotation != surface->rotation
         || previous.rotation_center_x != surface->rotation_center_x
         || previous.rotation_center_y != surface->rotation_center_y
       ) {
         add_damage(
           plan,
-          previous.effect.outset.apply(rotated_box(
+          rotated_box(
             previous.dst_box,
             previous.rotation,
             previous.rotation_center_x,
             previous.rotation_center_y
-          ))
+          )
         );
         add_damage(plan, surface_damage_box(*surface));
       }
@@ -284,12 +280,12 @@ FramePlan build_frame_plan(
       if (!existed)
         add_damage(
           plan,
-          surface.effect.outset.apply(rotated_box(
+          rotated_box(
             surface.dst_box,
             surface.rotation,
             surface.rotation_center_x,
             surface.rotation_center_y
-          ))
+          )
         );
     }
 
@@ -301,19 +297,18 @@ FramePlan build_frame_plan(
       if (current_it == current_rects.end()) {
         add_damage(
           plan,
-          previous.effect.outset.apply(rotated_box(
+          rotated_box(
             previous.dst_box,
             previous.rotation,
             previous.rotation_center_x,
             previous.rotation_center_y
-          ))
+          )
         );
         continue;
       }
       if (
         !same_box(previous.dst_box, current_it->dst_box)
         || previous.color != current_it->color
-        || previous.effect != current_it->effect
         || previous.order != current_it->order
         || previous.rotation != current_it->rotation
         || previous.rotation_center_x != current_it->rotation_center_x
@@ -321,21 +316,21 @@ FramePlan build_frame_plan(
       ) {
         add_damage(
           plan,
-          previous.effect.outset.apply(rotated_box(
+          rotated_box(
             previous.dst_box,
             previous.rotation,
             previous.rotation_center_x,
             previous.rotation_center_y
-          ))
+          )
         );
         add_damage(
           plan,
-          current_it->effect.outset.apply(rotated_box(
+          rotated_box(
             current_it->dst_box,
             current_it->rotation,
             current_it->rotation_center_x,
             current_it->rotation_center_y
-          ))
+          )
         );
       }
     }
@@ -350,12 +345,12 @@ FramePlan build_frame_plan(
       if (!existed)
         add_damage(
           plan,
-          rect.effect.outset.apply(rotated_box(
+          rotated_box(
             rect.dst_box,
             rect.rotation,
             rect.rotation_center_x,
             rect.rotation_center_y
-          ))
+          )
         );
     }
   }

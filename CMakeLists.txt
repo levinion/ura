@@ -53,7 +53,6 @@ pkg_check_modules(GBM REQUIRED IMPORTED_TARGET gbm)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 pkg_check_modules(PIXMAN REQUIRED IMPORTED_TARGET pixman-1)
 pkg_check_modules(GDK_PIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
-pkg_check_modules(SHADERC REQUIRED IMPORTED_TARGET shaderc)
 
 find_package(glaze CONFIG QUIET)
 find_path(GLAZE_INCLUDE_DIR glaze/glaze.hpp REQUIRED)
@@ -123,7 +122,6 @@ set(URA_LINK_LIBRARIES
   PkgConfig::LIBDRM
   PkgConfig::PIXMAN
   PkgConfig::GDK_PIXBUF
-  PkgConfig::SHADERC
   ${URA_HIERRO_TARGETS}
   Vulkan::Vulkan
   Threads::Threads

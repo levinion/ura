@@ -44,11 +44,9 @@ public:
   Rect<double> node_bounds(entt::entity entity) const;
   WindowTransition& ensure_window_transition(entt::entity entity);
   WindowAnimation& ensure_window_animation(entt::entity entity);
-  EffectUniformAnimation& ensure_effect_uniform_animation(entt::entity entity);
   void set_layer(entt::entity entity, int layer);
   void set_visible(entt::entity entity, bool visible);
   void set_opacity(entt::entity entity, float opacity);
-  void set_effect(entt::entity entity, const EffectInstance& effect);
   void set_tags(entt::entity entity, WindowTags&& tags);
   void raise(entt::entity entity);
 

@@ -23,7 +23,6 @@
 #include "view/output.hpp"
 #include "view/popup.hpp"
 #include "view/session_lock.hpp"
-#include "render/effect_registry.hpp"
 #include "render/renderer.hpp"
 #include "seat/cursor.hpp"
 #include "seat/keyboard.hpp"
@@ -64,7 +63,6 @@ public:
 
 bool has_default_resources(hierro::World& world) {
   return world.has_resource<ura::RuntimeState>()
-    && world.has_resource<ura::EffectRegistry>()
     && world.has_resource<ura::WaylandState>()
     && world.has_resource<ura::RenderState>()
     && world.has_resource<ura::Scene>()

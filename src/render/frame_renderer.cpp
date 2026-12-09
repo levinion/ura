@@ -1,5 +1,6 @@
 #include "core/wlr.hpp"
 #include "render/frame_renderer.hpp"
+#include "render/internal/renderer.hpp"
 #include "render/renderer.hpp"
 
 #include <cmath>
@@ -194,7 +195,7 @@ namespace {
         return false;
       if (item.opacity != 1.f)
         return false;
-      if (item.effect.active() || item.rotation != 0.f)
+      if (item.rotation != 0.f)
         return false;
       if (
         surface->current.viewport.has_src || surface->current.viewport.has_dst
@@ -328,114 +329,55 @@ namespace {
       };
       wlr_render_pass_add_rect(this->pass, &background);
 
-      for (std::size_t i = 0; i < plan.operations.size();) {
-        auto& operation = plan.operations[i];
+      auto* pass = render::hierro_backend::RenderPass::try_from(this->pass);
+      for (auto& operation : plan.operations) {
         if (operation.kind == FrameOperationKind::Rect) {
-          auto options = this->make_rect_options(plan.rects[operation.index]);
-          wlr_render_pass_add_rect(this->pass, &options);
-          ++i;
-          continue;
-        }
-
-        auto& first = plan.surfaces[operation.index];
-        if (!first.effect.active() && first.rotation == 0.f) {
-          auto options = this->make_texture_options(first);
-          if (options) {
-            wlr_render_pass_add_texture(this->pass, &*options);
-            if (first.surface)
-              wlr_presentation_surface_textured_on_output(
-                first.surface,
-                this->output
-              );
+          auto& rect = plan.rects[operation.index];
+          auto options = this->make_rect_options(rect);
+          if (rect.rotation != 0.f && pass) {
+            wlr_box center {
+              .x = static_cast<int>(std::lround(rect.rotation_center_x)),
+              .y = static_cast<int>(std::lround(rect.rotation_center_y)),
+              .width = 1,
+              .height = 1,
+            };
+            this
+              ->output_box(this->buffer->width, this->buffer->height, &center);
+            pass->add_rect_rotated(&options, rect.rotation, center.x, center.y);
+          } else {
+            wlr_render_pass_add_rect(this->pass, &options);
           }
-          ++i;
           continue;
         }
 
-        i = this->render_effect_group(i);
-      }
-    }
-
-    std::size_t render_effect_group(std::size_t start_index) {
-      auto& first = plan.surfaces[plan.operations[start_index].index];
-      auto capacity = plan.operations.size() - start_index;
-      std::vector<wlr_render_texture_options> group_textures;
-      std::vector<wlr_render_rect_options> group_rects;
-      std::vector<render::EffectGroupItem> group_items;
-      std::vector<const FrameSurface*> group_surfaces;
-      group_textures.reserve(capacity);
-      group_rects.reserve(capacity);
-      group_items.reserve(capacity);
-      group_surfaces.reserve(capacity);
-
-      std::size_t j = start_index;
-      while (j < plan.operations.size()) {
-        auto& next_operation = plan.operations[j];
-        if (next_operation.kind == FrameOperationKind::Rect) {
-          auto& rect = plan.rects[next_operation.index];
-          if (rect.owner != first.owner)
-            break;
-          group_rects.push_back(this->make_rect_options(rect));
-          group_items.push_back(
-            render::EffectGroupItem { .rect = &group_rects.back() }
-          );
-          ++j;
-          continue;
-        }
-
-        auto& item = plan.surfaces[next_operation.index];
-        if (item.owner != first.owner || item.effect != first.effect)
-          break;
+        auto& item = plan.surfaces[operation.index];
         auto options = this->make_texture_options(item);
         if (options) {
-          group_textures.push_back(*options);
-          group_items.push_back(
-            render::EffectGroupItem { .texture = &group_textures.back() }
-          );
-          group_surfaces.push_back(&item);
-        }
-        ++j;
-      }
-
-      if (!group_items.empty()) {
-        wlr_box rotation_center {
-          .x = static_cast<int>(std::lround(first.rotation_center_x)),
-          .y = static_cast<int>(std::lround(first.rotation_center_y)),
-          .width = 1,
-          .height = 1,
-        };
-        this->output_box(
-          this->buffer->width,
-          this->buffer->height,
-          &rotation_center
-        );
-        bool rendered = render::render_pass_add_group_effect(
-          this->pass,
-          group_items.data(),
-          group_items.size(),
-          first.effect,
-          this->output->scale,
-          first.rotation,
-          static_cast<double>(rotation_center.x),
-          static_cast<double>(rotation_center.y)
-        );
-        if (!rendered) {
-          for (auto& item : group_items) {
-            if (item.texture)
-              wlr_render_pass_add_texture(this->pass, item.texture);
-            else if (item.rect)
-              wlr_render_pass_add_rect(this->pass, item.rect);
+          if (item.rotation != 0.f && pass) {
+            wlr_box center {
+              .x = static_cast<int>(std::lround(item.rotation_center_x)),
+              .y = static_cast<int>(std::lround(item.rotation_center_y)),
+              .width = 1,
+              .height = 1,
+            };
+            this
+              ->output_box(this->buffer->width, this->buffer->height, &center);
+            pass->add_texture_rotated(
+              &*options,
+              item.rotation,
+              center.x,
+              center.y
+            );
+          } else {
+            wlr_render_pass_add_texture(this->pass, &*options);
           }
-        }
-        for (auto* item : group_surfaces) {
-          if (item->surface)
+          if (item.surface)
             wlr_presentation_surface_textured_on_output(
-              item->surface,
+              item.surface,
               this->output
             );
         }
       }
-      return j;
     }
 
     std::optional<wlr_render_texture_options>
@@ -444,22 +386,6 @@ namespace {
       this->output_box(this->buffer->width, this->buffer->height, &dst);
 
       wlr_box cull = dst;
-      if (item.rotation == 0.f && item.effect.active()) {
-        auto outset = item.effect.outset;
-        auto scaled = [&](int value) {
-          return static_cast<int>(
-            std::ceil(static_cast<float>(value) * this->output->scale)
-          );
-        };
-        auto left = scaled(outset.left);
-        auto top = scaled(outset.top);
-        auto right = scaled(outset.right);
-        auto bottom = scaled(outset.bottom);
-        cull.x -= left;
-        cull.y -= top;
-        cull.width += left + right;
-        cull.height += top + bottom;
-      }
 
       pixman_region32_t intersection;
       pixman_region32_init(&intersection);

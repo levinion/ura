@@ -25,12 +25,6 @@ add_test(NAME ura-core-entity-userdata COMMAND ura-entity-tests userdata)
 add_test(NAME ura-core-entity-userdata-bridge COMMAND ura-entity-tests userdata-bridge)
 add_test(NAME ura-core-entity-role-components COMMAND ura-entity-tests role-components)
 
-ura_add_test_executable(ura-effect-registry-tests
-  ${URA_TEST_SOURCE_DIR}/effect_registry.cpp
-  ${PROJECT_SOURCE_DIR}/src/render/effect_registry.cpp
-)
-add_test(NAME ura-effect-registry COMMAND ura-effect-registry-tests)
-
 ura_add_test_executable(ura-scene-tests
   ${URA_TEST_SOURCE_DIR}/scene.cpp
   ${PROJECT_SOURCE_DIR}/src/core/entity.cpp
@@ -62,7 +56,6 @@ add_test(NAME ura-animation-opacity COMMAND ura-animation-tests opacity)
 add_test(NAME ura-animation-opacity-retarget COMMAND ura-animation-tests opacity-retarget)
 add_test(NAME ura-animation-transition-move-merge COMMAND ura-animation-tests transition-move-merge)
 add_test(NAME ura-animation-destroy-on-finish COMMAND ura-animation-tests destroy-on-finish)
-add_test(NAME ura-animation-effect-uniform COMMAND ura-animation-tests effect-uniform)
 add_test(NAME ura-animation-rotation COMMAND ura-animation-tests rotation)
 
 ura_add_test_executable(ura-frame-planner-tests

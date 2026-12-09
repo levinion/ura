@@ -403,9 +403,7 @@ void forget_surface(hierro::World& world, wlr_surface* surface) {
     state.notified_scales.erase(surface);
     for (auto& previous : state.previous_surfaces) {
       if (previous.surface == surface)
-        state.orphan_damage.push_back(
-          previous.effect.outset.apply(previous.dst_box)
-        );
+        state.orphan_damage.push_back(previous.dst_box);
     }
     std::erase_if(
       state.previous_surfaces,

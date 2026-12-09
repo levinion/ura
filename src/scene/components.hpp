@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "render/effect.hpp"
 #include "scene/animation.hpp"
 #include "core/wlr_fwd.hpp"
 #include "util/rect.hpp"
@@ -90,10 +89,6 @@ struct RenderTarget {
   uint64_t resource = 0;
 
   bool operator==(const RenderTarget&) const = default;
-};
-
-struct ShaderEffect {
-  EffectInstance effect;
 };
 
 struct Visibility {
@@ -200,24 +195,6 @@ struct WindowAnimation {
   bool destroy_pending = false;
 };
 
-// One scalar/vector uniform ramp. Tracks live outside WindowAnimation so the
-// layout animation and shader parameter animation remain independent.
-struct EffectUniformTrack {
-  std::string name;
-  // Index into EffectInstance::uniforms, resolved when the track is created.
-  std::size_t slot = static_cast<std::size_t>(-1);
-  EffectUniformType type = EffectUniformType::Float;
-  std::array<float, 4> from {};
-  std::array<float, 4> to {};
-  AnimationTimePoint start {};
-  AnimationOptions options;
-  bool running = true;
-};
-
-struct EffectUniformAnimation {
-  std::vector<EffectUniformTrack> tracks;
-};
-
 enum class DirtyFlag : uint32_t {
   None = 0,
   Layout = 1u << 0,
@@ -227,8 +204,7 @@ enum class DirtyFlag : uint32_t {
   Opacity = 1u << 4,
   Tags = 1u << 5,
   Visual = 1u << 6,
-  Effect = 1u << 7,
-  All = (1u << 8) - 1,
+  All = (1u << 7) - 1,
 };
 
 struct DirtyState {
@@ -263,7 +239,7 @@ struct OutputLayoutChangedEvent {};
 // synchronously so a mutation made from a Wayland callback is never lost.
 struct SceneDirtyEvent {};
 
-// A visual-only change (bounds, opacity, effect). It damages the union of the
+// A visual-only change (bounds, opacity). It damages the union of the
 // old and new rectangles instead of rebuilding every output.
 struct VisualBoundsChangedEvent {
   entt::entity entity = entt::null;
