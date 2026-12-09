@@ -1,8 +1,11 @@
 #include "frame/planner.hpp"
 
 #include <algorithm>
-#include <unordered_map>
-#include <unordered_set>
+#include <cmath>
+#include <optional>
+#include <utility>
+#include <vector>
+
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
@@ -91,16 +94,10 @@ namespace {
 
 } // namespace
 
-FramePlanner::OutputState* FramePlanner::prepare_output(entt::entity output) {
-  this->scratches.try_emplace(output);
-  return &this->outputs.try_emplace(output).first->second;
-}
-
-FramePlan FramePlanner::build(
+FramePlan build_frame_plan(
   const OutputFrameState& output,
-  const OutputState& previous,
-  OutputState& next,
-  const FrameScene& scene,
+  OutputCompositorState& state,
+  const RenderScene& scene,
   FramePlan&& reuse
 ) {
   FramePlan plan = std::move(reuse);
@@ -127,18 +124,17 @@ FramePlan FramePlanner::build(
   )
     return plan;
 
-  auto full_redraw = !previous.initialized
-    || !same_box(previous.logical_box, plan.logical_box)
-    || previous.scale != output.scale || previous.transform != output.transform
-    || output.software_cursor
-    || previous.software_cursor != output.software_cursor
-    || output.attach_render_locks > 0 || previous.force_full_redraw;
+  auto full_redraw = !state.initialized
+    || !same_box(state.logical_box, plan.logical_box)
+    || state.scale != output.scale || state.transform != output.transform
+    || output.software_cursor || state.software_cursor != output.software_cursor
+    || output.attach_render_locks > 0 || state.force_full_redraw;
   if (full_redraw) {
     plan.full_redraw = true;
     plan.damage.push_back(plan.logical_box);
   }
 
-  for (auto& box : previous.orphan_damage) add_damage(plan, box);
+  for (auto& box : state.orphan_damage) add_damage(plan, box);
 
   for (auto& operation : scene.operations) {
     if (operation.kind == FrameOperationKind::Surface) {
@@ -182,17 +178,10 @@ FramePlan FramePlanner::build(
     }
   }
 
-  Scratch local_scratch;
-  Scratch* scratch = &local_scratch;
-  if (
-    auto it = this->scratches.find(output.output); it != this->scratches.end()
-  )
-    scratch = &it->second;
-
-  auto& current = scratch->surfaces;
+  auto& current = state.scratch_surfaces;
   current.clear();
   current.reserve(plan.surfaces.size());
-  auto& surface_index = scratch->surface_index;
+  auto& surface_index = state.surface_index;
   surface_index.clear();
   surface_index.reserve(plan.surfaces.size());
   for (std::size_t i = 0; i < plan.surfaces.size(); ++i) {
@@ -218,7 +207,7 @@ FramePlan FramePlanner::build(
     );
   }
 
-  auto& current_rects = scratch->rects;
+  auto& current_rects = state.scratch_rects;
   current_rects.clear();
   current_rects.reserve(plan.rects.size());
   for (std::size_t i = 0; i < plan.rects.size(); ++i) {
@@ -239,7 +228,7 @@ FramePlan FramePlanner::build(
   }
 
   if (!full_redraw) {
-    for (auto& previous : previous.surfaces) {
+    for (auto& previous : state.previous_surfaces) {
       auto identity = surface_identity(previous.surface, previous.content_id);
       auto current_it =
         std::ranges::find_if(surface_index, [&](const auto& entry) {
@@ -262,7 +251,7 @@ FramePlan FramePlanner::build(
       auto order = current_it->second;
       if (
         !same_box(previous.dst_box, surface->dst_box)
-        || previous.transform != surface->transform
+        || state.transform != surface->transform
         || previous.opacity != surface->opacity
         || previous.effect != make_effect_stamp(surface->effect)
         || previous.order != order || previous.rotation != surface->rotation
@@ -286,7 +275,7 @@ FramePlan FramePlanner::build(
 
     for (auto& surface : current) {
       auto existed = std::ranges::any_of(
-        previous.surfaces,
+        state.previous_surfaces,
         [&](const PreviousSurface& previous) {
           return surface_identity(previous.surface, previous.content_id)
             == surface_identity(surface.surface, surface.content_id);
@@ -304,7 +293,7 @@ FramePlan FramePlanner::build(
         );
     }
 
-    for (auto& previous : previous.rects) {
+    for (auto& previous : state.previous_rects) {
       auto current_it =
         std::ranges::find_if(current_rects, [&](const PreviousRect& rect) {
           return rect.owner == previous.owner && rect.index == previous.index;
@@ -352,10 +341,12 @@ FramePlan FramePlanner::build(
     }
 
     for (auto& rect : current_rects) {
-      auto existed =
-        std::ranges::any_of(previous.rects, [&](const PreviousRect& previous) {
+      auto existed = std::ranges::any_of(
+        state.previous_rects,
+        [&](const PreviousRect& previous) {
           return previous.owner == rect.owner && previous.index == rect.index;
-        });
+        }
+      );
       if (!existed)
         add_damage(
           plan,
@@ -369,48 +360,29 @@ FramePlan FramePlanner::build(
     }
   }
 
-  next.entered_surfaces.clear();
-  next.notified_scales.clear();
-  next.orphan_damage.clear();
-  next.initialized = true;
-  next.force_full_redraw = false;
-  next.logical_box = plan.logical_box;
-  next.scale = output.scale;
-  next.transform = output.transform;
-  next.software_cursor = output.software_cursor;
-  std::swap(next.surfaces, current);
-  std::swap(next.rects, current_rects);
   return plan;
 }
 
-void FramePlanner::commit_state(entt::entity output, OutputState&& next) {
-  auto it = this->outputs.find(output);
-  if (it == this->outputs.end())
-    return;
-  auto entered = std::move(it->second.entered_surfaces);
-  auto scales = std::move(it->second.notified_scales);
-  if (
-    auto scratch_it = this->scratches.find(output);
-    scratch_it != this->scratches.end()
-  ) {
-    // Reuse the previous frame's surface/rect buffers for the next build.
-    std::swap(scratch_it->second.surfaces, it->second.surfaces);
-    std::swap(scratch_it->second.rects, it->second.rects);
-  }
-  it->second = std::move(next);
-  it->second.entered_surfaces = std::move(entered);
-  it->second.notified_scales = std::move(scales);
+void commit_frame_state(
+  OutputCompositorState& state,
+  const OutputFrameState& output
+) {
+  std::swap(state.previous_surfaces, state.scratch_surfaces);
+  std::swap(state.previous_rects, state.scratch_rects);
+  state.initialized = true;
+  state.logical_box = output.logical_box;
+  state.scale = output.scale;
+  state.transform = output.transform;
+  state.software_cursor = output.software_cursor;
+  state.force_full_redraw = false;
+  state.damage_dirty = false;
+  state.orphan_damage.clear();
 }
 
-void FramePlanner::abort_frame(entt::entity output) {
-  auto it = this->outputs.find(output);
-  if (it == this->outputs.end())
-    return;
-
-  // Keep the last successfully presented surface history and the protocol
-  // association already announced by finish_plan(). Only force the next plan
-  // to repaint the whole output so a failed frame cannot leave stale pixels.
-  it->second.force_full_redraw = true;
+void abort_frame(OutputCompositorState& state) {
+  // Keep the last successfully presented history. Only force the next plan to
+  // repaint the whole output so a failed frame cannot leave stale pixels.
+  state.force_full_redraw = true;
 }
 
 } // namespace ura

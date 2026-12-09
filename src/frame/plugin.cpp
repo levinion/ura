@@ -2,6 +2,8 @@
 
 #include "frame/extract.hpp"
 #include "frame/plan.hpp"
+#include "frame/planner.hpp"
+#include "frame/profiler.hpp"
 #include "frame/scheduling.hpp"
 #include "plugins/plugins.hpp"
 #include "scene/events.hpp"
@@ -25,6 +27,7 @@ std::vector<hierro::PluginId> FramePlugin::requires_plugins() const {
 hierro::Status FramePlugin::build(hierro::App& app) {
   auto& world = app.world();
   world.register_required<Output, OutputCompositorState>();
+  world.ensure_resource<FrameProfiler>();
 
   app
     .add_system(
@@ -34,7 +37,7 @@ hierro::Status FramePlugin::build(hierro::App& app) {
         bool needs_extract = false;
         for (auto entity : view) {
           auto& state = view.get<OutputCompositorState>(entity);
-          if (state.needs_render && state.scene_dirty) {
+          if ((state.needs_render || state.damage_dirty) && state.scene_dirty) {
             needs_extract = true;
             state.scene_dirty = false;
           }
@@ -52,19 +55,20 @@ hierro::Status FramePlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::PostUpdate,
       [](hierro::World& w) -> hierro::Status {
+        auto& scene = w.ensure_resource<RenderScene>();
         auto view = w.registry().view<Output, OutputCompositorState>();
         for (auto entity : view) {
           auto& state = view.get<OutputCompositorState>(entity);
-          if (!state.needs_render)
+          if (!state.needs_render && !state.damage_dirty)
             continue;
           state.needs_render = false;
-          state.damage_dirty = false;
-          output::commit(w, entity);
+          output::commit(w, entity, scene);
         }
         return hierro::Ok();
       }
     )
-    .named("render_outputs_system");
+    .named("render_outputs_system")
+    .after_system("extract_render_scene_system");
 
   app
     .add_system(

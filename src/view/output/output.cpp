@@ -20,8 +20,8 @@
 #include "frame/renderer.hpp"
 #include "render/render_state.hpp"
 #include "frame/planner.hpp"
+#include "frame/plan.hpp"
 #include "frame/profiler.hpp"
-#include "frame/scheduler.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
 #include "seat/cursor.hpp"
@@ -40,6 +40,42 @@
 
 namespace ura {
 namespace {
+
+  bool has_software_cursor(wlr_output* output) {
+    wlr_output_cursor* cursor;
+    wl_list_for_each(cursor, &output->cursors, link) {
+      if (
+        cursor->enabled && cursor->visible && cursor != output->hardware_cursor
+      )
+        return true;
+    }
+    return false;
+  }
+
+  std::optional<OutputFrameState>
+  make_output_state(hierro::World& world, entt::entity entity) {
+    auto& registry = world.registry();
+    auto* out = registry.try_get<Output>(entity);
+    auto* render = registry.try_get<OutputRenderState>(entity);
+    if (!out || !out->handle || !render)
+      return {};
+    auto geometry = output::logical_geometry(world, entity);
+    if (geometry.width <= 0 || geometry.height <= 0)
+      return {};
+    return OutputFrameState {
+      .output = entity,
+      .native = out->handle,
+      .enabled = out->handle->enabled,
+      .name = out->name,
+      .logical_box = geometry.to_wlr_box(),
+      .scale = out->handle->scale,
+      .transform = out->handle->transform,
+      .software_cursor = has_software_cursor(out->handle),
+      .damage_ring = render->damage_ring.get(),
+      .background_color = out->background_color,
+      .attach_render_locks = out->handle->attach_render_locks,
+    };
+  }
 
   std::vector<entt::entity>
   layer_shells_for_output(hierro::World& world, entt::entity output_entity) {
@@ -373,7 +409,7 @@ namespace output {
     }
     configure_layers(world, entity);
     if (!enabled_geometry)
-      frame_scheduler().invalidate_output(entity);
+      reset_output_compositor(world, entity);
     request_all_output_frames(world, true);
   }
 
@@ -434,7 +470,7 @@ namespace output {
     }
     out->dpms_off = !flag;
     refresh_geometry(world, entity);
-    frame_scheduler().invalidate_output(entity);
+    reset_output_compositor(world, entity);
     request_all_output_frames(world, true);
   }
 
@@ -487,47 +523,62 @@ namespace output {
     }
   }
 
-  void commit(hierro::World& world, entt::entity entity) {
+  void
+  commit(hierro::World& world, entt::entity entity, const RenderScene& scene) {
     auto* out = output_component(world, entity);
-    if (!out || !out->handle)
+    auto* state = world.registry().try_get<OutputCompositorState>(entity);
+    auto* render = world.registry().try_get<OutputRenderState>(entity);
+    if (!out || !out->handle || !state || !render)
       return;
-    auto& scheduler = frame_scheduler();
-    auto& render = world.registry().get<OutputRenderState>(entity);
 
-    if (out->handle->attach_render_locks > 0)
-      scheduler.mark_output_dirty(entity);
-    auto plan = scheduler.take(entity);
+    auto frame_state = make_output_state(world, entity);
+    if (!frame_state || !frame_state->enabled) {
+      reset_output_compositor(world, entity);
+      return;
+    }
+
+    auto start = FrameProfiler::Clock::now();
+    auto plan = build_frame_plan(
+      *frame_state,
+      *state,
+      scene,
+      std::move(state->spare_plan)
+    );
+    auto after_plan = FrameProfiler::Clock::now();
+    finish_frame_plan(world, entity, *frame_state, *state, plan);
+    auto after_merge = FrameProfiler::Clock::now();
+
+    auto* profiler = &frame_profiler();
+    profiler->record_frame(
+      after_merge - after_merge,
+      after_plan - start,
+      after_merge - after_plan,
+      1,
+      scene.items,
+      scene.surfaces.size(),
+      scene.rects.size(),
+      scene.operations.size()
+    );
+
     if (out->handle->attach_render_locks > 0 && !plan.full_redraw) {
       plan.full_redraw = true;
       plan.damage.push_back(plan.logical_box);
     }
-
-    struct RecycleGuard {
-      FrameScheduler* scheduler;
-      entt::entity output;
-      FramePlan* plan;
-
-      ~RecycleGuard() {
-        if (this->scheduler && this->plan)
-          this->scheduler->recycle(this->output, std::move(*this->plan));
-      }
-    } recycle { &scheduler, entity, &plan };
-
-    (void)recycle;
-    plan.retained_buffers = &render.retained_buffers;
-    if (render.render_timeline) {
-      plan.render_timeline = render.render_timeline;
-      plan.render_point = ++render.render_point;
+    plan.retained_buffers = &render->retained_buffers;
+    if (render->render_timeline) {
+      plan.render_timeline = render->render_timeline;
+      plan.render_point = ++render->render_point;
     }
-    auto* profiler = &frame_profiler();
+
     if (plan.logical_box.width <= 0 || plan.logical_box.height <= 0) {
-      scheduler.invalidate_output(entity);
+      reset_output_compositor(world, entity);
       profiler->record_skip();
       profiler->maybe_report();
       return;
     }
     if (!plan.full_redraw && plan.damage.empty()) {
-      scheduler.commit(entity);
+      commit_frame_state(*state, *frame_state);
+      state->spare_plan = std::move(plan);
       profiler->record_skip();
       profiler->maybe_report();
       return;
@@ -546,10 +597,13 @@ namespace output {
     profiler->maybe_report();
     if (!rendered) {
       log::error("Ura frame renderer failed");
-      scheduler.abort_frame(entity);
+      abort_frame(*state);
+      schedule_output_retry(world, entity, *state);
+      state->spare_plan = std::move(plan);
       return;
     }
-    scheduler.commit(entity);
+    cancel_output_retry(*state);
+    commit_frame_state(*state, *frame_state);
 
     timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
@@ -569,6 +623,7 @@ namespace output {
       if (frame_surface.primary_output)
         wlr_surface_send_frame_done(surface, &now);
     }
+    state->spare_plan = std::move(plan);
   }
 
   void destroy(hierro::World& world, entt::entity entity) {
@@ -599,7 +654,7 @@ namespace output {
     save_context(world, entity);
     if (auto* state = world.registry().try_get<OutputRenderState>(entity))
       state->cleanup();
-    frame_scheduler().remove(entity);
+    remove_output_compositor(world, entity);
     wl_listeners().remove(entity_to_userdata(entity));
     if (wayland_state().ext_workspace)
       wayland_state().ext_workspace->refresh();

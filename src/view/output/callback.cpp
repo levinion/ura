@@ -32,7 +32,6 @@ void on_output_frame(wl_listener* listener, void* data) {
   if (auto* state = world().registry().try_get<OutputCompositorState>(entity)) {
     state->needs_render = true;
     state->damage_dirty = true;
-    state->scene_dirty = true;
   }
 }
 

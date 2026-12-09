@@ -41,9 +41,8 @@ ura::FrameSurface surface_at(
 }
 
 bool test_damage_and_commit_state() {
-  ura::FramePlanner planner;
   auto output = fake_output(0x1000);
-  auto* state = planner.prepare_output(output);
+  ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
     .output = output,
@@ -56,28 +55,23 @@ bool test_damage_and_commit_state() {
   world.surfaces.push_back(surface_at(0x2000, 10, 10, 40, 40, 1));
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
 
-  ura::FramePlanner::OutputState next;
-  auto first = planner.build(output_state, *state, next, world);
+  auto first = ura::build_frame_plan(output_state, state, world);
   if (
     !first.full_redraw || first.surfaces.size() != 1 || first.damage.size() != 1
   )
     return false;
-  planner.commit_state(output, std::move(next));
+  ura::commit_frame_state(state, output_state);
 
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState next_idle;
-  auto idle = planner.build(output_state, *state, next_idle, world);
+  auto idle = ura::build_frame_plan(output_state, state, world);
   if (idle.full_redraw || !idle.damage.empty() || idle.surfaces.size() != 1)
     return false;
-  planner.commit_state(output, std::move(next_idle));
+  ura::commit_frame_state(state, output_state);
 
   world.surfaces[0].seq = 2;
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState next_commit;
-  auto committed = planner.build(output_state, *state, next_commit, world);
+  auto committed = ura::build_frame_plan(output_state, state, world);
   if (committed.full_redraw || committed.damage.size() != 1)
     return false;
-  planner.commit_state(output, std::move(next_commit));
+  ura::commit_frame_state(state, output_state);
 
   world.surfaces.push_back(surface_at(0x3000, 200, 200, 40, 40, 1));
   world.operations.push_back({ ura::FrameOperationKind::Surface, 1 });
@@ -85,17 +79,14 @@ bool test_damage_and_commit_state() {
   world.surfaces.back().output_name = "OTHER";
   world.operations.push_back({ ura::FrameOperationKind::Surface, 2 });
 
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState next_filter;
-  auto filtered = planner.build(output_state, *state, next_filter, world);
+  auto filtered = ura::build_frame_plan(output_state, state, world);
   return filtered.surfaces.size() == 1
     && filtered.surfaces[0].surface == world.surfaces[0].surface;
 }
 
 bool test_capture_forces_full_redraw() {
-  ura::FramePlanner planner;
   auto output = fake_output(0x5000);
-  auto* state = planner.prepare_output(output);
+  ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
     .output = output,
@@ -108,30 +99,24 @@ bool test_capture_forces_full_redraw() {
   world.surfaces.push_back(surface_at(0x6000, 10, 10, 40, 40, 1));
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
 
-  ura::FramePlanner::OutputState next;
-  auto first = planner.build(output_state, *state, next, world);
+  auto first = ura::build_frame_plan(output_state, state, world);
   if (!first.full_redraw)
     return false;
-  planner.commit_state(output, std::move(next));
+  ura::commit_frame_state(state, output_state);
 
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState idle_next;
-  auto idle = planner.build(output_state, *state, idle_next, world);
+  auto idle = ura::build_frame_plan(output_state, state, world);
   if (idle.full_redraw || !idle.damage.empty())
     return false;
-  planner.commit_state(output, std::move(idle_next));
+  ura::commit_frame_state(state, output_state);
 
   output_state.attach_render_locks = 1;
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState capture_next;
-  auto capture = planner.build(output_state, *state, capture_next, world);
+  auto capture = ura::build_frame_plan(output_state, state, world);
   return capture.full_redraw && !capture.damage.empty();
 }
 
 bool test_frozen_surface_identity() {
-  ura::FramePlanner planner;
   auto output = fake_output(0x12000);
-  auto* state = planner.prepare_output(output);
+  ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
     .output = output,
@@ -146,26 +131,21 @@ bool test_frozen_surface_identity() {
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
   world.operations.push_back({ ura::FrameOperationKind::Surface, 1 });
 
-  ura::FramePlanner::OutputState next;
-  auto first = planner.build(output_state, *state, next, world);
+  auto first = ura::build_frame_plan(output_state, state, world);
   if (!first.full_redraw || first.surfaces.size() != 2)
     return false;
-  planner.commit_state(output, std::move(next));
+  ura::commit_frame_state(state, output_state);
 
   world.surfaces[1].dst_box.x = 100;
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState moved_next;
-  auto moved = planner.build(output_state, *state, moved_next, world);
+  auto moved = ura::build_frame_plan(output_state, state, world);
   if (moved.full_redraw || moved.damage.empty() || moved.surfaces.size() != 2)
     return false;
-  planner.commit_state(output, std::move(moved_next));
+  ura::commit_frame_state(state, output_state);
 
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState idle_next;
-  auto idle = planner.build(output_state, *state, idle_next, world);
+  auto idle = ura::build_frame_plan(output_state, state, world);
   if (idle.full_redraw || !idle.damage.empty() || idle.surfaces.size() != 2)
     return false;
-  planner.commit_state(output, std::move(idle_next));
+  ura::commit_frame_state(state, output_state);
 
   // Changing an effect invalidates the surface's damage even when its
   // geometry and texture sequence are unchanged.
@@ -178,27 +158,21 @@ bool test_frozen_surface_identity() {
     .outset = pipeline->max_outset,
     .uniforms = {},
   };
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState effect_next;
-  auto effect = planner.build(output_state, *state, effect_next, world);
+  auto effect = ura::build_frame_plan(output_state, state, world);
   if (
     effect.full_redraw || effect.damage.empty() || effect.surfaces.size() != 2
   )
     return false;
-  planner.commit_state(output, std::move(effect_next));
+  ura::commit_frame_state(state, output_state);
 
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState effect_idle_next;
-  auto effect_idle =
-    planner.build(output_state, *state, effect_idle_next, world);
+  auto effect_idle = ura::build_frame_plan(output_state, state, world);
   return !effect_idle.full_redraw && effect_idle.damage.empty()
     && effect_idle.surfaces.size() == 2;
 }
 
 bool test_locked_world_filters_scene_surfaces() {
-  ura::FramePlanner planner;
   auto output = fake_output(0x15000);
-  auto* state = planner.prepare_output(output);
+  ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
     .output = output,
@@ -215,17 +189,15 @@ bool test_locked_world_filters_scene_surfaces() {
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
   world.operations.push_back({ ura::FrameOperationKind::Surface, 1 });
 
-  ura::FramePlanner::OutputState next;
-  auto plan = planner.build(output_state, *state, next, world);
+  auto plan = ura::build_frame_plan(output_state, state, world);
   return plan.full_redraw && plan.surfaces.size() == 1
     && plan.surfaces[0].surface == world.surfaces[1].surface
     && plan.background_color == std::array<float, 4> { { 0.f, 0.f, 0.f, 1.f } };
 }
 
 bool test_rect_damage() {
-  ura::FramePlanner planner;
   auto output = fake_output(0x5000);
-  auto* state = planner.prepare_output(output);
+  ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
     .output = output,
@@ -246,23 +218,19 @@ bool test_rect_damage() {
     }
   );
 
-  ura::FramePlanner::OutputState next;
-  auto first = planner.build(output_state, *state, next, world);
+  auto first = ura::build_frame_plan(output_state, state, world);
   if (!first.full_redraw || first.rects.size() != 1)
     return false;
-  planner.commit_state(output, std::move(next));
+  ura::commit_frame_state(state, output_state);
 
   world.rects[0].color = { 0.f, 0.f, 1.f, 1.f };
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState next_color;
-  auto color = planner.build(output_state, *state, next_color, world);
+  auto color = ura::build_frame_plan(output_state, state, world);
   return !color.full_redraw && !color.damage.empty();
 }
 
 bool test_effect_outset_damage() {
-  ura::FramePlanner planner;
   auto output = fake_output(0x5200);
-  auto* state = planner.prepare_output(output);
+  ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
     .output = output,
@@ -284,16 +252,13 @@ bool test_effect_outset_damage() {
   world.surfaces.push_back(frozen_at(1, 50, 50, 20, 20));
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
 
-  ura::FramePlanner::OutputState next;
-  auto first = planner.build(output_state, *state, next, world);
+  auto first = ura::build_frame_plan(output_state, state, world);
   if (!first.full_redraw)
     return false;
-  planner.commit_state(output, std::move(next));
+  ura::commit_frame_state(state, output_state);
 
   world.surfaces[0].effect = instance;
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState effect_next;
-  auto effect = planner.build(output_state, *state, effect_next, world);
+  auto effect = ura::build_frame_plan(output_state, state, world);
   auto expanded = wlr_box { .x = 40, .y = 50, .width = 35, .height = 20 };
   auto found_expanded =
     std::ranges::any_of(effect.damage, [&](const wlr_box& box) {
@@ -302,14 +267,12 @@ bool test_effect_outset_damage() {
     });
   if (effect.full_redraw || !found_expanded)
     return false;
-  planner.commit_state(output, std::move(effect_next));
+  ura::commit_frame_state(state, output_state);
 
   // A uniform/version change must invalidate the expanded bounds even when the
   // surface rectangle and sequence are unchanged.
   world.surfaces[0].effect.version = 2;
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState uniform_next;
-  auto uniform = planner.build(output_state, *state, uniform_next, world);
+  auto uniform = ura::build_frame_plan(output_state, state, world);
   auto expanded_count =
     std::ranges::count_if(uniform.damage, [&](const wlr_box& box) {
       return box.x == expanded.x && box.y == expanded.y
@@ -319,9 +282,8 @@ bool test_effect_outset_damage() {
 }
 
 bool test_abort_frame_retry() {
-  ura::FramePlanner planner;
   auto output = fake_output(0x9000);
-  auto* state = planner.prepare_output(output);
+  ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
     .output = output,
@@ -334,41 +296,34 @@ bool test_abort_frame_retry() {
   world.surfaces.push_back(surface_at(0xA000, 10, 10, 40, 40, 1));
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
 
-  ura::FramePlanner::OutputState next;
-  auto first = planner.build(output_state, *state, next, world);
+  auto first = ura::build_frame_plan(output_state, state, world);
   if (!first.full_redraw)
     return false;
-  planner.commit_state(output, std::move(next));
+  ura::commit_frame_state(state, output_state);
 
   auto* associated = reinterpret_cast<wlr_surface*>(0xB000);
-  state = planner.prepare_output(output);
-  state->entered_surfaces.insert(associated);
-  state->notified_scales[associated] = 1;
+  state.entered_surfaces.insert(associated);
+  state.notified_scales[associated] = 1;
 
   // A frame was planned but its render failed, so its candidate state must not
   // be committed. abort_frame() keeps the protocol association but asks for a
   // full repaint on the retry.
-  ura::FramePlanner::OutputState failed_next;
-  auto failed = planner.build(output_state, *state, failed_next, world);
+  auto failed = ura::build_frame_plan(output_state, state, world);
   if (failed.full_redraw || !failed.damage.empty())
     return false;
-  planner.abort_frame(output);
+  ura::abort_frame(state);
 
-  state = planner.prepare_output(output);
-  if (!state->entered_surfaces.contains(associated))
+  if (!state.entered_surfaces.contains(associated))
     return false;
-  if (!state->notified_scales.contains(associated))
+  if (!state.notified_scales.contains(associated))
     return false;
 
-  ura::FramePlanner::OutputState retry_next;
-  auto retry = planner.build(output_state, *state, retry_next, world);
+  auto retry = ura::build_frame_plan(output_state, state, world);
   if (!retry.full_redraw || retry.damage.size() != 1)
     return false;
-  planner.commit_state(output, std::move(retry_next));
+  ura::commit_frame_state(state, output_state);
 
-  state = planner.prepare_output(output);
-  ura::FramePlanner::OutputState idle_next;
-  auto idle = planner.build(output_state, *state, idle_next, world);
+  auto idle = ura::build_frame_plan(output_state, state, world);
   return !idle.full_redraw && idle.damage.empty() && idle.surfaces.size() == 1;
 }
 

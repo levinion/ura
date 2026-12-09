@@ -17,7 +17,6 @@
 #include "view/shell_state.hpp"
 #include "view/output.hpp"
 #include "view/toplevel.hpp"
-#include "frame/scheduler.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/surface_tracker.hpp"
 #include "core/wayland_state.hpp"
@@ -42,12 +41,8 @@ void Teardown::teardown() {
   auto* render = this->world->try_resource<RenderState>();
   auto* seat = this->world->try_resource<SeatState>();
   auto* runtime = this->world->try_resource<RuntimeState>();
-  auto* scheduler = this->world->try_resource<FrameScheduler>();
   auto* frozen = this->world->try_resource<FrozenSurfaceStore>();
   auto* tracker = this->world->try_resource<SurfaceTracker>();
-
-  if (scheduler)
-    scheduler->shutdown();
 
   if (wayland && wayland->display)
     wl_display_destroy_clients(wayland->display);

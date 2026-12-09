@@ -17,9 +17,7 @@
 #include "core/world_context.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/events.hpp"
-#include "frame/planner.hpp"
 #include "frame/profiler.hpp"
-#include "frame/scheduler.hpp"
 #include "scene/scene.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/layer_shell.hpp"
@@ -75,9 +73,7 @@ bool has_default_resources(hierro::World& world) {
     && world.has_resource<ura::RenderState>()
     && world.has_resource<ura::Scene>()
     && world.has_resource<ura::AnimationSystem>()
-    && world.has_resource<ura::FramePlanner>()
     && world.has_resource<ura::FrameProfiler>()
-    && world.has_resource<ura::FrameScheduler>()
     && world.has_resource<ura::FrozenSurfaceStore>()
     && world.has_resource<ura::OutputContextStore>()
     && world.has_resource<ura::SurfaceTracker>()

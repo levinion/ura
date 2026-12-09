@@ -17,6 +17,7 @@ extern "C" {
 }
 
 #include "core/world_context.hpp"
+#include "frame/plan.hpp"
 #include "util/rect.hpp"
 #include "util/rect.hpp"
 #include "scene/layer.hpp"
@@ -89,7 +90,11 @@ namespace output {
   Rect<int> logical_geometry(hierro::World& world, entt::entity entity);
   void set_dpms_mode(hierro::World& world, entt::entity entity, bool flag);
   void configure_layers(hierro::World& world, entt::entity entity);
-  void commit(hierro::World& world, entt::entity entity);
+  void commit(
+    hierro::World& world,
+    entt::entity entity,
+    const RenderScene& scene
+  );
   void destroy(hierro::World& world, entt::entity entity);
   void apply(
     hierro::World& world,

@@ -79,6 +79,7 @@ frame_planner_tests = executable(
   'ura-frame-planner-tests',
   'frame_planner.cpp',
   '../src/frame/planner.cpp',
+  '../src/frame/plan.cpp',
   dependencies: test_deps,
   include_directories: test_includes,
 )

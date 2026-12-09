@@ -7,7 +7,6 @@
 #include "core/world_context.hpp"
 #include "internal/wlr_headers.hpp"
 #include "scene/events.hpp"
-#include "frame/scheduler.hpp"
 #include "frame/plan.hpp"
 #include "view/output.hpp"
 
@@ -24,16 +23,11 @@ void request_output_frame(hierro::World& world, entt::entity output) {
     compositor->damage_dirty = true;
     compositor->scene_dirty = true;
   }
-  if (auto* scheduler = world.try_resource<FrameScheduler>())
-    scheduler->mark_output_dirty(output);
   world.send_event(OutputFrameRequestedEvent { .output = output });
 }
 
 void request_all_output_frames(hierro::World& world, bool invalidate_world) {
-  if (invalidate_world) {
-    if (auto* scheduler = world.try_resource<FrameScheduler>())
-      scheduler->invalidate();
-  }
+  (void)invalidate_world;
   for (auto entity : world.registry().view<Output>())
     request_output_frame(world, entity);
 }

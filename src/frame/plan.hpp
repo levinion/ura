@@ -155,6 +155,51 @@ using RenderRect = FrameRect;
 using RenderOp = FrameOperation;
 using RenderScene = FrameScene;
 
+// Lightweight identity of the effect applied to a surface or rect. The frame
+// planner only compares and damages effects, so it records this stamp instead
+// of deep-copying EffectInstance::uniforms into the previous-frame history.
+struct EffectStamp {
+  EffectHandle handle {};
+  uint64_t version = 0;
+  PaintOutset outset {};
+
+  bool operator==(const EffectStamp&) const = default;
+};
+
+inline EffectStamp make_effect_stamp(const EffectInstance& effect) {
+  return EffectStamp {
+    .handle = effect.pipeline ? effect.pipeline->handle : EffectHandle {},
+    .version = effect.version,
+    .outset = effect.outset,
+  };
+}
+
+struct PreviousSurface {
+  wlr_surface* surface = nullptr;
+  uint64_t content_id = 0;
+  wlr_box dst_box {};
+  enum wl_output_transform transform = WL_OUTPUT_TRANSFORM_NORMAL;
+  float opacity = 1.f;
+  uint32_t seq = 0;
+  std::size_t order = 0;
+  EffectStamp effect;
+  float rotation = 0.f;
+  double rotation_center_x = 0.0;
+  double rotation_center_y = 0.0;
+};
+
+struct PreviousRect {
+  wlr_box dst_box {};
+  std::array<float, 4> color { { 0.f, 0.f, 0.f, 1.f } };
+  uint64_t owner = 0;
+  int index = 0;
+  std::size_t order = 0;
+  EffectStamp effect;
+  float rotation = 0.f;
+  double rotation_center_x = 0.0;
+  double rotation_center_y = 0.0;
+};
+
 // Per-output compositor state. It lives on the Output entity so despawn and
 // teardown cannot leave cached plans, damage history or retry timers behind.
 struct OutputCompositorState {
@@ -170,16 +215,18 @@ struct OutputCompositorState {
   bool software_cursor = false;
   std::unordered_set<wlr_surface*> entered_surfaces;
   std::unordered_map<wlr_surface*, float> notified_scales;
-  std::vector<FrameSurface> previous_surfaces;
-  std::vector<FrameRect> previous_rects;
+  std::vector<PreviousSurface> previous_surfaces;
+  std::vector<PreviousRect> previous_rects;
   std::vector<wlr_box> orphan_damage;
 
-  std::vector<FrameSurface> scratch_surfaces;
-  std::vector<FrameRect> scratch_rects;
-  FramePlan plan;
+  std::vector<PreviousSurface> scratch_surfaces;
+  std::vector<PreviousRect> scratch_rects;
+  std::vector<std::pair<uint64_t, std::size_t>> surface_index;
+  FramePlan spare_plan;
 
   wl_event_source* retry_source = nullptr;
   uint32_t retry_failures = 0;
+  entt::entity retry_entity = entt::null;
 
   ~OutputCompositorState();
 };

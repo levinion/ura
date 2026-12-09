@@ -3,9 +3,6 @@
 #include "core/entity.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/events.hpp"
-#include "frame/planner.hpp"
-#include "frame/profiler.hpp"
-#include "frame/scheduler.hpp"
 #include "scene/scene.hpp"
 #include "frame/scheduling.hpp"
 #include "view/frozen_surface_store.hpp"
@@ -59,9 +56,6 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
 
   auto& scene = world.ensure_resource<Scene>(world);
   world.ensure_resource<AnimationSystem>(scene);
-  auto& planner = world.ensure_resource<FramePlanner>();
-  auto& profiler = world.ensure_resource<FrameProfiler>();
-  world.ensure_resource<FrameScheduler>(planner, profiler);
   world.ensure_resource<FrozenSurfaceStore>();
   world.ensure_resource<SurfaceTracker>(world);
   world.ensure_resource<OutputContextStore>();

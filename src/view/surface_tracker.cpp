@@ -37,8 +37,7 @@ void SurfaceTracker::handle_surface_destroy(wl_listener* listener, void* data) {
   surface_listener = wl_container_of(listener, surface_listener, destroy);
   auto* tracker = surface_listener->tracker;
   auto* surface = surface_listener->surface;
-  if (auto* planner = tracker->world->try_resource<FramePlanner>())
-    planner->forget_surface(surface);
+  forget_surface(*tracker->world, surface);
   tracker->world->trigger(SceneDirtyEvent {});
   wl_list_remove(&surface_listener->commit.link);
   wl_list_remove(&surface_listener->destroy.link);
