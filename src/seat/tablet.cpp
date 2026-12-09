@@ -10,6 +10,12 @@
 
 namespace ura {
 
+void on_tablet_tip(wlr_tablet_tool_tip_event* event);
+void on_tablet_button(wlr_tablet_tool_button_event* event);
+void on_tablet_axis(wlr_tablet_tool_axis_event* event);
+void on_tablet_proximity(wlr_tablet_tool_proximity_event* event);
+void on_tablet_destroy(entt::entity entity);
+
 void Tablet::init(wlr_input_device* device) {
   this->handle = wlr_tablet_from_input_device(device);
   this->tablet_v2 = wlr_tablet_create(
@@ -20,14 +26,27 @@ void Tablet::init(wlr_input_device* device) {
   auto data = entity_to_userdata(this->entity);
   if (this->handle) {
     this->handle->data = data;
-    this->listeners.connect(&this->handle->events.tip, on_tablet_tip, data);
-    this->listeners.connect(&this->handle->events.axis, on_tablet_axis, data);
-    this->listeners
-      .connect(&this->handle->events.button, on_tablet_button, data);
-    this->listeners
-      .connect(&this->handle->events.proximity, on_tablet_proximity, data);
+    this->listeners.connect<wlr_tablet_tool_tip_event>(
+      &this->handle->events.tip,
+      [](wlr_tablet_tool_tip_event* event) { on_tablet_tip(event); }
+    );
+    this->listeners.connect<wlr_tablet_tool_axis_event>(
+      &this->handle->events.axis,
+      [](wlr_tablet_tool_axis_event* event) { on_tablet_axis(event); }
+    );
+    this->listeners.connect<wlr_tablet_tool_button_event>(
+      &this->handle->events.button,
+      [](wlr_tablet_tool_button_event* event) { on_tablet_button(event); }
+    );
+    this->listeners.connect<wlr_tablet_tool_proximity_event>(
+      &this->handle->events.proximity,
+      [](wlr_tablet_tool_proximity_event* event) { on_tablet_proximity(event); }
+    );
   }
-  this->listeners.connect(&device->events.destroy, on_tablet_destroy, data);
+  auto entity = this->entity;
+  this->listeners.connect(&device->events.destroy, [entity] {
+    on_tablet_destroy(entity);
+  });
 }
 
 namespace tablet {
@@ -55,48 +74,31 @@ namespace tablet {
 
 namespace ura {
 
-void on_tablet_tip(wl_listener* listener, void* data) {
-  auto event = static_cast<wlr_tablet_tool_tip_event*>(data);
+void on_tablet_tip(wlr_tablet_tool_tip_event* event) {
   if (!event->tool->data)
     return;
   auto tool = static_cast<wlr_tablet_v2_tablet_tool*>(event->tool->data);
   switch (event->state) {
-    case WLR_TABLET_TOOL_TIP_DOWN: {
+    case WLR_TABLET_TOOL_TIP_DOWN:
       wlr_tablet_v2_tablet_tool_notify_down(tool);
       break;
-    }
-    case WLR_TABLET_TOOL_TIP_UP: {
+    case WLR_TABLET_TOOL_TIP_UP:
       wlr_tablet_v2_tablet_tool_notify_up(tool);
       break;
-    }
-  };
+  }
 }
 
-void on_tablet_button(wl_listener* listener, void* data) {
-  auto event = static_cast<wlr_tablet_tool_button_event*>(data);
+void on_tablet_button(wlr_tablet_tool_button_event* event) {
   if (!event->tool->data)
     return;
   auto tool = static_cast<wlr_tablet_v2_tablet_tool*>(event->tool->data);
-
-  zwp_tablet_pad_v2_button_state state;
-  switch (event->state) {
-    case WLR_BUTTON_PRESSED: {
-      state = ZWP_TABLET_PAD_V2_BUTTON_STATE_PRESSED;
-      break;
-    }
-    case WLR_BUTTON_RELEASED: {
-      state = ZWP_TABLET_PAD_V2_BUTTON_STATE_RELEASED;
-      break;
-    }
-    default:
-      std::unreachable();
-  };
-
+  auto state = event->state == WLR_BUTTON_PRESSED
+    ? ZWP_TABLET_PAD_V2_BUTTON_STATE_PRESSED
+    : ZWP_TABLET_PAD_V2_BUTTON_STATE_RELEASED;
   wlr_tablet_v2_tablet_tool_notify_button(tool, event->button, state);
 }
 
-void on_tablet_axis(wl_listener* listener, void* data) {
-  auto event = static_cast<wlr_tablet_tool_axis_event*>(data);
+void on_tablet_axis(wlr_tablet_tool_axis_event* event) {
   if (!event->tool->data)
     return;
   auto tool = static_cast<wlr_tablet_v2_tablet_tool*>(event->tool->data);
@@ -108,15 +110,12 @@ void on_tablet_axis(wl_listener* listener, void* data) {
   wlr_tablet_v2_tablet_tool_notify_tilt(tool, event->tilt_x, event->tilt_y);
 }
 
-void on_tablet_proximity(wl_listener* listener, void* data) {
-  auto event = static_cast<wlr_tablet_tool_proximity_event*>(data);
-
+void on_tablet_proximity(wlr_tablet_tool_proximity_event* event) {
   auto entity = entity_from_userdata(event->tablet->data);
   auto* tablet = world().registry().try_get<Tablet>(entity);
   if (!tablet || !tablet->tablet_v2)
     return;
   auto* tablet_v2 = tablet->tablet_v2;
-
   if (!event->tool->data) {
     event->tool->data = wlr_tablet_tool_create(
       input_protocols_state().tablet_manager,
@@ -124,9 +123,7 @@ void on_tablet_proximity(wl_listener* listener, void* data) {
       event->tool
     );
   }
-
   auto tool = static_cast<wlr_tablet_v2_tablet_tool*>(event->tool->data);
-
   switch (event->state) {
     case WLR_TABLET_TOOL_PROXIMITY_IN: {
       auto client = foreground_client(world());
@@ -139,18 +136,16 @@ void on_tablet_proximity(wl_listener* listener, void* data) {
       );
       break;
     }
-    case WLR_TABLET_TOOL_PROXIMITY_OUT: {
+    case WLR_TABLET_TOOL_PROXIMITY_OUT:
       wlr_tablet_v2_tablet_tool_notify_proximity_out(tool);
       break;
-    }
   }
 }
 
-void on_tablet_destroy(wl_listener* listener, void* data) {
-  (void)data;
-  auto entity = entity_from_userdata(wlr::signals().fetch<void*>(listener));
+void on_tablet_destroy(entt::entity entity) {
   if (auto* tablet = world().registry().try_get<Tablet>(entity))
     tablet->listeners = wlr::SignalGroup {};
   destroy_entity(world(), entity);
 }
+
 } // namespace ura

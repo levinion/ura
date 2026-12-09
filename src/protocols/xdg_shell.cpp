@@ -1,17 +1,71 @@
-#include "core/wlr.hpp"
 #include "protocols/protocols.hpp"
 
 #include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "plugins/plugins.hpp"
-#include "protocols/protocols.hpp"
 #include "scene/events.hpp"
 #include "seat/seat.hpp"
-#include "seat/seat.hpp"
+#include "view/client.hpp"
+#include "view/popup.hpp"
 #include "view/toplevel.hpp"
 #include "view/view_queries.hpp"
 
 namespace ura {
+namespace {
+
+  void apply_server_decoration(wlr_xdg_toplevel_decoration_v1* decoration) {
+    if (!decoration || !decoration->toplevel)
+      return;
+    auto* toplevel = Toplevel::from(decoration->toplevel->base->surface);
+    if (toplevel && toplevel->handle->base->initialized)
+      wlr_xdg_toplevel_decoration_v1_set_mode(
+        decoration,
+        WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+      );
+  }
+
+  void attach_toplevel_decoration(
+    hierro::World& world,
+    wlr_xdg_toplevel_decoration_v1* decoration
+  ) {
+    if (!decoration || !decoration->toplevel)
+      return;
+    auto* toplevel = Toplevel::from(decoration->toplevel->base->surface);
+    if (!toplevel)
+      return;
+    toplevel->decoration = decoration;
+    auto* state = world.try_resource<XdgShellProtocolState>();
+    if (!state)
+      return;
+    auto& signals = state->decorations[decoration];
+    signals.connect(&decoration->events.request_mode, [decoration] {
+      apply_server_decoration(decoration);
+    });
+    signals.connect(&decoration->events.destroy, [&world, decoration] {
+      auto* state = world.try_resource<XdgShellProtocolState>();
+      if (state)
+        state->decorations.erase(decoration);
+    });
+    apply_server_decoration(decoration);
+  }
+
+  void attach_server_decoration(
+    hierro::World& world,
+    wlr_server_decoration* decoration
+  ) {
+    auto* state = world.try_resource<XdgShellProtocolState>();
+    if (!state)
+      return;
+    auto& signals = state->server_decorations[decoration];
+    signals.connect(&decoration->events.mode, [] {});
+    signals.connect(&decoration->events.destroy, [&world, decoration] {
+      auto* state = world.try_resource<XdgShellProtocolState>();
+      if (state)
+        state->server_decorations.erase(decoration);
+    });
+  }
+
+} // namespace
 
 std::string_view XdgShellPlugin::name() const {
   return "ura_protocol_xdg_shell";
@@ -29,13 +83,18 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
   if (!wayland || !wayland->display)
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
-  auto& state = app.world().ensure_resource<XdgShellProtocolState>();
-  auto& listeners = wlr::signals();
+  auto& world = app.world();
+  auto& state = world.ensure_resource<XdgShellProtocolState>();
 
   state.xdg_shell = wlr_xdg_shell_create(wayland->display, 6);
-  listeners
-    .connect(&state.xdg_shell->events.new_toplevel, on_new_toplevel, nullptr);
-  listeners.connect(&state.xdg_shell->events.new_popup, on_new_popup, nullptr);
+  state.signals.connect<wlr_xdg_toplevel>(
+    &state.xdg_shell->events.new_toplevel,
+    [&world](wlr_xdg_toplevel* toplevel) { toplevel::spawn(world, toplevel); }
+  );
+  state.signals.connect<wlr_xdg_popup>(
+    &state.xdg_shell->events.new_popup,
+    [&world](wlr_xdg_popup* popup) { popup::spawn(world, popup); }
+  );
 
   state.toplevel_icon_manager =
     wlr_xdg_toplevel_icon_manager_v1_create(wayland->display, 1);
@@ -46,10 +105,15 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
       sizes,
       std::size(sizes)
     );
-    listeners.connect(
+    state.signals.connect<wlr_xdg_toplevel_icon_manager_v1_set_icon_event>(
       &state.toplevel_icon_manager->events.set_icon,
-      on_toplevel_set_icon,
-      nullptr
+      [](wlr_xdg_toplevel_icon_manager_v1_set_icon_event* event) {
+        if (!event || !event->toplevel)
+          return;
+        auto* toplevel = Toplevel::from(event->toplevel->base->surface);
+        if (toplevel)
+          toplevel->set_icon(event->icon);
+      }
     );
   }
 
@@ -59,24 +123,31 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
     state.server_decoration_manager,
     WLR_SERVER_DECORATION_MANAGER_MODE_SERVER
   );
-  listeners.connect(
+  state.signals.connect<wlr_server_decoration>(
     &state.server_decoration_manager->events.new_decoration,
-    on_new_server_decoration,
-    nullptr
+    [&world](wlr_server_decoration* decoration) {
+      attach_server_decoration(world, decoration);
+    }
   );
   state.decoration_manager =
     wlr_xdg_decoration_manager_v1_create(wayland->display);
-  listeners.connect(
+  state.signals.connect<wlr_xdg_toplevel_decoration_v1>(
     &state.decoration_manager->events.new_toplevel_decoration,
-    on_new_toplevel_decoration,
-    nullptr
+    [&world](wlr_xdg_toplevel_decoration_v1* decoration) {
+      attach_toplevel_decoration(world, decoration);
+    }
   );
 
   state.activation = wlr_xdg_activation_v1_create(wayland->display);
-  listeners.connect(
+  state.signals.connect<wlr_xdg_activation_v1_request_activate_event>(
     &state.activation->events.request_activate,
-    on_activation_request_activate,
-    nullptr
+    [](wlr_xdg_activation_v1_request_activate_event* event) {
+      auto client = Client::from(event->surface);
+      if (client.type == SurfaceType::Toplevel) {
+        if (auto* toplevel = client.toplevel())
+          toplevel->activate();
+      }
+    }
   );
 
   auto* foreign_registry = wlr_xdg_foreign_registry_create(wayland->display);
@@ -86,7 +157,7 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
     wlr_foreign_toplevel_manager_v1_create(wayland->display);
 
   app.add_event<OutputLayoutChangedEvent>();
-  app.world().observe<OutputLayoutChangedEvent>(
+  world.observe<OutputLayoutChangedEvent>(
     [](hierro::World& world, const OutputLayoutChangedEvent&) {
       bool needs_refocus = false;
       for (auto* toplevel : toplevels(world)) {
@@ -116,7 +187,8 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
         return hierro::Ok();
       }
     )
-    .named("xdg_shell_protocol_shutdown");
+    .named("xdg_shell_protocol_shutdown")
+    .before_system("wayland_destroy_backend");
   return hierro::Ok();
 }
 

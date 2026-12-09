@@ -34,7 +34,6 @@ hierro::Status CorePlugin::build(hierro::App& app) {
   setup_signal();
 
   app.world().ensure_resource<RuntimeState>();
-  app.world().ensure_resource<wlr::SignalGroup>();
   app.world().ensure_resource<EffectRegistry>();
 
   // Fetch the reference only after all Core resources have been inserted; the
@@ -56,7 +55,6 @@ hierro::Status CorePlugin::build(hierro::App& app) {
       [](hierro::World& world) -> hierro::Status {
         if (auto* effects = world.try_resource<EffectRegistry>())
           effects->clear();
-        wlr::signals().remove(nullptr);
         return hierro::Ok();
       }
     )

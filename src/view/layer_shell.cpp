@@ -19,6 +19,13 @@
 #include "protocols/protocols.hpp"
 
 namespace ura {
+
+void on_layer_shell_new_surface(wlr_layer_surface_v1* surface);
+void on_layer_shell_surface_commit(entt::entity entity);
+void on_layer_shell_surface_destroy(entt::entity entity);
+void on_layer_shell_surface_map(entt::entity entity);
+void on_layer_shell_surface_unmap(entt::entity entity);
+
 namespace {
 
   Scene& scene(hierro::World& world) {
@@ -100,26 +107,19 @@ namespace layer_shell {
         layer_surface->output->scale
       );
 
-    world.registry().get<LayerShell>(entity).listeners.connect(
-      &layer_surface->surface->events.commit,
-      on_layer_shell_surface_commit,
-      data
-    );
-    world.registry().get<LayerShell>(entity).listeners.connect(
-      &layer_surface->surface->events.map,
-      on_layer_shell_surface_map,
-      data
-    );
-    world.registry().get<LayerShell>(entity).listeners.connect(
-      &layer_surface->surface->events.unmap,
-      on_layer_shell_surface_unmap,
-      data
-    );
-    world.registry().get<LayerShell>(entity).listeners.connect(
-      &layer_surface->events.destroy,
-      on_layer_shell_surface_destroy,
-      data
-    );
+    auto& signals = world.registry().get<LayerShell>(entity).listeners;
+    signals.connect(&layer_surface->surface->events.commit, [entity] {
+      on_layer_shell_surface_commit(entity);
+    });
+    signals.connect(&layer_surface->surface->events.map, [entity] {
+      on_layer_shell_surface_map(entity);
+    });
+    signals.connect(&layer_surface->surface->events.unmap, [entity] {
+      on_layer_shell_surface_unmap(entity);
+    });
+    signals.connect(&layer_surface->events.destroy, [entity] {
+      on_layer_shell_surface_destroy(entity);
+    });
     return entity;
   }
 
@@ -421,37 +421,25 @@ namespace layer_shell {
 #include "view/output.hpp"
 
 namespace ura {
-namespace {
 
-  entt::entity entity_from_listener(wl_listener* listener) {
-    return entity_from_userdata(wlr::signals().fetch<void*>(listener));
-  }
-
-} // namespace
-
-void on_layer_shell_new_surface(wl_listener* listener, void* data) {
-  (void)listener;
-  layer_shell::spawn(world(), static_cast<wlr_layer_surface_v1*>(data));
+void on_layer_shell_new_surface(wlr_layer_surface_v1* surface) {
+  layer_shell::spawn(world(), surface);
 }
 
-void on_layer_shell_surface_commit(wl_listener* listener, void* data) {
-  (void)data;
-  layer_shell::commit(world(), entity_from_listener(listener));
+void on_layer_shell_surface_commit(entt::entity entity) {
+  layer_shell::commit(world(), entity);
 }
 
-void on_layer_shell_surface_destroy(wl_listener* listener, void* data) {
-  (void)data;
-  layer_shell::destroy(world(), entity_from_listener(listener));
+void on_layer_shell_surface_destroy(entt::entity entity) {
+  layer_shell::destroy(world(), entity);
 }
 
-void on_layer_shell_surface_map(wl_listener* listener, void* data) {
-  (void)data;
-  layer_shell::map(world(), entity_from_listener(listener));
+void on_layer_shell_surface_map(entt::entity entity) {
+  layer_shell::map(world(), entity);
 }
 
-void on_layer_shell_surface_unmap(wl_listener* listener, void* data) {
-  (void)data;
-  layer_shell::unmap(world(), entity_from_listener(listener));
+void on_layer_shell_surface_unmap(entt::entity entity) {
+  layer_shell::unmap(world(), entity);
 }
 
 } // namespace ura

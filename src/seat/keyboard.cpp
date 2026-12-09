@@ -16,6 +16,10 @@
 
 namespace ura {
 
+void on_keyboard_modifiers(entt::entity entity);
+void on_keyboard_key(entt::entity entity, wlr_keyboard_key_event* event);
+void on_keyboard_destroy(entt::entity entity);
+
 void Keyboard::set_repeat(int rate, int delay) {
   wlr_keyboard_set_repeat_info(this->handle, rate, delay);
 }
@@ -35,10 +39,17 @@ void Keyboard::init(wlr_input_device* device) {
   // set repeat rate
   wlr_keyboard_set_repeat_info(keyboard, 40, 300);
   // register callbacks
-  this->listeners
-    .connect(&keyboard->events.modifiers, on_keyboard_modifiers, data);
-  this->listeners.connect(&keyboard->events.key, on_keyboard_key, data);
-  this->listeners.connect(&device->events.destroy, on_keyboard_destroy, data);
+  auto entity = this->entity;
+  this->listeners.connect(&keyboard->events.modifiers, [entity] {
+    on_keyboard_modifiers(entity);
+  });
+  this->listeners.connect<wlr_keyboard_key_event>(
+    &keyboard->events.key,
+    [entity](wlr_keyboard_key_event* event) { on_keyboard_key(entity, event); }
+  );
+  this->listeners.connect(&device->events.destroy, [entity] {
+    on_keyboard_destroy(entity);
+  });
   // attach this keyboard to seat
   wlr_seat_set_keyboard(seat_state().seat, keyboard);
 }
@@ -226,67 +237,44 @@ namespace keyboard {
 
 namespace ura {
 
-namespace {
-  entt::entity keyboard_entity(wl_listener* listener) {
-    return entity_from_userdata(wlr::signals().fetch<void*>(listener));
-  }
-} // namespace
-
-void on_keyboard_modifiers(wl_listener* listener, void* data) {
-  (void)data;
-  auto entity = keyboard_entity(listener);
+void on_keyboard_modifiers(entt::entity entity) {
   if (auto* keyboard = world().registry().try_get<Keyboard>(entity))
     keyboard->process_modifiers();
 }
 
-void on_keyboard_key(wl_listener* listener, void* data) {
-  auto entity = keyboard_entity(listener);
+void on_keyboard_key(entt::entity entity, wlr_keyboard_key_event* event) {
   auto* keyboard = world().registry().try_get<Keyboard>(entity);
   if (keyboard)
-    keyboard->process_key(static_cast<wlr_keyboard_key_event*>(data));
+    keyboard->process_key(event);
 }
 
-void on_keyboard_destroy(struct wl_listener* listener, void* data) {
-  (void)data;
-  auto entity = keyboard_entity(listener);
+void on_keyboard_destroy(entt::entity entity) {
   if (auto* keyboard = world().registry().try_get<Keyboard>(entity))
     keyboard->listeners = wlr::SignalGroup {};
   destroy_entity(world(), entity);
   seat_state().update_capability();
 }
 
-void on_new_virtual_keyboard(wl_listener* listener, void* data) {
-  (void)listener;
-  auto virtual_keyboard = static_cast<wlr_virtual_keyboard_v1*>(data);
+void on_new_virtual_keyboard(wlr_virtual_keyboard_v1* virtual_keyboard) {
   auto device = &virtual_keyboard->keyboard.base;
-  auto entity = world().spawn();
-  world().registry().emplace<LuaUserdata>(entity);
+  auto entity = spawn_lua_entity(world());
   auto& keyboard = world().registry().emplace<Keyboard>(entity);
   keyboard.entity = entity;
   keyboard.virt = true;
   keyboard.init(device);
 }
 
-void on_new_keyboard_shortcuts_inhibitor(wl_listener* listener, void* data) {
-  auto inhibitor = static_cast<wlr_keyboard_shortcuts_inhibitor_v1*>(data);
-  wlr::signals().connect(
-    &inhibitor->events.destroy,
-    on_keyboard_shortcuts_inhibitor_destroy,
-    inhibitor
-  );
+void on_new_keyboard_shortcuts_inhibitor(
+  wlr_keyboard_shortcuts_inhibitor_v1* inhibitor
+) {
+  auto& signals = input_protocols_state().shortcuts_inhibitors[inhibitor];
+  signals.connect(&inhibitor->events.destroy, [inhibitor] {
+    wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
+    seat_state().keyboard_shortcuts_inhibited = false;
+    input_protocols_state().shortcuts_inhibitors.erase(inhibitor);
+  });
   wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
   seat_state().keyboard_shortcuts_inhibited = true;
-}
-
-void on_keyboard_shortcuts_inhibitor_destroy(
-  wl_listener* listener,
-  void* data
-) {
-  auto inhibitor =
-    wlr::signals().fetch<wlr_keyboard_shortcuts_inhibitor_v1*>(listener);
-  wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
-  seat_state().keyboard_shortcuts_inhibited = false;
-  wlr::signals().remove(inhibitor);
 }
 
 } // namespace ura

@@ -5,10 +5,9 @@
 
 #include <hierro/core/world.hpp>
 
+#include "core/wlr.hpp"
 #include "core/world_context.hpp"
 #include "wlr_fwd.hpp"
-
-struct wl_listener;
 
 namespace ura {
 
@@ -17,6 +16,7 @@ namespace ura {
 // owns the surface extension globals.
 class SurfaceExtensionsState {
 public:
+  wlr::SignalGroup signals;
   explicit SurfaceExtensionsState(hierro::World& world);
   ~SurfaceExtensionsState();
 
@@ -28,14 +28,9 @@ public:
   void clear();
 
 private:
-  struct SurfaceListener;
-
   hierro::World* world;
-  std::unordered_map<wlr_surface*, std::unique_ptr<SurfaceListener>>
+  std::unordered_map<wlr_surface*, std::unique_ptr<wlr::SignalGroup>>
     surface_listeners;
-
-  static void handle_surface_commit(wl_listener* listener, void* data);
-  static void handle_surface_destroy(wl_listener* listener, void* data);
 };
 
 inline SurfaceExtensionsState& surface_extensions() {

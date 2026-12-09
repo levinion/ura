@@ -73,47 +73,31 @@ public:
       signal,
       [fn = std::forward<Fn>(fn)](wl_listener*, void* data) mutable {
         fn(static_cast<EventT*>(data));
-      },
-      nullptr
+      }
     );
   }
 
   template<typename Fn>
     requires std::invocable<Fn>
   void connect(wl_signal* signal, Fn&& fn) {
-    this->add(
-      signal,
-      [fn = std::forward<Fn>(fn)](wl_listener*, void*) mutable { fn(); },
-      nullptr
-    );
+    this->add(signal, [fn = std::forward<Fn>(fn)](wl_listener*, void*) mutable {
+      fn();
+    });
   }
 
   template<typename Fn>
-    requires std::invocable<Fn, wl_listener*, void*>
-  void connect(wl_signal* signal, Fn&& fn, void* data) {
-    this->add(
-      signal,
-      [fn =
-         std::forward<Fn>(fn)](wl_listener* listener, void* payload) mutable {
-        fn(listener, payload);
-      },
-      data
-    );
-  }
-
-  template<typename T>
-  static T fetch(wl_listener* listener) {
-    auto* node = container_of(listener, &Node::listener);
-    return static_cast<T>(node->data);
-  }
-
-  void remove(void* data) {
-    std::erase_if(this->nodes_, [&](const auto& node) {
-      if (node->data != data)
-        return false;
-      wl_list_remove(&node->listener.link);
-      return true;
-    });
+    requires std::invocable<Fn>
+  void connect(wl_display* display, Fn&& fn) {
+    auto node = std::make_unique<Node>();
+    node->callback = [fn = std::forward<Fn>(fn)](wl_listener*, void*) mutable {
+      fn();
+    };
+    node->listener.notify = [](wl_listener* listener, void* payload) {
+      auto* node = container_of(listener, &Node::listener);
+      node->callback(listener, payload);
+    };
+    wl_display_add_destroy_listener(display, &node->listener);
+    this->nodes_.push_back(std::move(node));
   }
 
   void clear() {
@@ -125,13 +109,11 @@ private:
   struct Node {
     wl_listener listener {};
     hierro::MoveOnlyFunction<void(wl_listener*, void*)> callback;
-    void* data = nullptr;
   };
 
   template<typename Fn>
-  void add(wl_signal* signal, Fn&& fn, void* data) {
+  void add(wl_signal* signal, Fn&& fn) {
     auto node = std::make_unique<Node>();
-    node->data = data;
     node->callback = std::forward<Fn>(fn);
     node->listener.notify = [](wl_listener* listener, void* payload) {
       auto* node = container_of(listener, &Node::listener);
@@ -273,10 +255,6 @@ public:
 private:
   wlr_buffer* buffer_ = nullptr;
 };
-
-inline SignalGroup& signals() {
-  return resource<SignalGroup>();
-}
 
 } // namespace ura::wlr
 

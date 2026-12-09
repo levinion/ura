@@ -11,6 +11,13 @@
 
 namespace ura {
 
+void on_new_output(wlr_output* output);
+void on_output_manager_apply(wlr_output_configuration_v1* config);
+void on_output_layout_change();
+void on_output_power_manager_set_mode(
+  wlr_output_power_v1_set_mode_event* event
+);
+
 std::string_view OutputProtocolPlugin::name() const {
   return "ura_protocol_output";
 }
@@ -31,28 +38,27 @@ hierro::Status OutputProtocolPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = app.world().ensure_resource<OutputProtocolState>();
-  auto& listeners = wlr::signals();
-  listeners
-    .connect(&wayland->backend->events.new_output, on_new_output, nullptr);
-  listeners.connect(
-    &wayland->output_layout->events.change,
-    on_output_layout_change,
-    nullptr
+  state.signals.connect<wlr_output>(
+    &wayland->backend->events.new_output,
+    [](wlr_output* output) { on_new_output(output); }
   );
+  state.signals.connect(&wayland->output_layout->events.change, [] {
+    on_output_layout_change();
+  });
 
   wlr_xdg_output_manager_v1_create(wayland->display, wayland->output_layout);
   state.output_manager = wlr_output_manager_v1_create(wayland->display);
-  listeners.connect(
+  state.signals.connect<wlr_output_configuration_v1>(
     &state.output_manager->events.apply,
-    on_output_manager_apply,
-    nullptr
+    [](wlr_output_configuration_v1* config) { on_output_manager_apply(config); }
   );
   state.output_power_manager =
     wlr_output_power_manager_v1_create(wayland->display);
-  listeners.connect(
+  state.signals.connect<wlr_output_power_v1_set_mode_event>(
     &state.output_power_manager->events.set_mode,
-    on_output_power_manager_set_mode,
-    nullptr
+    [](wlr_output_power_v1_set_mode_event* event) {
+      on_output_power_manager_set_mode(event);
+    }
   );
 
   app.add_event<OutputLayoutChangedEvent>();
@@ -65,7 +71,8 @@ hierro::Status OutputProtocolPlugin::build(hierro::App& app) {
         return hierro::Ok();
       }
     )
-    .named("output_protocol_shutdown");
+    .named("output_protocol_shutdown")
+    .before_system("wayland_destroy_backend");
   return hierro::Ok();
 }
 

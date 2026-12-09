@@ -8,6 +8,8 @@
 
 namespace ura {
 
+void on_layer_shell_new_surface(wlr_layer_surface_v1* surface);
+
 std::string_view LayerShellPlugin::name() const {
   return "ura_protocol_layer_shell";
 }
@@ -23,10 +25,9 @@ hierro::Status LayerShellPlugin::build(hierro::App& app) {
 
   auto& state = app.world().ensure_resource<LayerShellProtocolState>();
   state.layer_shell = wlr_layer_shell_v1_create(wayland->display, 4);
-  wlr::signals().connect(
+  state.signals.connect<wlr_layer_surface_v1>(
     &state.layer_shell->events.new_surface,
-    on_layer_shell_new_surface,
-    nullptr
+    [](wlr_layer_surface_v1* surface) { on_layer_shell_new_surface(surface); }
   );
 
   app
@@ -38,7 +39,8 @@ hierro::Status LayerShellPlugin::build(hierro::App& app) {
         return hierro::Ok();
       }
     )
-    .named("layer_shell_protocol_shutdown");
+    .named("layer_shell_protocol_shutdown")
+    .before_system("wayland_destroy_backend");
   return hierro::Ok();
 }
 

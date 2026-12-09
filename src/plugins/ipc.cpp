@@ -27,8 +27,18 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
   state.ipc = ura_ipc_create(wayland->display);
   if (!state.ipc)
     return hierro::ResourceExhausted("failed to create ura IPC global");
-  wlr::signals()
-    .connect(&state.ipc->events.request, on_ura_ipc_request, nullptr);
+  state.signals.connect<ura_ipc_request_event>(
+    &state.ipc->events.request,
+    [](ura_ipc_request_event* event) { on_ura_ipc_request(event); }
+  );
+  state.signals.connect(wayland->display, [&world = app.world()] {
+    auto* state = world.try_resource<IpcState>();
+    if (!state)
+      return;
+    ura_ipc_destroy(state->ipc);
+    state->ipc = nullptr;
+    state->signals.clear();
+  });
   app
     .add_system(
       hierro::Stage::Shutdown,

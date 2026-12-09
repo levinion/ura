@@ -13,6 +13,14 @@
 #include "protocols/protocols.hpp"
 
 namespace ura {
+
+void on_new_session_lock(wlr_session_lock_v1* lock);
+void on_session_lock_unlock(SessionLock* lock);
+void on_session_lock_destroy(SessionLock* lock);
+void on_session_lock_new_surface(wlr_session_lock_surface_v1* surface);
+void on_session_lock_surface_commit(entt::entity entity);
+void on_session_lock_surface_destroy(entt::entity entity);
+
 namespace session_lock {
 
   entt::entity
@@ -46,26 +54,19 @@ namespace session_lock {
     );
     wlr_session_lock_surface_v1_configure(surface, geo.width, geo.height);
 
-    world.registry().get<SessionLockSurface>(entity).listeners.connect(
-      &surface->events.destroy,
-      on_session_lock_surface_destroy,
-      data
-    );
-    world.registry().get<SessionLockSurface>(entity).listeners.connect(
-      &surface->surface->events.commit,
-      on_session_lock_surface_commit,
-      data
-    );
-    world.registry().get<SessionLockSurface>(entity).listeners.connect(
-      &surface->surface->events.map,
-      on_session_lock_surface_commit,
-      data
-    );
-    world.registry().get<SessionLockSurface>(entity).listeners.connect(
-      &surface->surface->events.unmap,
-      on_session_lock_surface_commit,
-      data
-    );
+    auto& signals = world.registry().get<SessionLockSurface>(entity).listeners;
+    signals.connect(&surface->events.destroy, [entity] {
+      on_session_lock_surface_destroy(entity);
+    });
+    signals.connect(&surface->surface->events.commit, [entity] {
+      on_session_lock_surface_commit(entity);
+    });
+    signals.connect(&surface->surface->events.map, [entity] {
+      on_session_lock_surface_commit(entity);
+    });
+    signals.connect(&surface->surface->events.unmap, [entity] {
+      on_session_lock_surface_commit(entity);
+    });
     return entity;
   }
 
@@ -190,10 +191,6 @@ namespace session_lock {
 namespace ura {
 namespace {
 
-  entt::entity entity_from_listener(wl_listener* listener) {
-    return entity_from_userdata(wlr::signals().fetch<void*>(listener));
-  }
-
   void restore_session_after_unlock(SessionLock* lock) {
     (void)lock;
     auto was_locked = seat_state().locked;
@@ -215,41 +212,38 @@ namespace {
 
 } // namespace
 
-void on_new_session_lock(wl_listener* listener, void* data) {
-  (void)listener;
-  auto session_lock = static_cast<wlr_session_lock_v1*>(data);
-  auto lock = new SessionLock;
+void on_new_session_lock(wlr_session_lock_v1* session_lock) {
+  auto lock = std::make_unique<SessionLock>();
   lock->lock = session_lock;
-  wlr::signals().connect(
+  auto* raw = lock.get();
+  raw->signals.connect<wlr_session_lock_surface_v1>(
     &session_lock->events.new_surface,
-    on_session_lock_new_surface,
-    lock
+    [](wlr_session_lock_surface_v1* surface) {
+      on_session_lock_new_surface(surface);
+    }
   );
-  wlr::signals()
-    .connect(&session_lock->events.unlock, on_session_lock_unlock, lock);
-  wlr::signals()
-    .connect(&session_lock->events.destroy, on_session_lock_destroy, lock);
+  raw->signals.connect(&session_lock->events.unlock, [raw] {
+    on_session_lock_unlock(raw);
+  });
+  raw->signals.connect(&session_lock->events.destroy, [raw] {
+    on_session_lock_destroy(raw);
+  });
   wlr_session_lock_v1_send_locked(session_lock);
+  // The destroyed listener owns the allocation until the lock object dies.
+  static_cast<void>(lock.release());
 }
 
-void on_session_lock_destroy(wl_listener* listener, void* data) {
-  (void)data;
-  auto lock = wlr::signals().fetch<SessionLock*>(listener);
+void on_session_lock_destroy(SessionLock* lock) {
   if (seat_state().locked)
     restore_session_after_unlock(lock);
-  wlr::signals().remove(lock);
   delete lock;
 }
 
-void on_session_lock_unlock(wl_listener* listener, void* data) {
-  (void)data;
-  auto lock = wlr::signals().fetch<SessionLock*>(listener);
+void on_session_lock_unlock(SessionLock* lock) {
   restore_session_after_unlock(lock);
 }
 
-void on_session_lock_new_surface(wl_listener* listener, void* data) {
-  (void)listener;
-  auto surface = static_cast<wlr_session_lock_surface_v1*>(data);
+void on_session_lock_new_surface(wlr_session_lock_surface_v1* surface) {
   auto output_entity = output::find_by_wlr(world(), surface->output);
   if (output_entity == entt::null)
     return;
@@ -268,9 +262,7 @@ void on_session_lock_new_surface(wl_listener* listener, void* data) {
     lua_state().lua->emit_hook("session-lock", {});
 }
 
-void on_session_lock_surface_commit(wl_listener* listener, void* data) {
-  (void)data;
-  auto entity = entity_from_listener(listener);
+void on_session_lock_surface_commit(entt::entity entity) {
   auto* lock = world().registry().try_get<SessionLockSurface>(entity);
   if (!lock)
     return;
@@ -304,9 +296,7 @@ void on_session_lock_surface_commit(wl_listener* listener, void* data) {
   request_output_frame(world(), lock->output);
 }
 
-void on_session_lock_surface_destroy(wl_listener* listener, void* data) {
-  (void)data;
-  auto entity = entity_from_listener(listener);
+void on_session_lock_surface_destroy(entt::entity entity) {
   auto* lock = world().registry().try_get<SessionLockSurface>(entity);
   if (lock && lock->surface)
     scene_resource().set_visible(entity, false);

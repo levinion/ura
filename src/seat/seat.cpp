@@ -26,32 +26,50 @@
 #include "protocols/protocols.hpp"
 
 namespace ura {
+
+void on_new_input(wlr_input_device* device);
+void on_new_idle_inhibitor(wlr_idle_inhibitor_v1* inhibitor);
+void on_seat_request_cursor(wlr_seat_pointer_request_set_cursor_event* event);
+void on_seat_request_set_selection(wlr_seat_request_set_selection_event* event);
+void on_seat_request_set_primary_selection(
+  wlr_seat_request_set_primary_selection_event* event
+);
+void on_seat_request_start_drag(wlr_seat_request_start_drag_event* event);
+void on_seat_start_drag();
+
 void SeatState::init() {
   this->seat = wlr_seat_create(wayland_state().display, "seat0");
-  wlr::signals()
-    .connect(&wayland_state().backend->events.new_input, on_new_input, nullptr);
-  wlr::signals().connect(
+  this->signals.connect<wlr_input_device>(
+    &wayland_state().backend->events.new_input,
+    [](wlr_input_device* device) { on_new_input(device); }
+  );
+  this->signals.connect<wlr_seat_pointer_request_set_cursor_event>(
     &this->seat->events.request_set_cursor,
-    on_seat_request_cursor,
-    nullptr
+    [](wlr_seat_pointer_request_set_cursor_event* event) {
+      on_seat_request_cursor(event);
+    }
   );
-  wlr::signals().connect(
+  this->signals.connect<wlr_seat_request_set_selection_event>(
     &this->seat->events.request_set_selection,
-    on_seat_request_set_selection,
-    nullptr
+    [](wlr_seat_request_set_selection_event* event) {
+      on_seat_request_set_selection(event);
+    }
   );
-  wlr::signals().connect(
+  this->signals.connect<wlr_seat_request_set_primary_selection_event>(
     &this->seat->events.request_set_primary_selection,
-    on_seat_request_set_primary_selection,
-    nullptr
+    [](wlr_seat_request_set_primary_selection_event* event) {
+      on_seat_request_set_primary_selection(event);
+    }
   );
-  wlr::signals().connect(
+  this->signals.connect<wlr_seat_request_start_drag_event>(
     &this->seat->events.request_start_drag,
-    on_seat_request_start_drag,
-    nullptr
+    [](wlr_seat_request_start_drag_event* event) {
+      on_seat_request_start_drag(event);
+    }
   );
-  wlr::signals()
-    .connect(&this->seat->events.start_drag, on_seat_start_drag, nullptr);
+  this->signals.connect(&this->seat->events.start_drag, [] {
+    on_seat_start_drag();
+  });
   cursor_state().init();
 }
 
@@ -429,39 +447,21 @@ namespace seat {
   }
 } // namespace seat
 
-} // namespace ura
-
-#include "seat/seat.hpp"
-#include "seat/seat.hpp"
-#include "internal/wlr_headers.hpp"
-
-namespace ura {
-void on_new_input(wl_listener* listener, void* data) {
-  auto device = static_cast<wlr_input_device*>(data);
+void on_new_input(wlr_input_device* device) {
   seat_state().attach_new_input(device);
 }
 
-} // namespace ura
-
-#include "protocols/protocols.hpp"
-#include "core/runtime_state.hpp"
-#include "seat/seat.hpp"
-#include "core/wlr.hpp"
-#include "seat/seat.hpp"
-#include "internal/wlr_headers.hpp"
-
-namespace ura {
-
-void on_new_idle_inhibitor(wl_listener* listener, void* data) {
-  auto inhibitor = static_cast<wlr_idle_inhibitor_v1*>(data);
-  wlr::signals()
-    .connect(&inhibitor->events.destroy, on_idle_inhibitor_destroy, inhibitor);
+void on_new_idle_inhibitor(wlr_idle_inhibitor_v1* inhibitor) {
+  auto& signals = seat_state().idle_inhibitors[inhibitor];
+  signals.connect(&inhibitor->events.destroy, [inhibitor] {
+    seat_state().set_idle_inhibitor(false);
+    seat_state().idle_inhibitors.erase(inhibitor);
+  });
   seat_state().set_idle_inhibitor(true);
 }
 
-void on_idle_inhibitor_destroy(wl_listener* listener, void* data) {
-  seat_state().set_idle_inhibitor(false);
-  auto inhibitor = wlr::signals().fetch<wlr_idle_inhibitor_v1*>(listener);
-  wlr::signals().remove(inhibitor);
-}
 } // namespace ura
+
+#include "seat/seat.hpp"
+#include "seat/seat.hpp"
+#include "internal/wlr_headers.hpp"

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/wlr.hpp"
 #include "core/world_context.hpp"
 #include "ura-ipc-protocol.h"
 
@@ -19,18 +20,17 @@ struct ura_ipc {
   } events;
 
   void* data;
-
-  struct {
-    struct wl_listener display_destroy;
-  } WLR_PRIVATE;
 };
 
 ura_ipc* ura_ipc_create(wl_display* display);
+void ura_ipc_destroy(ura_ipc* ipc);
+void on_ura_ipc_request(struct ura_ipc_request_event* event);
 } // namespace ura
 
 namespace ura {
 
 struct IpcState {
+  wlr::SignalGroup signals;
   ura_ipc* ipc = nullptr;
 };
 

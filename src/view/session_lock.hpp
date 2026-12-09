@@ -35,6 +35,7 @@ namespace session_lock {
 
 class SessionLock {
 public:
+  wlr::SignalGroup signals;
   wlr_session_lock_v1* lock = nullptr;
 };
 

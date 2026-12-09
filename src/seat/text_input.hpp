@@ -1,9 +1,11 @@
 #pragma once
 
+#include <unordered_map>
 #include <vector>
 
 #include <entt/entt.hpp>
 
+#include "core/wlr.hpp"
 #include "core/world_context.hpp"
 #include "util/rect.hpp"
 #include "wlr_fwd.hpp"
@@ -11,6 +13,7 @@
 namespace ura {
 
 struct InputMethodPopup {
+  wlr::SignalGroup signals;
   wlr_input_popup_surface_v2* popup_surface = nullptr;
   entt::entity parent = entt::null;
   Rect<int> geometry = { 0, 0, 0, 0 };
@@ -18,6 +21,11 @@ struct InputMethodPopup {
 };
 
 struct TextInputState {
+  wlr::SignalGroup signals;
+  std::unordered_map<wlr_text_input_v3*, wlr::SignalGroup> text_input_signals;
+  wlr::SignalGroup input_method_signals;
+  std::unordered_map<wlr_input_method_keyboard_grab_v2*, wlr::SignalGroup>
+    keyboard_grabs;
   std::vector<wlr_text_input_v3*> text_inputs;
   wlr_input_method_v2* input_method = nullptr;
   std::vector<InputMethodPopup*> popups;

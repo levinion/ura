@@ -14,13 +14,6 @@
 
 namespace ura {
 
-struct SurfaceExtensionsState::SurfaceListener {
-  SurfaceExtensionsState* tracker;
-  wlr_surface* surface;
-  wl_listener commit;
-  wl_listener destroy;
-};
-
 SurfaceExtensionsState::SurfaceExtensionsState(hierro::World& world) :
   world(&world) {}
 
@@ -28,46 +21,20 @@ SurfaceExtensionsState::~SurfaceExtensionsState() {
   this->clear();
 }
 
-void SurfaceExtensionsState::handle_surface_commit(
-  wl_listener* listener,
-  void* data
-) {
-  (void)data;
-  auto* surface_listener =
-    URA_WL_CONTAINER_OF(listener, SurfaceListener, commit);
-  surface_listener->tracker->world->send_event(
-    SurfaceCommittedEvent { .surface = surface_listener->surface }
-  );
-}
-
-void SurfaceExtensionsState::handle_surface_destroy(
-  wl_listener* listener,
-  void* data
-) {
-  (void)data;
-  auto* surface_listener =
-    URA_WL_CONTAINER_OF(listener, SurfaceListener, destroy);
-  auto* tracker = surface_listener->tracker;
-  auto* surface = surface_listener->surface;
-  forget_surface(*tracker->world, surface);
-  tracker->world->trigger(SceneDirtyEvent {});
-  wl_list_remove(&surface_listener->commit.link);
-  wl_list_remove(&surface_listener->destroy.link);
-  tracker->surface_listeners.erase(surface);
-}
-
 void SurfaceExtensionsState::track_surface(wlr_surface* surface) {
   if (!surface || this->surface_listeners.contains(surface))
     return;
 
-  auto listener = std::make_unique<SurfaceListener>();
-  listener->tracker = this;
-  listener->surface = surface;
-  listener->commit.notify = handle_surface_commit;
-  listener->destroy.notify = handle_surface_destroy;
-  wl_signal_add(&surface->events.commit, &listener->commit);
-  wl_signal_add(&surface->events.destroy, &listener->destroy);
-  this->surface_listeners[surface] = std::move(listener);
+  auto group = std::make_unique<wlr::SignalGroup>();
+  group->connect(&surface->events.commit, [this, surface] {
+    this->world->send_event(SurfaceCommittedEvent { .surface = surface });
+  });
+  group->connect(&surface->events.destroy, [this, surface] {
+    forget_surface(*this->world, surface);
+    this->world->trigger(SceneDirtyEvent {});
+    this->surface_listeners.erase(surface);
+  });
+  this->surface_listeners[surface] = std::move(group);
 }
 
 void SurfaceExtensionsState::notify_scale(wlr_surface* surface, double scale) {
@@ -81,11 +48,6 @@ void SurfaceExtensionsState::notify_scale(wlr_surface* surface, double scale) {
 }
 
 void SurfaceExtensionsState::clear() {
-  for (auto& [surface, listener] : this->surface_listeners) {
-    (void)surface;
-    wl_list_remove(&listener->commit.link);
-    wl_list_remove(&listener->destroy.link);
-  }
   this->surface_listeners.clear();
 }
 
@@ -133,7 +95,8 @@ hierro::Status SurfaceExtensionsPlugin::build(hierro::App& app) {
         return hierro::Ok();
       }
     )
-    .named("surface_extensions_shutdown");
+    .named("surface_extensions_shutdown")
+    .before_system("wayland_destroy_backend");
   return hierro::Ok();
 }
 

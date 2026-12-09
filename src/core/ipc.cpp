@@ -42,14 +42,6 @@ void ura_ipc_bind(
   wl_resource_set_implementation(resource, &ura_ipc_impl, ipc, nullptr);
 }
 
-void handle_display_destroy(wl_listener* listener, void* data) {
-  auto* ipc =
-    URA_WL_CONTAINER_OF(listener, ura_ipc, WLR_PRIVATE.display_destroy);
-  wl_signal_emit(&ipc->events.destroy, ipc);
-  wl_global_destroy(ipc->global);
-  delete ipc;
-}
-
 ura_ipc* ura_ipc_create(wl_display* display) {
   auto ipc = new ura_ipc;
   if (!ipc)
@@ -65,14 +57,18 @@ ura_ipc* ura_ipc_create(wl_display* display) {
     return nullptr;
   }
 
-  ipc->WLR_PRIVATE.display_destroy.notify = handle_display_destroy;
-  wl_display_add_destroy_listener(display, &ipc->WLR_PRIVATE.display_destroy);
-
   return ipc;
 }
 
-void on_ura_ipc_request(wl_listener* listener, void* data) {
-  auto event = static_cast<ura_ipc_request_event*>(data);
+void ura_ipc_destroy(ura_ipc* ipc) {
+  if (!ipc)
+    return;
+  wl_signal_emit(&ipc->events.destroy, ipc);
+  wl_global_destroy(ipc->global);
+  delete ipc;
+}
+
+void on_ura_ipc_request(ura_ipc_request_event* event) {
   auto result = lua_state().lua->execute(event->script);
   if (result) {
     ura_ipc_send_reply(event->resource, 0, result.value().c_str());

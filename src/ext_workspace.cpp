@@ -21,8 +21,12 @@ ExtWorkspace::ExtWorkspace(wl_display* display) {
   if (!this->manager)
     return;
 
-  this->commit_listener.notify = ExtWorkspace::on_commit;
-  wl_signal_add(&this->manager->events.commit, &this->commit_listener);
+  this->signals.connect<wlr_ext_workspace_v1_commit_event>(
+    &this->manager->events.commit,
+    [this](wlr_ext_workspace_v1_commit_event* event) {
+      this->handle_commit(world(), event);
+    }
+  );
 }
 
 std::unique_ptr<ExtWorkspace> ExtWorkspace::create(wl_display* display) {
@@ -40,8 +44,6 @@ ExtWorkspace::~ExtWorkspace() {
       wlr_ext_workspace_group_handle_v1_destroy(group->handle);
   }
   this->groups.clear();
-  if (this->manager)
-    wl_list_remove(&this->commit_listener.link);
 }
 
 ExtWorkspace::Group* ExtWorkspace::find_group(entt::entity output) {
@@ -176,14 +178,6 @@ void ExtWorkspace::sync_output(hierro::World& world, entt::entity output) {
 
 void ExtWorkspace::sync_all() {
   for (auto& group : this->groups) this->sync_group(world(), *group);
-}
-
-void ExtWorkspace::on_commit(wl_listener* listener, void* data) {
-  auto* self = URA_WL_CONTAINER_OF(listener, ExtWorkspace, commit_listener);
-  self->handle_commit(
-    world(),
-    static_cast<wlr_ext_workspace_v1_commit_event*>(data)
-  );
 }
 
 void ExtWorkspace::handle_commit(

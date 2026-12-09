@@ -41,6 +41,16 @@
 #include "protocols/protocols.hpp"
 
 namespace ura {
+
+void on_output_frame(entt::entity entity);
+void on_output_request_state(
+  entt::entity entity,
+  wlr_output_event_request_state* event
+);
+void on_output_damage(entt::entity entity, wlr_output_event_damage* event);
+void on_output_needs_frame(entt::entity entity);
+void on_output_destroy(entt::entity entity);
+
 namespace {
 
   bool has_software_cursor(wlr_output* output) {
@@ -234,31 +244,28 @@ namespace output {
       restored_context ? restored_context->logical_geometry : Rect<int> {};
     out.last_notified_scale = scale(world, entity);
 
-    registry.get<Output>(entity).listeners.connect(
-      &handle->events.frame,
-      on_output_frame,
-      entity_to_userdata(entity)
-    );
-    registry.get<Output>(entity).listeners.connect(
+    auto& signals = registry.get<Output>(entity).listeners;
+    signals.connect(&handle->events.frame, [entity] {
+      on_output_frame(entity);
+    });
+    signals.connect<wlr_output_event_damage>(
       &handle->events.damage,
-      on_output_damage,
-      entity_to_userdata(entity)
+      [entity](wlr_output_event_damage* event) {
+        on_output_damage(entity, event);
+      }
     );
-    registry.get<Output>(entity).listeners.connect(
-      &handle->events.needs_frame,
-      on_output_needs_frame,
-      entity_to_userdata(entity)
-    );
-    registry.get<Output>(entity).listeners.connect(
+    signals.connect(&handle->events.needs_frame, [entity] {
+      on_output_needs_frame(entity);
+    });
+    signals.connect<wlr_output_event_request_state>(
       &handle->events.request_state,
-      on_output_request_state,
-      entity_to_userdata(entity)
+      [entity](wlr_output_event_request_state* event) {
+        on_output_request_state(entity, event);
+      }
     );
-    registry.get<Output>(entity).listeners.connect(
-      &handle->events.destroy,
-      on_output_destroy,
-      entity_to_userdata(entity)
-    );
+    signals.connect(&handle->events.destroy, [entity] {
+      on_output_destroy(entity);
+    });
 
     if (resume && restored_geometry.width > 0 && restored_geometry.height > 0) {
       wlr_output_layout_add(
@@ -808,43 +815,31 @@ namespace output {
 #include "view/view_queries.hpp"
 
 namespace ura {
-namespace {
 
-  entt::entity entity_from_listener(wl_listener* listener) {
-    auto* data = wlr::signals().fetch<void*>(listener);
-    return entity_from_userdata(data);
-  }
-
-} // namespace
-
-void on_new_output(wl_listener* listener, void* data) {
-  (void)listener;
-  output::spawn(world(), static_cast<wlr_output*>(data));
+void on_new_output(wlr_output* output) {
+  output::spawn(world(), output);
 }
 
-void on_output_frame(wl_listener* listener, void* data) {
-  (void)data;
-  auto entity = entity_from_listener(listener);
+void on_output_frame(entt::entity entity) {
   if (auto* state = world().registry().try_get<OutputCompositorState>(entity)) {
     state->needs_render = true;
     state->damage_dirty = true;
   }
 }
 
-void on_output_request_state(wl_listener* listener, void* data) {
-  auto entity = entity_from_listener(listener);
+void on_output_request_state(
+  entt::entity entity,
+  wlr_output_event_request_state* event
+) {
   auto* out = world().registry().try_get<Output>(entity);
-  auto* event = static_cast<wlr_output_event_request_state*>(data);
   if (out && out->handle)
     wlr_output_commit_state(out->handle, event->state);
 }
 
-void on_output_damage(wl_listener* listener, void* data) {
-  auto entity = entity_from_listener(listener);
+void on_output_damage(entt::entity entity, wlr_output_event_damage* event) {
   auto& registry = world().registry();
   auto* out = registry.try_get<Output>(entity);
   auto* state = registry.try_get<OutputRenderState>(entity);
-  auto* event = static_cast<wlr_output_event_damage*>(data);
   if (!out || !out->handle || !out->handle->enabled || !event->damage || !state)
     return;
   if (auto* ring = state->damage_ring.get())
@@ -856,19 +851,15 @@ void on_output_damage(wl_listener* listener, void* data) {
   }
 }
 
-void on_output_needs_frame(wl_listener* listener, void* data) {
-  (void)data;
-  request_output_frame(world(), entity_from_listener(listener));
+void on_output_needs_frame(entt::entity entity) {
+  request_output_frame(world(), entity);
 }
 
-void on_output_destroy(wl_listener* listener, void* data) {
-  (void)data;
-  output::destroy(world(), entity_from_listener(listener));
+void on_output_destroy(entt::entity entity) {
+  output::destroy(world(), entity);
 }
 
-void on_output_manager_apply(wl_listener* listener, void* data) {
-  (void)listener;
-  auto config = static_cast<wlr_output_configuration_v1*>(data);
+void on_output_manager_apply(wlr_output_configuration_v1* config) {
   auto view = world().registry().view<Output>();
   if (!view.empty()) {
     output::apply(world(), *view.begin(), config);
@@ -878,17 +869,15 @@ void on_output_manager_apply(wl_listener* listener, void* data) {
   wlr_output_configuration_v1_destroy(config);
 }
 
-void on_output_layout_change(wl_listener* listener, void* data) {
-  (void)listener;
-  (void)data;
+void on_output_layout_change() {
   auto view = world().registry().view<Output>();
   for (auto entity : view) output::refresh_geometry(world(), entity);
   world().send_event(OutputLayoutChangedEvent {});
 }
 
-void on_output_power_manager_set_mode(wl_listener* listener, void* data) {
-  (void)listener;
-  auto event = static_cast<wlr_output_power_v1_set_mode_event*>(data);
+void on_output_power_manager_set_mode(
+  wlr_output_power_v1_set_mode_event* event
+) {
   auto entity = output::find_by_wlr(world(), event->output);
   if (entity != entt::null)
     output::set_dpms_mode(world(), entity, event->mode);

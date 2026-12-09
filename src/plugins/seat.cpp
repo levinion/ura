@@ -37,6 +37,47 @@ hierro::Status SeatPlugin::build(hierro::App& app) {
   app.world().ensure_resource<CursorState>();
   app.world().ensure_resource<TextInputState>();
   state.init();
+
+  app
+    .add_system(
+      hierro::Stage::Shutdown,
+      [](hierro::World& world) -> hierro::Status {
+        if (auto* seat = world.try_resource<SeatState>()) {
+          seat->clear_idle_timeouts();
+          seat->signals.clear();
+          seat->idle_inhibitors.clear();
+        }
+        if (auto* text_input = world.try_resource<TextInputState>()) {
+          text_input->signals.clear();
+          text_input->text_input_signals.clear();
+          text_input->input_method_signals.clear();
+          text_input->keyboard_grabs.clear();
+          for (auto* popup : text_input->popups) delete popup;
+          text_input->popups.clear();
+          text_input->text_inputs.clear();
+          text_input->input_method = nullptr;
+        }
+        std::vector<entt::entity> devices;
+        for (auto entity : world.registry().view<Keyboard>())
+          devices.push_back(entity);
+        for (auto entity : world.registry().view<Pointer>())
+          devices.push_back(entity);
+        for (auto entity : world.registry().view<Tablet>())
+          devices.push_back(entity);
+        for (auto entity : devices) {
+          if (world.registry().valid(entity))
+            world.registry().destroy(entity);
+        }
+        if (auto* cursor = world.try_resource<CursorState>())
+          cursor->destroy();
+        if (auto* seat = world.try_resource<SeatState>())
+          seat->seat = nullptr;
+        return hierro::Ok();
+      }
+    )
+    .named("seat_shutdown")
+    .after_system("wayland_destroy_clients");
+
   return hierro::Ok();
 }
 

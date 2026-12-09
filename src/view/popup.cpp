@@ -18,6 +18,10 @@
 #include "protocols/protocols.hpp"
 
 namespace ura {
+
+void on_popup_commit(entt::entity entity);
+void on_popup_destroy(entt::entity entity);
+
 namespace {
 
   entt::entity parent_entity(hierro::World& world, wlr_surface* surface) {
@@ -87,16 +91,13 @@ namespace popup {
     if (xdg_popup->base->surface)
       xdg_popup->base->surface->data = data;
 
-    world.registry().get<Popup>(entity).listeners.connect(
-      &xdg_popup->base->surface->events.commit,
-      on_popup_commit,
-      data
-    );
-    world.registry().get<Popup>(entity).listeners.connect(
-      &xdg_popup->events.destroy,
-      on_popup_destroy,
-      data
-    );
+    auto& signals = world.registry().get<Popup>(entity).listeners;
+    signals.connect(&xdg_popup->base->surface->events.commit, [entity] {
+      on_popup_commit(entity);
+    });
+    signals.connect(&xdg_popup->events.destroy, [entity] {
+      on_popup_destroy(entity);
+    });
     return entity;
   }
 
@@ -219,27 +220,17 @@ namespace popup {
 #include "view/popup.hpp"
 
 namespace ura {
-namespace {
 
-  entt::entity entity_from_listener(wl_listener* listener) {
-    return entity_from_userdata(wlr::signals().fetch<void*>(listener));
-  }
-
-} // namespace
-
-void on_new_popup(wl_listener* listener, void* data) {
-  (void)listener;
-  popup::spawn(world(), static_cast<wlr_xdg_popup*>(data));
+void on_new_popup(wlr_xdg_popup* popup) {
+  popup::spawn(world(), popup);
 }
 
-void on_popup_commit(wl_listener* listener, void* data) {
-  (void)data;
-  popup::commit(world(), entity_from_listener(listener));
+void on_popup_commit(entt::entity entity) {
+  popup::commit(world(), entity);
 }
 
-void on_popup_destroy(wl_listener* listener, void* data) {
-  (void)data;
-  popup::destroy(world(), entity_from_listener(listener));
+void on_popup_destroy(entt::entity entity) {
+  popup::destroy(world(), entity);
 }
 
 } // namespace ura

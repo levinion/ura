@@ -50,44 +50,25 @@ namespace pointer {
 namespace ura {
 
 // TODO: impl pointer constraints protocol
-void on_pointer_constraints_new_constraint(wl_listener* listener, void* data) {
-  auto constraint = static_cast<wlr_pointer_constraint_v1*>(data);
-  wlr::signals().connect(
-    &constraint->events.set_region,
-    on_pointer_constraints_constraint_set_region,
-    constraint
-  );
-  wlr::signals().connect(
-    &constraint->events.destroy,
-    on_pointer_constraints_constraint_destroy,
-    constraint
-  );
-}
-
-// TODO: impl pointer_constraint
-void on_pointer_constraints_constraint_set_region(
-  wl_listener* listener,
-  void* data
-) {}
-
-void on_pointer_constraints_constraint_destroy(
-  wl_listener* listener,
-  void* data
+void on_pointer_constraints_new_constraint(
+  wlr_pointer_constraint_v1* constraint
 ) {
-  auto constraint = wlr::signals().fetch<wlr_pointer_constraint_v1*>(listener);
-  wlr::signals().remove(constraint);
+  auto& signals = input_protocols_state().constraints[constraint];
+  signals.connect(&constraint->events.set_region, [] {});
+  signals.connect(&constraint->events.destroy, [constraint] {
+    input_protocols_state().constraints.erase(constraint);
+  });
 }
 
-void on_new_virtual_pointer(wl_listener* listener, void* data) {
-  auto event = static_cast<wlr_virtual_pointer_v1_new_pointer_event*>(data);
+void on_new_virtual_pointer(wlr_virtual_pointer_v1_new_pointer_event* event) {
   auto virtual_pointer = event->new_pointer;
   auto device = &virtual_pointer->pointer.base;
-  auto entity = world().spawn();
-  world().registry().emplace<LuaUserdata>(entity);
+  auto entity = spawn_lua_entity(world());
   auto& pointer = world().registry().emplace<Pointer>(entity);
   pointer.entity = entity;
   pointer.virt = true;
   pointer.init(device);
   cursor_state().attach_device(device);
 }
+
 } // namespace ura

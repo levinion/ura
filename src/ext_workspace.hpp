@@ -11,6 +11,7 @@
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
 
+#include "core/wlr.hpp"
 #include "util/tag.hpp"
 
 struct wl_display;
@@ -45,7 +46,6 @@ private:
   };
 
   explicit ExtWorkspace(wl_display* display);
-  static void on_commit(wl_listener* listener, void* data);
   Group* find_group(entt::entity output);
   Group* find_group(wlr_ext_workspace_group_handle_v1* handle);
   void create_workspace(Group& group, const Tag& tag);
@@ -55,7 +55,7 @@ private:
   handle_commit(hierro::World& world, wlr_ext_workspace_v1_commit_event* event);
 
   wlr_ext_workspace_manager_v1* manager = nullptr;
-  wl_listener commit_listener {};
+  wlr::SignalGroup signals;
   std::vector<std::unique_ptr<Group>> groups;
   std::set<Tag, TagLess> tag_set;
   std::vector<Tag> tags;

@@ -4,11 +4,13 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
 
+#include "core/wlr.hpp"
 #include "wlr_fwd.hpp"
 
 namespace ura {
@@ -17,6 +19,8 @@ class Client;
 struct Toplevel;
 
 struct SeatState {
+  wlr::SignalGroup signals;
+  std::unordered_map<wlr_idle_inhibitor_v1*, wlr::SignalGroup> idle_inhibitors;
   wlr_seat* seat = nullptr;
   bool locked = false;
   bool keyboard_shortcuts_inhibited = false;

@@ -5,12 +5,14 @@
 #include <string>
 #include <utility>
 
+#include "core/wlr.hpp"
 #include "core/world_context.hpp"
 #include "wlr_fwd.hpp"
 
 namespace ura {
 
 struct CursorState {
+  wlr::SignalGroup signals;
   wlr_cursor* cursor = nullptr;
   wlr_xcursor_manager* cursor_mgr = nullptr;
   bool visible = true;
