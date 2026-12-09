@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "scene/scene.hpp"
+#include "scene/events.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
@@ -391,6 +392,9 @@ bool UraAnimationSystem::tick(AnimationTimePoint now) {
       if (animation.destroy_on_finish) {
         animation.destroy_on_finish = false;
         animation.destroy_pending = true;
+        this->scene.world().send_event(
+          CloseAnimationFinishedEvent { .entity = entity }
+        );
       }
     }
   }
@@ -443,11 +447,8 @@ bool UraAnimationSystem::tick(AnimationTimePoint now) {
     }
   }
 
-  this->pending_destroy.insert(
-    this->pending_destroy.end(),
-    finished.begin(),
-    finished.end()
-  );
+  this->pending_destroy
+    .insert(this->pending_destroy.end(), finished.begin(), finished.end());
 
   return changed;
 }

@@ -5,7 +5,7 @@
 #include "internal/wlr_headers.hpp"
 #include "seat/seat.hpp"
 #include "seat/seat_state.hpp"
-#include "wayland_state.hpp"
+#include "core/wayland_state.hpp"
 
 namespace ura {
 

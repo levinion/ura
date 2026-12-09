@@ -3,6 +3,7 @@
 #include <memory>
 #include <unordered_map>
 
+#include "core/world_context.hpp"
 #include "scene/frame_plan.hpp"
 #include "scene/frame_world.hpp"
 #include "scene/frame_planner.hpp"
@@ -41,7 +42,11 @@ public:
   void shutdown();
 
 private:
-  struct RetryState;
+  struct RetryState {
+    UraOutput* output = nullptr;
+    wl_event_source* source = nullptr;
+    uint32_t failures = 0;
+  };
 
   UraFramePlanner& planner;
   UraFrameProfiler& profiler;
@@ -52,7 +57,7 @@ private:
   bool world_dirty = true;
   std::unordered_map<UraOutput*, FramePlan> spare_plans;
   std::unordered_map<UraOutput*, UraFramePlanner::OutputState> pending_states;
-  std::unordered_map<UraOutput*, std::unique_ptr<RetryState>> retries;
+  std::unordered_map<UraOutput*, std::shared_ptr<RetryState>> retries;
 
   void ensure_world();
   FramePlan take_spare(UraOutput* output);
@@ -60,5 +65,9 @@ private:
   void cancel_retry(UraOutput* output);
   static int handle_retry(void* data);
 };
+
+inline UraFrameScheduler& frame_scheduler() {
+  return resource<UraFrameScheduler>();
+}
 
 } // namespace ura

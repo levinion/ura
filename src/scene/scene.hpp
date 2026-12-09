@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <vector>
 
@@ -20,7 +19,7 @@ enum class SceneRole {
 
 class UraScene {
 public:
-  explicit UraScene(UraEntityRegistry& entities);
+  explicit UraScene(hierro::World& world);
   ~UraScene();
 
   void attach_toplevel(
@@ -57,22 +56,22 @@ public:
 
   template<typename T>
   T& get(entt::entity entity) {
-    return this->entities.raw().get<T>(entity);
+    return this->world_.registry().get<T>(entity);
   }
 
   template<typename T>
   const T& get(entt::entity entity) const {
-    return this->entities.raw().get<T>(entity);
+    return this->world_.registry().get<T>(entity);
   }
 
   template<typename T>
   T* try_get(entt::entity entity) {
-    return this->entities.raw().try_get<T>(entity);
+    return this->world_.registry().try_get<T>(entity);
   }
 
   template<typename T>
   const T* try_get(entt::entity entity) const {
-    return this->entities.raw().try_get<T>(entity);
+    return this->world_.registry().try_get<T>(entity);
   }
 
   // Entities that make up the composited scene, ordered by
@@ -83,16 +82,10 @@ public:
   SceneRole role_of(entt::entity entity) const;
   void invalidate();
   void destroy(entt::entity entity);
-  void set_dirty_callback(std::function<void()> callback);
-  // SceneNode.bounds changes are the animation hot path. The compositor uses
-  // this callback to damage only outputs touched by the old and new rectangle.
-  void set_visual_dirty_callback(
-    std::function<void(entt::entity, const Rect<double>&, const Rect<double>&)>
-      callback
-  );
-
   entt::registry& raw();
   const entt::registry& raw() const;
+  hierro::World& world();
+  const hierro::World& world() const;
 
   std::optional<uint64_t> topmost_at(int x, int y) const;
 
@@ -101,15 +94,14 @@ public:
   }
 
 private:
-  UraEntityRegistry& entities;
+  hierro::World& world_;
   uint64_t current_epoch = 1;
   uint64_t next_order = 1;
-  std::function<void()> dirty_callback;
-  std::function<void(entt::entity, const Rect<double>&, const Rect<double>&)>
-    visual_dirty_callback;
   mutable std::vector<entt::entity> cached_order;
   mutable bool order_dirty = true;
+  entt::connection destroy_connection;
 
+  void on_entity_destroy(entt::registry& registry, entt::entity entity);
   void touch(entt::entity entity, DirtyFlag flag, bool notify = true);
   void notify_dirty();
   void notify_visual_dirty(
@@ -118,5 +110,9 @@ private:
     const Rect<double>& current
   );
 };
+
+inline UraScene& scene_resource() {
+  return resource<UraScene>();
+}
 
 } // namespace ura

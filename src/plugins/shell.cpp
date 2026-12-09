@@ -5,8 +5,8 @@
 #include "core/callback.hpp"
 #include "core/runtime.hpp"
 #include "core/runtime_state.hpp"
-#include "shell_state.hpp"
-#include "wayland_state.hpp"
+#include "view/shell_state.hpp"
+#include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {

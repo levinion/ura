@@ -4,20 +4,13 @@
 #include <optional>
 #include <utility>
 
-#include "wayland_state.hpp"
+#include "core/wayland_state.hpp"
 #include "scene/frame_profile.hpp"
 #include "scene/frame_world.hpp"
 #include "view/output.hpp"
-#include "view/view.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
-
-struct UraFrameScheduler::RetryState {
-  UraOutput* output = nullptr;
-  wl_event_source* source = nullptr;
-  uint32_t failures = 0;
-};
 
 namespace {
 
@@ -68,6 +61,7 @@ UraFrameScheduler::~UraFrameScheduler() {
 
 void UraFrameScheduler::shutdown() {
   for (auto& [output, retry] : this->retries) {
+    (void)output;
     if (retry->source)
       wl_event_source_remove(retry->source);
     retry->source = nullptr;
@@ -92,7 +86,7 @@ void UraFrameScheduler::schedule_retry(UraOutput* output) {
 
   auto it = this->retries.find(output);
   if (it == this->retries.end()) {
-    auto retry = std::make_unique<RetryState>();
+    auto retry = std::make_shared<RetryState>();
     retry->output = output;
     it = this->retries.emplace(output, std::move(retry)).first;
   }

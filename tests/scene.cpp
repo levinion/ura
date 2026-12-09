@@ -30,7 +30,7 @@ ura::UraSessionLockSurface* fake_session_lock(uintptr_t value) {
 bool test_snapshot_order() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
-  ura::UraScene scene(entities);
+  ura::UraScene scene(world);
 
   auto first = entities.create_toplevel(fake_toplevel(0x1000));
   auto second = entities.create_toplevel(fake_toplevel(0x2000));
@@ -69,7 +69,7 @@ bool test_snapshot_order() {
 bool test_epoch_and_stale_handle() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
-  ura::UraScene scene(entities);
+  ura::UraScene scene(world);
   auto entity = entities.create_toplevel(fake_toplevel(0x3000));
 
   scene.attach_toplevel(
@@ -92,14 +92,14 @@ bool test_epoch_and_stale_handle() {
     && scene.get<ura::Visibility>(entity).visible
     && scene.epoch() > visible_epoch && visible_epoch > initial_epoch;
 
-  entities.destroy(entity);
+  scene.destroy(entity);
   return updated && scene.ordered_entities().empty() && !scene.topmost_at(0, 0);
 }
 
 bool test_layer_shell_order() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
-  ura::UraScene scene(entities);
+  ura::UraScene scene(world);
 
   auto toplevel = entities.create_toplevel(fake_toplevel(0x5000));
   auto layer_shell = entities.create_layer_shell(fake_layer_shell(0x6000));
@@ -135,7 +135,7 @@ bool test_layer_shell_order() {
 bool test_snapshot_cache() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
-  ura::UraScene scene(entities);
+  ura::UraScene scene(world);
   auto first = entities.create_toplevel(fake_toplevel(0x7000));
   auto second = entities.create_toplevel(fake_toplevel(0x8000));
 
@@ -193,7 +193,7 @@ bool test_snapshot_cache() {
 bool test_components_and_dirty_state() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
-  ura::UraScene scene(entities);
+  ura::UraScene scene(world);
   auto entity = entities.create_toplevel(fake_toplevel(0x4000));
 
   scene.attach_toplevel(
@@ -245,7 +245,7 @@ bool test_components_and_dirty_state() {
 bool test_rotation_hit_test() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
-  ura::UraScene scene(entities);
+  ura::UraScene scene(world);
   auto entity = entities.create_toplevel(fake_toplevel(0x9500));
 
   scene.attach_toplevel(
@@ -308,7 +308,7 @@ bool test_rect_intersection() {
 bool test_session_lock_role() {
   hierro::World world;
   ura::UraEntityRegistry entities(world.registry());
-  ura::UraScene scene(entities);
+  ura::UraScene scene(world);
   auto entity = entities.create_session_lock(fake_session_lock(0x9000));
 
   scene.attach_session_lock(

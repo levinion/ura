@@ -4,10 +4,10 @@
 
 #include "core/log.hpp"
 #include "core/runtime_state.hpp"
+#include "core/wayland_state.hpp"
 #include "ext_workspace.hpp"
 #include "internal/wlr_headers.hpp"
-#include "view/scene_state.hpp"
-#include "wayland_state.hpp"
+#include "scene/frame_clock.hpp"
 
 namespace ura {
 
@@ -47,10 +47,9 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       [](hierro::World& world) -> hierro::Status {
         auto* wayland = world.try_resource<WaylandState>();
         auto* runtime = world.try_resource<RuntimeState>();
-        auto* scene = world.try_resource<SceneState>();
         if (
           !wayland || !wayland->display || !wayland->backend || !runtime
-          || !runtime->dispatcher || !scene
+          || !runtime->dispatcher
         )
           return hierro::NotInitialized("Wayland plugin is not initialized");
 
@@ -64,42 +63,64 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
         log::info("Running Wayland compositor on WAYLAND_DISPLAY={}", socket);
 
         auto* loop = wl_display_get_event_loop(wayland->display);
-        auto* dispatch_state = wayland;
-        auto* dispatch_scene = scene;
-        RETURN_IF_ERROR(to_hierro_status(runtime->dispatcher->add_task(
-          wl_event_loop_get_fd(loop),
-          [dispatch_state, dispatch_scene, loop]() {
-            if (!dispatch_scene->view)
-              return false;
-            dispatch_scene->view->advance_frame_epoch();
-            if (wl_event_loop_dispatch(loop, 0) == -1)
-              return false;
-            wl_display_flush_clients(dispatch_state->display);
+        RETURN_IF_ERROR(to_hierro_status(
+          runtime->dispatcher->add_task(wl_event_loop_get_fd(loop), []() {
             return true;
-          }
-        )));
+          })
+        ));
         return hierro::Ok();
       }
     )
     .in_set<UraStartupSet::StartBackend>();
 
-  app.add_system(
-    hierro::Stage::Update,
-    [](hierro::World& world) -> hierro::Status {
-      auto* runtime = world.try_resource<RuntimeState>();
-      if (!runtime || !runtime->dispatcher)
-        return hierro::NotInitialized("Wayland plugin is not initialized");
+  app
+    .add_system(
+      hierro::Stage::First,
+      [](hierro::World& world) -> hierro::Status {
+        auto* wayland = world.try_resource<WaylandState>();
+        auto* runtime = world.try_resource<RuntimeState>();
+        auto* epoch = world.try_resource<FrameEpoch>();
+        if (
+          !wayland || !wayland->display || !runtime || !runtime->dispatcher
+          || !epoch
+        )
+          return hierro::NotInitialized("Wayland plugin is not initialized");
 
-      if (runtime->quit) {
-        world.send_event(hierro::AppExit {});
+        if (runtime->quit) {
+          world.send_event(hierro::AppExit {});
+          return hierro::Ok();
+        }
+
+        RETURN_IF_ERROR(to_hierro_status(runtime->dispatcher->dispatch()));
+        ++epoch->value;
+
+        auto* loop = wl_display_get_event_loop(wayland->display);
+        if (wl_event_loop_dispatch(loop, 0) == -1)
+          return hierro::IoError("failed to dispatch Wayland event loop");
+
+        if (runtime->quit)
+          world.send_event(hierro::AppExit {});
         return hierro::Ok();
       }
-      RETURN_IF_ERROR(to_hierro_status(runtime->dispatcher->dispatch()));
-      if (runtime->quit)
-        world.send_event(hierro::AppExit {});
-      return hierro::Ok();
-    }
-  );
+    )
+    .named("poll_wayland_dispatcher_system");
+
+  app
+    .add_system(
+      hierro::Stage::Last,
+      [](hierro::World& world) -> hierro::Status {
+        auto* wayland = world.try_resource<WaylandState>();
+        auto* runtime = world.try_resource<RuntimeState>();
+        if (!wayland || !wayland->display || !runtime)
+          return hierro::NotInitialized("Wayland plugin is not initialized");
+
+        wl_display_flush_clients(wayland->display);
+        if (runtime->quit)
+          world.send_event(hierro::AppExit {});
+        return hierro::Ok();
+      }
+    )
+    .named("flush_wayland_clients_system");
 
   return hierro::Ok();
 }

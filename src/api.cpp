@@ -11,12 +11,12 @@
 #include "core/lua.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/lua_state.hpp"
 #include "core/entity.hpp"
 #include "render/effect_registry.hpp"
 #include "view/output.hpp"
-#include "view/view.hpp"
+#include "view/output_registry.hpp"
+#include "view/view_queries.hpp"
 #include "view/toplevel.hpp"
 #include "util/keybinding.hpp"
 #include "util/string.hpp"
@@ -32,6 +32,7 @@
 #include "ext_workspace.hpp"
 
 #include "scene/animation_system.hpp"
+#include "scene/scene.hpp"
 #include <fnmatch.h>
 #include "internal/wlr_headers.hpp"
 
@@ -203,16 +204,15 @@ void animate_window_rotation(
   flexible::object easing
 ) {
   auto toplevel = UraToplevel::from(id);
-  if (!toplevel || !scene_state().view || !scene_state().view->animations)
+  if (!toplevel)
     return;
 
   constexpr double degrees_to_radians = 3.14159265358979323846 / 180.0;
   auto options = animation_options(duration, easing);
   options.animate_rotation = true;
   options.rotation = static_cast<float>(degrees * degrees_to_radians);
-  auto bounds = scene_state().view->scene->node_bounds(toplevel->entity);
-  scene_state()
-    .view->animations->animate_from(toplevel->entity, bounds, bounds, options);
+  auto bounds = scene_resource().node_bounds(toplevel->entity);
+  animation_system().animate_from(toplevel->entity, bounds, bounds, options);
 }
 
 sol::optional<double> get_window_rotation(uint64_t id) {
@@ -220,7 +220,7 @@ sol::optional<double> get_window_rotation(uint64_t id) {
   if (!toplevel)
     return {};
   constexpr double radians_to_degrees = 180.0 / 3.14159265358979323846;
-  auto* node = scene_state().view->scene->try_get<SceneNode>(toplevel->entity);
+  auto* node = scene_resource().try_get<SceneNode>(toplevel->entity);
   if (!node)
     return {};
   return static_cast<double>(node->rotation) * radians_to_degrees;
@@ -310,7 +310,7 @@ void animate_window_close(
 }
 
 sol::optional<uint64_t> get_current_output() {
-  auto output = scene_state().view->current_output();
+  auto output = output_registry().current_output();
   if (!output)
     return {};
   return output->id();
@@ -461,7 +461,7 @@ void set_window_z_index(uint64_t id, int z) {
 }
 
 sol::optional<uint64_t> get_output(std::string name) {
-  auto output = scene_state().view->get_output_by_name(name);
+  auto output = output_registry().get_output_by_name(name);
   if (!output)
     return {};
   return output->id();
@@ -764,18 +764,16 @@ namespace {
 
   std::vector<Tag> all_tags() {
     std::set<Tag, TagLess> values;
-    if (scene_state().view) {
-      for (auto& [_, output] : scene_state().view->outputs) {
-        if (output)
-          values.insert(output->tags.begin(), output->tags.end());
-      }
-      for (auto* toplevel : scene_state().view->toplevels) {
-        if (toplevel)
-          values.insert(
-            toplevel->tags().values.begin(),
-            toplevel->tags().values.end()
-          );
-      }
+    for (auto& [_, output] : output_registry().outputs) {
+      if (output)
+        values.insert(output->tags.begin(), output->tags.end());
+    }
+    for (auto* toplevel : toplevels(world())) {
+      if (toplevel)
+        values.insert(
+          toplevel->tags().values.begin(),
+          toplevel->tags().values.end()
+        );
     }
     return { values.begin(), values.end() };
   }
@@ -791,15 +789,12 @@ namespace {
   }
 
   std::optional<Tag> active_tag_for(std::string_view name_space) {
-    if (!scene_state().view)
-      return {};
-
     std::optional<Tag> best;
     uint64_t best_lru = 0;
     for (auto& tag : all_tags()) {
       if (tag.name_space != name_space)
         continue;
-      for (auto* toplevel : scene_state().view->toplevels) {
+      for (auto* toplevel : toplevels(world())) {
         if (!toplevel || !toplevel->tags().contains(tag))
           continue;
         auto lru = toplevel->lru;
@@ -813,9 +808,7 @@ namespace {
   }
 
   std::pair<UraOutput*, std::optional<Tag>> current_output_tag() {
-    if (!scene_state().view)
-      return { nullptr, {} };
-    auto* output = scene_state().view->current_output();
+    auto* output = output_registry().current_output();
     if (!output || output->tags.empty())
       return { output, {} };
     return { output, output->tags.front() };
@@ -963,7 +956,7 @@ bool switch_tag_namespace(int delta) {
 
 flexible::object get_all_windows() {
   auto table = flexible::create_table();
-  for (auto toplevel : scene_state().view->toplevels) {
+  for (auto toplevel : toplevels(world())) {
     table.add(toplevel->id());
   }
   return table;
@@ -978,7 +971,7 @@ sol::optional<std::string> get_output_name(uint64_t id) {
 
 flexible::object get_all_outputs() {
   auto table = flexible::create_table();
-  for (auto [_, output] : scene_state().view->outputs) {
+  for (auto [_, output] : output_registry().outputs) {
     table.add(output->id());
   }
   return table;
@@ -1435,7 +1428,7 @@ bool set_window_effect_instance(
     instance.uniforms.push_back(std::move(uniform));
   }
 
-  if (auto* animations = scene_state().view->animations.get())
+  if (auto* animations = &animation_system())
     animations->cancel_effect_uniforms(toplevel->entity);
   toplevel->set_effect(std::move(instance));
   return true;
@@ -1502,10 +1495,7 @@ void clear_effects() {
 }
 
 void migrate_effects() {
-  if (!scene_state().view || !scene_state().view->scene)
-    return;
-
-  auto& registry = scene_state().view->scene->raw();
+  auto& registry = scene_resource().raw();
   auto effects = registry.view<ShaderEffect>();
 
   struct Update {
@@ -1547,9 +1537,9 @@ void migrate_effects() {
   }
 
   for (auto& update : updates) {
-    if (auto* animations = scene_state().view->animations.get())
+    if (auto* animations = &animation_system())
       animations->cancel_effect_uniforms(update.entity);
-    scene_state().view->scene->set_effect(update.entity, update.effect);
+    scene_resource().set_effect(update.entity, update.effect);
   }
 }
 
@@ -1562,7 +1552,7 @@ void animate_window_effect_uniform(
   flexible::object easing
 ) {
   auto toplevel = UraToplevel::from(id);
-  if (!toplevel || !scene_state().view || !scene_state().view->animations)
+  if (!toplevel)
     return;
 
   auto effect = toplevel->effect();
@@ -1614,17 +1604,14 @@ void animate_window_effect_uniform(
     .options = animation_options(duration, easing),
     .running = true,
   };
-  scene_state().view->animations->animate_effect_uniform(
-    toplevel->entity,
-    track
-  );
+  animation_system().animate_effect_uniform(toplevel->entity, track);
 }
 
 void clear_window_effect(uint64_t id) {
   auto toplevel = UraToplevel::from(id);
   if (!toplevel)
     return;
-  if (auto* animations = scene_state().view->animations.get())
+  if (auto* animations = &animation_system())
     animations->cancel_effect_uniforms(toplevel->entity);
   toplevel->set_effect(EffectInstance {});
 }

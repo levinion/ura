@@ -4,10 +4,10 @@
 #include "seat/seat.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "view/client.hpp"
-#include "view/view.hpp"
 #include "internal/wlr_headers.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/view_queries.hpp"
 
 namespace ura {
 
@@ -83,7 +83,7 @@ void on_tablet_proximity(wl_listener* listener, void* data) {
 
   switch (event->state) {
     case WLR_TABLET_TOOL_PROXIMITY_IN: {
-      auto client = scene_state().view->foreground_client();
+      auto client = foreground_client(world());
       if (!client)
         return;
       wlr_tablet_v2_tablet_tool_notify_proximity_in(

@@ -1,5 +1,5 @@
 #include "core/callback.hpp"
-#include "wayland_state.hpp"
+#include "core/wayland_state.hpp"
 #include "core/lua_state.hpp"
 #include "seat/seat_state.hpp"
 #include "core/runtime_state.hpp"

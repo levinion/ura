@@ -1,11 +1,12 @@
 #include "internal/wlr_headers.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/view_queries.hpp"
 #include "util/flexible.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/lua_state.hpp"
-#include "wayland_state.hpp"
-#include "shell_state.hpp"
+#include "core/wayland_state.hpp"
+#include "view/shell_state.hpp"
 #include "core/runtime.hpp"
 #include "core/callback.hpp"
 #include "view/client.hpp"
@@ -16,7 +17,6 @@
 #include <ranges>
 #include "seat/text_input.hpp"
 #include "core/lua.hpp"
-#include "view/view.hpp"
 
 namespace ura {
 void UraSeat::init() {
@@ -131,14 +131,15 @@ void UraSeat::focus(UraLayerShell* layer_shell) {
 }
 
 void UraSeat::focus_lru() {
-  auto toplevels = scene_state().view->toplevels
+  auto mapped_toplevels = toplevels(world())
     | std::views::filter([](auto v) { return v->mapped(); })
     | std::ranges::to<std::vector<UraToplevel*>>();
-  auto toplevel =
-    std::max_element(toplevels.begin(), toplevels.end(), [](auto a, auto b) {
-      return a->lru < b->lru;
-    });
-  // auto layer_shells = scene_state().view->layer_shells()
+  auto toplevel = std::max_element(
+    mapped_toplevels.begin(),
+    mapped_toplevels.end(),
+    [](auto a, auto b) { return a->lru < b->lru; }
+  );
+  // auto layer_shells = layer_shells(world())
   //   | std::views::filter([](auto v) { return v->focusable(); })
   //   | std::ranges::to<std::vector<UraLayerShell*>>();
   // auto layer_shell = std::max_element(
@@ -157,14 +158,14 @@ void UraSeat::focus_lru() {
   // } else if (layer_shell != layer_shells.end()) {
   //   seat_state().seat->focus(*layer_shell);
   // }
-  if (toplevel != toplevels.end())
+  if (toplevel != mapped_toplevels.end())
     seat_state().seat->focus(*toplevel);
   else
     this->logical_focused = nullptr;
 }
 
 void UraSeat::notify_idle_activity() {
-  scene_state().view->wake_outputs();
+  wake_outputs(world());
   this->cursor->notify_activity();
   wlr_idle_notifier_v1_notify_activity(shell_state().idle_notifier, this->seat);
 

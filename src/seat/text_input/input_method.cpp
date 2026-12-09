@@ -1,10 +1,10 @@
-#include "view/scene_state.hpp"
 
 #include <cmath>
 #include "seat/text_input.hpp"
 #include "view/client.hpp"
-#include "view/view.hpp"
 #include "internal/wlr_headers.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/view_queries.hpp"
 
 namespace ura {
 
@@ -47,7 +47,7 @@ void UraInputMethodPopup::constrain(wlr_text_input_v3* text_input) {
 
   if (this->geometry != popup_rect) {
     this->geometry = popup_rect;
-    scene_state().view->schedule_frames();
+    request_all_output_frames(world(), true);
   }
 }
 } // namespace ura

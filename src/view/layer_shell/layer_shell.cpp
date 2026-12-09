@@ -1,20 +1,23 @@
 #include <algorithm>
 #include "core/runtime.hpp"
+#include "scene/scene.hpp"
 #include "core/callback.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/entity.hpp"
 #include "view/layer_shell.hpp"
 #include "internal/wlr_headers.hpp"
 #include "view/output.hpp"
-#include "view/view.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/output_registry.hpp"
+#include "view/surface_tracker.hpp"
+#include "view/view_queries.hpp"
 #include "seat/seat.hpp"
 
 namespace ura {
 
 UraScene& UraLayerShell::scene_model() {
-  return *scene_state().view->scene;
+  return scene_resource();
 }
 
 const WindowLayout& UraLayerShell::layout() {
@@ -140,7 +143,7 @@ void UraLayerShell::configure(wlr_box* full_area, wlr_box* usable_area) {
 void UraLayerShell::init(wlr_layer_surface_v1* layer_surface) {
   // if no output given, then assign current output to surface
   if (!layer_surface->output) {
-    auto output = scene_state().view->current_output();
+    auto output = output_registry().current_output();
     layer_surface->output = output->output;
   }
   auto output = UraOutput::from(layer_surface->output);
@@ -150,15 +153,15 @@ void UraLayerShell::init(wlr_layer_surface_v1* layer_surface) {
   this->layer_surface = layer_surface;
   layer_surface->surface->data = this;
   this->entity = entity_registry().create_layer_shell(this);
-  scene_state().view->scene->attach_layer_shell(
+  scene_resource().attach_layer_shell(
     this->entity,
     Rect<double> {},
     ZOrder {
-      scene_state().view->get_z_index_by_type(this->layer),
+      get_z_index_by_type(this->layer),
       0,
     }
   );
-  scene_state().view->notify_scale(
+  surface_tracker().notify_scale(
     layer_surface->surface,
     layer_surface->output->scale
   );
@@ -189,7 +192,6 @@ void UraLayerShell::init(wlr_layer_surface_v1* layer_surface) {
     static_cast<UraLayerShellLayer>(layer_surface->pending.layer)
   );
   list.push_back(this);
-  scene_state().view->layer_shell_surfaces.push_back(this);
 }
 
 UraLayerShell* UraLayerShell::from(wlr_surface* surface) {
@@ -218,7 +220,7 @@ void UraLayerShell::unfocus() {
 }
 
 void UraLayerShell::map() {
-  auto output = scene_state().view->get_output_by_name(this->output);
+  auto output = output_registry().get_output_by_name(this->output);
   auto geometry = output ? output->logical_geometry() : Rect<int> {};
   if (!output || geometry.width <= 0 || geometry.height <= 0) {
     this->refresh_visibility(false);
@@ -230,13 +232,13 @@ void UraLayerShell::map() {
 
 void UraLayerShell::unmap() {
   this->refresh_visibility(false);
-  auto output = scene_state().view->get_output_by_name(this->output);
+  auto output = output_registry().get_output_by_name(this->output);
   if (output)
     output->configure_layers();
 }
 
 void UraLayerShell::commit() {
-  auto output = scene_state().view->get_output_by_name(this->output);
+  auto output = output_registry().get_output_by_name(this->output);
   if (!output)
     return;
 
@@ -263,11 +265,11 @@ void UraLayerShell::commit() {
     && this->layer_surface->current.committed & WLR_LAYER_SURFACE_V1_STATE_LAYER
   ) {
     // put the surface under proper layer
-    output->layer_shells_from_layer(this->layer).remove(this);
+    std::erase(output->layer_shells_from_layer(this->layer), this);
     this->layer =
       static_cast<UraLayerShellLayer>(this->layer_surface->current.layer);
     output->layer_shells_from_layer(this->layer).push_back(this);
-    this->set_scene_layer(scene_state().view->get_z_index_by_type(this->layer));
+    this->set_scene_layer(get_z_index_by_type(this->layer));
     layer_changed = true;
   }
 
@@ -299,11 +301,10 @@ void UraLayerShell::commit() {
 
 void UraLayerShell::destroy() {
   runtime_state().runtime->remove(this);
-  scene_state().view->layer_shell_surfaces.remove(this);
-  auto output = scene_state().view->get_output_by_name(this->output);
+  auto output = output_registry().get_output_by_name(this->output);
   if (output) {
     auto& layer = output->layer_shells_from_layer(this->layer);
-    layer.remove(this);
+    std::erase(layer, this);
     if (this->focusable())
       seat_state().seat->focus_lru();
   }
@@ -313,7 +314,7 @@ void UraLayerShell::destroy() {
 
   entity_registry().destroy(this->entity);
   this->entity = entt::null;
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
 }
 
 void UraLayerShell::dismiss_popups() {

@@ -3,8 +3,8 @@
 #include "core/log.hpp"
 #include "internal/wlr_headers.hpp"
 #include "render/backend.hpp"
-#include "render_state.hpp"
-#include "wayland_state.hpp"
+#include "render/render_state.hpp"
+#include "core/wayland_state.hpp"
 
 namespace ura {
 

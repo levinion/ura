@@ -3,14 +3,14 @@
 #include <chrono>
 #include "util/keybinding.hpp"
 #include "view/client.hpp"
-#include "view/view.hpp"
 #include "core/runtime.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/lua_state.hpp"
-#include "wayland_state.hpp"
+#include "core/wayland_state.hpp"
 #include "internal/wlr_headers.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/view_queries.hpp"
 #include "core/callback.hpp"
 #include "seat/seat.hpp"
 #include "core/lua.hpp"
@@ -108,7 +108,7 @@ void UraCursor::set_xcursor(std::string name) {
   this->visible = true;
   this->idle_hidden = false;
   if (!was_visible)
-    scene_state().view->schedule_frames();
+    request_all_output_frames(world(), true);
 }
 
 void UraCursor::set_visible(bool flag, bool from_idle) {
@@ -130,7 +130,7 @@ void UraCursor::set_visible(bool flag, bool from_idle) {
   if (!flag)
     wlr_cursor_unset_image(this->cursor);
   this->visible = flag;
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
 }
 
 void UraCursor::notify_activity() {
@@ -151,7 +151,7 @@ void UraCursor::process_motion(
   auto seat = seat_state().seat->seat;
 
   // get foreground surface
-  auto client = scene_state().view->foreground_client();
+  auto client = foreground_client(world());
   auto surface = client ? client.value().surface : nullptr;
 
   // send enter if move to another surface
@@ -196,7 +196,7 @@ void UraCursor::process_motion(
   // focus if move to another surface
   if (focus_follow_mouse) {
     auto callback = [=]() {
-      auto client = scene_state().view->foreground_client();
+      auto client = foreground_client(world());
       auto surface = client ? client.value().surface : nullptr;
       if (surface == seat_state().seat->seat->keyboard_state.focused_surface)
         return;
@@ -279,7 +279,7 @@ void UraCursor::process_button(wlr_pointer_button_event* event) {
     lua_state().lua->get_option<bool>("focus_follow_mouse").value_or(true);
   // only works when focus_follow_mouse is disabled
   if (!focus_follow_mouse && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    auto client = scene_state().view->foreground_client();
+    auto client = foreground_client(world());
     // unfocus if there's no surface under cursor
     if ((!client || !client.value().surface)) {
       seat_state().seat->unfocus();

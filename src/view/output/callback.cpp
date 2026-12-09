@@ -1,12 +1,14 @@
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/callback.hpp"
 #include "core/runtime.hpp"
 #include "view/output.hpp"
 #include "view/toplevel.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/output_registry.hpp"
+#include "view/view_queries.hpp"
+#include "scene/frame_scheduler.hpp"
 #include "seat/seat.hpp"
-#include "view/view.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
@@ -34,14 +36,13 @@ void on_output_damage(wl_listener* listener, void* data) {
   if (!output->output || !output->output->enabled || !event->damage)
     return;
   wlr_damage_ring_add(output->damage_ring(), event->damage);
-  scene_state().view->frame_scheduler->mark_output_damage(output);
-  wlr_output_schedule_frame(output->output);
+  request_output_frame(world(), output);
 }
 
 void on_output_needs_frame(wl_listener* listener, void* data) {
   auto output = runtime_state().runtime->fetch<UraOutput*>(listener);
   if (output->output && output->output->enabled)
-    wlr_output_schedule_frame(output->output);
+    request_output_frame(world(), output);
 }
 
 void on_output_destroy(wl_listener* listener, void* data) {
@@ -52,8 +53,8 @@ void on_output_destroy(wl_listener* listener, void* data) {
 
 void on_output_manager_apply(wl_listener* listener, void* data) {
   auto config = static_cast<wlr_output_configuration_v1*>(data);
-  if (!scene_state().view->outputs.empty()) {
-    scene_state().view->outputs.begin()->second->apply(config);
+  if (!output_registry().outputs.empty()) {
+    output_registry().outputs.begin()->second->apply(config);
     return;
   }
   wlr_output_configuration_v1_send_failed(config);
@@ -61,11 +62,10 @@ void on_output_manager_apply(wl_listener* listener, void* data) {
 }
 
 void on_output_layout_change(wl_listener* listener, void* data) {
-  for (auto [_, output] : scene_state().view->outputs)
-    output->refresh_geometry();
+  for (auto [_, output] : output_registry().outputs) output->refresh_geometry();
 
   bool needs_refocus = false;
-  for (auto toplevel : scene_state().view->toplevels) {
+  for (auto toplevel : toplevels(world())) {
     toplevel->update_output();
     if (!toplevel->xdg_toplevel->base->surface->mapped)
       continue;

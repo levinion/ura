@@ -9,7 +9,7 @@
 
 #include "geometry_types.hpp"
 #include "wlr_fwd.hpp"
-#include "util/vec.hpp"
+#include <vector>
 #include "util/rect.hpp"
 #include "scene/layer.hpp"
 #include "util/tag.hpp"
@@ -66,8 +66,8 @@ public:
   Rect<int> usable_area;
   UraSessionLockSurface* session_lock_surface = nullptr;
 
-  Vec<UraLayerShell*> layer_shells();
-  Vec<UraLayerShell*>& layer_shells_from_layer(UraLayerShellLayer type);
+  std::vector<UraLayerShell*> layer_shells();
+  std::vector<UraLayerShell*>& layer_shells_from_layer(UraLayerShellLayer type);
   bool configure_layers();
 
   void set_tags(std::vector<Tag>&& tags);
@@ -84,13 +84,13 @@ private:
   void detach_layer_shells();
   void apply_layout(wlr_output_configuration_v1* config);
 
-  Vec<UraLayerShell*> bottom_surfaces;
-  Vec<UraLayerShell*> background_surfaces;
-  Vec<UraLayerShell*> top_surfaces;
-  Vec<UraLayerShell*> overlay_surfaces;
+  std::vector<UraLayerShell*> bottom_surfaces;
+  std::vector<UraLayerShell*> background_surfaces;
+  std::vector<UraLayerShell*> top_surfaces;
+  std::vector<UraLayerShell*> overlay_surfaces;
 
   void configure_layer(
-    Vec<UraLayerShell*>& list,
+    std::vector<UraLayerShell*>& list,
     wlr_box* full_area,
     wlr_box* usable_area,
     bool exclusive

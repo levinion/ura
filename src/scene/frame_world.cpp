@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/entity.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
@@ -16,7 +15,8 @@
 #include "view/output.hpp"
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
-#include "view/view.hpp"
+#include "view/frozen_surface_store.hpp"
+#include "core/world_context.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
@@ -301,7 +301,7 @@ void UraFrameWorldBuilder::emit_frozen(
   entt::entity entity,
   uint64_t resource_id
 ) {
-  auto* resource = scene_state().view->render_target(resource_id);
+  auto* resource = frozen_surface_store().render_target(resource_id);
   if (!resource)
     return;
 
@@ -384,7 +384,9 @@ void UraFrameWorldBuilder::build(FrameScene& out) {
 
   out.locked = seat_state().seat->locked;
 
-  auto* scene = scene_state().view->scene.get();
+  auto* scene = world().try_resource<UraScene>();
+  if (!scene)
+    return;
   auto& order = scene->ordered_entities();
   out.surfaces.reserve(out.surfaces.size() + order.size());
   out.rects.reserve(out.rects.size() + order.size());

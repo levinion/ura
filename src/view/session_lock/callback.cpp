@@ -1,13 +1,15 @@
 #include "core/callback.hpp"
+#include "scene/scene.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/lua_state.hpp"
 #include "core/entity.hpp"
 #include "core/runtime.hpp"
 #include "view/session_lock.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/output_registry.hpp"
+#include "scene/frame_scheduler.hpp"
 #include "view/output.hpp"
-#include "view/view.hpp"
 #include "seat/seat.hpp"
 #include "core/lua.hpp"
 #include "internal/wlr_headers.hpp"
@@ -22,12 +24,12 @@ namespace {
     seat_state().seat->focus_lru();
     // Do not leave a stale lock surface over the desktop if the lock client
     // has not destroyed it yet.
-    for (auto& [_, output] : scene_state().view->outputs) {
+    for (auto& [_, output] : output_registry().outputs) {
       auto* lock_surface = output ? output->session_lock_surface : nullptr;
       if (lock_surface && lock_surface->entity != entt::null)
-        scene_state().view->scene->set_visible(lock_surface->entity, false);
+        scene_resource().set_visible(lock_surface->entity, false);
     }
-    scene_state().view->schedule_frames();
+    request_all_output_frames(world(), true);
     if (was_locked && lua_state().lua)
       lua_state().lua->emit_hook("session-unlock", {});
   }
@@ -91,7 +93,7 @@ void on_session_lock_new_surface(wl_listener* listener, void* data) {
     .width = static_cast<double>(geo.width),
     .height = static_cast<double>(geo.height),
   };
-  scene_state().view->scene->attach_session_lock(lock_surface->entity, bounds);
+  scene_resource().attach_session_lock(lock_surface->entity, bounds);
   wlr_session_lock_surface_v1_configure(surface, geo.width, geo.height);
   runtime_state().runtime->register_callback(
     &surface->events.destroy,
@@ -119,7 +121,7 @@ void on_session_lock_new_surface(wl_listener* listener, void* data) {
   seat_state().seat->cursor->set_visible(false);
   seat_state().seat->locked = true;
   lock_surface->focus();
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
   if (!was_locked && lua_state().lua)
     lua_state().lua->emit_hook("session-lock", {});
 }
@@ -130,7 +132,7 @@ void on_session_lock_surface_commit(wl_listener* listener, void* data) {
   auto* output = lock_surface->output;
 
   if (lock_surface->entity != entt::null) {
-    auto* scene = scene_state().view->scene.get();
+    auto* scene = &scene_resource();
     lock_surface->update_scene_geometry();
     auto* state = &lock_surface->surface->surface->current;
     if (state->width > 0 && state->height > 0) {
@@ -149,14 +151,13 @@ void on_session_lock_surface_commit(wl_listener* listener, void* data) {
   }
 
   if (!output || !output->output || !output->output->enabled) {
-    scene_state().view->schedule_frames();
+    request_all_output_frames(world(), true);
     return;
   }
 
   // Lock surfaces live outside the regular Scene commit path, so their
   // per-commit damage still needs an explicit schedule.
-  scene_state().view->frame_scheduler->mark_output_dirty(output);
-  wlr_output_schedule_frame(output->output);
+  request_output_frame(world(), output);
 }
 
 void on_session_lock_surface_destroy(wl_listener* listener, void* data) {
@@ -166,11 +167,11 @@ void on_session_lock_surface_destroy(wl_listener* listener, void* data) {
     lock_surface->output->session_lock_surface = nullptr;
   runtime_state().runtime->remove(lock_surface);
   if (lock_surface->entity != entt::null) {
-    scene_state().view->scene->set_visible(lock_surface->entity, false);
+    scene_resource().set_visible(lock_surface->entity, false);
     entity_registry().destroy(lock_surface->entity);
     lock_surface->entity = entt::null;
   }
   delete lock_surface;
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
 }
 } // namespace ura

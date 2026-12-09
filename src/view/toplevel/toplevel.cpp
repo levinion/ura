@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "scene/animation_system.hpp"
+#include "scene/scene.hpp"
 #include "scene/layer.hpp"
 #include "util/flexible.hpp"
 #include "internal/wlr_headers.hpp"
@@ -11,17 +12,20 @@
 #include "core/runtime.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/lua_state.hpp"
-#include "wayland_state.hpp"
-#include "shell_state.hpp"
+#include "core/wayland_state.hpp"
+#include "view/shell_state.hpp"
 #include "core/entity.hpp"
 #include "view/output.hpp"
 #include "ext_workspace.hpp"
 #include "core/callback.hpp"
 #include "seat/seat.hpp"
 #include "core/lua.hpp"
-#include "view/view.hpp"
+#include "view/frozen_surface_store.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/output_registry.hpp"
+#include "view/surface_tracker.hpp"
+#include "view/view_queries.hpp"
 
 namespace ura {
 
@@ -44,7 +48,7 @@ namespace {
 } // namespace
 
 UraScene& UraToplevel::scene_model() {
-  return *scene_state().view->scene;
+  return scene_resource();
 }
 
 const WindowLayout& UraToplevel::layout() {
@@ -90,12 +94,12 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
   }
   this->entity = entity_registry().create_toplevel(this);
 
-  auto output = scene_state().view->current_output();
+  auto output = output_registry().current_output();
   WindowTags tags;
   if (output)
     tags.values = output->tags;
 
-  scene_state().view->scene->attach_toplevel(
+  scene_resource().attach_toplevel(
     this->entity,
     Rect<double> {},
     std::move(tags),
@@ -104,7 +108,6 @@ void UraToplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
   xdg_toplevel->base->surface->data = this;
   this->set_scale(this->scale());
 
-  scene_state().view->toplevels.push_back(this);
   if (wayland_state().ext_workspace)
     wayland_state().ext_workspace->refresh();
 
@@ -185,7 +188,6 @@ void UraToplevel::destroy() {
     if (popup->parent == this)
       popup->parent = nullptr;
   }
-  scene_state().view->toplevels.remove(this);
   if (wayland_state().ext_workspace)
     wayland_state().ext_workspace->refresh();
   if (this->is_focused()) {
@@ -202,7 +204,7 @@ void UraToplevel::destroy() {
   // Close animations are opt-in. A plugin requests one from the window-close
   // hook with ura.api.animate_window_close(); the request captured the final
   // committed content while it was still alive.
-  auto* animations = scene_state().view->animations.get();
+  auto* animations = &animation_system();
   auto close_target = this->pending_close_target;
   auto close_bounds = this->pending_close_bounds;
   auto close_options = this->pending_close_options;
@@ -257,17 +259,17 @@ void UraToplevel::destroy() {
     ) {
       animation->destroy_on_finish = true;
     } else {
-      scene_state().view->destroy_scene_entity(ghost);
+      frozen_surface_store().destroy_scene_entity(world(), ghost);
     }
   } else if (close_target != 0) {
-    scene_state().view->release_render_target(close_target);
+    frozen_surface_store().release_render_target(close_target);
   }
   this->pending_close_target = 0;
 
   // Keep the entity resolvable while window-close runs, then invalidate it.
   entity_registry().destroy(this->entity);
   this->entity = entt::null;
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
 }
 
 void UraToplevel::commit() {
@@ -281,7 +283,7 @@ void UraToplevel::commit() {
   if (!output)
     output = this->output();
   if (!output)
-    output = scene_state().view->current_output();
+    output = output_registry().current_output();
   if (!output || !this->xdg_toplevel->base->initialized) {
     return;
   }
@@ -327,7 +329,7 @@ void UraToplevel::commit() {
           this->xdg_toplevel->base->current.geometry.height
         );
       }
-      scene_state().view->scene->set_layout_target(this->entity, target);
+      scene_resource().set_layout_target(this->entity, target);
     }
     if (this->xdg_toplevel->requested.fullscreen) {
       auto geo = output->logical_geometry();
@@ -359,7 +361,7 @@ void UraToplevel::commit() {
     if (!waiting) {
       auto* animation =
         this->scene_model().try_get<WindowAnimation>(this->entity);
-      auto* animations = scene_state().view->animations.get();
+      auto* animations = &animation_system();
       if (animation && animation->running && animations) {
         auto now = AnimationClock::now();
         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -397,7 +399,7 @@ void UraToplevel::focus() {
   auto seat = seat_state().seat->seat;
   auto surface = this->xdg_toplevel->base->surface;
 
-  scene_state().view->scene->raise(this->entity);
+  scene_resource().raise(this->entity);
   wlr_xdg_toplevel_set_activated(this->xdg_toplevel, true);
   wlr_foreign_toplevel_handle_v1_set_activated(this->foreign_handle, true);
   auto keyboard = wlr_seat_get_keyboard(seat);
@@ -513,7 +515,7 @@ bool UraToplevel::move(int x, int y, const AnimationOptions& options) {
       // move rule is animated, the resize transition must inherit its timing;
       // otherwise the commit would complete with a zero-duration snap.
       transition->inherit(options);
-    } else if (auto* animations = scene_state().view->animations.get()) {
+    } else if (auto* animations = &animation_system()) {
       animations->settle(this->entity);
       auto from = scene->node_bounds(this->entity);
       auto content = this->content();
@@ -607,7 +609,7 @@ bool UraToplevel::resize(
   if (!transition)
     transition = &scene->ensure_window_transition(this->entity);
 
-  auto* animations = scene_state().view->animations.get();
+  auto* animations = &animation_system();
   if (animations)
     animations->settle(this->entity);
 
@@ -679,7 +681,7 @@ void UraToplevel::animate_opacity(
     return;
   }
 
-  auto* animations = scene_state().view->animations.get();
+  auto* animations = &animation_system();
   if (!animations) {
     scene->set_opacity(this->entity, opacity_value);
     return;
@@ -705,7 +707,7 @@ void UraToplevel::animate_open(
   float to_opacity,
   float to_rotation
 ) {
-  auto* animations = scene_state().view->animations.get();
+  auto* animations = &animation_system();
   auto* scene = &this->scene_model();
   if (!animations || !this->prepared || !this->visibility().visible)
     return;
@@ -739,10 +741,10 @@ void UraToplevel::request_close_animation(
     return;
 
   if (this->pending_close_target != 0)
-    scene_state().view->release_render_target(this->pending_close_target);
+    frozen_surface_store().release_render_target(this->pending_close_target);
 
   auto content = this->content();
-  auto handle = scene_state().view->capture_surface(
+  auto handle = frozen_surface_store().capture_surface(
     this->xdg_toplevel->base->surface,
     content.geometry.x,
     content.geometry.y
@@ -779,7 +781,7 @@ void UraToplevel::map() {
   this->scene_model().set_visible(this->entity, true);
   this->scene_model().sync_scene_node(this->entity);
   if (this->pending_close_target != 0) {
-    scene_state().view->release_render_target(this->pending_close_target);
+    frozen_surface_store().release_render_target(this->pending_close_target);
     this->pending_close_target = 0;
     this->pending_close_options = {};
     this->pending_close_bounds = {};
@@ -819,7 +821,7 @@ void UraToplevel::unmap() {
     transition->phase = WindowTransitionPhase::Idle;
     transition->generation++;
   }
-  if (auto* animations = scene_state().view->animations.get())
+  if (auto* animations = &animation_system())
     animations->cancel(this->entity);
 
   this->scene_model().set_visible(this->entity, false);
@@ -1008,7 +1010,7 @@ void UraToplevel::start_window_animation(bool timed_out) {
   transition->phase = WindowTransitionPhase::Animating;
   this->cancel_transition_timer();
 
-  if (auto* animations = scene_state().view->animations.get()) {
+  if (auto* animations = &animation_system()) {
     animations->animate_from(
       this->entity,
       transition->from,
@@ -1115,7 +1117,7 @@ void UraToplevel::apply_pending_fullscreen_output() {
   if (this->pending_fullscreen_output.empty())
     return;
   auto output =
-    scene_state().view->get_output_by_name(this->pending_fullscreen_output);
+    output_registry().get_output_by_name(this->pending_fullscreen_output);
   this->pending_fullscreen_output.clear();
   if (output)
     this->apply_fullscreen_output(output, false);
@@ -1166,7 +1168,7 @@ bool UraToplevel::mapped() {
 UraOutput* UraToplevel::output() {
   auto target = this->layout().target;
   if (target.width <= 0 || target.height <= 0)
-    return scene_state().view->current_output();
+    return output_registry().current_output();
 
   auto x = static_cast<int>(std::lround(target.x));
   auto y = static_cast<int>(std::lround(target.y));
@@ -1185,7 +1187,7 @@ UraOutput* UraToplevel::output() {
   }
   if (output)
     return UraOutput::from(output);
-  return scene_state().view->current_output();
+  return output_registry().current_output();
 }
 
 void UraToplevel::set_output(UraOutput* output) {
@@ -1227,7 +1229,7 @@ void UraToplevel::set_scale(double scale) {
   if (this->preferred_scale == scale)
     return;
   this->preferred_scale = scale;
-  scene_state().view->notify_scale(this->xdg_toplevel->base->surface, scale);
+  surface_tracker().notify_scale(this->xdg_toplevel->base->surface, scale);
 }
 
 void UraToplevel::set_tags(std::vector<Tag>&& tags) {
@@ -1295,7 +1297,7 @@ void UraToplevel::set_border_color(std::string_view color) {
   if (!util::hex2rgba(color))
     return;
   this->border_color = color;
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
 }
 
 } // namespace ura

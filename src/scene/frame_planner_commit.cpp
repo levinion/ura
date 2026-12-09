@@ -3,9 +3,10 @@
 #include <unordered_set>
 #include <vector>
 
-#include "view/scene_state.hpp"
 #include "view/output.hpp"
-#include "view/view.hpp"
+#include "view/output_registry.hpp"
+#include "view/surface_tracker.hpp"
+#include "core/world_context.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
@@ -22,8 +23,8 @@ void UraFramePlanner::finish_plan(UraOutput* output, FramePlan& plan) {
   };
 
   std::vector<Candidate> candidates;
-  candidates.reserve(scene_state().view->outputs.size());
-  for (auto& [name, candidate] : scene_state().view->outputs) {
+  candidates.reserve(world().resource<OutputRegistry>().outputs.size());
+  for (auto& [name, candidate] : world().resource<OutputRegistry>().outputs) {
     if (!candidate->output || !candidate->output->enabled)
       continue;
     candidates.push_back(
@@ -53,14 +54,14 @@ void UraFramePlanner::finish_plan(UraOutput* output, FramePlan& plan) {
   std::unordered_set<wlr_surface*> entered_surfaces;
   entered_surfaces.reserve(plan.surfaces.size());
 
-  auto* view = scene_state().view.get();
+  auto& tracker = world().resource<SurfaceTracker>();
   auto scale = output->output ? output->output->scale : 1.f;
   for (auto& surface : plan.surfaces) {
     surface.primary_output = primary_output_for_box(surface.dst_box) == output;
     if (!surface.surface)
       continue;
 
-    view->track_surface(surface.surface);
+    tracker.track_surface(surface.surface);
 
     bool newly_entered = !state.entered_surfaces.contains(surface.surface);
     if (newly_entered && output->output)
@@ -71,7 +72,7 @@ void UraFramePlanner::finish_plan(UraOutput* output, FramePlan& plan) {
       if (
         scale_it == state.notified_scales.end() || scale_it->second != scale
       ) {
-        view->notify_scale(surface.surface, output->output->scale);
+        tracker.notify_scale(surface.surface, output->output->scale);
         state.notified_scales[surface.surface] = scale;
       }
     } else {

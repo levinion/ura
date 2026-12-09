@@ -1,14 +1,14 @@
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/callback.hpp"
 #include <wayland-util.h>
 #include "core/runtime.hpp"
 #include "seat/text_input.hpp"
 #include "seat/seat.hpp"
 #include "view/client.hpp"
-#include "view/view.hpp"
 #include "internal/wlr_headers.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/view_queries.hpp"
 
 // TEXT INPUT V3
 namespace ura {
@@ -183,7 +183,7 @@ void on_input_method_new_popup_surface(wl_listener* listener, void* data) {
   popup->popup_surface = popup_surface;
   popup->popup_surface->data = popup;
 
-  auto focused = scene_state().view->foreground_client();
+  auto focused = foreground_client(world());
   if (!focused || focused->type != UraSurfaceType::Toplevel) {
     delete popup;
     return;
@@ -220,7 +220,7 @@ void on_input_method_popup_surface_destroy(wl_listener* listener, void* data) {
   runtime_state().runtime->remove(input_popup);
   seat_state().seat->text_input->popups.remove(input_popup);
   delete input_popup;
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
 }
 
 void on_input_method_popup_surface_map(wl_listener* listener, void* data) {
@@ -231,11 +231,11 @@ void on_input_method_popup_surface_map(wl_listener* listener, void* data) {
   if (!active_text_input)
     return;
   input_popup->constrain(active_text_input);
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
 }
 
 void on_input_method_popup_surface_unmap(wl_listener* listener, void* data) {
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
 }
 
 void on_input_method_popup_surface_commit(wl_listener* listener, void* data) {
@@ -248,7 +248,7 @@ void on_input_method_popup_surface_commit(wl_listener* listener, void* data) {
   if (!active_text_input)
     return;
   input_popup->constrain(active_text_input);
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
 }
 
 } // namespace ura

@@ -1,9 +1,10 @@
 #include "ext_workspace.hpp"
 
-#include "view/scene_state.hpp"
 #include "view/output.hpp"
 #include "view/toplevel.hpp"
-#include "view/view.hpp"
+#include "view/output_registry.hpp"
+#include "view/view_queries.hpp"
+#include "core/world_context.hpp"
 
 extern "C" {
 #include <wlr/types/wlr_ext_workspace_v1.h>
@@ -130,13 +131,13 @@ void UraExtWorkspace::remove_output(UraOutput* output) {
 
 void UraExtWorkspace::refresh() {
   std::set<Tag, TagLess> current;
-  if (scene_state().view) {
-    for (auto& [_, output] : scene_state().view->outputs) {
+  if (auto* registry = world().try_resource<OutputRegistry>()) {
+    for (auto& [_, output] : registry->outputs) {
       if (!output)
         continue;
       current.insert(output->tags.begin(), output->tags.end());
     }
-    for (auto* toplevel : scene_state().view->toplevels) {
+    for (auto* toplevel : toplevels(world())) {
       if (!toplevel)
         continue;
       auto& tags = toplevel->tags().values;

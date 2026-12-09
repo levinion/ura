@@ -6,6 +6,7 @@
 #include "core/entity.hpp"
 #include "scene/animation.hpp"
 #include "scene/animation_system.hpp"
+#include "scene/events.hpp"
 #include "scene/frame_clock.hpp"
 #include "scene/layer.hpp"
 #include "scene/scene.hpp"
@@ -37,7 +38,7 @@ bool near(const ura::Rect<double>& lhs, const ura::Rect<double>& rhs) {
 struct Fixture {
   hierro::World world;
   ura::UraEntityRegistry entities { world.registry() };
-  ura::UraScene scene { entities };
+  ura::UraScene scene { world };
   ura::UraAnimationSystem animations { scene };
   entt::entity entity { entt::null };
 
@@ -110,15 +111,13 @@ bool test_layout_content_and_node_are_separate() {
   auto visual_old = ura::Rect<double> {};
   auto visual_new = ura::Rect<double> {};
   auto visual_updates = 0;
-  fixture.scene.set_visual_dirty_callback([&](
-                                            entt::entity,
-                                            const ura::Rect<double>& previous,
-                                            const ura::Rect<double>& current
-                                          ) {
-    visual_old = previous;
-    visual_new = current;
-    visual_updates++;
-  });
+  fixture.world.observe<ura::VisualBoundsChangedEvent>(
+    [&](hierro::World&, const ura::VisualBoundsChangedEvent& event) {
+      visual_old = event.previous;
+      visual_new = event.current;
+      visual_updates++;
+    }
+  );
   fixture.scene.set_node_bounds(
     fixture.entity,
     ura::Rect<double> { .x = 40.0, .y = 50.0, .width = 200.0, .height = 150.0 }
@@ -429,12 +428,12 @@ bool test_frame_tick_coalescing() {
     start
   );
 
-  // UraView's visual-dirty callback eventually calls
+  // The visual-bounds observer eventually calls
   // UraFrameScheduler::mark_output_dirty(), which sets world_dirty. Counting
   // it here proves a coalesced frame does not rebuild the world twice.
   int visual_updates = 0;
-  fixture.scene.set_visual_dirty_callback(
-    [&](entt::entity, const ura::Rect<double>&, const ura::Rect<double>&) {
+  fixture.world.observe<ura::VisualBoundsChangedEvent>(
+    [&](hierro::World&, const ura::VisualBoundsChangedEvent&) {
       visual_updates++;
     }
   );

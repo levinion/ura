@@ -7,6 +7,10 @@
 
 namespace ura {
 
+struct FrameEpoch {
+  uint64_t value = 0;
+};
+
 // Collapses output frame callbacks that belong to the same scheduler pass into
 // one animation sample. The caller advances the epoch once per event-loop
 // dispatch. The small time window also merges frame events that arrive in

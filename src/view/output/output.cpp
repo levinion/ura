@@ -1,16 +1,22 @@
 #include "view/output.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/frozen_surface_store.hpp"
+#include "view/output_registry.hpp"
+#include "view/surface_tracker.hpp"
+#include "view/view_queries.hpp"
 #include "ext_workspace.hpp"
 #include "core/log.hpp"
 #include "render/frame_renderer.hpp"
 #include "scene/frame_planner.hpp"
+#include "scene/frame_profile.hpp"
+#include "scene/frame_scheduler.hpp"
 #include "util/flexible.hpp"
 #include "core/runtime_state.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/lua_state.hpp"
-#include "wayland_state.hpp"
-#include "render_state.hpp"
-#include "shell_state.hpp"
+#include "core/wayland_state.hpp"
+#include "render/render_state.hpp"
+#include "view/shell_state.hpp"
 #include "core/entity.hpp"
 #include "core/runtime.hpp"
 #include "core/callback.hpp"
@@ -21,9 +27,9 @@
 #include "view/layer_shell.hpp"
 #include "view/toplevel.hpp"
 #include "view/session_lock.hpp"
+#include <algorithm>
 #include <array>
 #include <ranges>
-#include "view/view.hpp"
 #include "core/lua.hpp"
 #include "wlr-layer-shell-unstable-v1-protocol.h"
 #include "seat/seat.hpp"
@@ -31,15 +37,6 @@
 namespace ura {
 
 namespace {
-
-  struct FrameEndGuard {
-    UraView* view;
-
-    ~FrameEndGuard() {
-      if (this->view)
-        this->view->end_frame();
-    }
-  };
 
   struct PlanRecycleGuard {
     UraFrameScheduler* scheduler;
@@ -152,12 +149,12 @@ void UraOutput::init(wlr_output* _wlr_output) {
   this->last_geometry_enabled =
     this->usable_area.width > 0 && this->usable_area.height > 0;
 
-  scene_state().view->outputs[this->name] = this;
+  output_registry().add(this);
   this->attach_layer_shells();
   this->refresh_geometry();
 
   auto configuration = wlr_output_configuration_v1_create();
-  for (auto [_, output] : scene_state().view->outputs) {
+  for (auto [_, output] : output_registry().outputs) {
     wlr_output_configuration_head_v1_create(configuration, output->output);
   }
   wlr_output_manager_v1_set_configuration(
@@ -189,7 +186,7 @@ UraOutput* UraOutput::from(uint64_t id) {
 }
 
 UraOutput* UraOutput::from(std::string_view name) {
-  return scene_state().view->get_output_by_name(name);
+  return output_registry().get_output_by_name(name);
 }
 
 void UraOutput::set_scale(float scale) {
@@ -199,7 +196,7 @@ void UraOutput::set_scale(float scale) {
   this->output->scale = scale;
   this->refresh_geometry();
 
-  for (auto toplevel : scene_state().view->toplevels) {
+  for (auto toplevel : toplevels(world())) {
     if (toplevel->output() == this)
       toplevel->set_scale(scale);
   }
@@ -218,7 +215,7 @@ void UraOutput::refresh_geometry() {
   for (auto layer_shell : this->layer_shells()) {
     layer_shell->refresh_visibility(enabled);
     if (enabled && scale_changed) {
-      scene_state().view->notify_scale(
+      surface_tracker().notify_scale(
         layer_shell->layer_surface->surface,
         this->scale()
       );
@@ -237,8 +234,8 @@ void UraOutput::refresh_geometry() {
   }
   this->configure_layers();
   if (!enabled)
-    scene_state().view->frame_scheduler->invalidate_output(this);
-  scene_state().view->schedule_frames();
+    frame_scheduler().invalidate_output(this);
+  request_all_output_frames(world(), true);
 }
 
 float UraOutput::scale() {
@@ -254,44 +251,35 @@ std::array<wlr_buffer*, 2>* UraOutput::retained_buffers() {
 }
 
 void UraOutput::commit() {
-  auto* view = scene_state().view.get();
-  view->begin_frame(AnimationClock::now());
-  // Close animations may finish during the tick above. Keep their SceneNode
-  // and render-target alive until this output has finished planning and
-  // rendering, then destroy them outside the FramePlan lifetime.
-  FrameEndGuard frame_end { view };
+  auto& scheduler = frame_scheduler();
   // screencopy/ext-image-copy protocols set needs_frame and lock attach_render
   // while they wait for a buffer commit. They need a real frame even when the
   // scene has no damage, otherwise the capture blocks until some unrelated
   // repaint happens.
   if (this->output->attach_render_locks > 0)
-    view->frame_scheduler->mark_output_dirty(this);
-  auto plan = view->frame_scheduler->take(this);
+    scheduler.mark_output_dirty(this);
+  auto plan = scheduler.take(this);
   // Defensive fallback: if a cached plan was produced before the capture lock
   // became visible, force the frame to be composited instead of skipped.
   if (this->output->attach_render_locks > 0 && !plan.full_redraw) {
     plan.full_redraw = true;
     plan.damage.push_back(plan.logical_box);
   }
-  PlanRecycleGuard plan_recycle {
-    view->frame_scheduler.get(),
-    this,
-    &plan,
-  };
+  PlanRecycleGuard plan_recycle { &scheduler, this, &plan };
   plan.retained_buffers = this->retained_buffers();
   if (this->render_timeline) {
     plan.render_timeline = this->render_timeline;
     plan.render_point = ++this->render_point;
   }
-  auto* profiler = scene_state().view->frame_profiler.get();
+  auto* profiler = &world().resource<UraFrameProfiler>();
   if (plan.logical_box.width <= 0 || plan.logical_box.height <= 0) {
-    scene_state().view->frame_scheduler->invalidate_output(this);
+    frame_scheduler().invalidate_output(this);
     profiler->record_skip();
     profiler->maybe_report();
     return;
   }
   if (!plan.full_redraw && plan.damage.empty()) {
-    scene_state().view->frame_scheduler->commit(this);
+    scheduler.commit(this);
     profiler->record_skip();
     profiler->maybe_report();
     return;
@@ -310,10 +298,10 @@ void UraOutput::commit() {
   profiler->maybe_report();
   if (!rendered) {
     log::error("Ura frame renderer failed");
-    scene_state().view->frame_scheduler->abort_frame(this);
+    scheduler.abort_frame(this);
     return;
   }
-  scene_state().view->frame_scheduler->commit(this);
+  scheduler.commit(this);
 
   timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
@@ -338,8 +326,7 @@ void UraOutput::commit() {
 void UraOutput::destroy() {
   if (wayland_state().ext_workspace)
     wayland_state().ext_workspace->remove_output(this);
-  for (auto toplevel : scene_state().view->toplevels)
-    toplevel->output_destroyed(this);
+  for (auto toplevel : toplevels(world())) toplevel->output_destroyed(this);
   this->detach_layer_shells();
   if (this->session_lock_surface) {
     auto* lock_surface = this->session_lock_surface;
@@ -363,9 +350,9 @@ void UraOutput::destroy() {
     wlr_damage_ring_finish(this->frame_damage_ring.get());
     this->frame_damage_ring.reset();
   }
-  scene_state().view->frame_scheduler->remove(this);
+  frame_scheduler().remove(this);
   runtime_state().runtime->remove(this);
-  scene_state().view->outputs.erase(this->name);
+  output_registry().remove(this);
   if (wayland_state().ext_workspace)
     wayland_state().ext_workspace->refresh();
   entity_registry().destroy(this->entity);
@@ -373,7 +360,7 @@ void UraOutput::destroy() {
 }
 
 void UraOutput::attach_layer_shells() {
-  for (auto layer_shell : scene_state().view->layer_shell_surfaces) {
+  for (auto layer_shell : ura::layer_shells(world())) {
     if (layer_shell->output != this->name)
       continue;
     if (layer_shell->layer_surface->initialized)
@@ -381,11 +368,9 @@ void UraOutput::attach_layer_shells() {
         layer_shell->layer_surface->current.layer
       );
     auto& layer = this->layer_shells_from_layer(layer_shell->layer);
-    if (!layer.contains(layer_shell))
+    if (std::ranges::find(layer, layer_shell) == layer.end())
       layer.push_back(layer_shell);
-    layer_shell->set_scene_layer(
-      scene_state().view->get_z_index_by_type(layer_shell->layer)
-    );
+    layer_shell->set_scene_layer(get_z_index_by_type(layer_shell->layer));
     layer_shell->refresh_visibility(true);
     layer_shell->layer_surface->output = this->output;
   }
@@ -399,7 +384,7 @@ void UraOutput::detach_layer_shells() {
   }
 }
 
-Vec<UraLayerShell*>&
+std::vector<UraLayerShell*>&
 UraOutput::layer_shells_from_layer(UraLayerShellLayer type) {
   switch (type) {
     case UraLayerShellLayer::Background:
@@ -418,8 +403,8 @@ UraOutput::layer_shells_from_layer(UraLayerShellLayer type) {
   std::unreachable();
 }
 
-Vec<UraLayerShell*> UraOutput::layer_shells() {
-  Vec<UraLayerShell*> layer_shells;
+std::vector<UraLayerShell*> UraOutput::layer_shells() {
+  std::vector<UraLayerShell*> layer_shells;
   for (auto layer : { UraLayerShellLayer::Background,
                       UraLayerShellLayer::Bottom,
                       UraLayerShellLayer::Top,
@@ -431,7 +416,7 @@ Vec<UraLayerShell*> UraOutput::layer_shells() {
 }
 
 void UraOutput::configure_layer(
-  Vec<UraLayerShell*>& layer_shells,
+  std::vector<UraLayerShell*>& layer_shells,
   wlr_box* full_area,
   wlr_box* usable_area,
   bool exclusive
@@ -540,8 +525,8 @@ void UraOutput::set_dpms_mode(bool flag) {
   // commit. Refresh the scene state and invalidate cached plans before the
   // wake frame so the lock surface is visible again immediately.
   this->refresh_geometry();
-  scene_state().view->frame_scheduler->invalidate_output(this);
-  scene_state().view->schedule_frames();
+  frame_scheduler().invalidate_output(this);
+  request_all_output_frames(world(), true);
 }
 
 uint64_t UraOutput::id() {
@@ -555,7 +540,7 @@ void UraOutput::set_tags(std::vector<Tag>&& tags) {
   this->tags = std::move(next_tags);
   if (wayland_state().ext_workspace)
     wayland_state().ext_workspace->refresh();
-  for (auto toplevel : scene_state().view->toplevels
+  for (auto toplevel : toplevels(world())
          | std::views::filter([this](auto v) { return v->output() == this; })) {
     if (toplevel->is_tag_matched()) {
       toplevel->map();
@@ -625,12 +610,12 @@ void UraOutput::apply_layout(wlr_output_configuration_v1* config) {
 }
 
 void UraOutput::save_context() {
-  scene_state().view->output_contexts[this->name] = this->context();
+  output_registry().output_contexts[this->name] = this->context();
 }
 
 std::optional<UraOutputContext> UraOutput::restore_context() {
-  auto context = scene_state().view->output_contexts.find(this->name);
-  if (context == scene_state().view->output_contexts.end())
+  auto context = output_registry().output_contexts.find(this->name);
+  if (context == output_registry().output_contexts.end())
     return {};
   this->tags = context->second.tags;
   this->output->scale = context->second.scale;

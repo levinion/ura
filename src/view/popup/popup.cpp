@@ -1,9 +1,10 @@
 #include "core/runtime.hpp"
 #include "core/runtime_state.hpp"
-#include "view/scene_state.hpp"
 #include "core/entity.hpp"
 #include "core/callback.hpp"
 #include "view/popup.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/output_registry.hpp"
 #include <cmath>
 #include <memory>
 #include "internal/wlr_headers.hpp"
@@ -11,7 +12,6 @@
 #include "view/toplevel.hpp"
 #include "view/output.hpp"
 #include "view/client.hpp"
-#include "view/view.hpp"
 
 namespace ura {
 
@@ -67,7 +67,7 @@ UraOutput* UraPopup::output() {
       break;
     }
   }
-  return scene_state().view->current_output();
+  return output_registry().current_output();
 }
 
 void UraPopup::unconstrain() {
@@ -124,7 +124,7 @@ void UraPopup::destroy() {
   }
   entity_registry().destroy(this->entity);
   this->entity = entt::null;
-  scene_state().view->schedule_frames();
+  request_all_output_frames(world(), true);
 }
 
 uint64_t UraPopup::id() {

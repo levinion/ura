@@ -6,14 +6,17 @@
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
 #include "render/effect_registry.hpp"
-#include "render_state.hpp"
+#include "render/render_state.hpp"
 #include "seat/seat.hpp"
 #include "seat/seat_state.hpp"
-#include "shell_state.hpp"
+#include "view/shell_state.hpp"
 #include "view/output.hpp"
-#include "view/scene_state.hpp"
-#include "view/view.hpp"
-#include "wayland_state.hpp"
+#include "scene/frame_clock.hpp"
+#include "scene/frame_scheduler.hpp"
+#include "view/frozen_surface_store.hpp"
+#include "view/output_registry.hpp"
+#include "view/surface_tracker.hpp"
+#include "core/wayland_state.hpp"
 
 namespace ura {
 
@@ -33,24 +36,30 @@ void UraTeardown::shutdown() {
 void UraTeardown::teardown() {
   auto* wayland = this->world->try_resource<WaylandState>();
   auto* render = this->world->try_resource<RenderState>();
-  auto* scene = this->world->try_resource<SceneState>();
   auto* seat = this->world->try_resource<SeatState>();
   auto* runtime = this->world->try_resource<RuntimeState>();
+  auto* scheduler = this->world->try_resource<UraFrameScheduler>();
+  auto* frozen = this->world->try_resource<FrozenSurfaceStore>();
+  auto* outputs = this->world->try_resource<OutputRegistry>();
+  auto* tracker = this->world->try_resource<SurfaceTracker>();
+  auto* frame_clock = this->world->try_resource<UraFrameClock>();
+  auto* frame_epoch = this->world->try_resource<FrameEpoch>();
 
-  if (scene && scene->view && scene->view->frame_scheduler)
-    scene->view->frame_scheduler->shutdown();
+  if (scheduler)
+    scheduler->shutdown();
 
   if (wayland && wayland->display)
     wl_display_destroy_clients(wayland->display);
 
-  if (scene && scene->view) {
-    scene->view->clear_render_targets();
-    while (!scene->view->outputs.empty()) {
-      auto* output = scene->view->outputs.begin()->second;
+  if (outputs) {
+    while (!outputs->outputs.empty()) {
+      auto* output = outputs->outputs.begin()->second;
       output->destroy();
       delete output;
     }
   }
+  if (frozen)
+    frozen->clear();
 
   if (wayland)
     wayland->ext_workspace.reset();
@@ -80,8 +89,8 @@ void UraTeardown::teardown() {
   // Reset owned state in dependency order. Do not erase World resources from
   // here: this object itself is a World resource and the map must not be
   // mutated while its destructor is running.
-  if (scene)
-    scene->view.reset();
+  if (tracker)
+    tracker->clear();
   if (seat)
     seat->seat.reset();
   if (auto* effects = this->world->try_resource<EffectRegistry>())
@@ -90,6 +99,15 @@ void UraTeardown::teardown() {
     entities->clear();
   if (auto* lua = this->world->try_resource<LuaState>())
     lua->lua.reset();
+
+  if (outputs) {
+    outputs->outputs.clear();
+    outputs->output_contexts.clear();
+  }
+  if (frame_clock)
+    frame_clock->reset();
+  if (frame_epoch)
+    frame_epoch->value = 0;
 
   if (wayland && wayland->display) {
     wl_display_destroy(wayland->display);

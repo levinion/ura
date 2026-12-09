@@ -13,12 +13,21 @@
 #include "core/runtime_state.hpp"
 #include "core/teardown.hpp"
 #include "core/world_context.hpp"
+#include "scene/animation_system.hpp"
+#include "scene/events.hpp"
+#include "scene/frame_clock.hpp"
+#include "scene/frame_planner.hpp"
+#include "scene/frame_profile.hpp"
+#include "scene/frame_scheduler.hpp"
+#include "scene/scene.hpp"
+#include "view/frozen_surface_store.hpp"
+#include "view/output_registry.hpp"
+#include "view/surface_tracker.hpp"
 #include "render/effect_registry.hpp"
-#include "render_state.hpp"
+#include "render/render_state.hpp"
 #include "seat/seat_state.hpp"
-#include "shell_state.hpp"
-#include "view/scene_state.hpp"
-#include "wayland_state.hpp"
+#include "view/shell_state.hpp"
+#include "core/wayland_state.hpp"
 
 namespace {
 
@@ -54,11 +63,81 @@ bool has_default_resources(hierro::World& world) {
     && world.has_resource<ura::EffectRegistry>()
     && world.has_resource<ura::WaylandState>()
     && world.has_resource<ura::RenderState>()
-    && world.has_resource<ura::SceneState>()
+    && world.has_resource<ura::UraScene>()
+    && world.has_resource<ura::UraAnimationSystem>()
+    && world.has_resource<ura::UraFramePlanner>()
+    && world.has_resource<ura::UraFrameProfiler>()
+    && world.has_resource<ura::UraFrameScheduler>()
+    && world.has_resource<ura::UraFrameClock>()
+    && world.has_resource<ura::FrameEpoch>()
+    && world.has_resource<ura::FrozenSurfaceStore>()
+    && world.has_resource<ura::OutputRegistry>()
+    && world.has_resource<ura::SurfaceTracker>()
     && world.has_resource<ura::ShellState>()
     && world.has_resource<ura::SeatState>()
     && world.has_resource<ura::IpcState>()
     && world.has_resource<ura::LuaState>();
+}
+
+bool test_required_components(hierro::World& world) {
+  auto entity = world.spawn(
+    ura::WindowLayout {
+      .target = ura::Rect<double> { .width = 320, .height = 200 },
+    }
+  );
+  auto& registry = world.registry();
+  bool complete = registry.all_of<
+    ura::WindowLayout,
+    ura::SceneNode,
+    ura::SurfaceContent,
+    ura::Visibility,
+    ura::ZOrder,
+    ura::Opacity,
+    ura::DirtyState,
+    ura::WindowTags>(entity);
+  registry.destroy(entity);
+  return complete;
+}
+
+bool test_scene_observers(hierro::World& world) {
+  int dirty_events = 0;
+  int visual_events = 0;
+  world.observe<ura::SceneDirtyEvent>(
+    [&](hierro::World&, const ura::SceneDirtyEvent&) { ++dirty_events; }
+  );
+  world.observe<ura::VisualBoundsChangedEvent>(
+    [&](hierro::World&, const ura::VisualBoundsChangedEvent&) {
+      ++visual_events;
+    }
+  );
+
+  auto entity = world.spawn();
+  auto& scene = world.resource<ura::UraScene>();
+  scene.attach_toplevel(
+    entity,
+    ura::Rect<double> { .width = 100, .height = 100 },
+    ura::WindowTags {},
+    ura::ZOrder { ura::UraSceneLayer::Normal, 0 }
+  );
+  if (dirty_events == 0)
+    return false;
+
+  auto dirty_before_visibility = dirty_events;
+  scene.set_visible(entity, true);
+  if (dirty_events <= dirty_before_visibility)
+    return false;
+
+  auto previous = scene.node_bounds(entity);
+  scene.set_node_bounds(
+    entity,
+    ura::Rect<double> { .x = 10, .y = 20, .width = 100, .height = 100 }
+  );
+  auto bound_changed = visual_events == 1
+    && scene.node_bounds(entity)
+      == ura::Rect<double> { .x = 10, .y = 20, .width = 100, .height = 100 };
+  (void)previous;
+  scene.destroy(entity);
+  return bound_changed;
 }
 
 int run_app(bool stop_immediately) {
@@ -104,6 +183,16 @@ int run_app(bool stop_immediately) {
 
   if (!has_default_resources(app.world())) {
     fprintf(stderr, "default plugin resources are incomplete\n");
+    return 1;
+  }
+
+  if (!test_required_components(app.world())) {
+    fprintf(stderr, "required scene components are incomplete\n");
+    return 1;
+  }
+
+  if (!test_scene_observers(app.world())) {
+    fprintf(stderr, "scene events do not reach observers\n");
     return 1;
   }
 

@@ -1,8 +1,10 @@
 #include "view/session_lock.hpp"
+#include "scene/scene.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/output_registry.hpp"
+#include "scene/frame_scheduler.hpp"
 #include "seat/seat_state.hpp"
-#include "view/scene_state.hpp"
 #include "seat/seat.hpp"
-#include "view/view.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
@@ -35,8 +37,8 @@ void UraSessionLockSurface::update_scene_geometry() {
     .width = static_cast<double>(geometry.width),
     .height = static_cast<double>(geometry.height),
   };
-  scene_state().view->scene->set_layout_target(this->entity, bounds);
-  scene_state().view->scene->set_node_bounds(this->entity, bounds);
+  scene_resource().set_layout_target(this->entity, bounds);
+  scene_resource().set_node_bounds(this->entity, bounds);
 }
 
 void UraSessionLockSurface::update_visibility() {
@@ -47,7 +49,7 @@ void UraSessionLockSurface::update_visibility() {
   // so waking the output does not require a new lock-client commit.
   auto enabled = this->output && this->output->output
     && (this->output->output->enabled || this->output->dpms_off);
-  scene_state().view->scene->set_visible(
+  scene_resource().set_visible(
     this->entity,
     enabled && this->surface->surface->mapped
   );

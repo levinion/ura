@@ -5,6 +5,7 @@
 #include <functional>
 #include <vector>
 
+#include "core/world_context.hpp"
 #include "scene/animation.hpp"
 #include "scene/components.hpp"
 
@@ -95,5 +96,9 @@ private:
     const std::array<float, 4>& values
   );
 };
+
+inline UraAnimationSystem& animation_system() {
+  return resource<UraAnimationSystem>();
+}
 
 } // namespace ura

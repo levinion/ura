@@ -1,5 +1,7 @@
 #include "core/runtime_state.hpp"
 #include "view/popup.hpp"
+#include "view/frame_scheduling.hpp"
+#include "view/output_registry.hpp"
 #include "core/callback.hpp"
 #include "core/runtime.hpp"
 #include "view/client.hpp" // IWYU pragma: keep

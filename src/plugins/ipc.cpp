@@ -4,7 +4,7 @@
 #include "core/ipc_state.hpp"
 #include "core/runtime_state.hpp"
 #include "internal/wlr_headers.hpp"
-#include "wayland_state.hpp"
+#include "core/wayland_state.hpp"
 
 namespace ura {
 

@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cstdint>
 
+#include "core/world_context.hpp"
+
 namespace ura {
 
 class UraFrameProfiler {
@@ -65,5 +67,9 @@ private:
   static double max_ms(const Stat& stat);
   void reset();
 };
+
+inline UraFrameProfiler& frame_profiler() {
+  return resource<UraFrameProfiler>();
+}
 
 } // namespace ura

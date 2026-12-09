@@ -2,17 +2,27 @@
 
 #include <algorithm>
 
+#include "scene/events.hpp"
 #include "scene/layer.hpp"
 #include "internal/wlr_headers.hpp"
 
 namespace ura {
 
-UraScene::UraScene(UraEntityRegistry& entities) : entities(entities) {
-  entities.set_destroy_callback([this] { this->invalidate(); });
+UraScene::UraScene(hierro::World& world) : world_(world) {
+  this->destroy_connection = world_.registry()
+                               .on_destroy<entt::entity>()
+                               .connect<&UraScene::on_entity_destroy>(this);
 }
 
-UraScene::~UraScene() {
-  this->entities.set_destroy_callback({});
+UraScene::~UraScene() = default;
+
+void UraScene::on_entity_destroy(
+  entt::registry& registry,
+  entt::entity entity
+) {
+  (void)registry;
+  (void)entity;
+  this->invalidate();
 }
 
 void UraScene::attach_toplevel(
@@ -21,7 +31,7 @@ void UraScene::attach_toplevel(
   WindowTags tags,
   ZOrder z_order
 ) {
-  auto& registry = this->entities.raw();
+  auto& registry = this->world_.registry();
   if (!registry.valid(entity))
     return;
 
@@ -65,7 +75,7 @@ void UraScene::attach_layer_shell(
   Rect<double> target,
   ZOrder z_order
 ) {
-  auto& registry = this->entities.raw();
+  auto& registry = this->world_.registry();
   if (!registry.valid(entity))
     return;
 
@@ -104,7 +114,7 @@ void UraScene::attach_layer_shell(
 }
 
 void UraScene::attach_session_lock(entt::entity entity, Rect<double> bounds) {
-  auto& registry = this->entities.raw();
+  auto& registry = this->world_.registry();
   if (!registry.valid(entity))
     return;
 
@@ -206,20 +216,20 @@ Rect<double> UraScene::node_bounds(entt::entity entity) const {
 WindowTransition& UraScene::ensure_window_transition(entt::entity entity) {
   if (auto* transition = this->try_get<WindowTransition>(entity))
     return *transition;
-  return this->entities.raw().emplace<WindowTransition>(entity);
+  return this->world_.registry().emplace<WindowTransition>(entity);
 }
 
 WindowAnimation& UraScene::ensure_window_animation(entt::entity entity) {
   if (auto* animation = this->try_get<WindowAnimation>(entity))
     return *animation;
-  return this->entities.raw().emplace<WindowAnimation>(entity);
+  return this->world_.registry().emplace<WindowAnimation>(entity);
 }
 
 EffectUniformAnimation&
 UraScene::ensure_effect_uniform_animation(entt::entity entity) {
   if (auto* animation = this->try_get<EffectUniformAnimation>(entity))
     return *animation;
-  return this->entities.raw().emplace<EffectUniformAnimation>(entity);
+  return this->world_.registry().emplace<EffectUniformAnimation>(entity);
 }
 
 void UraScene::set_layer(entt::entity entity, int layer) {
@@ -307,22 +317,11 @@ void UraScene::mark_dirty(entt::entity entity, DirtyFlag flag) {
   this->touch(entity, flag);
 }
 
-void UraScene::set_dirty_callback(std::function<void()> callback) {
-  this->dirty_callback = std::move(callback);
-}
-
-void UraScene::set_visual_dirty_callback(
-  std::function<void(entt::entity, const Rect<double>&, const Rect<double>&)>
-    callback
-) {
-  this->visual_dirty_callback = std::move(callback);
-}
-
 const std::vector<entt::entity>& UraScene::ordered_entities() const {
   if (!this->order_dirty)
     return this->cached_order;
 
-  auto& registry = this->entities.raw();
+  auto& registry = this->world_.registry();
   auto& order = this->cached_order;
   order.clear();
   auto view = registry.view<
@@ -353,7 +352,7 @@ const std::vector<entt::entity>& UraScene::ordered_entities() const {
 }
 
 SceneRole UraScene::role_of(entt::entity entity) const {
-  auto& registry = this->entities.raw();
+  auto& registry = this->world_.registry();
   if (registry.all_of<ToplevelRef>(entity))
     return SceneRole::Toplevel;
   if (registry.all_of<LayerShellRef>(entity))
@@ -366,7 +365,7 @@ SceneRole UraScene::role_of(entt::entity entity) const {
 }
 
 std::optional<uint64_t> UraScene::topmost_at(int x, int y) const {
-  auto& registry = this->entities.raw();
+  auto& registry = this->world_.registry();
   auto& order = this->ordered_entities();
   for (auto entity = order.rbegin(); entity != order.rend(); ++entity) {
     auto* visibility = registry.try_get<Visibility>(*entity);
@@ -396,7 +395,7 @@ std::optional<uint64_t> UraScene::topmost_at(int x, int y) const {
 }
 
 void UraScene::touch(entt::entity entity, DirtyFlag flag, bool notify) {
-  auto& registry = this->entities.raw();
+  auto& registry = this->world_.registry();
   if (!registry.valid(entity))
     return;
 
@@ -413,7 +412,7 @@ void UraScene::touch(entt::entity entity, DirtyFlag flag, bool notify) {
 
 void UraScene::destroy(entt::entity entity) {
   this->order_dirty = true;
-  this->entities.destroy(entity);
+  this->world_.registry().destroy(entity);
 }
 
 void UraScene::invalidate() {
@@ -425,8 +424,7 @@ void UraScene::invalidate() {
 }
 
 void UraScene::notify_dirty() {
-  if (this->dirty_callback)
-    this->dirty_callback();
+  this->world_.trigger(SceneDirtyEvent {});
 }
 
 void UraScene::notify_visual_dirty(
@@ -434,18 +432,30 @@ void UraScene::notify_visual_dirty(
   const Rect<double>& previous,
   const Rect<double>& current
 ) {
-  if (this->visual_dirty_callback)
-    this->visual_dirty_callback(entity, previous, current);
-  else if (this->dirty_callback)
-    this->dirty_callback();
+  this->world_.trigger(
+    entity,
+    VisualBoundsChangedEvent {
+      .entity = entity,
+      .previous = previous,
+      .current = current,
+    }
+  );
 }
 
 entt::registry& UraScene::raw() {
-  return this->entities.raw();
+  return this->world_.registry();
 }
 
 const entt::registry& UraScene::raw() const {
-  return this->entities.raw();
+  return this->world_.registry();
+}
+
+hierro::World& UraScene::world() {
+  return this->world_;
+}
+
+const hierro::World& UraScene::world() const {
+  return this->world_;
 }
 
 } // namespace ura
