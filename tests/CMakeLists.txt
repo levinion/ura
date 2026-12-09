@@ -83,7 +83,6 @@ ura_add_test_executable(ura-hierro-renderer-tests
   ${URA_TEST_SOURCE_DIR}/hierro_renderer.cpp
   ${PROJECT_SOURCE_DIR}/src/render/frame_renderer.cpp
   ${URA_RENDER_SOURCES}
-  ${URA_SHADER_HEADER}
 )
 add_test(NAME ura-hierro-renderer COMMAND ura-hierro-renderer-tests)
 set_tests_properties(ura-hierro-renderer PROPERTIES TIMEOUT 120)
@@ -92,7 +91,6 @@ ura_add_test_executable(ura-frame-renderer-tests
   ${URA_TEST_SOURCE_DIR}/frame_renderer.cpp
   ${PROJECT_SOURCE_DIR}/src/render/frame_renderer.cpp
   ${URA_RENDER_SOURCES}
-  ${URA_SHADER_HEADER}
 )
 add_test(NAME ura-frame-renderer COMMAND ura-frame-renderer-tests)
 set_tests_properties(ura-frame-renderer PROPERTIES TIMEOUT 60)

@@ -1,10 +1,12 @@
 #include "core/wlr.hpp"
 #include "render/bridge/internal.hpp"
 #include "core/log.hpp"
-#include "ura_quad_shaders.hpp"
+#include "render/bridge/shaders.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <span>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -466,10 +468,13 @@ bool Renderer::init(wlr_backend* backend) {
     this->render_formats.len
   );
 
-  hierro::register_embedded_shader(kShaderPath, ura_quad_spv_span());
+  hierro::register_embedded_shader(
+    kShaderPath,
+    std::span<const std::uint8_t>(ura_quad_spv)
+  );
   hierro::register_embedded_shader(
     kBindlessShaderPath,
-    ura_quad_bindless_spv_span()
+    std::span<const std::uint8_t>(ura_quad_bindless_spv)
   );
 
   if (!this->import_white_texture()) {

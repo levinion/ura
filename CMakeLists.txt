@@ -33,7 +33,6 @@ option(URA_BUILD_TESTS "Build Ura unit tests" ON)
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 find_package(Vulkan REQUIRED)
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 find_program(SLANGC_EXECUTABLE
   NAMES slangc
@@ -142,6 +141,8 @@ function(ura_apply_common_options target)
     "HIERRO_NO_SHORT_MACROS"
     "CXXOPTS_NO_EXCEPTIONS"
     "SOL_NO_LUA_HPP=1"
+    "URA_QUAD_SPV_FILE=\"${PROJECT_BINARY_DIR}/ura_quad.spv\""
+    "URA_QUAD_BINDLESS_SPV_FILE=\"${PROJECT_BINARY_DIR}/ura_quad.bindless.spv\""
     "VULKAN_HPP_NO_EXCEPTIONS"
   )
   target_compile_options(${target} PRIVATE
@@ -161,29 +162,48 @@ function(ura_apply_common_options target)
 endfunction()
 
 set(URA_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/bridge/shaders)
-set(URA_SHADER_HEADER ${CMAKE_CURRENT_BINARY_DIR}/ura_quad_shaders.hpp)
 set(URA_SHADER_SPV ${CMAKE_CURRENT_BINARY_DIR}/ura_quad.spv)
 set(URA_SHADER_BINDLESS_SPV ${CMAKE_CURRENT_BINARY_DIR}/ura_quad.bindless.spv)
 
 add_custom_command(
-  OUTPUT ${URA_SHADER_SPV} ${URA_SHADER_BINDLESS_SPV}
-  COMMAND ${Python3_EXECUTABLE}
-    ${URA_SHADER_DIR}/embed_spirv.py compile
-    ${SLANGC_EXECUTABLE}
+  OUTPUT ${URA_SHADER_SPV}
+  COMMAND ${SLANGC_EXECUTABLE}
     ${URA_SHADER_DIR}/ura_quad.slang
-    ${CMAKE_CURRENT_BINARY_DIR}
+    -target spirv -g
+    -warnings-disable 41012
+    -warnings-disable 39001
+    -emit-spirv-directly
+    -fvk-use-entrypoint-name
+    -entry vertMain
+    -entry fragMain
+    -profile spirv_1_6
+    -capability spvDescriptorHeapEXT
+    -capability SPV_KHR_untyped_pointers
+    -capability SPV_KHR_physical_storage_buffer
+    -o ${URA_SHADER_SPV}
   DEPENDS
     ${URA_SHADER_DIR}/ura_quad.slang
     ${URA_SHADER_DIR}/hierro_bindless.slang
-    ${URA_SHADER_DIR}/embed_spirv.py
   VERBATIM
 )
 add_custom_command(
-  OUTPUT ${URA_SHADER_HEADER}
-  COMMAND ${Python3_EXECUTABLE}
-    ${URA_SHADER_DIR}/embed_spirv.py embed
-    ${CMAKE_CURRENT_BINARY_DIR}
-  DEPENDS ${URA_SHADER_SPV} ${URA_SHADER_BINDLESS_SPV}
+  OUTPUT ${URA_SHADER_BINDLESS_SPV}
+  COMMAND ${SLANGC_EXECUTABLE}
+    ${URA_SHADER_DIR}/ura_quad.slang
+    -target spirv -g
+    -warnings-disable 41012
+    -warnings-disable 39001
+    -emit-spirv-directly
+    -fvk-use-entrypoint-name
+    -entry vertMain
+    -entry fragMain
+    -profile spirv_1_5
+    -DHIERRO_BINDLESS_SET=1
+    -capability SPV_KHR_physical_storage_buffer
+    -o ${URA_SHADER_BINDLESS_SPV}
+  DEPENDS
+    ${URA_SHADER_DIR}/ura_quad.slang
+    ${URA_SHADER_DIR}/hierro_bindless.slang
   VERBATIM
 )
 
@@ -226,9 +246,12 @@ list(REMOVE_ITEM URA_PLUGIN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 set(URA_GENERATED_SOURCES
   ${URA_PROTOCOL_HEADERS}
   ${URA_IPC_SOURCE}
-  ${URA_SHADER_HEADER}
 )
-add_custom_target(ura-generated-headers DEPENDS ${URA_GENERATED_SOURCES})
+add_custom_target(ura-generated-headers DEPENDS
+  ${URA_GENERATED_SOURCES}
+  ${URA_SHADER_SPV}
+  ${URA_SHADER_BINDLESS_SPV}
+)
 
 add_executable(ura
   ${URA_APP_SOURCES}
