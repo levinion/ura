@@ -1,2 +1,2 @@
 CompileFlags:
-  Add: ["-std=c++26", "-Wall", "-Wextra", "-Wno-unused-parameter"]
+  Add: ["-std=c++23", "-Wall", "-Wextra", "-Wno-unused-parameter"]

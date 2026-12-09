@@ -10,8 +10,9 @@ RUN groupadd -g "${GID}" dev \
 
 RUN pacman -Syu --noconfirm \
     && pacman -S --noconfirm \
-      git libnotify spdlog luajit wlroots0.20 wayland-protocols \
-      meson ninja pkgconf sccache glaze cxxopts entt raylib cargo
+      git libnotify luajit wlroots0.20 wayland-protocols \
+      cmake ninja pkgconf sccache glaze cxxopts entt cargo \
+      vulkan-headers vulkan-icd-loader shaderc
 
 USER dev
 

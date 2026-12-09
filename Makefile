@@ -1,39 +1,31 @@
 BUILD_DIR ?= build
-BUILD_TYPE ?= release
+BUILD_TYPE ?= Release
 PREFIX ?= /usr
 SYSCONFDIR ?= /etc
-MESON ?= meson
+CMAKE ?= cmake
+CTEST ?= ctest
 
 .PHONY: all build setup test install clean debug
 
 all: build
 
 build: setup
-	$(MESON) compile -C "$(BUILD_DIR)"
+	$(CMAKE) --build "$(BUILD_DIR)"
 
 setup:
-	@if [ -f "$(BUILD_DIR)/meson-private/coredata.dat" ]; then \
-		$(MESON) setup --reconfigure "$(BUILD_DIR)" \
-			--buildtype="$(BUILD_TYPE)" \
-			--prefix="$(PREFIX)" \
-			--sysconfdir="$(SYSCONFDIR)"; \
-	else \
-		$(MESON) setup "$(BUILD_DIR)" \
-			--buildtype="$(BUILD_TYPE)" \
-			--prefix="$(PREFIX)" \
-			--sysconfdir="$(SYSCONFDIR)"; \
-	fi
+	$(CMAKE) -S . -B "$(BUILD_DIR)" -G Ninja \
+		-DCMAKE_BUILD_TYPE="$(BUILD_TYPE)" \
+		-DCMAKE_INSTALL_PREFIX="$(PREFIX)" \
+		-DCMAKE_INSTALL_SYSCONFDIR="$(SYSCONFDIR)"
 
 test: build
-	$(MESON) test -C "$(BUILD_DIR)" --print-errorlogs
+	$(CTEST) --test-dir "$(BUILD_DIR)" --output-on-failure
 
-install:
-	@test -f "$(BUILD_DIR)/meson-private/coredata.dat" || \
-		(echo "Build directory is not configured; run 'make build' first."; exit 1)
-	DESTDIR="$(DESTDIR)" $(MESON) install -C "$(BUILD_DIR)"
+install: setup
+	DESTDIR="$(DESTDIR)" $(CMAKE) --install "$(BUILD_DIR)"
 
 clean:
 	rm -rf "$(BUILD_DIR)"
 
 debug:
-	$(MAKE) BUILD_DIR=build-debug BUILD_TYPE=debug build
+	$(MAKE) BUILD_DIR=build-debug BUILD_TYPE=Debug build

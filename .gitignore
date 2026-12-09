@@ -1,8 +1,12 @@
 /build/
+/build-*/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/cmake_install.cmake
+/CTestTestfile.cmake
+/Testing/
+/compile_commands.json
+/CMakeUserPresets.json
 /.cache
 .ruff_cache/
-/subprojects/packagecache/
-/subprojects/sol2-c1f*/
-/subprojects/.wraplock
-/subprojects/hierro/
-/build-*/

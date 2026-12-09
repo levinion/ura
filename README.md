@@ -16,34 +16,39 @@ Lua is a general-purpose language supported by many editors and LSPs (like `lua_
 
 ### Build
 
-Dependencies include:
+Runtime dependencies include:
 
-- wlroots0.20
-- [luajit](http://luajit.org/)
+- wlroots 0.20
+- [LuaJIT](http://luajit.org/)
 - [libnotify](https://gitlab.gnome.org/GNOME/libnotify)
-- [spdlog](https://github.com/gabime/spdlog)
+- libinput, GBM, libdrm and pixman
+- gdk-pixbuf
+- [Vulkan](https://www.vulkan.org/) and shaderc
 - [EnTT](https://github.com/skypjack/entt)
-- raylib (only the `<raylib.h>` image decoding helpers are used; the raylib window/GPU modules are never initialized)
-- EGL, OpenGL ES 2.0, GBM and libdrm
+- [Glaze](https://github.com/stephenberry/glaze)
+- [cxxopts](https://github.com/jarro2783/cxxopts)
 
 Build dependencies include:
 
-- wayland-protocols
-- [Meson](https://mesonbuild.com/) 1.8 or newer
-- ninja
+- [CMake](https://cmake.org/) 3.25 or newer
+- Ninja
 - pkgconf
-- cargo
+- Python 3
+- `wayland-scanner` and `wayland-protocols`
+- `slangc` from the [Slang](https://shader-slang.org/) toolchain
+- cargo (optional, for `ura-shell`)
 - make (optional wrapper)
-- [sol2](https://github.com/ThePhD/sol2) (downloaded by the Meson wrap)
-- [Glaze](https://github.com/stephenberry/glaze)
-- cxxopts
-- sccache (optional)
+
+[Hierro](https://github.com/levinion/hierro) and sol2 are fetched with CMake
+`FetchContent` when they are not installed system-wide. To build against a
+local checkout, pass `-DFETCHCONTENT_SOURCE_DIR_HIERRO=/path/to/hierro` (and
+the corresponding `SOL2` variable when needed).
 
 ```shell
 git clone https://github.com/levinion/ura.git
 cd ura
-meson setup build
-meson compile -C build
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
 ```
 
 Or use the Makefile wrapper:
@@ -52,13 +57,13 @@ Or use the Makefile wrapper:
 make build
 ```
 
-Source files are discovered at configure time. After adding or removing a
-`.cpp` file, run `make build` or `meson setup --reconfigure build`.
+CMake automatically tracks source files through `CONFIGURE_DEPENDS`, so a
+normal rebuild is enough after adding or removing a `.cpp` file.
 
 Run the C++ and tool tests with:
 
 ```shell
-meson test -C build --print-errorlogs
+ctest --test-dir build --output-on-failure
 ```
 
 or:
@@ -70,7 +75,7 @@ make test
 Install with:
 
 ```shell
-sudo meson install -C build
+sudo cmake --install build
 ```
 
 or:
@@ -95,84 +100,25 @@ paru/yay -S ura-git
 
 ## Renderer backend
 
-Ura ships its own wlroots renderer implementation, `ura_raylib_renderer_create()`.
-It is a complete `wlr_renderer`: it owns the EGL context, imports SHM and
-DMA-BUF buffers, creates render passes, manages buffer lifetimes and performs
-explicit timeline synchronization. Ura no longer uses `wlr_scene` for
-composition, damage tracking, hit testing, layer layout or output commits.
+Ura uses the [Hierro](https://github.com/levinion/hierro) Vulkan renderer
+through a native `wlr_renderer` implementation in
+[`src/render/hierro`](src/render/hierro). The compositor owns effect pipelines,
+output frame planning and damage tracking; Hierro handles Vulkan resources,
+render passes, buffer import and explicit timeline synchronization.
 
-`wlr_renderer_autocreate()` is no longer used. If the raylib renderer cannot be
-created, compositor startup fails instead of silently switching to wlroots'
-renderer.
-
-The implementation lives in [`src/render/raylib`](src/render/raylib):
-
-- `renderer.cpp` — `wlr_renderer_impl`, format queries, timers and factory
-- `render_pass.cpp` — `wlr_render_pass_impl`, pass lifecycle, clipping and transforms
-- `shm_target.cpp` — SHM upload, readback and pixel-format conversion
-- `sync_timeline.cpp` — explicit DRM timeline wait and signal
-- `effect_composer.cpp` — offscreen effect targets, passes and composition
-- `texture.cpp` — SHM/DMA-BUF textures, updates and readback
-- `egl.cpp` — GBM/surfaceless EGL context and extension loading
-- `buffer.cpp` — DMA-BUF import, modifiers, multi-plane EGLImages and FBOs
-- `shader.cpp` — GLES2 shader programs and direct quad submission
-- `resources.cpp` — DRM/EGL format sets and pixel-format mapping
-- `effects.cpp` — optional full-screen tint post-processing hook
-
-The renderer talks to EGL and OpenGL ES 2.0 directly and never calls
-`InitWindow()` or creates a second graphical context; the raylib render module
-is not used. EGL and OpenGL ES come from the system graphics stack
-(Mesa/GBM or the vendor driver); there is no ANGLE, archlinuxcn or AUR
-dependency.
-
-The renderer implements wlroots 0.20's unstable renderer interfaces. DRM output
-composition uses an EGL native fence as a render timeline and passes it to
-`wlr_output_state_set_wait_timeline()`; `glFinish()` remains only as a fallback
-for SHM readback or backends without timeline support. Keep the wlroots 0.20.x
-headers and `src/render/raylib` in sync when upgrading wlroots.
-
-If no DRM node is supplied by the backend, Ura opens a render node or uses a
-surfaceless EGL context; `WLR_RENDER_DRM_DEVICE` can select a specific node.
-`WLR_RENDERER` no longer has any effect on Ura's renderer selection.
-
-An optional full-screen tint effect is available for validating the extra-draw
-path:
+The renderer integration and frame planner tests can be run directly:
 
 ```shell
-URA_RAYLIB_EFFECT_TINT='#RRGGBBAA' ura
+ctest --test-dir build -R 'ura-(hierro|frame)-renderer' --output-on-failure
 ```
 
-The EnTT scene is now the authoritative scene model. Frame preparation is
-single-threaded: the scene's lazy order cache and surface-tree traversal build
-an immutable world snapshot, then each output builds its frame plan on demand
-when it is taken, including enter/leave and primary-output bookkeeping, and
-finally the frame is rendered and committed on the GPU. Surface traversal,
-texture lookup and timeline access stay on the main thread because they use
-wlroots state.
-
-The output path tracks scene and surface-commit damage, renders toplevel
-borders as frame-plan rectangles, and commits through the EGL/GLES2 renderer.
-Surface enter/leave, preferred scale, frame scheduling and render-completion
-synchronization are handled by Ura itself. A transient render failure keeps the
-last successful frame history and output association, forces a full repaint and
-retries with exponential backoff; disabling or removing an output performs the
-full leave/reset path.
-
 To profile the frame stages, run with `URA_FRAME_PROFILE=1`. Ura logs a summary
-every five seconds with world/plan/merge/render timings, full-redraw counts,
-damage boxes and per-frame task/surface counts.
+every five seconds with plan/merge/render timings, full-redraw counts, damage
+boxes and per-frame task/surface counts.
 
 Direct scanout is enabled for eligible fullscreen, full-output layer and lock
 surfaces. If a frame does not satisfy the scanout constraints, it falls back to
 GPU composition automatically.
-
-The renderer test exercises DMA-BUF output import, SHM texture upload, render
-passes and readback. The frame renderer test covers full and partial-damage
-output commits:
-
-```shell
-meson test -C build ura-raylib-renderer --print-errorlogs
-```
 
 ## Configuration
 
