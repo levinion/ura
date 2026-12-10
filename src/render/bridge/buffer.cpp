@@ -500,7 +500,7 @@ Buffer* Renderer::get_or_create_buffer(wlr_buffer* buffer) {
   created->height = buffer->height;
 
   wlr_dmabuf_attributes attributes {};
-  if (wlr_buffer_get_dmabuf(buffer, &attributes)) {
+  if (this->dmabuf_supported && wlr_buffer_get_dmabuf(buffer, &attributes)) {
     if (!created->ensure_dmabuf(buffer)) {
       delete created;
       return nullptr;

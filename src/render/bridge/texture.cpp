@@ -27,7 +27,10 @@ namespace {
     }
 
     wlr_dmabuf_attributes attributes {};
-    if (wlr_buffer_get_dmabuf(buffer, &attributes))
+    if (
+      texture->owner->dmabuf_supported
+      && wlr_buffer_get_dmabuf(buffer, &attributes)
+    )
       return false;
 
     void* data = nullptr;
@@ -417,7 +420,8 @@ Texture* Texture::from_buffer(Renderer& renderer, wlr_buffer* buffer) {
     return nullptr;
 
   wlr_dmabuf_attributes attributes {};
-  const bool dmabuf = wlr_buffer_get_dmabuf(buffer, &attributes);
+  const bool dmabuf =
+    renderer.dmabuf_supported && wlr_buffer_get_dmabuf(buffer, &attributes);
   Buffer* imported = nullptr;
   uint32_t format = DRM_FORMAT_INVALID;
   size_t stride = 0;

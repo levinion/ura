@@ -217,7 +217,7 @@ namespace {
   get_texture_formats(wlr_renderer* renderer, uint32_t buffer_caps) {
     auto* self = Renderer::from(renderer);
     if (buffer_caps & WLR_BUFFER_CAP_DMABUF)
-      return &self->texture_formats;
+      return self->texture_formats.len > 0 ? &self->texture_formats : nullptr;
     if (buffer_caps & (WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM))
       return &self->shm_formats;
     return nullptr;

@@ -44,9 +44,14 @@ hierro::Status HierroRenderPlugin::build(hierro::App& app) {
   wlr_drm_lease_v1_manager_create(wayland->display, wayland->backend);
 
   auto drm_fd = wlr_renderer_get_drm_fd(state.renderer);
-  if (drm_fd > 0)
+  if (drm_fd > 0 && state.renderer->features.timeline)
     wlr_linux_drm_syncobj_manager_v1_create(wayland->display, 1, drm_fd);
-  wlr_linux_dmabuf_v1_create_with_renderer(wayland->display, 4, state.renderer);
+  if (wlr_renderer_get_texture_formats(state.renderer, WLR_BUFFER_CAP_DMABUF))
+    wlr_linux_dmabuf_v1_create_with_renderer(
+      wayland->display,
+      4,
+      state.renderer
+    );
   wlr_shm_create_with_renderer(wayland->display, 2, state.renderer);
   wlr_presentation_create(wayland->display, wayland->backend, 2);
 

@@ -341,7 +341,7 @@ wlr_render_pass* RenderPass::begin(
   }
 
   wlr_dmabuf_attributes attributes {};
-  if (wlr_buffer_get_dmabuf(buffer, &attributes)) {
+  if (renderer.dmabuf_supported && wlr_buffer_get_dmabuf(buffer, &attributes)) {
     if (!pass->target->ensure_dmabuf(buffer) || !pass->target->supports_color) {
       return nullptr;
     }
