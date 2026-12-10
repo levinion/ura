@@ -203,16 +203,16 @@ wlr_input_method_keyboard_grab_v2* Keyboard::get_im_grab() {
 namespace keyboard {
   void
   init(hierro::World& world, entt::entity entity, wlr_input_device* device) {
-    registry_of(world).get<Keyboard>(entity).init(device);
+    world.registry().get<Keyboard>(entity).init(device);
   }
 
   void
   set_repeat(hierro::World& world, entt::entity entity, int rate, int delay) {
-    registry_of(world).get<Keyboard>(entity).set_repeat(rate, delay);
+    world.registry().get<Keyboard>(entity).set_repeat(rate, delay);
   }
 
   void process_modifiers(hierro::World& world, entt::entity entity) {
-    registry_of(world).get<Keyboard>(entity).process_modifiers();
+    world.registry().get<Keyboard>(entity).process_modifiers();
   }
 
   void process_key(
@@ -220,7 +220,7 @@ namespace keyboard {
     entt::entity entity,
     wlr_keyboard_key_event* event
   ) {
-    registry_of(world).get<Keyboard>(entity).process_key(event);
+    world.registry().get<Keyboard>(entity).process_key(event);
   }
 } // namespace keyboard
 
@@ -239,20 +239,20 @@ namespace ura {
 
 void on_keyboard_modifiers(entt::entity entity) {
   if (
-    auto* keyboard = registry_of(application_world()).try_get<Keyboard>(entity)
+    auto* keyboard = (application_world()).registry().try_get<Keyboard>(entity)
   )
     keyboard->process_modifiers();
 }
 
 void on_keyboard_key(entt::entity entity, wlr_keyboard_key_event* event) {
-  auto* keyboard = registry_of(application_world()).try_get<Keyboard>(entity);
+  auto* keyboard = (application_world()).registry().try_get<Keyboard>(entity);
   if (keyboard)
     keyboard->process_key(event);
 }
 
 void on_keyboard_destroy(entt::entity entity) {
   if (
-    auto* keyboard = registry_of(application_world()).try_get<Keyboard>(entity)
+    auto* keyboard = (application_world()).registry().try_get<Keyboard>(entity)
   )
     keyboard->listeners = wlr::SignalGroup {};
   destroy_entity(application_world(), entity);
@@ -262,7 +262,7 @@ void on_keyboard_destroy(entt::entity entity) {
 void on_new_virtual_keyboard(wlr_virtual_keyboard_v1* virtual_keyboard) {
   auto device = &virtual_keyboard->keyboard.base;
   auto entity = spawn_lua_entity(application_world());
-  auto& keyboard = registry_of(application_world()).emplace<Keyboard>(entity);
+  auto& keyboard = (application_world()).registry().emplace<Keyboard>(entity);
   keyboard.entity = entity;
   keyboard.virt = true;
   keyboard.init(device);

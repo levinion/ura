@@ -58,15 +58,15 @@ hierro::Status SeatPlugin::build(hierro::App& app) {
           text_input->input_method = nullptr;
         }
         std::vector<entt::entity> devices;
-        for (auto entity : registry_of(world).view<Keyboard>())
+        for (auto entity : world.registry().view<Keyboard>())
           devices.push_back(entity);
-        for (auto entity : registry_of(world).view<Pointer>())
+        for (auto entity : world.registry().view<Pointer>())
           devices.push_back(entity);
-        for (auto entity : registry_of(world).view<Tablet>())
+        for (auto entity : world.registry().view<Tablet>())
           devices.push_back(entity);
         for (auto entity : devices) {
-          if (registry_of(world).valid(entity))
-            registry_of(world).destroy(entity);
+          if (world.registry().valid(entity))
+            world.despawn(entity);
         }
         if (auto* cursor = world.try_resource<CursorState>())
           cursor->destroy();

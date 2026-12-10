@@ -39,7 +39,7 @@ struct Fixture {
 
   Fixture() {
     this->entity = ura::spawn_lua_entity(this->world);
-    ura::registry_of(this->world).emplace<ura::Toplevel>(this->entity);
+    (this->world).registry().emplace<ura::Toplevel>(this->entity);
     this->scene.attach_toplevel(
       this->entity,
       ura::Rect<double> { .x = 10, .y = 20, .width = 100, .height = 100 },
@@ -371,11 +371,11 @@ bool test_destroy_on_animation_finish() {
   // The next tick only queues the entity. It must stay alive while the current
   // FramePlan may still reference its render target.
   fixture.animations.tick(start + std::chrono::milliseconds(21));
-  if (destroyed || !ura::registry_of(fixture.world).valid(fixture.entity))
+  if (destroyed || !fixture.world.registry().valid(fixture.entity))
     return false;
 
   fixture.animations.flush_pending_destroys();
-  if (!destroyed || ura::registry_of(fixture.world).valid(fixture.entity))
+  if (!destroyed || fixture.world.registry().valid(fixture.entity))
     return false;
 
   // Flushing again is a no-op.

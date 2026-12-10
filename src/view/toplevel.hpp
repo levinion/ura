@@ -277,7 +277,7 @@ public:
 
   static std::vector<Toplevel*> all(hierro::World& world) {
     std::vector<Toplevel*> result;
-    auto view = registry_of(world).view<Toplevel>();
+    auto view = world.registry().view<Toplevel>();
     for (auto entity : view) result.push_back(&view.get<Toplevel>(entity));
     return result;
   }

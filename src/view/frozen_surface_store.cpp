@@ -112,7 +112,7 @@ void FrozenSurfaceStore::destroy_scene_entity(
   hierro::World& world,
   entt::entity entity
 ) {
-  auto& registry = registry_of(world);
+  auto& registry = world.registry();
   if (!registry.valid(entity))
     return;
   if (auto* target = registry.try_get<RenderTarget>(entity))

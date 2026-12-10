@@ -109,7 +109,7 @@ flexible::object get_cursor_pos() {
 }
 
 void set_keyboard_repeat(int rate, int delay) {
-  auto keyboards = registry_of(application_world()).view<Keyboard>();
+  auto keyboards = (application_world()).registry().view<Keyboard>();
   for (auto entity : keyboards)
     keyboards.get<Keyboard>(entity).set_repeat(rate, delay);
 }

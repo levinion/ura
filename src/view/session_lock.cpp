@@ -28,9 +28,9 @@ namespace session_lock {
     if (!surface)
       return entt::null;
     auto entity = world.spawn();
-    registry_of(world).emplace<LuaUserdata>(entity);
+    world.registry().emplace<LuaUserdata>(entity);
     auto output_entity = output::find_by_wlr(world, surface->output);
-    registry_of(world).emplace<SessionLockSurface>(
+    world.registry().emplace<SessionLockSurface>(
       entity,
       SessionLockSurface { .surface = surface, .output = output_entity }
     );
@@ -38,8 +38,7 @@ namespace session_lock {
     surface->data = data;
     surface->surface->data = data;
     if (output_entity != entt::null)
-      registry_of(world).get<Output>(output_entity).session_lock_surface =
-        entity;
+      world.registry().get<Output>(output_entity).session_lock_surface = entity;
 
     auto geo = output_entity != entt::null
       ? output::logical_geometry(world, output_entity)
@@ -55,8 +54,7 @@ namespace session_lock {
     );
     wlr_session_lock_surface_v1_configure(surface, geo.width, geo.height);
 
-    auto& signals =
-      registry_of(world).get<SessionLockSurface>(entity).listeners;
+    auto& signals = world.registry().get<SessionLockSurface>(entity).listeners;
     signals.connect(&surface->events.destroy, [entity] {
       on_session_lock_surface_destroy(entity);
     });
@@ -77,15 +75,15 @@ namespace session_lock {
       return entt::null;
     auto entity = entity_from_userdata(surface->data);
     return entity != entt::null
-        && registry_of(world).all_of<SessionLockSurface>(entity)
+        && world.registry().all_of<SessionLockSurface>(entity)
       ? entity
       : entt::null;
   }
 
   entt::entity from_id(hierro::World& world, uint64_t id) {
     auto entity = ura::from_id(id);
-    return registry_of(world).valid(entity)
-        && registry_of(world).all_of<SessionLockSurface>(entity)
+    return world.registry().valid(entity)
+        && world.registry().all_of<SessionLockSurface>(entity)
       ? entity
       : entt::null;
   }
@@ -99,7 +97,7 @@ namespace session_lock {
     auto entity = entity_from_userdata(surface->data);
     if (
       entity != entt::null
-      && registry_of(world).all_of<SessionLockSurface>(entity)
+      && world.registry().all_of<SessionLockSurface>(entity)
     )
       return entity;
     return from_surface(world, surface->surface);
@@ -107,7 +105,7 @@ namespace session_lock {
 
   void focus(hierro::World& world, entt::entity entity) {
     (void)world;
-    auto* lock = registry_of(world).try_get<SessionLockSurface>(entity);
+    auto* lock = world.registry().try_get<SessionLockSurface>(entity);
     if (!lock || !lock->surface)
       return;
     auto keyboard = wlr_seat_get_keyboard(seat_state().seat);
@@ -123,7 +121,7 @@ namespace session_lock {
   }
 
   void update_scene_geometry(hierro::World& world, entt::entity entity) {
-    auto* lock = registry_of(world).try_get<SessionLockSurface>(entity);
+    auto* lock = world.registry().try_get<SessionLockSurface>(entity);
     if (!lock || !lock->surface || lock->output == entt::null)
       return;
     auto geometry = output::logical_geometry(world, lock->output);
@@ -139,11 +137,11 @@ namespace session_lock {
   }
 
   void update_visibility(hierro::World& world, entt::entity entity) {
-    auto* lock = registry_of(world).try_get<SessionLockSurface>(entity);
+    auto* lock = world.registry().try_get<SessionLockSurface>(entity);
     if (!lock || !lock->surface)
       return;
     auto* out = lock->output != entt::null
-      ? registry_of(world).try_get<Output>(lock->output)
+      ? world.registry().try_get<Output>(lock->output)
       : nullptr;
     auto enabled =
       out && out->handle && (out->handle->enabled || out->dpms_off);
@@ -154,12 +152,12 @@ namespace session_lock {
   }
 
   void destroy(hierro::World& world, entt::entity entity) {
-    auto* lock = registry_of(world).try_get<SessionLockSurface>(entity);
+    auto* lock = world.registry().try_get<SessionLockSurface>(entity);
     if (!lock)
       return;
     lock->listeners = wlr::SignalGroup {};
     if (lock->output != entt::null) {
-      auto* out = registry_of(world).try_get<Output>(lock->output);
+      auto* out = world.registry().try_get<Output>(lock->output);
       if (out && out->session_lock_surface == entity)
         out->session_lock_surface = entt::null;
     }
@@ -201,7 +199,7 @@ namespace {
     cursor_state().set_visible(true);
     seat_state().focus_lru();
 
-    auto view = registry_of(application_world()).view<Output>();
+    auto view = (application_world()).registry().view<Output>();
     for (auto output_entity : view) {
       auto lock_entity = view.get<Output>(output_entity).session_lock_surface;
       if (lock_entity != entt::null)
@@ -267,7 +265,7 @@ void on_session_lock_new_surface(wlr_session_lock_surface_v1* surface) {
 
 void on_session_lock_surface_commit(entt::entity entity) {
   auto* lock =
-    registry_of(application_world()).try_get<SessionLockSurface>(entity);
+    (application_world()).registry().try_get<SessionLockSurface>(entity);
   if (!lock)
     return;
 
@@ -291,7 +289,7 @@ void on_session_lock_surface_commit(entt::entity entity) {
   }
 
   auto* out = lock->output != entt::null
-    ? registry_of(application_world()).try_get<Output>(lock->output)
+    ? (application_world()).registry().try_get<Output>(lock->output)
     : nullptr;
   if (!out || !out->handle || !out->handle->enabled) {
     request_all_output_frames(application_world(), true);
@@ -302,7 +300,7 @@ void on_session_lock_surface_commit(entt::entity entity) {
 
 void on_session_lock_surface_destroy(entt::entity entity) {
   auto* lock =
-    registry_of(application_world()).try_get<SessionLockSurface>(entity);
+    (application_world()).registry().try_get<SessionLockSurface>(entity);
   if (lock && lock->surface)
     scene_resource().set_visible(entity, false);
   session_lock::destroy(application_world(), entity);

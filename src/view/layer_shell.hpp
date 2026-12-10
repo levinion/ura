@@ -61,7 +61,7 @@ public:
 
   static std::vector<entt::entity> all(hierro::World& world) {
     std::vector<entt::entity> result;
-    for (auto entity : registry_of(world).view<LayerShell>())
+    for (auto entity : world.registry().view<LayerShell>())
       result.push_back(entity);
     return result;
   }

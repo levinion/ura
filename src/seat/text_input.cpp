@@ -252,7 +252,7 @@ void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
     return;
   auto parent_entity = client.entity;
   auto* parent =
-    registry_of(application_world()).try_get<Toplevel>(parent_entity);
+    (application_world()).registry().try_get<Toplevel>(parent_entity);
   if (!parent)
     return;
   auto cursor_rect = text_input->current.cursor_rectangle;

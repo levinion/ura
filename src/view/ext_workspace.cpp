@@ -66,7 +66,7 @@ ExtWorkspace::find_group(wlr_ext_workspace_group_handle_v1* handle) {
 }
 
 void ExtWorkspace::create_workspace(Group& group, const Tag& tag) {
-  auto& registry = registry_of(application_world());
+  auto& registry = (application_world()).registry();
   auto* out = registry.try_get<Output>(group.output);
   if (!out)
     return;
@@ -94,7 +94,7 @@ void ExtWorkspace::update_coordinates(Group& group) {
 }
 
 void ExtWorkspace::sync_group(hierro::World& world, Group& group) {
-  auto* tags = registry_of(world).try_get<OutputTags>(group.output);
+  auto* tags = world.registry().try_get<OutputTags>(group.output);
   if (!tags)
     return;
   for (auto& [tag, workspace] : group.workspaces) {
@@ -104,7 +104,7 @@ void ExtWorkspace::sync_group(hierro::World& world, Group& group) {
 }
 
 void ExtWorkspace::add_output(hierro::World& world, entt::entity output) {
-  auto* out = registry_of(world).try_get<Output>(output);
+  auto* out = world.registry().try_get<Output>(output);
   if (!this->manager || !out || !out->handle || this->find_group(output))
     return;
 
@@ -137,7 +137,7 @@ void ExtWorkspace::remove_output(hierro::World& world, entt::entity output) {
 
 void ExtWorkspace::refresh() {
   std::set<Tag, TagLess> current;
-  auto& registry = registry_of(application_world());
+  auto& registry = (application_world()).registry();
   auto outputs = registry.view<OutputTags>();
   for (auto entity : outputs) {
     auto& tags = outputs.get<OutputTags>(entity).values;
@@ -237,9 +237,7 @@ void ExtWorkspace::handle_commit(
         next.tags.insert(tag_it->second);
       } else {
         if (!next.has_activate && !next.initialized) {
-          if (
-            auto* tags = registry_of(world).try_get<OutputTags>(group->output)
-          )
+          if (auto* tags = world.registry().try_get<OutputTags>(group->output))
             next.tags.insert(tags->values.begin(), tags->values.end());
         }
         next.tags.erase(tag_it->second);

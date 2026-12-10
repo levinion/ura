@@ -113,17 +113,17 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status {
         std::vector<entt::entity> role_entities;
-        for (auto entity : registry_of(world).view<Toplevel>())
+        for (auto entity : world.registry().view<Toplevel>())
           role_entities.push_back(entity);
-        for (auto entity : registry_of(world).view<LayerShell>())
+        for (auto entity : world.registry().view<LayerShell>())
           role_entities.push_back(entity);
-        for (auto entity : registry_of(world).view<Popup>())
+        for (auto entity : world.registry().view<Popup>())
           role_entities.push_back(entity);
-        for (auto entity : registry_of(world).view<SessionLockSurface>())
+        for (auto entity : world.registry().view<SessionLockSurface>())
           role_entities.push_back(entity);
         for (auto entity : role_entities) {
-          if (registry_of(world).valid(entity))
-            registry_of(world).destroy(entity);
+          if (world.registry().valid(entity))
+            world.despawn(entity);
         }
         if (auto* frozen = world.try_resource<FrozenSurfaceStore>())
           frozen->clear();

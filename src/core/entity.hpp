@@ -22,14 +22,6 @@ void unbind_world(const hierro::World& world);
 bool world_bound();
 hierro::World& application_world();
 
-inline entt::registry& registry_of(hierro::World& value) {
-  return value.registry();
-}
-
-inline const entt::registry& registry_of(const hierro::World& value) {
-  return value.registry();
-}
-
 struct LuaUserdata {
   flexible::object value;
 };
@@ -52,9 +44,9 @@ template<typename T>
 std::optional<T>
 get_lua_userdata(hierro::World& world, uint64_t id, std::string_view name) {
   auto entity = from_id(id);
-  if (entity == entt::null || !registry_of(world).valid(entity))
+  if (entity == entt::null || !world.registry().valid(entity))
     return {};
-  auto* data = registry_of(world).try_get<LuaUserdata>(entity);
+  auto* data = world.registry().try_get<LuaUserdata>(entity);
   if (!data || !data->value.is<sol::table>())
     return {};
   return data->value.as<sol::table>().get<std::optional<T>>(name);
@@ -109,22 +101,23 @@ public:
 
   template<typename T>
   T& get() const {
-    return registry_of(this->world()).get<T>(this->entity_);
+    return this->world().registry().get<T>(this->entity_);
   }
 
   template<typename T>
   T* try_get() const {
-    return registry_of(this->world()).try_get<T>(this->entity_);
+    return this->world().registry().try_get<T>(this->entity_);
   }
 
   template<typename T>
   bool has() const {
-    return registry_of(this->world()).all_of<T>(this->entity_);
+    return this->world().registry().all_of<T>(this->entity_);
   }
 
   template<typename T, typename... Args>
   T& emplace_or_replace(Args&&... args) const {
-    return registry_of(this->world())
+    return (this->world())
+      .registry()
       .emplace_or_replace<T>(this->entity_, std::forward<Args>(args)...);
   }
 

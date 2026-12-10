@@ -72,7 +72,7 @@ namespace {
 
   std::optional<OutputFrameState>
   make_output_state(hierro::World& world, entt::entity entity) {
-    auto& registry = registry_of(world);
+    auto& registry = world.registry();
     auto* out = registry.try_get<Output>(entity);
     auto* render = registry.try_get<OutputRenderState>(entity);
     if (!out || !out->handle || !render)
@@ -98,7 +98,7 @@ namespace {
   std::vector<entt::entity>
   layer_shells_for_output(hierro::World& world, entt::entity output_entity) {
     std::vector<entt::entity> result;
-    auto view = registry_of(world).view<LayerShell>();
+    auto view = world.registry().view<LayerShell>();
     for (auto entity : view) {
       auto& shell = view.get<LayerShell>(entity);
       if (shell.output == output_entity)
@@ -113,7 +113,7 @@ namespace {
     LayerShellLayer layer
   ) {
     std::vector<entt::entity> result;
-    auto& registry = registry_of(world);
+    auto& registry = world.registry();
     for (auto entity : layer_shells_for_output(world, output_entity)) {
       if (registry.get<LayerShell>(entity).layer != layer)
         continue;
@@ -132,7 +132,7 @@ namespace {
   }
 
   Output* output_component(hierro::World& world, entt::entity entity) {
-    return registry_of(world).try_get<Output>(entity);
+    return world.registry().try_get<Output>(entity);
   }
 
 } // namespace
@@ -190,7 +190,7 @@ namespace output {
       return entt::null;
 
     auto entity = world.spawn();
-    auto& registry = registry_of(world);
+    auto& registry = world.registry();
     registry.emplace<LuaUserdata>(entity);
     Output component;
     component.handle = handle;
@@ -286,7 +286,7 @@ namespace output {
     refresh_geometry(world, entity);
 
     auto configuration = wlr_output_configuration_v1_create();
-    for (auto output_entity : registry_of(world).view<Output>()) {
+    for (auto output_entity : world.registry().view<Output>()) {
       auto* candidate = output_component(world, output_entity);
       if (candidate && candidate->handle)
         wlr_output_configuration_head_v1_create(
@@ -318,9 +318,9 @@ namespace output {
     if (!handle)
       return entt::null;
     auto entity = entity_from_userdata(handle->data);
-    if (entity != entt::null && registry_of(world).all_of<Output>(entity))
+    if (entity != entt::null && world.registry().all_of<Output>(entity))
       return entity;
-    auto view = registry_of(world).view<Output>();
+    auto view = world.registry().view<Output>();
     for (auto candidate : view) {
       if (view.get<Output>(candidate).handle == handle)
         return candidate;
@@ -329,7 +329,7 @@ namespace output {
   }
 
   entt::entity find_by_name(hierro::World& world, std::string_view name) {
-    auto view = registry_of(world).view<Output>();
+    auto view = world.registry().view<Output>();
     for (auto entity : view) {
       if (view.get<Output>(entity).name == name)
         return entity;
@@ -339,8 +339,8 @@ namespace output {
 
   entt::entity find_by_id(hierro::World& world, uint64_t id) {
     auto entity = ura::from_id(id);
-    return registry_of(world).valid(entity)
-        && registry_of(world).all_of<Output>(entity)
+    return world.registry().valid(entity)
+        && world.registry().all_of<Output>(entity)
       ? entity
       : entt::null;
   }
@@ -369,7 +369,7 @@ namespace output {
   }
 
   void wake_all(hierro::World& world) {
-    auto view = registry_of(world).view<Output>();
+    auto view = world.registry().view<Output>();
     for (auto entity : view) {
       auto& out = view.get<Output>(entity);
       if (out.dpms_off)
@@ -393,7 +393,7 @@ namespace output {
     for (auto shell_entity : layer_shells_for_output(world, entity)) {
       layer_shell::refresh_visibility(world, shell_entity, enabled_geometry);
       if (enabled_geometry && scale_changed) {
-        auto& shell = registry_of(world).get<LayerShell>(shell_entity);
+        auto& shell = world.registry().get<LayerShell>(shell_entity);
         if (shell.surface && shell.surface->surface)
           surface_extensions().notify_scale(
             shell.surface->surface,
@@ -403,7 +403,7 @@ namespace output {
     }
     if (out->session_lock_surface != entt::null) {
       auto lock_entity = out->session_lock_surface;
-      auto* lock = registry_of(world).try_get<SessionLockSurface>(lock_entity);
+      auto* lock = world.registry().try_get<SessionLockSurface>(lock_entity);
       if (lock && lock->surface) {
         if (enabled_geometry) {
           wlr_session_lock_surface_v1_configure(
@@ -508,7 +508,7 @@ namespace output {
                           LayerShellLayer::Bottom,
                           LayerShellLayer::Background }) {
         for (auto shell_entity : layer_shells_for_layer(world, entity, layer)) {
-          auto* shell = registry_of(world).try_get<LayerShell>(shell_entity);
+          auto* shell = world.registry().try_get<LayerShell>(shell_entity);
           if (!shell || !shell->surface || !shell->surface->initialized)
             continue;
           bool has_exclusive = shell->surface->current.exclusive_zone > 0;
@@ -535,8 +535,8 @@ namespace output {
   void
   commit(hierro::World& world, entt::entity entity, const RenderScene& scene) {
     auto* out = output_component(world, entity);
-    auto* state = registry_of(world).try_get<OutputCompositorState>(entity);
-    auto* render = registry_of(world).try_get<OutputRenderState>(entity);
+    auto* state = world.registry().try_get<OutputCompositorState>(entity);
+    auto* render = world.registry().try_get<OutputRenderState>(entity);
     if (!out || !out->handle || !state || !render)
       return;
 
@@ -648,7 +648,7 @@ namespace output {
       toplevel->output_destroyed(entity);
     for (auto shell_entity : layer_shells_for_output(world, entity)) {
       layer_shell::refresh_visibility(world, shell_entity, false);
-      auto& shell = registry_of(world).get<LayerShell>(shell_entity);
+      auto& shell = world.registry().get<LayerShell>(shell_entity);
       if (shell.surface)
         shell.surface->output = nullptr;
       shell.output = entt::null;
@@ -656,14 +656,14 @@ namespace output {
     if (out->session_lock_surface != entt::null) {
       auto lock_entity = out->session_lock_surface;
       out->session_lock_surface = entt::null;
-      auto* lock = registry_of(world).try_get<SessionLockSurface>(lock_entity);
+      auto* lock = world.registry().try_get<SessionLockSurface>(lock_entity);
       if (lock) {
         lock->output = entt::null;
         session_lock::update_visibility(world, lock_entity);
       }
     }
     save_context(world, entity);
-    if (auto* state = registry_of(world).try_get<OutputRenderState>(entity))
+    if (auto* state = world.registry().try_get<OutputRenderState>(entity))
       state->cleanup();
     remove_output_compositor(world, entity);
     if (wayland_state().ext_workspace)
@@ -724,10 +724,10 @@ namespace output {
     auto* out = output_component(world, entity);
     if (!out)
       return;
-    auto old_tags = registry_of(world).get<OutputTags>(entity).values;
+    auto old_tags = world.registry().get<OutputTags>(entity).values;
     auto next_tags = std::move(tags);
     std::ranges::sort(next_tags, TagLess {});
-    registry_of(world).get<OutputTags>(entity).values = std::move(next_tags);
+    world.registry().get<OutputTags>(entity).values = std::move(next_tags);
     if (wayland_state().ext_workspace)
       wayland_state().ext_workspace->refresh();
     for (auto* toplevel :
@@ -752,9 +752,7 @@ namespace output {
     args.set("from", sol::as_table(tag_names(old_tags)));
     args.set(
       "to",
-      sol::as_table(
-        tag_names(registry_of(world).get<OutputTags>(entity).values)
-      )
+      sol::as_table(tag_names(world.registry().get<OutputTags>(entity).values))
     );
     lua_state().lua->emit_hook("output-tags-change", args);
   }
@@ -774,7 +772,7 @@ namespace output {
     if (!out)
       return;
     OutputContext context;
-    context.tags = registry_of(world).get<OutputTags>(entity).values;
+    context.tags = world.registry().get<OutputTags>(entity).values;
     context.logical_geometry = out->last_logical_geometry;
     context.scale = scale(world, entity);
     saved_output_configs().contexts[out->name] = std::move(context);
@@ -788,7 +786,7 @@ namespace output {
     auto it = saved_output_configs().contexts.find(out->name);
     if (it == saved_output_configs().contexts.end())
       return {};
-    registry_of(world).get<OutputTags>(entity).values = it->second.tags;
+    world.registry().get<OutputTags>(entity).values = it->second.tags;
     if (out->handle)
       out->handle->scale = it->second.scale;
     return it->second;
@@ -824,7 +822,7 @@ void on_new_output(wlr_output* output) {
 void on_output_frame(entt::entity entity) {
   if (
     auto* state =
-      registry_of(application_world()).try_get<OutputCompositorState>(entity)
+      (application_world()).registry().try_get<OutputCompositorState>(entity)
   ) {
     state->needs_render = true;
     state->damage_dirty = true;
@@ -835,13 +833,13 @@ void on_output_request_state(
   entt::entity entity,
   wlr_output_event_request_state* event
 ) {
-  auto* out = registry_of(application_world()).try_get<Output>(entity);
+  auto* out = (application_world()).registry().try_get<Output>(entity);
   if (out && out->handle)
     wlr_output_commit_state(out->handle, event->state);
 }
 
 void on_output_damage(entt::entity entity, wlr_output_event_damage* event) {
-  auto& registry = registry_of(application_world());
+  auto& registry = (application_world()).registry();
   auto* out = registry.try_get<Output>(entity);
   auto* state = registry.try_get<OutputRenderState>(entity);
   if (!out || !out->handle || !out->handle->enabled || !event->damage || !state)
@@ -864,7 +862,7 @@ void on_output_destroy(entt::entity entity) {
 }
 
 void on_output_manager_apply(wlr_output_configuration_v1* config) {
-  auto view = registry_of(application_world()).view<Output>();
+  auto view = (application_world()).registry().view<Output>();
   if (!view.empty()) {
     output::apply(application_world(), *view.begin(), config);
     return;
@@ -874,7 +872,7 @@ void on_output_manager_apply(wlr_output_configuration_v1* config) {
 }
 
 void on_output_layout_change() {
-  auto view = registry_of(application_world()).view<Output>();
+  auto view = (application_world()).registry().view<Output>();
   for (auto entity : view)
     output::refresh_geometry(application_world(), entity);
   application_world().send_event(OutputLayoutChangedEvent {});

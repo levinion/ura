@@ -31,7 +31,7 @@ SurfaceType get_surface_type(wlr_surface* surface) {
 Toplevel* Client::toplevel() const {
   if (this->entity == entt::null)
     return nullptr;
-  return registry_of(application_world()).try_get<Toplevel>(this->entity);
+  return (application_world()).registry().try_get<Toplevel>(this->entity);
 }
 
 void Client::focus() {
@@ -54,7 +54,7 @@ void Client::focus() {
 Client Client::from(entt::entity entity) {
   Client client;
   client.entity = entity;
-  auto& registry = registry_of(application_world());
+  auto& registry = (application_world()).registry();
   if (auto* toplevel = registry.try_get<Toplevel>(entity)) {
     client.type = SurfaceType::Toplevel;
     client.surface = toplevel->handle->base->surface;
@@ -154,7 +154,7 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
       : 1.0;
 
     if (role == SceneRole::Toplevel) {
-      auto* toplevel = registry_of(world).try_get<Toplevel>(*entity);
+      auto* toplevel = world.registry().try_get<Toplevel>(*entity);
       if (!toplevel || !toplevel->mapped())
         continue;
 
@@ -194,7 +194,7 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
       if (surface)
         return make_client(surface, sx, sy);
     } else if (role == SceneRole::LayerShell) {
-      auto* layer_shell = registry_of(world).try_get<LayerShell>(*entity);
+      auto* layer_shell = world.registry().try_get<LayerShell>(*entity);
       if (
         !layer_shell || !layer_shell->surface
         || !layer_shell->surface->surface->mapped
@@ -212,7 +212,7 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
         return make_client(surface, sx, sy);
     } else if (role == SceneRole::SessionLock) {
       auto* session_lock =
-        registry_of(world).try_get<SessionLockSurface>(*entity);
+        world.registry().try_get<SessionLockSurface>(*entity);
       if (
         !session_lock || !session_lock->surface
         || !session_lock->surface->surface->mapped

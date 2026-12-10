@@ -105,7 +105,7 @@ hierro::Status FramePlugin::build(hierro::App& app) {
 
   app
     .add_system<FrameExtract>([](hierro::World& w) -> hierro::Status {
-      auto view = registry_of(w).view<Output, OutputCompositorState>();
+      auto view = w.registry().view<Output, OutputCompositorState>();
       bool needs_extract = false;
       for (auto entity : view) {
         auto& state = view.get<OutputCompositorState>(entity);
@@ -125,7 +125,7 @@ hierro::Status FramePlugin::build(hierro::App& app) {
   app
     .add_system<FrameRender>([](hierro::World& w) -> hierro::Status {
       auto& scene = w.ensure_resource<RenderScene>();
-      auto view = registry_of(w).view<Output, OutputCompositorState>();
+      auto view = w.registry().view<Output, OutputCompositorState>();
       for (auto entity : view) {
         auto& state = view.get<OutputCompositorState>(entity);
         if (!state.needs_render && !state.damage_dirty)
@@ -155,8 +155,8 @@ hierro::Status FramePlugin::build(hierro::App& app) {
           for (auto entity : pending) {
             if (store)
               store->destroy_scene_entity(w, entity);
-            else if (registry_of(w).valid(entity))
-              registry_of(w).destroy(entity);
+            else if (w.registry().valid(entity))
+              w.despawn(entity);
           }
         }
       }
@@ -170,10 +170,10 @@ hierro::Status FramePlugin::build(hierro::App& app) {
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status {
         std::vector<entt::entity> outputs;
-        for (auto entity : registry_of(world).view<Output>())
+        for (auto entity : world.registry().view<Output>())
           outputs.push_back(entity);
         for (auto entity : outputs) {
-          if (registry_of(world).valid(entity))
+          if (world.registry().valid(entity))
             output::destroy(world, entity);
         }
         return hierro::Ok();
@@ -186,11 +186,11 @@ hierro::Status FramePlugin::build(hierro::App& app) {
 }
 
 void request_output_frame(hierro::World& world, entt::entity output) {
-  auto* out = registry_of(world).try_get<Output>(output);
+  auto* out = world.registry().try_get<Output>(output);
   if (!out || !out->handle || !out->handle->enabled)
     return;
   if (
-    auto* compositor = registry_of(world).try_get<OutputCompositorState>(output)
+    auto* compositor = world.registry().try_get<OutputCompositorState>(output)
   ) {
     compositor->needs_render = true;
     compositor->damage_dirty = true;
@@ -201,7 +201,7 @@ void request_output_frame(hierro::World& world, entt::entity output) {
 
 void request_all_output_frames(hierro::World& world, bool invalidate_world) {
   (void)invalidate_world;
-  for (auto entity : registry_of(world).view<Output>())
+  for (auto entity : world.registry().view<Output>())
     request_output_frame(world, entity);
 }
 
@@ -238,7 +238,7 @@ void schedule_visual_change(
   const Rect<double>& previous,
   const Rect<double>& current
 ) {
-  auto view = registry_of(world).view<Output>();
+  auto view = world.registry().view<Output>();
   for (auto entity : view) {
     auto geometry = output::logical_geometry(world, entity);
     if (!previous.intersects(geometry) && !current.intersects(geometry))
@@ -267,7 +267,7 @@ void drain_output_frame_requests(hierro::World& world) {
   events->clear();
 
   for (auto entity : pending) {
-    auto* out = registry_of(world).try_get<Output>(entity);
+    auto* out = world.registry().try_get<Output>(entity);
     if (out && out->handle && out->handle->enabled)
       wlr_output_schedule_frame(out->handle);
   }
@@ -280,7 +280,7 @@ void finish_frame_plan(
   OutputCompositorState& state,
   FramePlan& plan
 ) {
-  auto& registry = registry_of(world);
+  auto& registry = world.registry();
   auto* out = registry.try_get<Output>(entity);
   if (!out || !out->handle)
     return;
@@ -376,8 +376,8 @@ namespace {
 
   int handle_output_retry(void* data) {
     auto* state = static_cast<OutputCompositorState*>(data);
-    auto* out = ura::registry_of(application_world())
-                  .try_get<Output>(state->retry_entity);
+    auto* out =
+      application_world().registry().try_get<Output>(state->retry_entity);
     if (out && out->handle && out->handle->enabled) {
       state->needs_render = true;
       wlr_output_schedule_frame(out->handle);
@@ -392,7 +392,7 @@ void schedule_output_retry(
   entt::entity entity,
   OutputCompositorState& state
 ) {
-  auto* out = registry_of(world).try_get<Output>(entity);
+  auto* out = world.registry().try_get<Output>(entity);
   if (!out || !out->handle || !out->handle->enabled)
     return;
 
@@ -418,10 +418,10 @@ void schedule_output_retry(
 }
 
 void reset_output_compositor(hierro::World& world, entt::entity entity) {
-  auto* state = registry_of(world).try_get<OutputCompositorState>(entity);
+  auto* state = world.registry().try_get<OutputCompositorState>(entity);
   if (!state)
     return;
-  auto* out = registry_of(world).try_get<Output>(entity);
+  auto* out = world.registry().try_get<Output>(entity);
   if (out && out->handle) {
     for (auto* surface : state->entered_surfaces)
       wlr_surface_send_leave(surface, out->handle);
@@ -454,7 +454,7 @@ void forget_surface(hierro::World& world, wlr_surface* surface) {
   if (!surface)
     return;
   for (auto [entity, state] :
-       registry_of(world).view<OutputCompositorState>().each()) {
+       world.registry().view<OutputCompositorState>().each()) {
     (void)entity;
     state.entered_surfaces.erase(surface);
     state.notified_scales.erase(surface);

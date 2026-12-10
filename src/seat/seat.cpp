@@ -148,7 +148,7 @@ void SeatState::focus_toplevel(entt::entity toplevel) {
 
 void SeatState::focus_layer_shell(entt::entity layer_shell) {
   auto* shell =
-    registry_of(application_world()).try_get<LayerShell>(layer_shell);
+    (application_world()).registry().try_get<LayerShell>(layer_shell);
   if (!shell || !shell->surface)
     return;
   this->focus(Client::from(shell->surface->surface));
@@ -319,12 +319,12 @@ void SeatState::on_idle_stage(const std::string& name) {
 void SeatState::update_capability() {
   uint32_t caps = 0;
   if (
-    !registry_of(application_world()).view<Pointer>().empty()
-    || !registry_of(application_world()).view<Tablet>().empty()
+    !(application_world()).registry().view<Pointer>().empty()
+    || !(application_world()).registry().view<Tablet>().empty()
   ) {
     caps |= WL_SEAT_CAPABILITY_POINTER;
   }
-  if (!registry_of(application_world()).view<Keyboard>().empty()) {
+  if (!(application_world()).registry().view<Keyboard>().empty()) {
     caps |= WL_SEAT_CAPABILITY_KEYBOARD;
   }
   wlr_seat_set_capabilities(this->seat, caps);
@@ -356,9 +356,9 @@ void SeatState::attach_new_input(wlr_input_device* device) {
   switch (device->type) {
     case WLR_INPUT_DEVICE_KEYBOARD: {
       auto entity = application_world().spawn();
-      registry_of(application_world()).emplace<LuaUserdata>(entity);
+      (application_world()).registry().emplace<LuaUserdata>(entity);
       auto& keyboard =
-        registry_of(application_world()).emplace<Keyboard>(entity);
+        (application_world()).registry().emplace<Keyboard>(entity);
       keyboard.entity = entity;
       keyboard.init(device);
       break;
@@ -366,8 +366,8 @@ void SeatState::attach_new_input(wlr_input_device* device) {
     case WLR_INPUT_DEVICE_POINTER: {
       cursor_state().attach_device(device);
       auto entity = application_world().spawn();
-      registry_of(application_world()).emplace<LuaUserdata>(entity);
-      auto& pointer = registry_of(application_world()).emplace<Pointer>(entity);
+      (application_world()).registry().emplace<LuaUserdata>(entity);
+      auto& pointer = (application_world()).registry().emplace<Pointer>(entity);
       pointer.entity = entity;
       pointer.init(device);
       break;
@@ -375,8 +375,8 @@ void SeatState::attach_new_input(wlr_input_device* device) {
     case WLR_INPUT_DEVICE_TABLET: {
       cursor_state().attach_device(device);
       auto entity = application_world().spawn();
-      registry_of(application_world()).emplace<LuaUserdata>(entity);
-      auto& tablet = registry_of(application_world()).emplace<Tablet>(entity);
+      (application_world()).registry().emplace<LuaUserdata>(entity);
+      auto& tablet = (application_world()).registry().emplace<Tablet>(entity);
       tablet.entity = entity;
       tablet.init(device);
       break;
@@ -398,7 +398,7 @@ void SeatState::attach_new_input(wlr_input_device* device) {
 
 uint32_t SeatState::get_modifiers() {
   uint32_t modifiers = 0u;
-  auto keyboards = registry_of(application_world()).view<Keyboard>();
+  auto keyboards = (application_world()).registry().view<Keyboard>();
   for (auto entity : keyboards)
     modifiers |=
       wlr_keyboard_get_modifiers(keyboards.get<Keyboard>(entity).handle);

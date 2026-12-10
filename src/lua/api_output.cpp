@@ -35,9 +35,9 @@ namespace {
 
   std::vector<Tag> all_tags() {
     std::set<Tag, TagLess> values;
-    for (auto entity : registry_of(application_world()).view<OutputTags>()) {
+    for (auto entity : (application_world()).registry().view<OutputTags>()) {
       auto& tags =
-        registry_of(application_world()).get<OutputTags>(entity).values;
+        (application_world()).registry().get<OutputTags>(entity).values;
       values.insert(tags.begin(), tags.end());
     }
     for (auto* toplevel : ToplevelView::all(application_world())) {
@@ -83,7 +83,7 @@ namespace {
     auto output = output::current(application_world());
     if (output == entt::null)
       return { entt::null, {} };
-    auto* tags = registry_of(application_world()).try_get<OutputTags>(output);
+    auto* tags = (application_world()).registry().try_get<OutputTags>(output);
     if (!tags || tags->values.empty())
       return { output, {} };
     return { output, tags->values.front() };
@@ -123,7 +123,7 @@ flexible::object get_output_logical_geometry(uint64_t id) {
 
 flexible::object get_all_outputs() {
   auto table = flexible::create_table();
-  for (auto output : registry_of(application_world()).view<Output>())
+  for (auto output : (application_world()).registry().view<Output>())
     table.add(output::id(application_world(), output));
   return table;
 }
@@ -138,7 +138,7 @@ sol::optional<std::string> get_output_name(uint64_t id) {
   auto output = output::find_by_id(application_world(), id);
   if (output == entt::null)
     return {};
-  return registry_of(application_world()).get<Output>(output).name;
+  return (application_world()).registry().get<Output>(output).name;
 }
 
 bool shift_window_tag_index(int delta, bool update_output) {
@@ -169,7 +169,7 @@ flexible::object get_output_tags(uint64_t id) {
   if (output == entt::null)
     return {};
   return tag_table(
-    registry_of(application_world()).get<OutputTags>(output).values
+    (application_world()).registry().get<OutputTags>(output).values
   );
 }
 
@@ -244,7 +244,7 @@ flexible::object get_output_usable_geometry(uint64_t id) {
   if (output == entt::null)
     return {};
   return rect_table(
-    registry_of(application_world()).get<Output>(output).usable_area
+    (application_world()).registry().get<Output>(output).usable_area
   );
 }
 

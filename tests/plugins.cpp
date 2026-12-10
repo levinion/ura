@@ -98,7 +98,7 @@ bool test_required_components(hierro::World& world) {
   auto layer = world.spawn(ura::LayerShell {});
   auto lock = world.spawn(ura::SessionLockSurface {});
 
-  auto& registry = ura::registry_of(world);
+  auto& registry = world.registry();
   bool complete = registry.all_of<
                     ura::WindowLayout,
                     ura::SceneNode,
