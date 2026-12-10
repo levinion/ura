@@ -42,6 +42,9 @@ ura_add_test_executable(ura-script-tests
   ${PROJECT_SOURCE_DIR}/src/script/js_value.cpp
   ${PROJECT_SOURCE_DIR}/src/script/module_loader.cpp
 )
+target_compile_definitions(ura-script-tests PRIVATE
+  URA_PLUGIN_DIR="${PROJECT_SOURCE_DIR}/plugins"
+)
 add_test(NAME ura-script-eval COMMAND ura-script-tests eval)
 add_test(NAME ura-script-interrupt COMMAND ura-script-tests interrupt)
 add_test(NAME ura-script-snapshot-command COMMAND ura-script-tests snapshot-command)
@@ -53,6 +56,8 @@ add_test(NAME ura-script-tag-marks COMMAND ura-script-tests tag-marks)
 add_test(NAME ura-script-output-tags COMMAND ura-script-tests output-tags)
 add_test(NAME ura-script-animation-fields COMMAND ura-script-tests animation-fields)
 add_test(NAME ura-script-transition-hook COMMAND ura-script-tests transition-hook)
+add_test(NAME ura-script-official-layouts COMMAND ura-script-tests official-layouts)
+add_test(NAME ura-script-official-animations COMMAND ura-script-tests official-animations)
 add_test(NAME ura-script-easing-validation COMMAND ura-script-tests easing-validation)
 add_test(NAME ura-script-eval-isolation COMMAND ura-script-tests eval-isolation)
 add_test(NAME ura-script-spawn-commands COMMAND ura-script-tests spawn-commands)
