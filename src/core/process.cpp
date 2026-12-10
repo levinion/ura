@@ -79,6 +79,8 @@ namespace {
       auto waited = waitpid(pid, &status, WNOHANG);
       if (waited == pid)
         return { WIFEXITED(status) ? WEXITSTATUS(status) : 1 };
+      if (waited < 0 && errno == ECHILD)
+        return { 0 };
       if (waited < 0 && errno != EINTR)
         return { 1 };
       if (std::chrono::steady_clock::now() >= deadline)

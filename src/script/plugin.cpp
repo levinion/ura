@@ -401,17 +401,24 @@ namespace {
         keyboard::apply_config(world, entity);
     } else if (auto* config = std::get_if<InputSetPointer>(&command)) {
       auto& seat = world.resource<SeatState>();
-      seat.pointer_accel_speed = config->accel_speed;
-      seat.pointer_accel_profile = config->accel_profile;
-      seat.pointer_natural_scroll = config->natural_scroll;
+      if (config->accel_speed)
+        seat.pointer_accel_speed = config->accel_speed;
+      if (!config->accel_profile.empty())
+        seat.pointer_accel_profile = config->accel_profile;
+      if (config->natural_scroll)
+        seat.pointer_natural_scroll = config->natural_scroll;
       auto pointers = world.view<Pointer>();
       for (auto entity : pointers) pointer::apply_config(world, entity);
     } else if (auto* config = std::get_if<InputSetTouchpad>(&command)) {
       auto& seat = world.resource<SeatState>();
-      seat.touchpad_tap_to_click = config->tap_to_click;
-      seat.touchpad_natural_scroll = config->natural_scroll;
-      seat.touchpad_disable_while_typing = config->disable_while_typing;
-      seat.touchpad_accel_speed = config->accel_speed;
+      if (config->tap_to_click)
+        seat.touchpad_tap_to_click = config->tap_to_click;
+      if (config->natural_scroll)
+        seat.touchpad_natural_scroll = config->natural_scroll;
+      if (config->disable_while_typing)
+        seat.touchpad_disable_while_typing = config->disable_while_typing;
+      if (config->accel_speed)
+        seat.touchpad_accel_speed = config->accel_speed;
       auto pointers = world.view<Pointer>();
       for (auto entity : pointers) pointer::apply_config(world, entity);
     } else if (auto* theme = std::get_if<CursorSetTheme>(&command)) {
@@ -747,42 +754,5 @@ void emit_compositor_event(
   state->snapshot_dirty = true;
 }
 
-bool dispatch_script_keybinding(
-  hierro::World& world,
-  uint64_t id,
-  bool locked_only,
-  bool release_only
-) {
-  auto* state = world.try_resource<ScriptState>();
-  if (!state || !state->engine)
-    return false;
-  auto it = state->keybinds.find(id);
-  if (it == state->keybinds.end())
-    return false;
-  const auto& binding = it->second;
-  if (release_only != binding.release)
-    return false;
-  if (locked_only && !binding.locked)
-    return false;
-  state->engine->run_command_async(binding.command, glz::generic {}, {});
-  return true;
-}
-
-bool dispatch_script_keybinding(hierro::World& world, uint64_t id) {
-  return dispatch_script_keybinding(world, id, false, false);
-}
-
-bool keybind_has_repeat(hierro::World& world, uint64_t id) {
-  auto* state = world.try_resource<ScriptState>();
-  if (!state)
-    return false;
-  auto it = state->keybinds.find(id);
-  return it != state->keybinds.end() && it->second.repeat;
-}
-
-bool has_script_keybinding(hierro::World& world, uint64_t id) {
-  auto* state = world.try_resource<ScriptState>();
-  return state && state->keybinds.contains(id);
-}
 
 } // namespace ura

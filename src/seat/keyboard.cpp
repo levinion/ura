@@ -48,10 +48,10 @@ void Keyboard::apply_config() {
     XKB_KEYMAP_COMPILE_NO_FLAGS
   );
   if (xkb_keymap) {
+    // wlr_keyboard_set_keymap owns the keymap and rebuilds handle->xkb_state.
     wlr_keyboard_set_keymap(this->handle, xkb_keymap);
     xkb_keymap_unref(xkb_keymap);
   }
-  xkb_state_unref(this->handle->xkb_state);
   xkb_context_unref(xkb_context);
 }
 
@@ -63,12 +63,14 @@ void Keyboard::start_keybind_repeat(uint64_t id, int rate, int delay) {
     return;
   auto* loop = wl_display_get_event_loop(display);
   auto* world = this->world;
-  this->keybind_timer.create(loop, [this, world] {
+  auto interval = rate > 0 ? 1000 / rate : 0;
+  this->keybind_timer.create(loop, [this, world, interval] {
     if (this->repeated_keybind_id == 0)
       return;
     (void)dispatch_script_keybinding(*world, this->repeated_keybind_id);
+    if (this->repeated_keybind_id != 0 && interval > 0)
+      this->keybind_timer.arm(std::chrono::milliseconds(interval));
   });
-  auto interval = rate > 0 ? 1000 / rate : 0;
   if (interval > 0)
     this->keybind_timer.arm(std::chrono::milliseconds(
       static_cast<int64_t>(std::max(0, delay))
@@ -241,12 +243,12 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
           return;
         if (
           released
-          && dispatch_script_keybinding(*this->world, id, false, true)
+          && dispatch_script_keybinding(*this->world, id, true, true)
         )
           return;
         if (
           released && unshifted_id != id
-          && dispatch_script_keybinding(*this->world, unshifted_id, false, true)
+          && dispatch_script_keybinding(*this->world, unshifted_id, true, true)
         )
           return;
       } else if (!seat.keyboard_shortcuts_inhibited) {

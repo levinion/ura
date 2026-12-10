@@ -17,6 +17,7 @@ struct CursorState {
   wlr_xcursor_manager* cursor_mgr = nullptr;
   bool visible = true;
   bool idle_hidden = false;
+  uint32_t pressed_buttons = 0;
   std::string xcursor_name = "left_ptr";
   std::chrono::steady_clock::time_point last_activity =
     std::chrono::steady_clock::now();

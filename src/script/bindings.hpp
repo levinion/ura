@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -36,7 +37,9 @@ struct RawBridge {
   std::map<std::string, int, std::less<>>* subscriptions = nullptr;
   std::map<int64_t, Timer>* timers = nullptr;
   int64_t* next_timer_id = nullptr;
-  std::unordered_map<std::string, std::string>* env_overlay = nullptr;
+  // nullopt marks an explicitly unset variable; absent keys defer to getenv.
+  std::unordered_map<std::string, std::optional<std::string>>* env_overlay =
+    nullptr;
 };
 
 void install_raw_api(JSContext* ctx);

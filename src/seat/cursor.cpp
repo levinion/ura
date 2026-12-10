@@ -268,6 +268,9 @@ void CursorState::process_motion(
         );
       }
     }
+    // The pointer is captured by the drag: motion and focus-follow must not
+    // leak to the surfaces underneath.
+    return;
   }
 
   auto seat = this->world->resource<SeatState>().seat;
@@ -365,11 +368,18 @@ void CursorState::process_motion(
 }
 
 void CursorState::process_button(wlr_pointer_button_event* event) {
+  if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+    this->pressed_buttons += 1;
+  } else if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+    if (this->pressed_buttons > 0)
+      this->pressed_buttons -= 1;
+  }
+
   if (this->grab.entity != entt::null
-      && event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
-    auto& seat = *this->world->try_resource<SeatState>();
-    if (seat.seat->pointer_state.button_count == 0)
-      this->grab = {};
+      && event->state == WL_POINTER_BUTTON_STATE_RELEASED
+      && this->pressed_buttons == 0) {
+    this->grab = {};
+    return;
   }
 
   if (this->world->resource<SeatState>().locked)
@@ -425,8 +435,7 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
 }
 
 void CursorState::begin_move(entt::entity entity) {
-  auto& seat = this->world->resource<SeatState>();
-  if (!seat.seat || seat.seat->pointer_state.button_count == 0)
+  if (this->pressed_buttons == 0)
     return;
   auto* toplevel = this->world->try_get_mut<Toplevel>(entity);
   if (!toplevel)
@@ -444,8 +453,7 @@ void CursorState::begin_move(entt::entity entity) {
 }
 
 void CursorState::begin_resize(entt::entity entity) {
-  auto& seat = this->world->resource<SeatState>();
-  if (!seat.seat || seat.seat->pointer_state.button_count == 0)
+  if (this->pressed_buttons == 0)
     return;
   auto* toplevel = this->world->try_get_mut<Toplevel>(entity);
   if (!toplevel)
@@ -479,11 +487,13 @@ std::pair<double, double> CursorState::position() {
 }
 
 void CursorState::set_theme(std::string theme, int size) {
+  if (size <= 0)
+    size = 24;
   wlr_xcursor_manager_destroy(this->cursor_mgr);
   this->cursor_mgr =
     wlr_xcursor_manager_create(theme.empty() ? "default" : theme.data(), size);
   if (this->visible)
-    this->set_visible(false);
+    this->set_xcursor(this->xcursor_name);
 }
 
 void CursorState::attach_device(wlr_input_device* device) {

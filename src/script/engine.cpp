@@ -166,7 +166,7 @@ struct ScriptEngine::Impl {
   JSContext* ctx = nullptr;
   script::RawBridge raw_bridge;
   script::ModuleHost module_host;
-  std::unordered_map<std::string, std::string> env_overlay;
+  std::unordered_map<std::string, std::optional<std::string>> env_overlay;
   std::uint64_t next_scope = 1;
   std::vector<std::uint64_t> active_scopes;
   std::vector<std::string> extension_paths;

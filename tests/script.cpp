@@ -1,4 +1,7 @@
 #include "script/engine.hpp"
+#include "script/events.hpp"
+#include "script/plugin.hpp"
+#include "util/keybinding.hpp"
 #include "script/init.hpp"
 #include "cli/init.hpp"
 #include "script/runtime.hpp"
@@ -1051,6 +1054,7 @@ globalThis.__ura_eval_result = "done";
 }
 
 bool test_env_namespace() {
+  setenv("URA_TEST_INHERITED", "base", 1);
   ScriptEngine engine;
   bool ok = expect(
     engine,
@@ -1063,20 +1067,38 @@ api.env.set({ URA_TEST_A: "a", URA_TEST_B: "b" });
 const batch = api.env.get("URA_TEST_A") + api.env.get("URA_TEST_B");
 api.env.unset("URA_TEST_SINGLE");
 const after = api.env.get("URA_TEST_SINGLE");
+const inherited = api.env.get("URA_TEST_INHERITED");
+api.env.unset("URA_TEST_INHERITED");
+const shadowed = api.env.get("URA_TEST_INHERITED");
+api.env.set("URA_TEST_INHERITED", "again");
+const restored = api.env.get("URA_TEST_INHERITED");
 globalThis.__ura_eval_result = [
   before === null ? "null" : "set",
   single, batch, after === null ? "null" : "set",
+  inherited, shadowed === null ? "null" : "set", restored,
 ].join("|");
 )JS",
-    "null|one|ab|null"
+    "null|one|ab|null|base|null|again"
   );
+  // The worker-side overlay must not mutate the process environment.
+  bool process_untouched = std::getenv("URA_TEST_SINGLE") == nullptr
+    && std::getenv("URA_TEST_INHERITED")
+    && std::string(std::getenv("URA_TEST_INHERITED")) == "base";
   auto commands = drain_commands(engine, 500);
-  if (!ok || !commands || commands->size() != 4)
+  if (!ok || !process_untouched || !commands || commands->size() != 6)
     return false;
   auto* single = std::get_if<EnvSet>(&commands->at(0));
   auto* a = std::get_if<EnvSet>(&commands->at(1));
   auto* b = std::get_if<EnvSet>(&commands->at(2));
   auto* unset = std::get_if<EnvUnset>(&commands->at(3));
+  auto* unset_inherited = std::get_if<EnvUnset>(&commands->at(4));
+  auto* reset_inherited = std::get_if<EnvSet>(&commands->at(5));
+  if (
+    !unset_inherited || unset_inherited->name != "URA_TEST_INHERITED"
+    || !reset_inherited || reset_inherited->name != "URA_TEST_INHERITED"
+    || reset_inherited->value != "again"
+  )
+    return false;
   return single && single->name == "URA_TEST_SINGLE" && single->value == "one"
     && a && a->name == "URA_TEST_A" && a->value == "a" && b
     && b->name == "URA_TEST_B" && b->value == "b" && unset
@@ -1223,6 +1245,96 @@ globalThis.__ura_eval_result = "rules";
     }
   }
   return saw_floating && saw_opacity && saw_border;
+}
+
+bool test_keybind_dispatch() {
+  ScriptEngine engine;
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('dispatch-test');
+globalThis.__hits = [];
+api.registerCommand('hit.press', { handler: () => { globalThis.__hits.push('press'); } });
+api.registerCommand('hit.release', { handler: () => { globalThis.__hits.push('release'); } });
+api.registerCommand('hit.locked_press', { handler: () => { globalThis.__hits.push('locked_press'); } });
+api.registerCommand('hit.locked_release', { handler: () => { globalThis.__hits.push('locked_release'); } });
+api.registerKeybind('super+a', () => globalThis.__hits.push('press'));
+api.registerKeybind('super+b', () => globalThis.__hits.push('release'), { release: true });
+api.registerKeybind('super+c', () => globalThis.__hits.push('locked_press'), { locked: true });
+api.registerKeybind('super+d', () => globalThis.__hits.push('locked_release'), { locked: true, release: true });
+globalThis.__ura_eval_result = 'bound';
+)JS",
+        "bound"
+      ))
+    return false;
+
+  (void)drain_commands(engine, 500);
+
+  hierro::World world;
+  auto& state = world.ensure_resource<ura::ScriptState>();
+  state.engine_alias = &engine;
+  auto bind = [&](const char* chord, const char* command, bool locked, bool release) {
+    auto id = ura::util::get_keybinding_id(chord);
+    if (!id)
+      return false;
+    state.keybinds[*id] = ura::ScriptState::KeybindBinding {
+      .command = command,
+      .repeat = false,
+      .locked = locked,
+      .release = release,
+    };
+    return true;
+  };
+  auto press = ura::util::get_keybinding_id("super+a");
+  auto release = ura::util::get_keybinding_id("super+b");
+  auto locked_press = ura::util::get_keybinding_id("super+c");
+  auto locked_release = ura::util::get_keybinding_id("super+d");
+  if (!press || !release || !locked_press || !locked_release)
+    return false;
+  if (
+    !bind("super+a", "__ura_dispatch_probe_press", false, false)
+    || !bind("super+b", "__ura_dispatch_probe_release", false, true)
+  )
+    return false;
+
+  // Fresh names per binding so the handler bodies stay observable in JS.
+  state.keybinds.clear();
+  if (
+    !bind("super+a", "hit.press", false, false)
+    || !bind("super+b", "hit.release", false, true)
+    || !bind("super+c", "hit.locked_press", true, false)
+    || !bind("super+d", "hit.locked_release", true, true)
+  )
+    return false;
+
+  auto dispatch = [&](uint64_t id, bool locked_only, bool release_only) {
+    return ura::dispatch_script_keybinding(world, id, locked_only, release_only);
+  };
+
+  // Unlocked press/release paths.
+  if (!dispatch(*press, false, false))
+    return false;
+  if (dispatch(*press, false, true))
+    return false;
+  if (dispatch(*release, false, false))
+    return false;
+  if (!dispatch(*release, false, true))
+    return false;
+
+  // Locked press/release paths require locked bindings.
+  if (dispatch(*press, true, false))
+    return false;
+  if (!dispatch(*locked_press, true, false))
+    return false;
+  if (dispatch(*locked_release, true, false))
+    return false;
+  if (!dispatch(*locked_release, true, true))
+    return false;
+  if (dispatch(*locked_press, true, true))
+    return false;
+
+  return evaluate(engine, "globalThis.__hits.join(',')")
+    == "press,release,locked_press,locked_release";
 }
 
 bool test_types() {
@@ -2108,6 +2220,8 @@ int main(int argc, char** argv) {
     passed = test_window_capabilities();
   else if (name == "regex-rules")
     passed = test_regex_rules();
+  else if (name == "keybind-dispatch")
+    passed = test_keybind_dispatch();
   else if (name == "types")
     passed = test_types();
   else {

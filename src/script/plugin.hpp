@@ -19,6 +19,9 @@
 namespace ura {
 
 struct ScriptState {
+  // Non-owning alias used by tests; when set, dispatch goes here instead of
+  // the owning engine.
+  ScriptEngine* engine_alias = nullptr;
   std::unique_ptr<ScriptEngine> engine;
   hierro::World* world = nullptr;
   wl_listener display_destroy {};

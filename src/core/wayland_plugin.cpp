@@ -191,7 +191,7 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
     .named("wayland_destroy_display")
     .after_system("wayland_destroy_backend")
     .after_system("surface_extensions_shutdown")
-    .after_system("lua_shutdown")
+    .after_system("script_shutdown")
     .after_system("ipc_shutdown")
     .after_system("core_clear_state");
 

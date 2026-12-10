@@ -46,6 +46,7 @@ ura_add_test_executable(ura-script-tests
   ${PROJECT_SOURCE_DIR}/src/script/engine_modules.cpp
   ${PROJECT_SOURCE_DIR}/src/script/js_value.cpp
   ${PROJECT_SOURCE_DIR}/src/script/module_loader.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/keybind_dispatch.cpp
 )
 target_compile_definitions(ura-script-tests PRIVATE
   URA_PLUGIN_DIR="${PROJECT_SOURCE_DIR}/plugins"
@@ -82,6 +83,7 @@ add_test(NAME ura-script-input-namespaces COMMAND ura-script-tests input-namespa
 add_test(NAME ura-script-env-namespace COMMAND ura-script-tests env-namespace)
 add_test(NAME ura-script-window-capabilities COMMAND ura-script-tests window-capabilities)
 add_test(NAME ura-script-regex-rules COMMAND ura-script-tests regex-rules)
+add_test(NAME ura-script-keybind-dispatch COMMAND ura-script-tests keybind-dispatch)
 add_test(NAME ura-script-types COMMAND ura-script-tests types)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 

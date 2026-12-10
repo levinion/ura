@@ -831,11 +831,12 @@ namespace {
     EnvSet command;
     command.name = arg_string(ctx, argv[0]);
     command.value = arg_string(ctx, argv[1]);
+    // The overlay is worker-local; plugin.cpp applies setenv on the main
+    // thread. setenv from here would race with command handling.
     auto* bridge = self(ctx);
-    if (!command.name.empty() && command.name.find('=') == std::string::npos) {
-      setenv(command.name.c_str(), command.value.c_str(), 1);
-      if (bridge && bridge->env_overlay)
-        (*bridge->env_overlay)[command.name] = command.value;
+    if (bridge && bridge->env_overlay && !command.name.empty()
+        && command.name.find('=') == std::string::npos) {
+      (*bridge->env_overlay)[command.name] = command.value;
     }
     push_command(self(ctx), std::move(command));
     return JS_UNDEFINED;
@@ -852,9 +853,8 @@ namespace {
     EnvUnset command;
     command.name = arg_string(ctx, argv[0]);
     auto* bridge = self(ctx);
-    unsetenv(command.name.c_str());
     if (bridge && bridge->env_overlay)
-      bridge->env_overlay->erase(command.name);
+      (*bridge->env_overlay)[command.name] = std::nullopt;
     push_command(self(ctx), std::move(command));
     return JS_UNDEFINED;
   }
@@ -896,8 +896,11 @@ namespace {
     auto* bridge = self(ctx);
     if (bridge && bridge->env_overlay) {
       auto it = bridge->env_overlay->find(name);
-      if (it != bridge->env_overlay->end())
-        return JS_NewString(ctx, it->second.c_str());
+      if (it != bridge->env_overlay->end()) {
+        if (!it->second)
+          return JS_UNDEFINED;
+        return JS_NewString(ctx, it->second->c_str());
+      }
     }
     const char* value = std::getenv(name.c_str());
     if (!value)
