@@ -183,7 +183,7 @@ void RenderSceneExtractor::emit_toplevel(
   );
 
   // Input method popups sit above the regular xdg surface tree.
-  for (auto* popup : world.resource<TextInputState>().popups) {
+  for (const auto& popup : world.resource<TextInputState>().popups) {
     if (popup->parent != toplevel->entity)
       continue;
     auto* surface = popup->popup_surface->surface;

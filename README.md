@@ -86,12 +86,12 @@ or:
 sudo make install
 ```
 
-### Docker
+### Nix
 
 ```shell
-docker build -t levinion/ura .
-docker run --rm -v .:/home/dev/ura levinion/ura make build
-sudo make install
+nix develop
+cmake -B build -G Ninja
+cmake --build build
 ```
 
 ### AUR
@@ -195,8 +195,9 @@ More configuration examples are available at: [my dotfiles](https://github.com/l
 ## Dev
 
 ```shell
-docker build -t levinion/ura .
-docker run --rm -it -v .:/home/dev/ura levinion/ura
+nix develop
+cmake -B build -G Ninja
+cmake --build build
 ```
 
 ## License

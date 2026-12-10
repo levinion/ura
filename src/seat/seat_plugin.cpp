@@ -55,7 +55,6 @@ hierro::Status SeatPlugin::build(hierro::App& app) {
           text_input->text_input_signals.clear();
           text_input->input_method_signals.clear();
           text_input->keyboard_grabs.clear();
-          for (auto* popup : text_input->popups) delete popup;
           text_input->popups.clear();
           text_input->text_inputs.clear();
           text_input->input_method = nullptr;

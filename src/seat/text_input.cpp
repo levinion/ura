@@ -215,40 +215,41 @@ void on_new_input_method(
   signals.connect<wlr_input_popup_surface_v2>(
     &input_method->events.new_popup_surface,
     [&world](wlr_input_popup_surface_v2* popup_surface) {
-      auto popup = new InputMethodPopup {};
+      auto popup = std::make_unique<InputMethodPopup>();
       popup->world = &world;
       popup->popup_surface = popup_surface;
-      popup->popup_surface->data = popup;
+      popup->popup_surface->data = popup.get();
 
       auto focused = Client::foreground(world);
       if (!focused || focused->type != SurfaceType::Toplevel) {
-        delete popup;
+        popup_surface->data = nullptr;
         return;
       }
       popup->parent = focused->entity;
-      world.resource<TextInputState>().popups.push_back(popup);
+      auto* raw = popup.get();
+      world.resource<TextInputState>().popups.push_back(std::move(popup));
 
-      auto* raw = popup;
-      popup->signals.connect(&popup_surface->events.destroy, [&world, raw] {
-        std::erase(world.resource<TextInputState>().popups, raw);
-        delete raw;
+      raw->signals.connect(&popup_surface->events.destroy, [&world, raw] {
+        auto& popups = world.resource<TextInputState>().popups;
+        if (raw->popup_surface)
+          raw->popup_surface->data = nullptr;
+        std::erase_if(popups, [raw](const auto& value) {
+          return value.get() == raw;
+        });
         request_all_output_frames(world, true);
       });
-      popup->signals.connect(
-        &popup_surface->surface->events.map,
-        [&world, raw] {
-          auto active_text_input =
-            world.resource<TextInputState>().get_active_text_input();
-          if (!active_text_input)
-            return;
-          raw->constrain(active_text_input);
-          request_all_output_frames(world, true);
-        }
-      );
-      popup->signals.connect(&popup_surface->surface->events.unmap, [&world] {
+      raw->signals.connect(&popup_surface->surface->events.map, [&world, raw] {
+        auto active_text_input =
+          world.resource<TextInputState>().get_active_text_input();
+        if (!active_text_input)
+          return;
+        raw->constrain(active_text_input);
         request_all_output_frames(world, true);
       });
-      popup->signals.connect(
+      raw->signals.connect(&popup_surface->surface->events.unmap, [&world] {
+        request_all_output_frames(world, true);
+      });
+      raw->signals.connect(
         &popup_surface->surface->events.commit,
         [&world, raw] {
           if (!raw->popup_surface->surface->mapped)

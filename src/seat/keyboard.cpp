@@ -33,8 +33,11 @@ void Keyboard::init(wlr_input_device* device) {
   keyboard->data = entity_to_userdata(this->entity);
   // setup xkb_keymap
   auto xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-  auto xkb_keymap =
-    xkb_keymap_new_from_names(xkb_context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+  auto xkb_keymap = xkb_keymap_new_from_names(
+    xkb_context,
+    nullptr,
+    XKB_KEYMAP_COMPILE_NO_FLAGS
+  );
   wlr_keyboard_set_keymap(keyboard, xkb_keymap);
   xkb_keymap_unref(xkb_keymap);
   xkb_context_unref(xkb_context);

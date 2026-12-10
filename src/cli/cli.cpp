@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <print>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -43,7 +44,7 @@ namespace {
   void print_json(const Json& value) {
     auto text = json_text(value);
     if (!text.empty())
-      std::cout << text << '\n';
+      std::println("{}", text);
   }
 
   std::string home_path(std::string_view suffix) {
@@ -91,7 +92,7 @@ namespace {
   ) {
     auto result = client.call(method, params);
     if (!result) {
-      std::cerr << "ura: " << result.error().message << '\n';
+      std::println(stderr, "ura: {}", result.error().message);
       return 1;
     }
     print_json(*result);
@@ -102,14 +103,14 @@ namespace {
     std::string code;
     if (!args.empty() && args[0] == "-c") {
       if (args.size() < 2) {
-        std::cerr << "ura eval: -c requires code\n";
+        std::println(stderr, "ura eval: -c requires code");
         return 1;
       }
       code = args[1];
     } else if (!args.empty()) {
       std::ifstream file(args[0], std::ios::binary);
       if (!file) {
-        std::cerr << "ura eval: cannot read " << args[0] << '\n';
+        std::println(stderr, "ura eval: cannot read {}", args[0]);
         return 1;
       }
       code.assign(
@@ -122,18 +123,18 @@ namespace {
         std::istreambuf_iterator<char>()
       );
     } else {
-      std::cerr << "ura eval: provide -c <code>, a file, or stdin\n";
+      std::println(stderr, "ura eval: provide -c <code>, a file, or stdin");
       return 1;
     }
 
     auto client = IpcClient::connect();
     if (!client) {
-      std::cerr << "ura: " << client.error().message << '\n';
+      std::println(stderr, "ura: {}", client.error().message);
       return 1;
     }
     auto result = client->call("script.eval", Json { { "code", code } });
     if (!result) {
-      std::cerr << "ura: " << result.error().message << '\n';
+      std::println(stderr, "ura: {}", result.error().message);
       return 1;
     }
     const auto* object = result->get_if<Json::object_t>();
@@ -145,7 +146,7 @@ namespace {
     if (it == object->end()) {
       print_json(*result);
     } else if (it->second.is_string()) {
-      std::cout << it->second.get<std::string>() << '\n';
+      std::println("{}", it->second.get<std::string>());
     } else {
       print_json(it->second);
     }
@@ -154,16 +155,16 @@ namespace {
 
   int run_cmd(const std::vector<std::string>& args) {
     if (args.empty()) {
-      std::cerr << "ura cmd: missing command\n";
+      std::println(stderr, "ura cmd: missing command");
       return 1;
     }
     if (args[0].starts_with('-')) {
-      std::cerr << "ura cmd: invalid option: " << args[0] << '\n';
+      std::println(stderr, "ura cmd: invalid option: {}", args[0]);
       return 1;
     }
     auto client = IpcClient::connect();
     if (!client) {
-      std::cerr << "ura: " << client.error().message << '\n';
+      std::println(stderr, "ura: {}", client.error().message);
       return 1;
     }
 
@@ -195,19 +196,19 @@ namespace {
         return call_and_print(*client, "window.close");
       auto id = parse_id(args[1]);
       if (!id) {
-        std::cerr << "ura cmd close: invalid id\n";
+        std::println(stderr, "ura cmd close: invalid id");
         return 1;
       }
       return call_and_print(*client, "window.close", Json { { "id", *id } });
     }
     if (command == "focus") {
       if (args.size() < 2) {
-        std::cerr << "ura cmd focus: missing id\n";
+        std::println(stderr, "ura cmd focus: missing id");
         return 1;
       }
       auto id = parse_id(args[1]);
       if (!id) {
-        std::cerr << "ura cmd focus: invalid id\n";
+        std::println(stderr, "ura cmd focus: invalid id");
         return 1;
       }
       return call_and_print(*client, "window.focus", Json { { "id", *id } });
@@ -224,13 +225,13 @@ namespace {
       }
     );
     if (!result) {
-      std::cerr << "ura: " << result.error().message << '\n';
+      std::println(stderr, "ura: {}", result.error().message);
       return 1;
     }
     if (auto* object = result->get_if<Json::object_t>()) {
       if (auto it = object->find("result"); it != object->end()) {
         if (it->second.is_string())
-          std::cout << it->second.get<std::string>() << '\n';
+          std::println("{}", it->second.get<std::string>());
         else
           print_json(it->second);
         return 0;
@@ -248,13 +249,13 @@ namespace {
 
     auto client = IpcClient::connect();
     if (!client) {
-      std::cerr << "ura: " << client.error().message << '\n';
+      std::println(stderr, "ura: {}", client.error().message);
       return 1;
     }
     auto result =
       client->call("subscribe", Json { { "events", Json(std::move(events)) } });
     if (!result) {
-      std::cerr << "ura: " << result.error().message << '\n';
+      std::println(stderr, "ura: {}", result.error().message);
       return 1;
     }
     while (true) {
@@ -262,18 +263,18 @@ namespace {
       if (!event)
         return 0;
       print_json(*event);
-      std::cout.flush();
+      std::fflush(stdout);
     }
   }
 
   int run_script(const std::vector<std::string>& args) {
     if (args.empty()) {
-      std::cerr << "ura script: expected status, cancel, or reload\n";
+      std::println(stderr, "ura script: expected status, cancel, or reload");
       return 1;
     }
     auto client = IpcClient::connect();
     if (!client) {
-      std::cerr << "ura: " << client.error().message << '\n';
+      std::println(stderr, "ura: {}", client.error().message);
       return 1;
     }
     const auto& command = args[0];
@@ -283,14 +284,14 @@ namespace {
       return call_and_print(*client, "script.cancel");
     if (command == "reload")
       return call_and_print(*client, "script.reload");
-    std::cerr << "ura script: unknown action: " << command << '\n';
+    std::println(stderr, "ura script: unknown action: {}", command);
     return 1;
   }
 
   int run_repl(const std::vector<std::string>& args) {
     auto client = IpcClient::connect();
     if (!client) {
-      std::cerr << "ura: " << client.error().message << '\n';
+      std::println(stderr, "ura: {}", client.error().message);
       return 1;
     }
 
@@ -298,7 +299,7 @@ namespace {
       char path[] = "/tmp/ura-js-XXXXXX.js";
       int fd = mkstemps(path, 3);
       if (fd == -1) {
-        std::cerr << "ura repl: cannot create temporary file\n";
+        std::println(stderr, "ura repl: cannot create temporary file");
         return 1;
       }
       close(fd);
@@ -317,13 +318,13 @@ namespace {
         return 0;
       auto result = client->call("script.eval", Json { { "code", code } });
       if (!result) {
-        std::cerr << "ura: " << result.error().message << '\n';
+        std::println(stderr, "ura: {}", result.error().message);
         return 1;
       }
       if (auto* object = result->get_if<Json::object_t>()) {
         if (auto it = object->find("output"); it != object->end()) {
           if (it->second.is_string())
-            std::cout << it->second.get<std::string>() << '\n';
+            std::println("{}", it->second.get<std::string>());
           else
             print_json(it->second);
         }
@@ -333,7 +334,8 @@ namespace {
 
     std::string line;
     while (true) {
-      std::cout << "> " << std::flush;
+      std::print("> ");
+      std::fflush(stdout);
       if (!std::getline(std::cin, line))
         break;
       if (line == ".exit" || line == "exit")
@@ -342,13 +344,13 @@ namespace {
         continue;
       auto result = client->call("script.eval", Json { { "code", line } });
       if (!result) {
-        std::cerr << "ura: " << result.error().message << '\n';
+        std::println(stderr, "ura: {}", result.error().message);
         continue;
       }
       if (auto* object = result->get_if<Json::object_t>()) {
         if (auto it = object->find("output"); it != object->end()) {
           if (it->second.is_string())
-            std::cout << it->second.get<std::string>() << '\n';
+            std::println("{}", it->second.get<std::string>());
           else
             print_json(it->second);
         }
@@ -361,7 +363,7 @@ namespace {
     std::string output =
       args.empty() ? home_path(".config/ura/ura.d.ts") : args[0];
     if (output.empty()) {
-      std::cerr << "ura types: cannot determine HOME\n";
+      std::println(stderr, "ura types: cannot determine HOME");
       return 1;
     }
     std::filesystem::path path(output);
@@ -370,7 +372,7 @@ namespace {
       std::filesystem::create_directories(path.parent_path(), ec);
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file) {
-      std::cerr << "ura types: cannot write " << path << '\n';
+      std::println(stderr, "ura types: cannot write {}", path.string());
       return 1;
     }
     auto types = builtin_ura_dts();
@@ -398,7 +400,10 @@ namespace {
 
   int run_plugin(const std::vector<std::string>& args) {
     if (args.empty()) {
-      std::cerr << "ura plugin: expected list, install, update, or remove\n";
+      std::println(
+        stderr,
+        "ura plugin: expected list, install, update, or remove"
+      );
       return 1;
     }
     const auto& action = args[0];
@@ -413,7 +418,7 @@ namespace {
         for (const auto& entry :
              std::filesystem::directory_iterator(root, ec)) {
           if (entry.is_directory())
-            std::cout << entry.path().filename().string() << '\n';
+            std::println("{}", entry.path().filename().string());
         }
       }
       return 0;
@@ -421,7 +426,7 @@ namespace {
 
     if (action == "install") {
       if (args.size() < 2) {
-        std::cerr << "ura plugin install: missing URL\n";
+        std::println(stderr, "ura plugin install: missing URL");
         return 1;
       }
       const auto& url = args[1];
@@ -432,7 +437,7 @@ namespace {
       if (auto slash = name.find_last_of('/'); slash != std::string::npos)
         name = name.substr(slash + 1);
       if (!validate_plugin_name(name)) {
-        std::cerr << "ura plugin install: invalid package name\n";
+        std::println(stderr, "ura plugin install: invalid package name");
         return 1;
       }
       auto destination = std::filesystem::path(local) / name;
@@ -443,14 +448,14 @@ namespace {
 
     if (action == "remove") {
       if (args.size() < 2 || !validate_plugin_name(args[1])) {
-        std::cerr << "ura plugin remove: invalid package name\n";
+        std::println(stderr, "ura plugin remove: invalid package name");
         return 1;
       }
       std::error_code ec;
       auto path = std::filesystem::path(local) / args[1];
       std::filesystem::remove_all(path, ec);
       if (ec) {
-        std::cerr << "ura plugin remove: " << ec.message() << '\n';
+        std::println(stderr, "ura plugin remove: {}", ec.message());
         return 1;
       }
       return 0;
@@ -458,7 +463,7 @@ namespace {
 
     if (action == "update") {
       if (args.size() >= 2 && !validate_plugin_name(args[1])) {
-        std::cerr << "ura plugin update: invalid package name\n";
+        std::println(stderr, "ura plugin update: invalid package name");
         return 1;
       }
       std::vector<std::filesystem::path> targets;
@@ -481,7 +486,7 @@ namespace {
       return 0;
     }
 
-    std::cerr << "ura plugin: unknown action: " << action << '\n';
+    std::println(stderr, "ura plugin: unknown action: {}", action);
     return 1;
   }
 
@@ -650,13 +655,15 @@ Compositor options:
 }
 
 int run(std::string_view command, const std::vector<std::string>& args) {
-  if (command == "help")
-    return std::cout << help_text(), 0;
+  if (command == "help") {
+    std::print("{}", help_text());
+    return 0;
+  }
   if (
     std::find(args.begin(), args.end(), "--help") != args.end()
     || std::find(args.begin(), args.end(), "-h") != args.end()
   ) {
-    std::cout << help_text();
+    std::print("{}", help_text());
     return 0;
   }
   if (command == "eval")
@@ -677,16 +684,18 @@ int run(std::string_view command, const std::vector<std::string>& args) {
     return run_plugin(args);
   if (command == "completions") {
     if (args.size() != 1 || args[0] != "zsh") {
-      std::cerr << "ura completions: supported shells: zsh\n";
+      std::println(stderr, "ura completions: supported shells: zsh");
       return 1;
     }
-    std::cout << zsh_completion_text();
+    std::print("{}", zsh_completion_text());
     return 0;
   }
-  if (command == "--help" || command == "-h")
-    return std::cout << help_text(), 0;
-  std::cerr << "ura: unknown command: " << command << '\n';
-  std::cerr << help_text();
+  if (command == "--help" || command == "-h") {
+    std::print("{}", help_text());
+    return 0;
+  }
+  std::println(stderr, "ura: unknown command: {}", command);
+  std::print(stderr, "{}", help_text());
   return 1;
 }
 

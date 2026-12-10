@@ -208,7 +208,7 @@ void Toplevel::destroy() {
     wlr_xdg_toplevel_icon_v1_unref(this->icon);
     this->icon = nullptr;
   }
-  for (auto* popup : this->world->resource<TextInputState>().popups) {
+  for (const auto& popup : this->world->resource<TextInputState>().popups) {
     if (popup->parent == this->entity)
       popup->parent = entt::null;
   }

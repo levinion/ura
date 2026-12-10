@@ -3,7 +3,6 @@
 #include "core/log.hpp"
 
 #include <cstdint>
-#include <iostream>
 #include <print>
 #include <string>
 #include <vector>
@@ -15,8 +14,8 @@
 int main(int argc, char** argv) {
   auto invocation = ura::cli::parse(argc, argv);
   if (!invocation.error.empty()) {
-    std::cerr << "ura: " << invocation.error << '\n';
-    std::cerr << invocation.help_output;
+    std::println(stderr, "ura: {}", invocation.error);
+    std::print(stderr, "{}", invocation.help_output);
     return 1;
   }
 
@@ -26,7 +25,7 @@ int main(int argc, char** argv) {
   }
 
   if (invocation.help || invocation.command == "help") {
-    std::cout << invocation.help_output;
+    std::print("{}", invocation.help_output);
     return 0;
   }
 

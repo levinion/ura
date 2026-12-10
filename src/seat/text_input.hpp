@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -30,7 +31,7 @@ struct TextInputState {
     keyboard_grabs;
   std::vector<wlr_text_input_v3*> text_inputs;
   wlr_input_method_v2* input_method = nullptr;
-  std::vector<InputMethodPopup*> popups;
+  std::vector<std::unique_ptr<InputMethodPopup>> popups;
 
   void focus_text_input(wlr_surface* surface);
   wlr_text_input_v3* get_active_text_input();

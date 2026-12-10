@@ -57,7 +57,7 @@ void CursorState::init() {
     cursor,
     this->world->resource<WaylandState>().output_layout
   );
-  auto cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
+  auto cursor_mgr = wlr_xcursor_manager_create(nullptr, 24);
   this->cursor = cursor;
   this->cursor_mgr = cursor_mgr;
   // register callbacks

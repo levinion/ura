@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <print>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -857,7 +858,7 @@ struct ScriptEngine::Impl {
         text.push_back(' ');
       text += arg_string(ctx, argv[i]);
     }
-    std::fprintf(stderr, "[ura-script] %s\n", text.c_str());
+    std::println(stderr, "[ura-script] {}", text);
     return JS_UNDEFINED;
   }
 
