@@ -205,6 +205,12 @@ int main() {
     return 1;
   }
 
+  // A renderer without DMA-BUF texture formats (e.g. lavapipe) cannot import
+  // or render into GBM buffers, so the DMA-BUF sections are skipped instead of
+  // failing the whole test.
+  const bool has_dmabuf =
+    wlr_renderer_get_texture_formats(renderer, WLR_BUFFER_CAP_DMABUF) != nullptr;
+
   // Direct SHM target + SHM texture path.
   TestBuffer* source = create_test_buffer(32, 32, 0xFFFF0000u);
   TestBuffer* target = create_test_buffer(64, 64, 0);
@@ -405,7 +411,7 @@ int main() {
 
   // DMA-BUF texture import. The buffer comes from GBM on the render node
   // exposed by the renderer, exactly like a client's linux-dmabuf buffer.
-  if (drm_fd >= 0) {
+  if (has_dmabuf && drm_fd >= 0) {
     gbm_device* gbm = gbm_create_device(drm_fd);
     if (gbm) {
       TestDmabufBuffer* dmabuf_source =
@@ -495,7 +501,7 @@ int main() {
     }
   }
 
-  if (drm_fd >= 0) {
+  if (has_dmabuf && drm_fd >= 0) {
     gbm_device* gbm = gbm_create_device(drm_fd);
     if (gbm) {
       TestDmabufBuffer* dmabuf_target =

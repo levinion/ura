@@ -26,6 +26,7 @@ using ura::CompositorReload;
 using ura::OutputSnapshot;
 using ura::RegisterKeybindTable;
 using ura::ScriptEngine;
+using ura::SpawnProcess;
 using ura::WindowClose;
 using ura::WindowFocus;
 using ura::WindowSetGeometry;
@@ -176,6 +177,31 @@ bool test_snapshot_command() {
     return false;
   auto* close = std::get_if<WindowClose>(&commands.front());
   return close && close->id == 7;
+}
+
+bool test_spawn_commands() {
+  ScriptEngine engine;
+  if (!expect(
+        engine,
+        R"JS(
+import ura from 'ura';
+ura.spawn(["foot", "-a", "term"]);
+ura.spawn("foot");
+globalThis.__ura_eval_result = 'spawned';
+)JS",
+        "spawned"
+      ))
+    return false;
+
+  auto commands = drain_commands(engine);
+  if (!commands || commands->size() != 2)
+    return false;
+  auto* list = std::get_if<SpawnProcess>(&commands->at(0));
+  auto* single = std::get_if<SpawnProcess>(&commands->at(1));
+  if (!list || !single)
+    return false;
+  return list->argv == std::vector<std::string> { "foot", "-a", "term" }
+    && single->argv == std::vector<std::string> { "foot" };
 }
 
 std::string write_extension() {
@@ -881,6 +907,8 @@ int main(int argc, char** argv) {
     passed = test_extension_lifecycle();
   else if (name == "modules")
     passed = test_module_loading();
+  else if (name == "spawn-commands")
+    passed = test_spawn_commands();
   else if (name == "window-commands")
     passed = test_window_commands();
   else if (name == "keybind-chords")

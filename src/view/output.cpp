@@ -564,7 +564,27 @@ namespace output {
       plan.full_redraw = true;
       plan.damage.push_back(plan.logical_box);
     }
-    plan.retained_buffers = &render->retained_buffers;
+    // Holding extra buffers forces a three-buffer rotation, which is only
+    // useful for renderers that hand the scanout buffer straight to the GPU
+    // (NVIDIA + DSC). The SHM readback path paints every buffer itself, so it
+    // keeps the plain two-buffer rotation the damage ring expects.
+    auto* renderer = world.try_resource<RenderState>();
+    if (
+      renderer && renderer->renderer
+      && wlr_renderer_get_texture_formats(
+        renderer->renderer,
+        WLR_BUFFER_CAP_DMABUF
+      )
+    ) {
+      plan.retained_buffers = &render->retained_buffers;
+    } else {
+      for (auto*& buffer : render->retained_buffers) {
+        if (!buffer)
+          continue;
+        wlr_buffer_unlock(buffer);
+        buffer = nullptr;
+      }
+    }
     if (render->render_timeline) {
       plan.render_timeline = render->render_timeline;
       plan.render_point = ++render->render_point;
@@ -798,6 +818,14 @@ namespace {
     if (auto* state = (world).try_get_mut<OutputCompositorState>(entity)) {
       state->needs_render = true;
       state->damage_dirty = true;
+      // A client is reading the output back (screencopy / image copy capture).
+      // The whole output has to be re-extracted and repainted, even when the
+      // desktop scene did not change since the last frame.
+      auto* out = world.try_get_mut<Output>(entity);
+      if (out && out->handle && out->handle->attach_render_locks > 0) {
+        state->scene_dirty = true;
+        state->force_full_redraw = true;
+      }
     }
   }
 
@@ -831,6 +859,20 @@ namespace {
   }
 
   void handle_output_needs_frame(hierro::World& world, entt::entity entity) {
+    auto& registry = world;
+    auto* out = registry.try_get_mut<Output>(entity);
+    if (!out || !out->handle || !out->handle->enabled)
+      return;
+    if (auto* compositor = registry.try_get_mut<OutputCompositorState>(entity)) {
+      compositor->damage_dirty = true;
+      compositor->scene_dirty = true;
+      compositor->force_full_redraw = true;
+    }
+    // `needs_frame` is emitted by clients that lock the output for rendering
+    // (screencopy, ext-image-copy-capture). The desktop may be completely idle,
+    // so schedule a frame right away instead of waiting for the deferred
+    // OutputFrameRequestedEvent.
+    wlr_output_schedule_frame(out->handle);
     request_output_frame(world, entity);
   }
 

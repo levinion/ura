@@ -205,6 +205,63 @@ bool test_rect_damage() {
   return !color.full_redraw && !color.damage.empty();
 }
 
+bool damage_covers(
+  const std::vector<wlr_box>& damage,
+  const wlr_box& box
+) {
+  for (auto& item : damage) {
+    wlr_box intersection;
+    if (!wlr_box_intersection(&intersection, &item, &box))
+      continue;
+    if (
+      intersection.x == box.x && intersection.y == box.y
+      && intersection.width == box.width && intersection.height == box.height
+    )
+      return true;
+  }
+  return false;
+}
+
+bool test_z_order_damage() {
+  auto output = fake_output(0x1A000);
+  ura::OutputCompositorState state;
+
+  ura::OutputFrameState output_state {
+    .output = output,
+    .enabled = true,
+    .name = "OUT-1",
+    .logical_box = { 0, 0, 200, 200 },
+  };
+
+  ura::FrameScene world;
+  world.surfaces.push_back(surface_at(0x1B000, 0, 0, 200, 200, 1));
+  world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
+
+  auto first = ura::build_frame_plan(output_state, state, world);
+  if (!first.full_redraw)
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // A floating window that appears on top of an existing fullscreen surface
+  // must damage its complete bounding box, not only the client buffer damage.
+  world.surfaces.push_back(surface_at(0x1C000, 40, 40, 80, 60, 1));
+  world.operations.push_back({ ura::FrameOperationKind::Surface, 1 });
+  auto floating = ura::build_frame_plan(output_state, state, world);
+  if (floating.full_redraw)
+    return false;
+  if (!damage_covers(floating.damage, wlr_box { 40, 40, 80, 60 }))
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // Raising it above the other window repaints the old and the new position.
+  std::swap(world.operations[0], world.operations[1]);
+  auto raised = ura::build_frame_plan(output_state, state, world);
+  if (raised.full_redraw)
+    return false;
+  return damage_covers(raised.damage, wlr_box { 0, 0, 200, 200 })
+    && damage_covers(raised.damage, wlr_box { 40, 40, 80, 60 });
+}
+
 bool test_abort_frame_retry() {
   auto output = fake_output(0x9000);
   ura::OutputCompositorState state;
@@ -272,6 +329,10 @@ int main() {
   }
   if (!test_rect_damage()) {
     std::cerr << "rect damage test failed\n";
+    return 1;
+  }
+  if (!test_z_order_damage()) {
+    std::cerr << "z-order damage test failed\n";
     return 1;
   }
   if (!test_abort_frame_retry()) {

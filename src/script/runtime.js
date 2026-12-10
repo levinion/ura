@@ -236,7 +236,10 @@ const ura = {
   },
   spawn(argv) {
     const list = Array.isArray(argv) ? argv : [argv];
-    raw.spawn(JSON.stringify(list.map(String)));
+    // `raw.spawn` JSON-encodes its argument itself and expects an array, so
+    // passing pre-stringified JSON here used to turn every spawn into a
+    // no-op (the native side parsed a JSON string, not an array).
+    raw.spawn(list.map(String));
   },
   notify(summary, body) {
     raw.notify(String(summary), String(body));
