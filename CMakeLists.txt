@@ -63,6 +63,19 @@ else()
   set(URA_GLAZE_TARGET ura_glaze)
 endif()
 
+CPMAddPackage(
+  NAME quickjs
+  GITHUB_REPOSITORY quickjs-ng/quickjs
+  GIT_TAG v0.16.2
+  GIT_SHALLOW TRUE
+  EXCLUDE_FROM_ALL YES
+  OPTIONS
+    "QJS_BUILD_EXAMPLES OFF"
+    "QJS_BUILD_CLI_STATIC OFF"
+    "QJS_ENABLE_INSTALL OFF"
+    "QJS_BUILD_LIBC OFF"
+)
+
 find_package(sol2 CONFIG QUIET)
 if(TARGET sol2::sol2)
   set(URA_SOL2_TARGET sol2::sol2)
@@ -126,6 +139,7 @@ set(URA_LINK_LIBRARIES
   Threads::Threads
   ${URA_GLAZE_TARGET}
   ${URA_SOL2_TARGET}
+  qjs
 )
 
 function(ura_apply_common_options target)
@@ -143,6 +157,8 @@ function(ura_apply_common_options target)
     "SOL_NO_LUA_HPP=1"
     "URA_QUAD_SPV_FILE=\"${PROJECT_BINARY_DIR}/ura_quad.spv\""
     "URA_QUAD_BINDLESS_SPV_FILE=\"${PROJECT_BINARY_DIR}/ura_quad.bindless.spv\""
+    "URA_RUNTIME_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/runtime.js\""
+    "URA_URA_DTS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/ura.d.ts\""
     "VULKAN_HPP_NO_EXCEPTIONS"
   )
   target_compile_options(${target} PRIVATE

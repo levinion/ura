@@ -1,0 +1,55 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <glaze/json/generic.hpp>
+
+namespace ura {
+
+struct WindowSnapshot {
+  uint64_t id = 0;
+  std::string app_id;
+  std::string title;
+  uint64_t output = 0;
+  double x = 0;
+  double y = 0;
+  double width = 0;
+  double height = 0;
+  bool focused = false;
+  bool fullscreen = false;
+  bool maximized = false;
+  bool floating = false;
+  bool mapped = false;
+  double opacity = 1.0;
+  int z_index = 0;
+  std::vector<std::string> tags;
+  glz::generic userdata;
+};
+
+struct OutputSnapshot {
+  uint64_t id = 0;
+  std::string name;
+  double x = 0;
+  double y = 0;
+  double width = 0;
+  double height = 0;
+  double usable_x = 0;
+  double usable_y = 0;
+  double usable_width = 0;
+  double usable_height = 0;
+  double scale = 1.0;
+  bool focused = false;
+  std::vector<std::string> tags;
+};
+
+struct WorldSnapshot {
+  std::vector<WindowSnapshot> windows;
+  std::vector<OutputSnapshot> outputs;
+  std::optional<uint64_t> focused_window_id;
+  std::optional<uint64_t> focused_output_id;
+};
+
+} // namespace ura

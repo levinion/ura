@@ -16,6 +16,19 @@ add_test(NAME ura-json-nested-round-trip COMMAND ura-json-tests nested-round-tri
 add_test(NAME ura-json-invalid-input COMMAND ura-json-tests invalid-json)
 
 
+
+ura_add_test_executable(ura-script-tests
+  ${URA_TEST_SOURCE_DIR}/script.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/engine.cpp
+)
+add_test(NAME ura-script-eval COMMAND ura-script-tests eval)
+add_test(NAME ura-script-interrupt COMMAND ura-script-tests interrupt)
+add_test(NAME ura-script-snapshot-command COMMAND ura-script-tests snapshot-command)
+add_test(NAME ura-script-extension COMMAND ura-script-tests extension)
+add_test(NAME ura-script-modules COMMAND ura-script-tests modules)
+add_test(NAME ura-script-types COMMAND ura-script-tests types)
+set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
+
 ura_add_test_executable(ura-ipc-tests
   ${URA_TEST_SOURCE_DIR}/ipc.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc.cpp
