@@ -302,6 +302,31 @@ struct ScriptEngine::Impl {
       >= 0;
   }
 
+  // An async default export reports failures through its returned promise,
+  // not a synchronous exception. Callers drain jobs first so microtask
+  // continuations settle, then ask here whether the promise rejected.
+  static bool promise_rejected_reason(
+    JSContext* ctx,
+    JSValueConst value,
+    std::string& reason
+  ) {
+    if (
+      !JS_IsPromise(value) || JS_PromiseState(ctx, value) != JS_PROMISE_REJECTED
+    )
+      return false;
+    auto rejected = JsValue(ctx, JS_PromiseResult(ctx, value));
+    reason = value_text(ctx, rejected.get());
+    (void)JS_PromiseMarkAsHandled(ctx, value);
+    return true;
+  }
+
+  static void drain_jobs_in(JSRuntime* runtime) {
+    if (!runtime)
+      return;
+    JSContext* job_ctx = nullptr;
+    while (JS_ExecutePendingJob(runtime, &job_ctx) > 0) {}
+  }
+
   JsValue call_global(std::string_view name, int argc, JSValueConst* argv) {
     auto function = this->global_property(name);
     if (!JS_IsFunction(this->ctx, function.get()))
@@ -732,6 +757,15 @@ struct ScriptEngine::Impl {
       status = hierro::Internal(exception_text(this->ctx));
       return;
     }
+    this->drain_jobs();
+    std::string reason;
+    if (promise_rejected_reason(this->ctx, result.get(), reason)) {
+      this->append_error(reason);
+      status = hierro::Internal(
+        "failed to load extension: " + path + ": " + reason
+      );
+      return;
+    }
     this->active_scopes.push_back(scope_id);
     this->active_extensions.store(this->active_scopes.size());
     status = hierro::Ok();
@@ -867,6 +901,15 @@ struct ScriptEngine::Impl {
       if (!stage.error.empty())
         message += ": " + stage.error;
       status = hierro::Internal(std::move(message));
+      return;
+    }
+    drain_jobs_in(stage.runtime);
+    std::string reason;
+    if (promise_rejected_reason(stage.ctx, result.get(), reason)) {
+      stage.error = reason;
+      status = hierro::Internal(
+        "failed to load extension: " + path + ": " + reason
+      );
       return;
     }
     stage.active_scopes.push_back(scope_id);

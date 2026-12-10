@@ -958,6 +958,28 @@ bool test_reload_validation() {
     return false;
   }
 
+  // Async throw after an await: the staged realm must reject the same way
+  // instead of silently swapping in a half-registered extension.
+  write_text(
+    init,
+    "export default async function (ura) {\n"
+    "  ura.registerCommand('probe', { handler: () => 'staged-async' });\n"
+    "  await Promise.resolve();\n"
+    "  throw new Error('async init exploded');\n"
+    "}\n"
+  );
+  auto async_exploded = engine.reload();
+  auto after_async = engine.status();
+  auto async_command = run_command(engine, "probe");
+  if (
+    async_exploded
+    || after_async.last_error.find("async init exploded") == std::string::npos
+    || after_async.active_extensions != 1 || async_command != "ok"
+  ) {
+    std::filesystem::remove_all(root);
+    return false;
+  }
+
   // A valid edit still reloads normally.
   write_text(
     init,
@@ -1021,16 +1043,26 @@ bool test_init_errors() {
     "export default function () {}\n"
   );
   write_text(top_level_throw, "throw new Error('init exploded');\n");
+  auto async_throw = root / "async-throw.js";
+  write_text(
+    async_throw,
+    "export default async function () {\n"
+    "  await Promise.resolve();\n"
+    "  throw new Error('async exploded');\n"
+    "}\n"
+  );
 
   ScriptEngine engine;
   auto first = engine.load_extension_file(missing_import.string());
   auto second = engine.load_extension_file(top_level_throw.string());
+  auto third = engine.load_extension_file(async_throw.string());
   auto info = engine.status();
   std::filesystem::remove_all(root);
-  if (first || second || info.last_error.empty())
+  if (first || second || third || info.last_error.empty())
     return false;
   return first.error().message.find("does-not-exist") != std::string::npos
-    && second.error().message.find("init exploded") != std::string::npos;
+    && second.error().message.find("init exploded") != std::string::npos
+    && third.error().message.find("async exploded") != std::string::npos;
 }
 bool test_listener_options() {
   ScriptEngine engine;
