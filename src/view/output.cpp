@@ -13,6 +13,9 @@
 #include "core/app.hpp"
 #include "view/ext_workspace.hpp"
 #include "core/wlr_headers.hpp"
+extern "C" {
+#include <wlr/render/swapchain.h>
+}
 #include "scene/components.hpp"
 #include "render/compositor.hpp"
 #include "render/renderer.hpp"
@@ -212,11 +215,17 @@ namespace output {
     auto& out = registry.get_mut<Output>(entity);
     out.background_color = util::hex2rgba("#1D727A").value();
 
-    wlr_output_init_render(
-      handle,
-      world.resource<RenderState>().allocator,
-      world.resource<RenderState>().renderer
-    );
+    if (
+      !wlr_output_init_render(
+        handle,
+        world.resource<RenderState>().allocator,
+        world.resource<RenderState>().renderer
+      )
+    )
+      log::warn(
+        "Failed to initialize the renderer for output '{}'",
+        handle->name
+      );
 
     auto& render = registry.get_mut<OutputRenderState>(entity);
     if (
@@ -678,6 +687,37 @@ namespace output {
     destroy_entity(world, entity);
   }
 
+  namespace {
+
+    // Owns the state array returned by wlr_output_configuration_v1_build_state:
+    // every entry has to be finished and the array itself released, on all
+    // exit paths.
+    struct OutputStates {
+      struct wlr_backend_output_state* states = nullptr;
+      size_t len = 0;
+
+      OutputStates(struct wlr_backend_output_state* data, size_t states_len) :
+        states(data),
+        len(states_len) {}
+
+      OutputStates(const OutputStates&) = delete;
+      OutputStates& operator=(const OutputStates&) = delete;
+
+      ~OutputStates() {
+        if (!this->states)
+          return;
+        for (size_t i = 0; i < this->len; i++)
+          wlr_output_state_finish(&this->states[i].base);
+        std::free(this->states);
+      }
+
+      bool valid() const {
+        return this->states && this->len > 0;
+      }
+    };
+
+  } // namespace
+
   void apply(
     hierro::World& world,
     entt::entity entity,
@@ -686,22 +726,103 @@ namespace output {
     auto* out = output_component(world, entity);
     if (!out || !out->handle || !config)
       return;
-    size_t states_len;
-    auto states =
-      std::unique_ptr<wlr_backend_output_state, decltype(&std::free)>(
-        wlr_output_configuration_v1_build_state(config, &states_len),
-        &std::free
-      );
-    if (!states) {
+    size_t states_len = 0;
+    OutputStates states {
+      wlr_output_configuration_v1_build_state(config, &states_len),
+      states_len,
+    };
+    if (!states.valid()) {
       wlr_output_configuration_v1_send_failed(config);
       wlr_output_configuration_v1_destroy(config);
       return;
     }
+
+    // A disabled output does not know its resolution anymore: clients such as
+    // wlr-randr send `--on` with an empty custom mode, which fails wlroots'
+    // "enable an output with a zero mode" state test. Fall back to the
+    // preferred mode whenever the requested state has no usable resolution.
+    struct AppliedHead {
+      struct wlr_output* output = nullptr;
+      struct wlr_output_mode* mode = nullptr;
+      float scale = 1.f;
+    };
+    std::vector<AppliedHead> applied;
+    for (size_t i = 0; i < states.len; i++) {
+      auto& state = states.states[i].base;
+      if (!(state.committed & WLR_OUTPUT_STATE_ENABLED) || !state.enabled)
+        continue;
+      auto* output = states.states[i].output;
+      // Clients such as wlr-randr send a stale zero scale after the output was
+      // disabled; wlroots asserts when a surface is told to use scale 0.
+      if (
+        (state.committed & WLR_OUTPUT_STATE_SCALE) && !(state.scale > 0.f)
+      )
+        state.scale = 1.f;
+      int32_t width = output->width;
+      int32_t height = output->height;
+      if (state.committed & WLR_OUTPUT_STATE_MODE) {
+        width = 0;
+        height = 0;
+        if (state.mode_type == WLR_OUTPUT_STATE_MODE_FIXED) {
+          if (state.mode) {
+            width = state.mode->width;
+            height = state.mode->height;
+          }
+        } else {
+          width = state.custom_mode.width;
+          height = state.custom_mode.height;
+        }
+      }
+      if (width <= 0 || height <= 0) {
+        if (auto* mode = wlr_output_preferred_mode(output))
+          wlr_output_state_set_mode(&state, mode);
+      }
+      AppliedHead entry;
+      entry.output = output;
+      entry.scale = (state.committed & WLR_OUTPUT_STATE_SCALE)
+        ? state.scale
+        : output->scale;
+      if ((state.committed & WLR_OUTPUT_STATE_MODE)
+          && state.mode_type == WLR_OUTPUT_STATE_MODE_FIXED)
+        entry.mode = state.mode;
+      applied.push_back(entry);
+
+      // wlr_backend_commit() does not attach a buffer for us, but the DRM
+      // backend needs a primary frame buffer to light a connector back up.
+      // Acquire one from the output swapchain; the compositor repaints into it
+      // right after the commit.
+      if (state.committed & WLR_OUTPUT_STATE_BUFFER)
+        continue;
+      if (
+        !wlr_output_configure_primary_swapchain(
+          output,
+          &state,
+          &output->swapchain
+        )
+      ) {
+        log::warn(
+          "Failed to configure a scanout swapchain for output '{}'",
+          output->name
+        );
+        continue;
+      }
+      auto* buffer = wlr_swapchain_acquire(output->swapchain);
+      if (!buffer) {
+        log::warn(
+          "Failed to acquire a scanout buffer for output '{}'",
+          output->name
+        );
+        continue;
+      }
+      wlr_output_state_set_buffer(&state, buffer);
+      wlr_buffer_unlock(buffer);
+    }
+
     if (
       wlr_backend_commit(
         world.resource<WaylandState>().backend,
-        states.get(),
-        states_len
+        states.states,
+        states.len
       )
     ) {
       wlr::for_each<wlr_output_configuration_head_v1>(
@@ -721,6 +842,45 @@ namespace output {
             head.state.x,
             head.state.y
           );
+          auto output_entity = output::find_by_wlr(world, head.state.output);
+          if (output_entity == entt::null)
+            return;
+          // A newly enabled output has no valid contents yet: repaint it in
+          // full and ask for a frame right away.
+          if (
+            auto* compositor =
+              world.try_get_mut<OutputCompositorState>(output_entity)
+          )
+            compositor->force_full_redraw = true;
+          request_output_frame(world, output_entity);
+        }
+      );
+      // Publish what was actually applied: the client configuration may
+      // carry a zero-sized mode (see above) and the output manager would
+      // assert when it tries to send that to the other clients.
+      wlr::for_each<wlr_output_configuration_head_v1>(
+        &config->heads,
+        &wlr_output_configuration_head_v1::link,
+        [&](wlr_output_configuration_head_v1& head) {
+          auto it = std::ranges::find_if(applied, [&](const AppliedHead& item) {
+            return item.output == head.state.output;
+          });
+          if (it == applied.end())
+            return;
+          head.state.scale = it->scale;
+          if (!head.state.enabled)
+            return;
+          if (it->mode) {
+            head.state.mode = it->mode;
+            head.state.custom_mode = { 0, 0, 0 };
+            return;
+          }
+          if (head.state.mode) {
+            head.state.custom_mode.width = head.state.mode->width;
+            head.state.custom_mode.height = head.state.mode->height;
+            head.state.custom_mode.refresh = head.state.mode->refresh;
+            head.state.mode = nullptr;
+          }
         }
       );
       wlr_output_configuration_v1_send_succeeded(config);

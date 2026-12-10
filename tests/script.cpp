@@ -204,6 +204,87 @@ globalThis.__ura_eval_result = 'spawned';
     && single->argv == std::vector<std::string> { "foot" };
 }
 
+bool test_easing_validation() {
+  ScriptEngine engine;
+  auto snapshot = std::make_shared<WorldSnapshot>();
+  WindowSnapshot window {
+    .id = 7,
+    .app_id = "app",
+    .title = "window",
+    .output = 1,
+    .width = 100,
+    .height = 100,
+    .focused = true,
+    .mapped = true,
+    .tags = {},
+  };
+  snapshot->windows = { window };
+  snapshot->focused_window_id = 7;
+  snapshot->focused_output_id = 1;
+  engine.update_snapshot(snapshot);
+
+  // NaN/Infinity/strings must fall back to a linear animation instead of
+  // aborting the compositor in the native easing parser.
+  if (!expect(
+        engine,
+        R"JS(
+import ura from 'ura';
+const win = ura.window.get(7);
+win.setGeometry(1, 1, 50, 50, { duration: 10, easing: () => NaN });
+win.setGeometry(1, 1, 50, 50, { duration: 10, easing: [Infinity, 0, 0, 1] });
+win.setGeometry(1, 1, 50, 50, { duration: 10, easing: ["a", "b", "c", "d"] });
+globalThis.__ura_raw.windowSetGeometry(7, 1, 1, 50, 50, 10, "[null]");
+globalThis.__ura_raw.windowSetGeometry(7, 1, 1, 50, 50, 10, "[null,null,null,null]");
+win.setGeometry(1, 1, 50, 50, { duration: 10, easing: [0.25, 0.1, 0.25, 1] });
+globalThis.__ura_eval_result = "done";
+)JS",
+        "done"
+      ))
+    return false;
+
+  auto commands = drain_commands(engine);
+  if (!commands || commands->size() != 6)
+    return false;
+  for (std::size_t i = 0; i < 5; ++i) {
+    auto* geometry = std::get_if<WindowSetGeometry>(&commands->at(i));
+    if (!geometry || geometry->easing.index() != 0)
+      return false;
+  }
+  auto* valid = std::get_if<WindowSetGeometry>(&commands->at(5));
+  if (!valid)
+    return false;
+  auto* bezier = std::get_if<std::array<float, 4>>(&valid->easing);
+  if (!bezier)
+    return false;
+  return (*bezier)[0] == 0.25f && (*bezier)[1] == 0.1f
+    && (*bezier)[2] == 0.25f && (*bezier)[3] == 1.f;
+}
+
+bool test_eval_isolation() {
+  ScriptEngine engine;
+
+  // Top-level let/const must not leak into the global lexical environment.
+  if (!expect(engine, "let x = 1; x + 1", "2"))
+    return false;
+  if (!expect(engine, "let x = 1; x + 1", "2"))
+    return false;
+
+  // A failing, memory hungry eval must not pin the runtime at its limit.
+  auto error = evaluate(
+    engine,
+    "let balloon = [];"
+    "for (let i = 0; i < 20000; i++) balloon.push('x'.repeat(10000));"
+    "'done'",
+    5000ms
+  );
+  if (error.find("out of memory") == std::string::npos)
+    return false;
+  auto status = engine.status();
+  if (status.memory_usage > 16 * 1024 * 1024)
+    return false;
+  return expect(engine, "1 + 1", "2");
+}
+
 std::string write_extension() {
   auto path = std::filesystem::temp_directory_path()
     / ("ura-script-extension-" + std::to_string(getpid()) + ".js");
@@ -907,6 +988,10 @@ int main(int argc, char** argv) {
     passed = test_extension_lifecycle();
   else if (name == "modules")
     passed = test_module_loading();
+  else if (name == "easing-validation")
+    passed = test_easing_validation();
+  else if (name == "eval-isolation")
+    passed = test_eval_isolation();
   else if (name == "spawn-commands")
     passed = test_spawn_commands();
   else if (name == "window-commands")

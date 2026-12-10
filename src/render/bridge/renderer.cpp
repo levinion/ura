@@ -392,6 +392,33 @@ bool Renderer::init(wlr_backend* backend) {
     wlr_drm_format_set_add(&this->shm_formats, format, DRM_FORMAT_MOD_INVALID);
   }
 
+  if (!this->dmabuf_supported) {
+    // The DRM output still needs a primary swapchain even when the renderer
+    // cannot import DMA-BUFs. Linear buffers are mmap-able (dumb buffers) and
+    // are rendered through the SHM path, so advertise them as renderable:
+    // wlroots recreates the swapchain from this set when an output is enabled
+    // again after it had been disabled.
+    for (uint32_t format : {
+           DRM_FORMAT_ARGB8888,
+           DRM_FORMAT_XRGB8888,
+           DRM_FORMAT_ABGR8888,
+           DRM_FORMAT_XBGR8888,
+         }) {
+      if (!DrmFormat::from_drm(format))
+        continue;
+      wlr_drm_format_set_add(
+        &this->render_formats,
+        format,
+        DRM_FORMAT_MOD_LINEAR
+      );
+      wlr_drm_format_set_add(
+        &this->render_formats,
+        format,
+        DRM_FORMAT_MOD_INVALID
+      );
+    }
+  }
+
   if (this->dmabuf_supported) {
     for (const auto& info : DrmFormat::all()) {
       bool sampled = query_external_image_support(

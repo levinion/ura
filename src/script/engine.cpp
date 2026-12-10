@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <print>
@@ -529,6 +530,15 @@ struct ScriptEngine::Impl {
     return JS_NewStringLen(ctx, text.data(), text.size());
   }
 
+  static std::optional<double> finite_number(const Json& value) {
+    if (!value.is_number())
+      return std::nullopt;
+    auto number = value.get<double>();
+    if (!std::isfinite(number))
+      return std::nullopt;
+    return number;
+  }
+
   static EasingParam easing_arg(JSContext* ctx, JSValueConst value) {
     Json parsed;
     if (JS_IsString(value)) {
@@ -542,21 +552,33 @@ struct ScriptEngine::Impl {
       if (glz::read_json(parsed, js_string(ctx, json.get())))
         return std::monostate {};
     }
-    if (parsed.is_array()) {
-      auto values = parsed.get<Json::array_t>();
-      if (values.size() == 4) {
-        std::array<float, 4> bezier {};
-        for (std::size_t i = 0; i < 4; ++i)
-          bezier[i] = static_cast<float>(values[i].as<double>());
-        return bezier;
+    if (!parsed.is_array())
+      return std::monostate {};
+    // `Json::as<double>()` aborts (glaze type_mismatch) on null/strings, so
+    // every element is validated before it is used. Invalid easing values fall
+    // back to a linear animation instead of taking the compositor down.
+    auto values = parsed.get<Json::array_t>();
+    if (values.size() == 4) {
+      std::array<float, 4> bezier {};
+      for (std::size_t i = 0; i < 4; ++i) {
+        auto number = finite_number(values[i]);
+        if (!number)
+          return std::monostate {};
+        bezier[i] = static_cast<float>(*number);
       }
-      std::vector<float> samples;
-      samples.reserve(values.size());
-      for (auto& item : values)
-        samples.push_back(static_cast<float>(item.as<double>()));
-      return samples;
+      return bezier;
     }
-    return std::monostate {};
+    std::vector<float> samples;
+    samples.reserve(values.size());
+    for (auto& item : values) {
+      auto number = finite_number(item);
+      if (!number)
+        return std::monostate {};
+      samples.push_back(static_cast<float>(*number));
+    }
+    if (samples.empty())
+      return std::monostate {};
+    return samples;
   }
 
   static JSValue
@@ -1138,6 +1160,20 @@ struct ScriptEngine::Impl {
   eval_impl(const std::string& code, std::chrono::milliseconds timeout) {
     if (!this->ctx)
       return hierro::NotInitialized("script worker is not initialized");
+
+    // Snippets may allocate a lot before they succeed or fail. Reclaim the
+    // garbage (and the deadline) on every exit path so a single failing eval
+    // cannot pin the runtime at its memory limit.
+    struct Cleanup {
+      Impl* self;
+      ~Cleanup() {
+        self->clear_deadline();
+        if (self->runtime)
+          JS_RunGC(self->runtime);
+        self->refresh_memory();
+      }
+    } cleanup { this };
+
     {
       std::scoped_lock lock(this->state_mutex);
       this->last_error.clear();
@@ -1152,7 +1188,6 @@ struct ScriptEngine::Impl {
       if (!this->eval_module_source(code, filename, result)) {
         auto cancelled = this->cancel_requested.load();
         auto elapsed = now_ns() - began;
-        this->clear_deadline();
         std::string message;
         if (cancelled || elapsed >= timeout.count() * 1000000LL) {
           message = "script interrupted";
@@ -1164,17 +1199,34 @@ struct ScriptEngine::Impl {
         return std::unexpected(hierro::Internal(message));
       }
       auto explicit_result = this->global_property("__ura_eval_result");
-      if (!explicit_result.is_undefined())
+      if (!explicit_result.is_undefined()) {
         result = std::move(explicit_result);
+        // Do not retain the previous result (and anything it references) in
+        // the global object.
+        this->set_global("__ura_eval_result", JS_UNDEFINED);
+      }
     } else {
+      // Evaluate in a lexical block: top-level `let`/`const` bindings would
+      // otherwise leak into the global lexical environment, breaking the next
+      // eval with "redeclaration of ..." and keeping their values alive.
+      std::string wrapped;
+      wrapped.reserve(code.size() + 4);
+      wrapped += "{\n";
+      wrapped += code;
+      wrapped += "\n}";
       result = JsValue(
         this->ctx,
-        JS_Eval(this->ctx, code.data(), code.size(), filename.c_str(), 0)
+        JS_Eval(
+          this->ctx,
+          wrapped.data(),
+          wrapped.size(),
+          filename.c_str(),
+          0
+        )
       );
     }
     auto cancelled = this->cancel_requested.load();
     auto elapsed = now_ns() - began;
-    this->clear_deadline();
     if (result.is_exception()) {
       if (cancelled || elapsed >= timeout.count() * 1000000LL) {
         this->append_error("script interrupted");

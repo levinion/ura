@@ -28,9 +28,17 @@ function outputFrom(data) {
 function easingPayload(easing) {
   if (easing == null || easing === "linear") return null;
   if (typeof easing === "function") {
-    return Array.from({ length: 65 }, (_, i) => Number(easing(i / 64)));
+    const samples = Array.from({ length: 65 }, (_, i) =>
+      Number(easing(i / 64))
+    );
+    // JSON.stringify turns NaN/Infinity into null, which the native easing
+    // parser rejects. Fall back to a linear animation instead.
+    return samples.every(Number.isFinite) ? samples : null;
   }
-  if (Array.isArray(easing)) return easing.map(Number);
+  if (Array.isArray(easing)) {
+    const values = easing.map(Number);
+    return values.every(Number.isFinite) ? values : null;
+  }
   throw new TypeError(`unsupported easing: ${easing}`);
 }
 
