@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <quickjs.h>
 #include "script/commands.hpp"
@@ -35,6 +36,7 @@ struct RawBridge {
   std::map<std::string, int, std::less<>>* subscriptions = nullptr;
   std::map<int64_t, Timer>* timers = nullptr;
   int64_t* next_timer_id = nullptr;
+  std::unordered_map<std::string, std::string>* env_overlay = nullptr;
 };
 
 void install_raw_api(JSContext* ctx);

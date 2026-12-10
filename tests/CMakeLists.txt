@@ -78,6 +78,10 @@ add_test(NAME ura-script-reload-validation COMMAND ura-script-tests reload-valid
 add_test(NAME ura-script-listener-options COMMAND ura-script-tests listener-options)
 add_test(NAME ura-script-lifecycle-events COMMAND ura-script-tests lifecycle-events)
 add_test(NAME ura-script-layout-change-event COMMAND ura-script-tests layout-change-event)
+add_test(NAME ura-script-input-namespaces COMMAND ura-script-tests input-namespaces)
+add_test(NAME ura-script-env-namespace COMMAND ura-script-tests env-namespace)
+add_test(NAME ura-script-window-capabilities COMMAND ura-script-tests window-capabilities)
+add_test(NAME ura-script-regex-rules COMMAND ura-script-tests regex-rules)
 add_test(NAME ura-script-types COMMAND ura-script-tests types)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 

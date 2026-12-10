@@ -40,6 +40,13 @@ void emit_compositor_event(
 }
 
 bool dispatch_script_keybinding(hierro::World& world, uint64_t id);
+bool dispatch_script_keybinding(
+  hierro::World& world,
+  uint64_t id,
+  bool locked_only,
+  bool release_only
+);
+bool keybind_has_repeat(hierro::World& world, uint64_t id);
 bool has_script_keybinding(hierro::World& world, uint64_t id);
 
 } // namespace ura

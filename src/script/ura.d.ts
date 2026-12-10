@@ -55,6 +55,7 @@ declare module "ura" {
     floating: boolean;
     mapped: boolean;
     opacity: number;
+    border_color: string;
     z_index: number;
     tags: string[];
   }
@@ -79,6 +80,10 @@ declare module "ura" {
     toggleTag(tag: string): void;
     setFloating(flag: boolean): void;
     setFullscreen(flag: boolean): void;
+    setBorderColor(color: string): void;
+    center(options?: AnimationOptions): void;
+    beginMove(): void;
+    beginResize(): void;
   }
 
   export interface OutputData {
@@ -110,12 +115,66 @@ declare module "ura" {
   }
 
   export interface WindowRule {
-    app_id?: string;
-    title?: string;
-    output?: string;
+    app_id?: string | RegExp;
+    title?: string | RegExp;
+    output?: string | RegExp;
     tags?: string[];
     floating?: boolean;
     fullscreen?: boolean;
+    opacity?: number;
+    border_color?: string;
+  }
+
+  export interface KeybindOptions {
+    repeat?: boolean;
+    locked?: boolean;
+    release?: boolean;
+  }
+
+  export interface KeyboardConfig {
+    repeat_rate?: number;
+    repeat_delay?: number;
+    layout?: string;
+    variant?: string;
+    options?: string;
+  }
+
+  export interface PointerConfig {
+    accel_speed?: number;
+    accel_profile?: "flat" | "adaptive";
+    natural_scroll?: boolean;
+  }
+
+  export interface TouchpadConfig {
+    tap_to_click?: boolean;
+    natural_scroll?: boolean;
+    disable_while_typing?: boolean;
+    accel_speed?: number;
+  }
+
+  export interface CursorApi {
+    pos(): { x: number; y: number };
+    setTheme(name: string, size: number): void;
+    setVisible(visible: boolean): void;
+    setShape(name: string): void;
+  }
+
+  export interface InputApi {
+    setKeyboard(config: KeyboardConfig): void;
+    setPointer(config: PointerConfig): void;
+    setTouchpad(config: TouchpadConfig): void;
+  }
+
+  export interface EnvApi {
+    get(name: string): string | null;
+    set(name: string, value: string): void;
+    set(entries: Record<string, string>): void;
+    unset(name: string): void;
+  }
+
+  export interface IdleApi {
+    setInhibitor(enabled: boolean): void;
+    notifyActivity(): void;
   }
 
   export interface CommandSpec {
@@ -180,6 +239,7 @@ declare module "ura" {
       all(): WindowHandle[];
       focused(): WindowHandle | null;
       get(id: number): WindowHandle | null;
+      atCursor(): WindowHandle | null;
     };
     output: {
       all(): OutputHandle[];
@@ -187,6 +247,10 @@ declare module "ura" {
       get(id: number): OutputHandle | null;
     };
     tag: TagApi;
+    input: InputApi;
+    cursor: CursorApi;
+    env: EnvApi;
+    idle: IdleApi;
     spawn(argv: string[] | string): void;
     notify(summary: string, body: string): void;
     emit(event: string, data?: unknown): void;
@@ -214,7 +278,8 @@ declare module "ura" {
     registerCommand(name: string, spec: CommandSpec): Disposable;
     registerKeybind(
       combo: string | string[],
-      handler: (args: unknown) => unknown
+      handler: (args: unknown) => unknown,
+      options?: KeybindOptions
     ): Disposable;
     registerRule(rule: WindowRule): Disposable;
     registerTransition(
@@ -232,6 +297,10 @@ declare module "ura" {
   export const window: UraApi["window"];
   export const output: UraApi["output"];
   export const tag: UraApi["tag"];
+  export const input: UraApi["input"];
+  export const cursor: UraApi["cursor"];
+  export const env: UraApi["env"];
+  export const idle: UraApi["idle"];
   export const spawn: UraApi["spawn"];
   export const notify: UraApi["notify"];
   export const quit: UraApi["quit"];

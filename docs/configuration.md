@@ -77,7 +77,7 @@ ura.on("compositor.ready", () => {
 
 ## Keybindings
 
-`ura.registerKeybind(combo, handler)` accepts a single chord or an array of chords that share one handler:
+`ura.registerKeybind(combo, handler, options?)` accepts a single chord or an array of chords that share one handler:
 
 ```js
 ura.registerKeybind(["super+q", "super+shift+q"], () => {
@@ -89,22 +89,38 @@ Chords are `modifier+...+key`. The last token is the key; every preceding token 
 
 | Modifier | Token |
 | --- | --- |
-| Super / Logo | `super` |
-| Alt | `alt` |
-| Control | `ctrl` |
+| Super / Logo | `super`, `mod4`, `logo` |
+| Alt | `alt`, `mod1` |
+| Control | `ctrl`, `control` |
 | Shift | `shift` |
 | Caps Lock | `caps` |
 | Mod2, Mod3, Mod5 | `mod2`, `mod3`, `mod5` |
 
-Keys are XKB keysym names (`Return`, `space`, `left`, `bracketleft`, `XF86AudioRaiseVolume`, and so on). Pointer and wheel chords are also supported with the keys `mouseleft`, `mouseright`, `mousemiddle`, `mouseside`, `mouseextra`, `wheelup`, `wheeldown`, `wheelleft`, and `wheelright`:
+Keys are XKB keysym names (`Return`, `space`, `left`, `bracketleft`, `XF86AudioRaiseVolume`, and so on). Common aliases are accepted: `enter` (`Return`), `esc` (`Escape`), `bs` / `backspace` (`BackSpace`), `del` (`Delete`), `pgup` / `pageup` (`Page_Up`), and `pgdn` / `pagedown` (`Page_Down`). Pointer and wheel chords use `snake_case` keys `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_side`, `mouse_extra`, `wheel_up`, `wheel_down`, `wheel_left`, and `wheel_right`:
 
 ```js
-ura.registerKeybind("super+wheelup", () =>
+ura.registerKeybind("super+wheel_up", () =>
   ura.output.focused()?.select(["1"])
 );
 ```
 
-Empty chords, missing keys, and non-function handlers throw a `TypeError` at registration time. `registerKeybind` returns a `Disposable`; disposing it removes every chord of that registration:
+Empty tokens, unknown modifiers, and unknown keys are rejected: `registerKeybind` throws an `Error` naming the chord instead of dropping it silently. Non-function handlers throw a `TypeError`.
+
+Options adjust when the handler fires:
+
+| Option | Effect |
+| --- | --- |
+| `repeat: true` | Re-triggers while held, following the keyboard repeat rate and delay |
+| `locked: true` | Fires while the session lock is active |
+| `release: true` | Fires on key or button release instead of press |
+
+```js
+ura.registerKeybind("super+minus", () => shrink(), { repeat: true });
+ura.registerKeybind("super+l", () => lock(), { locked: true });
+ura.registerKeybind("super+f", () => toggle(), { release: true });
+```
+
+`registerKeybind` returns a `Disposable`; disposing it removes every chord of that registration:
 
 ```js
 const binding = ura.registerKeybind("super+space", () =>
@@ -166,22 +182,79 @@ Tags are canonicalized by the API, so `"1"` and `":1"` address the same tag. Rem
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `app_id` | `string` | Exact match against the window `app_id` |
-| `title` | `string` | Exact match against the window title |
-| `output` | `string` | Exact match against the output name |
+| `app_id` | `string \| RegExp` | Exact match, or pattern test, against the window `app_id` |
+| `title` | `string \| RegExp` | Exact match, or pattern test, against the window title |
+| `output` | `string \| RegExp` | Exact match, or pattern test, against the output name |
 | `tags` | `string[]` | Replaces the window's tags |
 | `floating` | `boolean` | Marks the window floating or tiled |
 | `fullscreen` | `boolean` | Sets the fullscreen state |
+| `opacity` | `number` | Sets the window opacity |
+| `border_color` | `string` | Sets the window border color |
 
-Every provided field must match for the rule to apply; absent fields are ignored. All matching rules are applied in registration order.
+Every provided field must match for the rule to apply; absent fields are ignored. All matching rules are applied in registration order. Rules with plain string matchers are applied natively; rules with `RegExp` matchers (or `opacity` / `border_color`) are evaluated in the configuration realm on `window.pre_map`, ahead of user handlers, so there is a single observable order either way.
 
 ```js
 ura.registerRule({ app_id: "mpv", floating: true });
 ura.registerRule({ app_id: "pavucontrol", tags: ["scratch"] });
 ura.registerRule({ title: "Picture-in-Picture", floating: true });
+ura.registerRule({ app_id: /^firefox/, opacity: 0.9 });
+ura.registerRule({ title: /\(playing\)/i, border_color: "#ff5555" });
 ```
 
 `registerRule` returns a `Disposable`.
+
+## Input, cursor, environment, and idle
+
+Four small namespaces cover day-to-day session setup. All of them take effect immediately and are remembered for devices that attach later.
+
+```js
+ura.input.setKeyboard({
+  repeat_rate: 30,
+  repeat_delay: 250,
+  layout: "us",
+  variant: "",
+  options: "",
+});
+
+ura.input.setPointer({
+  accel_speed: 0.5,
+  accel_profile: "flat",
+  natural_scroll: false,
+});
+
+ura.input.setTouchpad({
+  tap_to_click: true,
+  natural_scroll: true,
+  disable_while_typing: true,
+  accel_speed: 0.2,
+});
+
+ura.cursor.setTheme("default", 24);
+ura.cursor.setShape("pointer");
+ura.cursor.setVisible(true);
+const pos = ura.cursor.pos();
+
+ura.env.set("EDITOR", "nvim");
+ura.env.set({ EDITOR: "nvim", BROWSER: "firefox" });
+const editor = ura.env.get("EDITOR");
+ura.env.unset("BROWSER");
+
+ura.idle.setInhibitor(true);
+ura.idle.notifyActivity();
+```
+
+Keyboard settings apply to connected and newly attached keyboards. Pointer and touchpad settings are distinguished by libinput touchpad finger count and apply to matching devices. `env` writes the compositor process environment, so later `ura.spawn()` calls inherit the values. `idle.setInhibitor` and `idle.notifyActivity` forward to the seat idle inhibitor and activity clock.
+
+`win.center()` centers a window in its output usable area. `win.beginMove()` and `win.beginResize()` start an interactive drag while a pointer button is already held; the grab ends on release or when the window unmaps.
+
+```js
+ura.registerKeybind("alt+mouse_left", () => {
+  ura.window.atCursor()?.beginMove();
+});
+ura.registerKeybind("alt+mouse_right", () => {
+  ura.window.atCursor()?.beginResize();
+});
+```
 
 ## Plugins and `plugins.json`
 

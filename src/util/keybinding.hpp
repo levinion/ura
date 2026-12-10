@@ -44,6 +44,44 @@ inline uint64_t construct_keybinding_id(uint8_t mod, uint32_t sym) {
   return (static_cast<uint64_t>(mod) << 32) | sym;
 }
 
+// Canonical modifier and key aliases. Names are compared case-insensitively
+// and tokens are trimmed, so "Super + Enter" works.
+inline std::optional<std::string> canonical_modifier(std::string_view name) {
+  if (name == "super" || name == "mod4" || name == "logo")
+    return std::string("super");
+  if (name == "alt" || name == "mod1")
+    return std::string("alt");
+  if (name == "ctrl" || name == "control")
+    return std::string("ctrl");
+  if (name == "shift")
+    return std::string("shift");
+  if (name == "caps")
+    return std::string("caps");
+  if (name == "mod2")
+    return std::string("mod2");
+  if (name == "mod3")
+    return std::string("mod3");
+  if (name == "mod5")
+    return std::string("mod5");
+  return {};
+}
+
+inline std::optional<std::string> canonical_key(std::string_view name) {
+  if (name == "enter")
+    return std::string("Return");
+  if (name == "esc")
+    return std::string("Escape");
+  if (name == "bs" || name == "backspace")
+    return std::string("BackSpace");
+  if (name == "del")
+    return std::string("Delete");
+  if (name == "pgup" || name == "pageup")
+    return std::string("Page_Up");
+  if (name == "pgdn" || name == "pagedown")
+    return std::string("Page_Down");
+  return {};
+}
+
 inline std::optional<uint64_t> get_keybinding_id(std::string_view pattern) {
   // modifiers str to modifiers bit
   auto keys = split(pattern, '+');
@@ -51,34 +89,41 @@ inline std::optional<uint64_t> get_keybinding_id(std::string_view pattern) {
     return {};
   for (auto& key : keys) {
     key = ascii_lower(strip_ascii_whitespace(key));
+    if (key.empty())
+      return {};
   }
   uint8_t mod = 0;
   if (keys.size() > 1) {
     for (std::size_t i = 0; i < keys.size() - 1; i++) {
-      auto m = keys[i];
-      if (m == "super") {
-        mod |= ModifierLogo;
-      } else if (m == "alt") {
-        mod |= ModifierAlt;
-      } else if (m == "ctrl") {
-        mod |= ModifierCtrl;
-      } else if (m == "shift") {
-        mod |= ModifierShift;
-      } else if (m == "caps") {
-        mod |= ModifierCaps;
-      } else if (m == "mod2") {
-        mod |= ModifierMod2;
-      } else if (m == "mod3") {
-        mod |= ModifierMod3;
-      } else if (m == "mod5") {
-        mod |= ModifierMod5;
-      } else {
+      auto m = canonical_modifier(keys[i]);
+      if (!m)
         return {};
+      if (*m == "super") {
+        mod |= ModifierLogo;
+      } else if (*m == "alt") {
+        mod |= ModifierAlt;
+      } else if (*m == "ctrl") {
+        mod |= ModifierCtrl;
+      } else if (*m == "shift") {
+        mod |= ModifierShift;
+      } else if (*m == "caps") {
+        mod |= ModifierCaps;
+      } else if (*m == "mod2") {
+        mod |= ModifierMod2;
+      } else if (*m == "mod3") {
+        mod |= ModifierMod3;
+      } else if (*m == "mod5") {
+        mod |= ModifierMod5;
       }
     }
   }
+
+  auto key_name = keys.back();
+  if (auto alias = canonical_key(key_name))
+    key_name = ascii_lower(*alias);
+
   xkb_keysym_t sym = xkb_keysym_from_name(
-    std::string(keys.back()).c_str(),
+    std::string(key_name).c_str(),
     XKB_KEYSYM_CASE_INSENSITIVE
   );
 
@@ -87,25 +132,26 @@ inline std::optional<uint64_t> get_keybinding_id(std::string_view pattern) {
     sym -= (XKB_KEY_a - XKB_KEY_A);
   }
 
+
   if (sym == XKB_KEY_NoSymbol) {
     auto key = keys.back();
-    if (key == "mouseleft")
+    if (key == "mouse_left")
       sym = KeybindingDeviceType::Mouse | BTN_LEFT;
-    else if (key == "mouseright")
+    else if (key == "mouse_right")
       sym = KeybindingDeviceType::Mouse | BTN_RIGHT;
-    else if (key == "mousemiddle")
+    else if (key == "mouse_middle")
       sym = KeybindingDeviceType::Mouse | BTN_MIDDLE;
-    else if (key == "mouseside")
+    else if (key == "mouse_side")
       sym = KeybindingDeviceType::Mouse | BTN_SIDE;
-    else if (key == "mouseextra")
+    else if (key == "mouse_extra")
       sym = KeybindingDeviceType::Mouse | BTN_EXTRA;
-    else if (key == "wheelup")
+    else if (key == "wheel_up")
       sym = KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelUp;
-    else if (key == "wheeldown")
+    else if (key == "wheel_down")
       sym = KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelDown;
-    else if (key == "wheelleft")
+    else if (key == "wheel_left")
       sym = KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelLeft;
-    else if (key == "wheelright")
+    else if (key == "wheel_right")
       sym = KeybindingDeviceType::Mouse | (uint32_t)KeyCodeExtra::WheelRight;
     else
       return {};

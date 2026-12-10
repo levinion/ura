@@ -22,6 +22,7 @@ struct WindowSnapshot {
   bool floating = false;
   bool mapped = false;
   double opacity = 1.0;
+  std::string border_color;
   int z_index = 0;
   std::vector<std::string> tags;
 };
@@ -47,6 +48,8 @@ struct WorldSnapshot {
   std::vector<OutputSnapshot> outputs;
   std::optional<uint64_t> focused_window_id;
   std::optional<uint64_t> focused_output_id;
+  double cursor_x = 0.0;
+  double cursor_y = 0.0;
 };
 
 } // namespace ura

@@ -30,7 +30,7 @@ The `"ura"` module exposes a `UraApi`. The default export of `init.js`, and of e
 
 | Interface | Provides |
 | --- | --- |
-| `UraApi` | `window`, `output`, `tag`, `spawn`, `notify`, `emit`, `quit`, `reload`, `runCommand`, `log`, `use` |
+| `UraApi` | `window`, `output`, `tag`, `input`, `cursor`, `env`, `idle`, `spawn`, `notify`, `emit`, `quit`, `reload`, `runCommand`, `log`, `use` |
 | `ExtensionAPI` | Everything in `UraApi`, plus `on`, `registerCommand`, `registerKeybind`, `registerRule`, `registerTransition`, `timer`, and `dispose` |
 
 Subscriptions, commands, keybindings, rules, and timers registered through an `ExtensionAPI` belong to that scope. The root `UraApi` has no scope of its own, so `ura.use()` is the way to create one.
@@ -144,6 +144,7 @@ output?.nextNamespace();
 | `all()` | `WindowHandle[]` for every known window |
 | `focused()` | The focused `WindowHandle`, or `null` |
 | `get(id)` | The handle for `id`, or `null` |
+| `atCursor()` | The topmost mapped `WindowHandle` under the cursor, or `null` |
 
 `WindowData` fields:
 
@@ -161,6 +162,7 @@ output?.nextNamespace();
 | `floating` | `boolean` | Floating state |
 | `mapped` | `boolean` | Whether the window is mapped |
 | `opacity` | `number` | Opacity in `[0, 1]` |
+| `border_color` | `string` | Border color, such as `#ff0000` |
 | `z_index` | `number` | Stacking layer |
 | `tags` | `string[]` | Selected tags |
 
@@ -181,6 +183,10 @@ output?.nextNamespace();
 | `toggleTag(tag)` | Add or remove a tag mark |
 | `setFloating(flag)` | Toggle floating |
 | `setFullscreen(flag)` | Toggle fullscreen |
+| `setBorderColor(color)` | Set the border color |
+| `center(options?)` | Center in the output usable area |
+| `beginMove()` | Start an interactive move grab with the held pointer button |
+| `beginResize()` | Start an interactive resize grab with the held pointer button |
 
 Handles are plain objects, not live references. A window closed by the client still yields a handle until the next snapshot, so guard with `mapped` when the distinction matters.
 
@@ -352,6 +358,36 @@ ura.on("scratchpad.toggled", ({ visible }) => {
 ```
 
 Custom events stay inside the JavaScript realm: they are not sent over IPC and do not appear in `ura watch`.
+
+## Keybindings
+
+`ura.registerKeybind(combo, handler, options?)` registers one chord or several. Chords are `modifier+...+key`; modifiers accept `super` / `mod4` / `logo`, `alt` / `mod1`, `ctrl` / `control`, `shift`, `caps`, `mod2`, `mod3`, and `mod5`. Keys are XKB keysym names with the aliases `enter`, `esc`, `bs` / `backspace`, `del`, `pgup` / `pageup`, and `pgdn` / `pagedown`. Pointer and wheel keys are `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_side`, `mouse_extra`, `wheel_up`, `wheel_down`, `wheel_left`, and `wheel_right`.
+
+Invalid chords throw at registration time with the chord name in the message.
+
+| Option | Effect |
+| --- | --- |
+| `repeat` | Re-triggers while held at the keyboard repeat rate and delay |
+| `locked` | Fires while the session is locked |
+| `release` | Fires on release instead of press |
+
+## Input, cursor, environment, and idle
+
+| API | Effect |
+| --- | --- |
+| `input.setKeyboard(config)` | Keyboard repeat rate/delay and XKB layout/variant/options, applied live and to new keyboards |
+| `input.setPointer(config)` | Pointer accel speed/profile and natural scroll |
+| `input.setTouchpad(config)` | Touchpad tap-to-click, natural scroll, disable-while-typing, and accel speed |
+| `cursor.pos()` | Current cursor position `{ x, y }` |
+| `cursor.setTheme(name, size)` | XCursor theme and size |
+| `cursor.setVisible(visible)` | Show or hide the cursor |
+| `cursor.setShape(name)` | Cursor shape, such as `pointer` or `crosshair` |
+| `env.get(name)` | Environment value or `null` |
+| `env.set(name, value)` | Set one variable |
+| `env.set(entries)` | Set several variables from an object |
+| `env.unset(name)` | Remove a variable |
+| `idle.setInhibitor(enabled)` | Inhibit or allow idle timeouts |
+| `idle.notifyActivity()` | Reset the idle clock |
 
 ## Timers
 

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <map>
 #include <mutex>
@@ -20,6 +21,7 @@
 #include "script/commands.hpp"
 #include "script/js_value.hpp"
 #include "script/snapshot.hpp"
+#include "util/keybinding.hpp"
 
 namespace ura::script {
 
@@ -98,6 +100,7 @@ namespace {
       item["floating"] = window.floating;
       item["mapped"] = window.mapped;
       item["opacity"] = window.opacity;
+      item["border_color"] = window.border_color;
       item["z_index"] = window.z_index;
       Json::array_t tags;
       for (const auto& tag : window.tags) tags.emplace_back(tag);
@@ -127,6 +130,8 @@ namespace {
       outputs.push_back(std::move(item));
     }
     root["outputs"] = Json(std::move(outputs));
+    root["cursor_x"] = snapshot->cursor_x;
+    root["cursor_y"] = snapshot->cursor_y;
 
     std::string text;
     if (glz::write_json(root, text))
@@ -537,6 +542,14 @@ namespace {
           it != object->end() && it->second.is_string()
         )
           spec.command = it->second.get<std::string>();
+        auto bool_field = [&](std::string_view key) -> bool {
+          auto it = object->find(key);
+          return it != object->end() && it->second.is_boolean()
+            && it->second.get<bool>();
+        };
+        spec.repeat = bool_field("repeat");
+        spec.locked = bool_field("locked");
+        spec.release = bool_field("release");
         table.keybinds.push_back(std::move(spec));
       }
     }
@@ -590,11 +603,306 @@ namespace {
           it != object->end() && it->second.is_boolean()
         )
           spec.fullscreen = it->second.get<bool>();
+        if (
+          auto it = object->find("opacity");
+          it != object->end() && it->second.is_number()
+        )
+          spec.opacity = it->second.get<double>();
+        if (
+          auto it = object->find("border_color");
+          it != object->end() && it->second.is_string()
+        )
+          spec.border_color = it->second.get<std::string>();
         table.rules.push_back(std::move(spec));
       }
     }
     push_command(self(ctx), std::move(table));
     return JS_UNDEFINED;
+  }
+
+
+  static std::optional<int> int_field(const Json& value, std::string_view key) {
+    auto* object = value.get_if<Json::object_t>();
+    if (!object)
+      return {};
+    auto it = object->find(key);
+    if (it == object->end() || !it->second.is_number())
+      return {};
+    return static_cast<int>(std::lround(it->second.get<double>()));
+  }
+
+  static std::optional<double> number_field(const Json& value, std::string_view key) {
+    auto* object = value.get_if<Json::object_t>();
+    if (!object)
+      return {};
+    auto it = object->find(key);
+    if (it == object->end() || !it->second.is_number())
+      return {};
+    return it->second.get<double>();
+  }
+
+  static std::optional<bool> bool_field(const Json& value, std::string_view key) {
+    auto* object = value.get_if<Json::object_t>();
+    if (!object)
+      return {};
+    auto it = object->find(key);
+    if (it == object->end() || !it->second.is_boolean())
+      return {};
+    return it->second.get<bool>();
+  }
+
+  static std::string string_field(const Json& value, std::string_view key) {
+    auto* object = value.get_if<Json::object_t>();
+    if (!object)
+      return {};
+    auto it = object->find(key);
+    if (it == object->end() || !it->second.is_string())
+      return {};
+    return it->second.get<std::string>();
+  }
+
+  static bool parse_config(JSContext* ctx, JSValueConst value, Json& parsed) {
+    auto json =
+      JsValue(ctx, JS_JSONStringify(ctx, value, JS_UNDEFINED, JS_UNDEFINED));
+    if (json.is_exception() || glz::read_json(parsed, js_string(ctx, json.get())))
+      return false;
+    return true;
+  }
+
+  static JSValue raw_validate_keybind(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_FALSE;
+    auto chord = arg_string(ctx, argv[0]);
+    return JS_NewBool(ctx, util::get_keybinding_id(chord).has_value());
+  }
+
+  static JSValue raw_window_border_color(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 2)
+      return JS_UNDEFINED;
+    WindowSetBorderColor command;
+    command.id = arg_u64(ctx, argv[0]);
+    command.color = arg_string(ctx, argv[1]);
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_window_begin_move(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    push_command(self(ctx), WindowBeginMove { arg_u64(ctx, argv[0]) });
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_window_begin_resize(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    push_command(self(ctx), WindowBeginResize { arg_u64(ctx, argv[0]) });
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_input_set_keyboard(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    Json value;
+    InputSetKeyboard command;
+    if (parse_config(ctx, argv[0], value)) {
+      command.repeat_rate = int_field(value, "repeat_rate");
+      command.repeat_delay = int_field(value, "repeat_delay");
+      command.layout = string_field(value, "layout");
+      command.variant = string_field(value, "variant");
+      command.options = string_field(value, "options");
+    }
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_input_set_pointer(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    Json value;
+    InputSetPointer command;
+    if (parse_config(ctx, argv[0], value)) {
+      command.accel_speed = number_field(value, "accel_speed");
+      command.accel_profile = string_field(value, "accel_profile");
+      command.natural_scroll = bool_field(value, "natural_scroll");
+    }
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_input_set_touchpad(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    Json value;
+    InputSetTouchpad command;
+    if (parse_config(ctx, argv[0], value)) {
+      command.tap_to_click = bool_field(value, "tap_to_click");
+      command.natural_scroll = bool_field(value, "natural_scroll");
+      command.disable_while_typing =
+        bool_field(value, "disable_while_typing");
+      command.accel_speed = number_field(value, "accel_speed");
+    }
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_cursor_set_theme(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 2)
+      return JS_UNDEFINED;
+    CursorSetTheme command;
+    command.name = arg_string(ctx, argv[0]);
+    command.size = arg_double(ctx, argv[1]);
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_cursor_set_shape(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    CursorSetShape command;
+    command.name = arg_string(ctx, argv[0]);
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_cursor_set_visible(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    CursorSetVisible command;
+    command.visible = JS_ToBool(ctx, argv[0]) > 0;
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue
+  raw_env_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 2)
+      return JS_UNDEFINED;
+    EnvSet command;
+    command.name = arg_string(ctx, argv[0]);
+    command.value = arg_string(ctx, argv[1]);
+    auto* bridge = self(ctx);
+    if (!command.name.empty() && command.name.find('=') == std::string::npos) {
+      setenv(command.name.c_str(), command.value.c_str(), 1);
+      if (bridge && bridge->env_overlay)
+        (*bridge->env_overlay)[command.name] = command.value;
+    }
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_env_unset(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    EnvUnset command;
+    command.name = arg_string(ctx, argv[0]);
+    auto* bridge = self(ctx);
+    unsetenv(command.name.c_str());
+    if (bridge && bridge->env_overlay)
+      bridge->env_overlay->erase(command.name);
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_idle_set_inhibitor(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    IdleSetInhibitor command;
+    command.enabled = JS_ToBool(ctx, argv[0]) > 0;
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_idle_notify_activity(
+    JSContext* ctx,
+    JSValueConst,
+    int,
+    JSValueConst*
+  ) {
+    push_command(self(ctx), IdleNotifyActivity {});
+    return JS_UNDEFINED;
+  }
+
+
+  static JSValue raw_env_get(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    auto name = arg_string(ctx, argv[0]);
+    auto* bridge = self(ctx);
+    if (bridge && bridge->env_overlay) {
+      auto it = bridge->env_overlay->find(name);
+      if (it != bridge->env_overlay->end())
+        return JS_NewString(ctx, it->second.c_str());
+    }
+    const char* value = std::getenv(name.c_str());
+    if (!value)
+      return JS_UNDEFINED;
+    return JS_NewString(ctx, value);
   }
 
   static JSValue raw_subscribe_event(
@@ -701,6 +1009,21 @@ void install_raw_api(JSContext* ctx) {
   add("windowSetTags", &raw_window_tags, 2);
   add("windowSetFloating", &raw_window_floating, 2);
   add("windowSetFullscreen", &raw_window_fullscreen, 2);
+  add("windowSetBorderColor", &raw_window_border_color, 2);
+  add("windowBeginMove", &raw_window_begin_move, 1);
+  add("windowBeginResize", &raw_window_begin_resize, 1);
+  add("validateKeybind", &raw_validate_keybind, 1);
+  add("inputSetKeyboard", &raw_input_set_keyboard, 1);
+  add("inputSetPointer", &raw_input_set_pointer, 1);
+  add("inputSetTouchpad", &raw_input_set_touchpad, 1);
+  add("cursorSetTheme", &raw_cursor_set_theme, 2);
+  add("cursorSetShape", &raw_cursor_set_shape, 1);
+  add("cursorSetVisible", &raw_cursor_set_visible, 1);
+  add("envGet", &raw_env_get, 1);
+  add("envSet", &raw_env_set, 2);
+  add("envUnset", &raw_env_unset, 1);
+  add("idleSetInhibitor", &raw_idle_set_inhibitor, 1);
+  add("idleNotifyActivity", &raw_idle_notify_activity, 0);
   add("outputSelectTags", &raw_output_tags, 2);
   add("spawn", &raw_spawn, 1);
   add("notify", &raw_notify, 2);

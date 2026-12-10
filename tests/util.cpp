@@ -47,8 +47,14 @@ bool test_keybinding_parser() {
   using namespace ura::util;
   const auto letter = get_keybinding_id(" super + shift + a ");
   const auto enter = get_keybinding_id("ctrl+Return");
-  const auto wheel = get_keybinding_id("wheelup");
-
+  const auto wheel = get_keybinding_id("wheel_up");
+  const auto mouse_left = get_keybinding_id("mouse_left");
+  const auto enter_alias = get_keybinding_id("super+enter");
+  const auto esc_alias = get_keybinding_id("super+esc");
+  const auto mod4 = get_keybinding_id("mod4+a");
+  const auto control = get_keybinding_id("super+control+b");
+  const auto shift_tab = get_keybinding_id("super+shift+tab");
+  const auto shift_1 = get_keybinding_id("super+shift+1");
   return letter
     == construct_keybinding_id(
            ura::util::ModifierLogo | ura::util::ModifierShift,
@@ -61,6 +67,36 @@ bool test_keybinding_parser() {
          KeybindingDeviceType::Mouse
            | static_cast<uint32_t>(KeyCodeExtra::WheelUp)
     )
+    && mouse_left
+    == construct_keybinding_id(
+         0,
+         KeybindingDeviceType::Mouse
+           | static_cast<uint32_t>(BTN_LEFT)
+    )
+    && enter_alias
+    == construct_keybinding_id(
+         ura::util::ModifierLogo, XKB_KEY_Return
+       )
+    && esc_alias
+    == construct_keybinding_id(
+         ura::util::ModifierLogo, XKB_KEY_Escape
+       )
+    && mod4
+    == construct_keybinding_id(ura::util::ModifierLogo, XKB_KEY_a)
+    && control
+    == construct_keybinding_id(
+         ura::util::ModifierLogo | ura::util::ModifierCtrl, XKB_KEY_b
+       )
+    && shift_tab
+    == construct_keybinding_id(
+         ura::util::ModifierLogo | ura::util::ModifierShift, XKB_KEY_Tab
+       )
+    && shift_1
+    == construct_keybinding_id(
+         ura::util::ModifierLogo | ura::util::ModifierShift, XKB_KEY_1
+       )
+    && !get_keybinding_id("super++")
+    && !get_keybinding_id("super+notakey")
     && !get_keybinding_id("ctrl+not-a-key")
     && !get_keybinding_id("super+unknown-mod+a");
 }

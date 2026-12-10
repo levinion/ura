@@ -1,4 +1,5 @@
 #include "seat/pointer.hpp"
+#include <libinput.h>
 #include "core/wlr_headers.hpp"
 #include "view/protocols.hpp"
 #include "core/entity.hpp"
@@ -13,6 +14,62 @@ void Pointer::init(wlr_input_device* device) {
   this->handle = wlr_pointer_from_input_device(device);
   if (this->handle)
     this->handle->data = entity_to_userdata(this->entity);
+  this->apply_config();
+}
+
+void Pointer::apply_config() {
+  auto* device = this->device();
+  if (!device)
+    return;
+  auto& seat = this->world->resource<SeatState>();
+
+  if (libinput_device_config_tap_get_finger_count(device) > 0) {
+    // Touchpad.
+    if (seat.touchpad_tap_to_click) {
+      libinput_device_config_tap_set_enabled(
+        device,
+        *seat.touchpad_tap_to_click
+          ? LIBINPUT_CONFIG_TAP_ENABLED
+          : LIBINPUT_CONFIG_TAP_DISABLED
+      );
+    }
+    if (seat.touchpad_natural_scroll) {
+      libinput_device_config_scroll_set_natural_scroll_enabled(
+        device,
+        *seat.touchpad_natural_scroll ? 1 : 0
+      );
+    }
+    if (seat.touchpad_disable_while_typing) {
+      libinput_device_config_dwt_set_enabled(
+        device,
+        *seat.touchpad_disable_while_typing
+          ? LIBINPUT_CONFIG_DWT_ENABLED
+          : LIBINPUT_CONFIG_DWT_DISABLED
+      );
+    }
+    if (seat.touchpad_accel_speed) {
+      libinput_device_config_accel_set_speed(device, *seat.touchpad_accel_speed);
+    }
+    return;
+  }
+
+  // Plain pointer.
+  if (seat.pointer_accel_speed)
+    libinput_device_config_accel_set_speed(device, *seat.pointer_accel_speed);
+  if (!seat.pointer_accel_profile.empty()) {
+    libinput_device_config_accel_set_profile(
+      device,
+      seat.pointer_accel_profile == "flat"
+        ? LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT
+        : LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE
+    );
+  }
+  if (seat.pointer_natural_scroll) {
+    libinput_device_config_scroll_set_natural_scroll_enabled(
+      device,
+      *seat.pointer_natural_scroll ? 1 : 0
+    );
+  }
 }
 
 std::optional<std::string> Pointer::name() {
@@ -33,6 +90,10 @@ namespace pointer {
   void
   init(hierro::World& world, entt::entity entity, wlr_input_device* device) {
     world.get_mut<Pointer>(entity).init(device);
+  }
+
+  void apply_config(hierro::World& world, entt::entity entity) {
+    world.get_mut<Pointer>(entity).apply_config();
   }
 
   std::optional<std::string> name(hierro::World& world, entt::entity entity) {

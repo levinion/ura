@@ -203,6 +203,73 @@ void CursorState::process_motion(
   double dx_unaccel,
   double dy_unaccel
 ) {
+  // The grab ends when its target unmaps or closes.
+  if (
+    this->grab.entity != entt::null
+    && (!this->world->try_get_mut<Toplevel>(this->grab.entity)
+        || !this->world->get_mut<Toplevel>(this->grab.entity).mapped())
+  )
+    this->grab = {};
+
+  // Interactive move/resize: the layout position is already up to date
+  // because wlr_cursor_move ran before this call.
+  if (this->grab.entity != entt::null) {
+    if (auto* toplevel = this->world->try_get_mut<Toplevel>(this->grab.entity);
+        toplevel && toplevel->mapped()) {
+      if (this->grab.resizing) {
+        int width = static_cast<int>(std::lround(this->grab.start_width));
+        int height = static_cast<int>(std::lround(this->grab.start_height));
+        int x = static_cast<int>(std::lround(this->grab.start_x));
+        int y = static_cast<int>(std::lround(this->grab.start_y));
+        auto cur_x = this->cursor->x;
+        auto cur_y = this->cursor->y;
+        if (this->grab.edge_right)
+          width = static_cast<int>(
+            std::lround(this->grab.start_width + cur_x - this->grab.origin_x)
+          );
+        if (this->grab.edge_left)
+          width = static_cast<int>(
+            std::lround(this->grab.start_width - (cur_x - this->grab.origin_x))
+          );
+        if (this->grab.edge_bottom)
+          height = static_cast<int>(
+            std::lround(this->grab.start_height + cur_y - this->grab.origin_y)
+          );
+        if (this->grab.edge_top)
+          height = static_cast<int>(
+            std::lround(this->grab.start_height - (cur_y - this->grab.origin_y))
+          );
+        if (width < 64)
+          width = 64;
+        if (height < 64)
+          height = 64;
+        auto right = x + static_cast<int>(std::lround(this->grab.start_width));
+        auto bottom = y + static_cast<int>(std::lround(this->grab.start_height));
+        if (this->grab.edge_left)
+          x = right - width;
+        if (this->grab.edge_top)
+          y = bottom - height;
+        (void)toplevel->resize(width, height, AnimationOptions {});
+        (void)toplevel->move(x, y, AnimationOptions {});
+      } else {
+        auto w = static_cast<int>(std::lround(this->grab.start_width));
+        auto h = static_cast<int>(std::lround(this->grab.start_height));
+        auto x = static_cast<int>(std::lround(
+          this->grab.start_x + this->cursor->x - this->grab.origin_x
+        ));
+        auto y = static_cast<int>(std::lround(
+          this->grab.start_y + this->cursor->y - this->grab.origin_y
+        ));
+        (void)toplevel->move(x, y, AnimationOptions {});
+        (void)toplevel->set_geometry_from(
+          Rect<int> { x, y, w, h },
+          Rect<int> { x, y, w, h },
+          AnimationOptions {}
+        );
+      }
+    }
+  }
+
   auto seat = this->world->resource<SeatState>().seat;
 
   // get foreground surface
@@ -298,6 +365,13 @@ void CursorState::process_motion(
 }
 
 void CursorState::process_button(wlr_pointer_button_event* event) {
+  if (this->grab.entity != entt::null
+      && event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+    auto& seat = *this->world->try_resource<SeatState>();
+    if (seat.seat->pointer_state.button_count == 0)
+      this->grab = {};
+  }
+
   if (this->world->resource<SeatState>().locked)
     return;
 
@@ -320,8 +394,7 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
     if (dispatch_script_keybinding(*this->world, id))
       return;
   } else if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
-    // ignore release event
-    if (has_script_keybinding(*this->world, id))
+    if (dispatch_script_keybinding(*this->world, id, false, true))
       return;
   }
 
@@ -349,6 +422,50 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
   }
 
   this->world->resource<SeatState>().notify_idle_activity();
+}
+
+void CursorState::begin_move(entt::entity entity) {
+  auto& seat = this->world->resource<SeatState>();
+  if (!seat.seat || seat.seat->pointer_state.button_count == 0)
+    return;
+  auto* toplevel = this->world->try_get_mut<Toplevel>(entity);
+  if (!toplevel)
+    return;
+  auto target = toplevel->layout().target;
+  this->grab = {};
+  this->grab.entity = entity;
+  this->grab.resizing = false;
+  this->grab.origin_x = this->cursor->x;
+  this->grab.origin_y = this->cursor->y;
+  this->grab.start_x = target.x;
+  this->grab.start_y = target.y;
+  this->grab.start_width = target.width;
+  this->grab.start_height = target.height;
+}
+
+void CursorState::begin_resize(entt::entity entity) {
+  auto& seat = this->world->resource<SeatState>();
+  if (!seat.seat || seat.seat->pointer_state.button_count == 0)
+    return;
+  auto* toplevel = this->world->try_get_mut<Toplevel>(entity);
+  if (!toplevel)
+    return;
+  auto target = toplevel->layout().target;
+  this->grab = {};
+  this->grab.entity = entity;
+  this->grab.resizing = true;
+  this->grab.origin_x = this->cursor->x;
+  this->grab.origin_y = this->cursor->y;
+  this->grab.start_x = target.x;
+  this->grab.start_y = target.y;
+  this->grab.start_width = target.width;
+  this->grab.start_height = target.height;
+  auto center_x = target.x + target.width / 2.0;
+  auto center_y = target.y + target.height / 2.0;
+  this->grab.edge_right = this->cursor->x >= center_x;
+  this->grab.edge_left = !this->grab.edge_right;
+  this->grab.edge_bottom = this->cursor->y >= center_y;
+  this->grab.edge_top = !this->grab.edge_bottom;
 }
 
 void CursorState::destroy() {
@@ -431,6 +548,14 @@ int CursorState::get_size() {
 namespace cursor {
   void attach_device(hierro::World& world, wlr_input_device* device) {
     world.resource<CursorState>().attach_device(device);
+  }
+
+  void begin_move(hierro::World& world, entt::entity entity) {
+    world.resource<CursorState>().begin_move(entity);
+  }
+
+  void begin_resize(hierro::World& world, entt::entity entity) {
+    world.resource<CursorState>().begin_resize(entity);
   }
 
   void set_xcursor(hierro::World& world, std::string name) {

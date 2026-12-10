@@ -110,6 +110,9 @@ struct KeybindSpec {
   std::string mods;
   std::string key;
   std::string command;
+  bool repeat = false;
+  bool locked = false;
+  bool release = false;
 };
 
 struct RegisterKeybindTable {
@@ -123,7 +126,71 @@ struct WindowRuleSpec {
   std::vector<std::string> tags;
   std::optional<bool> floating;
   std::optional<bool> fullscreen;
+  std::optional<double> opacity;
+  std::optional<std::string> border_color;
 };
+
+struct WindowSetBorderColor {
+  uint64_t id = 0;
+  std::string color;
+};
+
+struct WindowBeginMove {
+  uint64_t id = 0;
+};
+
+struct WindowBeginResize {
+  uint64_t id = 0;
+};
+
+struct InputSetKeyboard {
+  std::optional<int> repeat_rate;
+  std::optional<int> repeat_delay;
+  std::string layout;
+  std::string variant;
+  std::string options;
+};
+
+struct InputSetPointer {
+  std::optional<double> accel_speed;
+  std::string accel_profile;
+  std::optional<bool> natural_scroll;
+};
+
+struct InputSetTouchpad {
+  std::optional<bool> tap_to_click;
+  std::optional<bool> natural_scroll;
+  std::optional<bool> disable_while_typing;
+  std::optional<double> accel_speed;
+};
+
+struct CursorSetTheme {
+  std::string name;
+  double size = 0.0;
+};
+
+struct CursorSetShape {
+  std::string name;
+};
+
+struct CursorSetVisible {
+  bool visible = false;
+};
+
+struct EnvSet {
+  std::string name;
+  std::string value;
+};
+
+struct EnvUnset {
+  std::string name;
+};
+
+struct IdleSetInhibitor {
+  bool enabled = false;
+};
+
+struct IdleNotifyActivity {};
 
 struct RegisterRuleTable {
   std::vector<WindowRuleSpec> rules;
@@ -146,6 +213,19 @@ using CompositorCommand = std::variant<
   CompositorQuit,
   CompositorReload,
   RegisterKeybindTable,
-  RegisterRuleTable>;
+  RegisterRuleTable,
+  WindowSetBorderColor,
+  WindowBeginMove,
+  WindowBeginResize,
+  InputSetKeyboard,
+  InputSetPointer,
+  InputSetTouchpad,
+  CursorSetTheme,
+  CursorSetShape,
+  CursorSetVisible,
+  EnvSet,
+  EnvUnset,
+  IdleSetInhibitor,
+  IdleNotifyActivity>;
 
 } // namespace ura

@@ -235,6 +235,9 @@ class WindowHandle {
   get opacity() {
     return this._data.opacity;
   }
+  get border_color() {
+    return this._data.border_color ?? "";
+  }
   get z_index() {
     return this._data.z_index;
   }
@@ -352,6 +355,26 @@ class WindowHandle {
   }
   setFullscreen(flag) {
     raw.windowSetFullscreen(this.id, Boolean(flag));
+  }
+  setBorderColor(color) {
+    raw.windowSetBorderColor(this.id, String(color));
+  }
+  center(options) {
+    const output = ura.output.get(this.output) ?? ura.output.focused();
+    if (!output) return;
+    const x = Math.round(
+      output.usable_x + (output.usable_width - this.width) / 2
+    );
+    const y = Math.round(
+      output.usable_y + (output.usable_height - this.height) / 2
+    );
+    this.setGeometry(x, y, this.width, this.height, options);
+  }
+  beginMove() {
+    raw.windowBeginMove(this.id);
+  }
+  beginResize() {
+    raw.windowBeginResize(this.id);
   }
 }
 
@@ -506,6 +529,22 @@ const ura = {
       );
       return found ? windowFrom(found) : null;
     },
+    atCursor() {
+      const data = snapshot();
+      const px = data.cursor_x ?? 0;
+      const py = data.cursor_y ?? 0;
+      let best = null;
+      for (const item of data.windows) {
+        if (!item.mapped) continue;
+        if (
+          px < item.x || px >= item.x + item.width
+          || py < item.y || py >= item.y + item.height
+        )
+          continue;
+        if (!best || item.z_index > best.z_index) best = item;
+      }
+      return best ? windowFrom(best) : null;
+    },
   },
   output: {
     all() {
@@ -527,6 +566,57 @@ const ura = {
     },
   },
   tag: tag_api,
+  input: {
+    setKeyboard(config = {}) {
+      raw.inputSetKeyboard(config ?? {});
+    },
+    setPointer(config = {}) {
+      raw.inputSetPointer(config ?? {});
+    },
+    setTouchpad(config = {}) {
+      raw.inputSetTouchpad(config ?? {});
+    },
+  },
+  cursor: {
+    pos() {
+      const data = snapshot();
+      return { x: data.cursor_x ?? 0, y: data.cursor_y ?? 0 };
+    },
+    setTheme(name, size) {
+      raw.cursorSetTheme(String(name), Number(size ?? 24));
+    },
+    setVisible(visible) {
+      raw.cursorSetVisible(Boolean(visible));
+    },
+    setShape(name) {
+      raw.cursorSetShape(String(name));
+    },
+  },
+  env: {
+    get(name) {
+      const value = raw.envGet(String(name));
+      return value === undefined || value === null ? null : value;
+    },
+    set(name, value) {
+      if (name && typeof name === "object") {
+        for (const [key, entry] of Object.entries(name))
+          raw.envSet(String(key), String(entry));
+        return;
+      }
+      raw.envSet(String(name), String(value));
+    },
+    unset(name) {
+      raw.envUnset(String(name));
+    },
+  },
+  idle: {
+    setInhibitor(enabled) {
+      raw.idleSetInhibitor(Boolean(enabled));
+    },
+    notifyActivity() {
+      raw.idleNotifyActivity();
+    },
+  },
   spawn(argv) {
     const list = Array.isArray(argv) ? argv : [argv];
     raw.spawn(list.map(String));
@@ -557,17 +647,77 @@ const ura = {
 function syncKeybinds() {
   raw.replaceKeybinds(
     JSON.stringify(
-      [...keybinds.values()].map(({ mods, key, command }) => ({
-        mods,
-        key,
-        command,
-      }))
+      [...keybinds.values()].map(
+        ({ mods, key, command, repeat, locked, release }) => ({
+          mods,
+          key,
+          command,
+          repeat: !!repeat,
+          locked: !!locked,
+          release: !!release,
+        })
+      )
     )
   );
 }
 
+function rule_matches(pattern, value) {
+  if (pattern === undefined || pattern === null || pattern === "") return true;
+  if (pattern instanceof RegExp) {
+    pattern.lastIndex = 0;
+    return pattern.test(String(value ?? ""));
+  }
+  return String(pattern) === String(value ?? "");
+}
+
+function rule_is_native(rule) {
+  // Rules without patterns, or with only string patterns, and without
+  // opacity/border_color are still applied by the native side at window.open.
+  return (
+    typeof rule.app_id !== "object"
+    && typeof rule.title !== "object"
+    && typeof rule.output !== "object"
+    && rule.opacity === undefined
+    && rule.border_color === undefined
+  );
+}
+
+function apply_rule(ura, window, rule) {
+  if (!rule_matches(rule.app_id, window.app_id)) return;
+  if (!rule_matches(rule.title, window.title)) return;
+  const output = ura.output.get(window.output);
+  if (!rule_matches(rule.output, output ? output.name : "")) return;
+  if (Array.isArray(rule.tags))
+    window.setTags(rule.tags);
+  if (rule.floating !== undefined) window.setFloating(!!rule.floating);
+  if (rule.fullscreen !== undefined) window.setFullscreen(!!rule.fullscreen);
+  if (rule.opacity !== undefined) window.setOpacity(Number(rule.opacity));
+  if (rule.border_color !== undefined)
+    window.setBorderColor(String(rule.border_color));
+}
+
+const ura_applied_rules = new WeakSet();
+
+function apply_rules_for_window(ura, window) {
+  if (ura_applied_rules.has(window)) return;
+  ura_applied_rules.add(window);
+  for (const { rule } of rules.values())
+    if (!rule_is_native(rule)) apply_rule(ura, window, rule);
+}
+
 function syncRules() {
-  raw.replaceRules(JSON.stringify([...rules.values()].map(({ rule }) => rule)));
+  // Only native rules reach the compositor. Pattern rules and rules with
+  // opacity/border_color are evaluated in the realm on window.pre_map, ahead
+  // of user handlers, so RegExp support never needs the C++ regex engine.
+  const native = [];
+  for (const { rule } of rules.values()) {
+    if (!rule_is_native(rule)) continue;
+    const native_rule = { ...rule };
+    delete native_rule.opacity;
+    delete native_rule.border_color;
+    native.push(native_rule);
+  }
+  raw.replaceRules(JSON.stringify(native));
 }
 
 function addListener(scope, event, handler, once) {
@@ -599,7 +749,15 @@ function deliverEvent(name, data) {
 }
 
 function dispatchEvent(event, dataJson) {
-  deliverEvent(String(event), JSON.parse(dataJson));
+  const name = String(event);
+  const data = JSON.parse(dataJson);
+  // Rules (including RegExp ones) run before user window.pre_map handlers so
+  // handlers observe the final tags, floating, opacity, and border color.
+  if (name === "window.pre_map" && data && typeof data === "object") {
+    const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
+    if (window) apply_rules_for_window(ura, window);
+  }
+  deliverEvent(name, data);
 }
 
 function registerCommand(scope, name, spec = {}) {
@@ -637,13 +795,24 @@ function parseChord(chord) {
   return { mods: tokens.join("+"), key };
 }
 
-function registerKeybind(scope, combo, handler) {
+function validate_chord(chord) {
+  if (!raw.validateKeybind(String(chord)))
+    throw new Error(`invalid keybind chord: ${chord}`);
+}
+
+function registerKeybind(scope, combo, handler, options = {}) {
   if (typeof handler !== "function")
     throw new TypeError("keybind requires a handler");
   const chords = Array.isArray(combo) ? combo : [combo];
   if (chords.length === 0)
     throw new TypeError("keybind requires at least one chord");
+  for (const chord of chords) validate_chord(chord);
   const parsed_chords = chords.map(parseChord);
+  const flags = {
+    repeat: !!(options && options.repeat),
+    locked: !!(options && options.locked),
+    release: !!(options && options.release),
+  };
   const id = nextKeybind++;
   const command = `__ura_keybind_${scope}_${id}`;
   const token = Symbol(command);
@@ -662,6 +831,9 @@ function registerKeybind(scope, combo, handler) {
       mods: parsed.mods,
       key: parsed.key,
       command,
+      repeat: flags.repeat,
+      locked: flags.locked,
+      release: flags.release,
     });
     ids.push(keybindId);
   }
@@ -835,6 +1007,10 @@ function createExtensionApi(scopeId) {
     window: ura.window,
     output: ura.output,
     tag: ura.tag,
+    input: ura.input,
+    cursor: ura.cursor,
+    env: ura.env,
+    idle: ura.idle,
     spawn: ura.spawn,
     notify: ura.notify,
     emit: ura.emit,
@@ -853,8 +1029,8 @@ function createExtensionApi(scopeId) {
     registerCommand(name, spec) {
       return registerCommand(scope, name, spec);
     },
-    registerKeybind(combo, handler) {
-      return registerKeybind(scope, combo, handler);
+    registerKeybind(combo, handler, options) {
+      return registerKeybind(scope, combo, handler, options);
     },
     registerRule(rule) {
       return registerRule(scope, rule);
@@ -893,6 +1069,10 @@ globalThis.__ura_run_command = invokeCommand;
 export const window = ura.window;
 export const output = ura.output;
 export const tag = ura.tag;
+export const input = ura.input;
+export const cursor = ura.cursor;
+export const env = ura.env;
+export const idle = ura.idle;
 export const spawn = ura.spawn;
 export const notify = ura.notify;
 export const quit = ura.quit;

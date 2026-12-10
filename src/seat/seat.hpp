@@ -50,6 +50,23 @@ struct SeatState {
   uint32_t get_modifiers();
   void update_capability();
 
+  // Stored input configuration applied to current and future devices.
+  int keyboard_repeat_rate = 40;
+  int keyboard_repeat_delay = 300;
+  bool keyboard_layout_configured = false;
+  std::string keyboard_layout;
+  std::string keyboard_variant;
+  std::string keyboard_options;
+
+  std::optional<double> pointer_accel_speed;
+  std::string pointer_accel_profile;
+  std::optional<bool> pointer_natural_scroll;
+
+  std::optional<bool> touchpad_tap_to_click;
+  std::optional<bool> touchpad_natural_scroll;
+  std::optional<bool> touchpad_disable_while_typing;
+  std::optional<double> touchpad_accel_speed;
+
   struct IdleTimeout {
     std::string name;
     std::chrono::milliseconds timeout { 0 };

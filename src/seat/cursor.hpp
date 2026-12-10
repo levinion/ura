@@ -37,6 +37,27 @@ struct CursorState {
   int get_size();
   std::pair<double, double> position();
 
+  // Interactive move/resize grab, active while a pointer button is held.
+  struct Interactive {
+    entt::entity entity = entt::null;
+    bool resizing = false;
+    double origin_x = 0;
+    double origin_y = 0;
+    double start_x = 0;
+    double start_y = 0;
+    double start_width = 0;
+    double start_height = 0;
+    bool edge_left = false;
+    bool edge_right = false;
+    bool edge_top = false;
+    bool edge_bottom = false;
+  };
+  Interactive grab;
+
+  void begin_move(entt::entity entity);
+  void begin_resize(entt::entity entity);
+
+
 private:
   void process_motion(
     uint32_t time_msec,
@@ -51,6 +72,8 @@ namespace cursor {
   void attach_device(hierro::World& world, wlr_input_device* device);
   void set_xcursor(hierro::World& world, std::string name);
   void set_visible(hierro::World& world, bool flag, bool from_idle = false);
+  void begin_move(hierro::World& world, entt::entity entity);
+  void begin_resize(hierro::World& world, entt::entity entity);
   void notify_activity(hierro::World& world);
   void set_theme(hierro::World& world, std::string theme, int size);
   std::string get_theme(hierro::World& world);

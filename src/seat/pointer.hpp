@@ -20,6 +20,7 @@ struct Pointer {
   bool virt = false;
 
   void init(wlr_input_device* device);
+  void apply_config();
   std::optional<std::string> name();
   libinput_device* device();
 };
@@ -27,6 +28,7 @@ struct Pointer {
 namespace pointer {
   void
   init(hierro::World& world, entt::entity entity, wlr_input_device* device);
+  void apply_config(hierro::World& world, entt::entity entity);
   std::optional<std::string> name(hierro::World& world, entt::entity entity);
   void install_protocols(hierro::World& world, InputProtocolsState& state);
 } // namespace pointer

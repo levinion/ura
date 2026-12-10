@@ -26,6 +26,9 @@
 #include "util/paths.hpp"
 #include "scene/components.hpp"
 #include "seat/seat.hpp"
+#include "seat/keyboard.hpp"
+#include "seat/pointer.hpp"
+#include "seat/cursor.hpp"
 #include "util/keybinding.hpp"
 #include "util/tag.hpp"
 #include "view/output.hpp"
@@ -130,10 +133,17 @@ namespace {
       if (auto* script = world.try_resource<ScriptState>())
         item.floating = script->floating_windows.contains(item.id);
       item.opacity = toplevel->opacity().value;
+      item.border_color = toplevel->border_color;
       item.z_index = toplevel->z_order().layer;
       for (const auto& tag : toplevel->tags().values)
         item.tags.push_back(tag.name());
       snapshot->windows.push_back(std::move(item));
+    }
+
+    if (auto* cursor = world.try_resource<CursorState>()) {
+      auto [cx, cy] = cursor->position();
+      snapshot->cursor_x = cx;
+      snapshot->cursor_y = cy;
     }
 
     auto output_view = world.view<Output, OutputTags>();
@@ -196,6 +206,10 @@ namespace {
       }
       if (rule.fullscreen)
         toplevel->set_fullscreen(*rule.fullscreen);
+      if (rule.opacity)
+        toplevel->set_opacity(static_cast<float>(*rule.opacity));
+      if (rule.border_color && !rule.border_color->empty())
+        toplevel->set_border_color(*rule.border_color);
     }
   }
 
@@ -345,13 +359,80 @@ namespace {
         for (const auto& spec : table->keybinds) {
           auto pattern =
             spec.mods.empty() ? spec.key : spec.mods + "+" + spec.key;
-          if (auto id = util::get_keybinding_id(pattern))
-            state->keybinds[*id] = spec.command;
+          if (auto id = util::get_keybinding_id(pattern)) {
+            state->keybinds[*id] = ScriptState::KeybindBinding {
+              .command = spec.command,
+              .repeat = spec.repeat,
+              .locked = spec.locked,
+              .release = spec.release,
+            };
+          }
         }
       }
     } else if (auto* table = std::get_if<RegisterRuleTable>(&command)) {
       if (auto* state = world.try_resource<ScriptState>())
         state->rules = table->rules;
+    } else if (auto* border = std::get_if<WindowSetBorderColor>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, border->id))
+        toplevel->set_border_color(border->color);
+    } else if (auto* grab = std::get_if<WindowBeginMove>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, grab->id))
+        cursor::begin_move(world, toplevel->entity);
+    } else if (auto* grab = std::get_if<WindowBeginResize>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, grab->id))
+        cursor::begin_resize(world, toplevel->entity);
+    } else if (auto* config = std::get_if<InputSetKeyboard>(&command)) {
+      auto& seat = world.resource<SeatState>();
+      if (config->repeat_rate)
+        seat.keyboard_repeat_rate = *config->repeat_rate;
+      if (config->repeat_delay)
+        seat.keyboard_repeat_delay = *config->repeat_delay;
+      if (
+        !config->layout.empty() || !config->variant.empty()
+        || !config->options.empty()
+      ) {
+        seat.keyboard_layout_configured = true;
+        seat.keyboard_layout = config->layout;
+        seat.keyboard_variant = config->variant;
+        seat.keyboard_options = config->options;
+      }
+      auto keyboards = world.view<Keyboard>();
+      for (auto entity : keyboards)
+        keyboard::apply_config(world, entity);
+    } else if (auto* config = std::get_if<InputSetPointer>(&command)) {
+      auto& seat = world.resource<SeatState>();
+      seat.pointer_accel_speed = config->accel_speed;
+      seat.pointer_accel_profile = config->accel_profile;
+      seat.pointer_natural_scroll = config->natural_scroll;
+      auto pointers = world.view<Pointer>();
+      for (auto entity : pointers) pointer::apply_config(world, entity);
+    } else if (auto* config = std::get_if<InputSetTouchpad>(&command)) {
+      auto& seat = world.resource<SeatState>();
+      seat.touchpad_tap_to_click = config->tap_to_click;
+      seat.touchpad_natural_scroll = config->natural_scroll;
+      seat.touchpad_disable_while_typing = config->disable_while_typing;
+      seat.touchpad_accel_speed = config->accel_speed;
+      auto pointers = world.view<Pointer>();
+      for (auto entity : pointers) pointer::apply_config(world, entity);
+    } else if (auto* theme = std::get_if<CursorSetTheme>(&command)) {
+      cursor::set_theme(
+        world,
+        theme->name,
+        static_cast<int>(theme->size)
+      );
+    } else if (auto* shape = std::get_if<CursorSetShape>(&command)) {
+      cursor::set_xcursor(world, shape->name);
+    } else if (auto* visible = std::get_if<CursorSetVisible>(&command)) {
+      cursor::set_visible(world, visible->visible);
+    } else if (auto* env_set = std::get_if<EnvSet>(&command)) {
+      if (env_set->name.find('=') == std::string::npos)
+        setenv(env_set->name.c_str(), env_set->value.c_str(), 1);
+    } else if (auto* env_unset = std::get_if<EnvUnset>(&command)) {
+      unsetenv(env_unset->name.c_str());
+    } else if (auto* idle = std::get_if<IdleSetInhibitor>(&command)) {
+      seat::set_idle_inhibitor(world, idle->enabled);
+    } else if (std::get_if<IdleNotifyActivity>(&command)) {
+      seat::notify_idle_activity(world);
     }
   }
 
@@ -666,15 +747,37 @@ void emit_compositor_event(
   state->snapshot_dirty = true;
 }
 
-bool dispatch_script_keybinding(hierro::World& world, uint64_t id) {
+bool dispatch_script_keybinding(
+  hierro::World& world,
+  uint64_t id,
+  bool locked_only,
+  bool release_only
+) {
   auto* state = world.try_resource<ScriptState>();
   if (!state || !state->engine)
     return false;
   auto it = state->keybinds.find(id);
   if (it == state->keybinds.end())
     return false;
-  state->engine->run_command_async(it->second, glz::generic {}, {});
+  const auto& binding = it->second;
+  if (release_only != binding.release)
+    return false;
+  if (locked_only && !binding.locked)
+    return false;
+  state->engine->run_command_async(binding.command, glz::generic {}, {});
   return true;
+}
+
+bool dispatch_script_keybinding(hierro::World& world, uint64_t id) {
+  return dispatch_script_keybinding(world, id, false, false);
+}
+
+bool keybind_has_repeat(hierro::World& world, uint64_t id) {
+  auto* state = world.try_resource<ScriptState>();
+  if (!state)
+    return false;
+  auto it = state->keybinds.find(id);
+  return it != state->keybinds.end() && it->second.repeat;
 }
 
 bool has_script_keybinding(hierro::World& world, uint64_t id) {

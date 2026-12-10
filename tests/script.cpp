@@ -31,6 +31,21 @@ using ura::ScriptEngine;
 using ura::SpawnProcess;
 using ura::WindowClose;
 using ura::WindowFocus;
+using ura::CursorSetShape;
+using ura::CursorSetTheme;
+using ura::CursorSetVisible;
+using ura::EnvSet;
+using ura::EnvUnset;
+using ura::IdleNotifyActivity;
+using ura::IdleSetInhibitor;
+using ura::InputSetKeyboard;
+using ura::InputSetPointer;
+using ura::InputSetTouchpad;
+using ura::WindowBeginMove;
+using ura::WindowBeginResize;
+using ura::WindowSetBorderColor;
+using ura::RegisterRuleTable;
+using ura::WindowSetFloating;
 using ura::WindowSetGeometry;
 using ura::WindowSetOpacity;
 using ura::WindowSetTags;
@@ -532,7 +547,76 @@ globalThis.__ura_eval_result = 'registered';)JS",
     first.mods != "super" || first.key != "Return"
     || second.mods != "super+shift" || second.key != "r" || third.mods != "ctrl"
     || third.key != "left"
+    || first.repeat || first.locked || first.release
   )
+    return false;
+
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+globalThis.__opts_api = createExtensionApi('test-keybind-options');
+globalThis.__opts_api.registerKeybind(
+  ["mod4+Return", "super+wheel_up", "super+mouse_left"],
+  () => {},
+  { repeat: true, locked: true, release: true }
+);
+globalThis.__ura_eval_result = 'options-registered';)JS",
+        "options-registered"
+      ))
+    return false;
+
+  auto opts_commands = drain_commands(engine);
+  if (!opts_commands || opts_commands->size() != 1)
+    return false;
+  table = std::get_if<RegisterKeybindTable>(&opts_commands->front());
+  if (!table || table->keybinds.size() != 6)
+    return false;
+  // The table holds every binding: the first scope's defaults, then the
+  // options scope's three repeat/locked/release bindings.
+  for (std::size_t i = 0; i < 3; ++i) {
+    const auto& spec = table->keybinds[i];
+    if (spec.repeat || spec.locked || spec.release)
+      return false;
+  }
+  for (std::size_t i = 3; i < 6; ++i) {
+    const auto& spec = table->keybinds[i];
+    if (!spec.repeat || !spec.locked || !spec.release)
+      return false;
+  }
+  if (table->keybinds[3].mods != "mod4" || table->keybinds[3].key != "Return")
+    return false;
+  if (table->keybinds[4].key != "wheel_up")
+    return false;
+  if (table->keybinds[5].key != "mouse_left")
+    return false;
+
+  // Invalid chords throw instead of being silently dropped.
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+globalThis.__bad_api = createExtensionApi('test-keybind-bad');
+let message = "";
+try {
+  globalThis.__bad_api.registerKeybind("super++", () => {});
+} catch (error) {
+  message = error.message;
+}
+globalThis.__ura_eval_result = message.includes("invalid keybind chord");)JS",
+        "true"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+let message = "";
+try {
+  globalThis.__bad_api.registerKeybind("super+notakey", () => {});
+} catch (error) {
+  message = error.message;
+}
+globalThis.__ura_eval_result = message.includes("invalid keybind chord");)JS",
+        "true"
+      ))
     return false;
 
   if (!expect(
@@ -548,7 +632,8 @@ globalThis.__ura_eval_result = 'disposed';)JS",
   if (!commands || commands->size() != 1)
     return false;
   table = std::get_if<RegisterKeybindTable>(&commands->front());
-  return table && table->keybinds.empty();
+  // Disposing the first scope leaves the options scope's bindings in place.
+  return table && table->keybinds.size() == 3;
 }
 
 bool test_command_dispose() {
@@ -904,6 +989,240 @@ globalThis.__ura_eval_result = "listening";
     return false;
   return evaluate(engine, "globalThis.__lifecycle.join(',')")
     == "ready:true,shutdown:true";
+}
+
+bool test_input_namespaces() {
+  ScriptEngine engine;
+  bool ok = expect(
+    engine,
+    R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('input-test');
+api.input.setKeyboard({ repeat_rate: 30, repeat_delay: 250, layout: "us", variant: "altgr-intl", options: "" });
+api.input.setPointer({ accel_speed: 0.5, accel_profile: "flat", natural_scroll: false });
+api.input.setTouchpad({ tap_to_click: true, natural_scroll: true, disable_while_typing: true, accel_speed: 0.2 });
+api.cursor.setTheme("default", 24);
+api.cursor.setShape("pointer");
+api.cursor.setVisible(true);
+api.idle.setInhibitor(true);
+api.idle.notifyActivity();
+globalThis.__ura_eval_result = "done";
+)JS",
+    "done"
+  );
+  if (!ok)
+    return false;
+  auto commands = drain_commands(engine, 500);
+  if (!commands || commands->size() != 8)
+    return false;
+  auto* kb = std::get_if<InputSetKeyboard>(&commands->at(0));
+  auto* ptr = std::get_if<InputSetPointer>(&commands->at(1));
+  auto* pad = std::get_if<InputSetTouchpad>(&commands->at(2));
+  auto* theme = std::get_if<CursorSetTheme>(&commands->at(3));
+  auto* shape = std::get_if<CursorSetShape>(&commands->at(4));
+  auto* visible = std::get_if<CursorSetVisible>(&commands->at(5));
+  auto* inhibitor = std::get_if<IdleSetInhibitor>(&commands->at(6));
+  auto* notify = std::get_if<IdleNotifyActivity>(&commands->at(7));
+  if (!kb || !ptr || !pad || !theme || !shape || !visible || !inhibitor)
+    return false;
+  if (!kb->repeat_rate || *kb->repeat_rate != 30)
+    return false;
+  if (!kb->repeat_delay || *kb->repeat_delay != 250)
+    return false;
+  if (kb->layout != "us" || kb->variant != "altgr-intl")
+    return false;
+  if (!ptr->accel_speed || *ptr->accel_speed != 0.5)
+    return false;
+  if (ptr->accel_profile != "flat" || !ptr->natural_scroll.has_value()
+      || *ptr->natural_scroll)
+    return false;
+  if (!pad->tap_to_click || !*pad->tap_to_click)
+    return false;
+  if (!pad->natural_scroll || !*pad->natural_scroll)
+    return false;
+  if (!pad->disable_while_typing || !*pad->disable_while_typing)
+    return false;
+  if (theme->name != "default" || theme->size != 24.0)
+    return false;
+  if (shape->name != "pointer")
+    return false;
+  if (!visible->visible || !inhibitor->enabled || !notify)
+    return false;
+  return true;
+}
+
+bool test_env_namespace() {
+  ScriptEngine engine;
+  bool ok = expect(
+    engine,
+    R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('env-test');
+const before = api.env.get("URA_TEST_SINGLE");
+api.env.set("URA_TEST_SINGLE", "one");
+const single = api.env.get("URA_TEST_SINGLE");
+api.env.set({ URA_TEST_A: "a", URA_TEST_B: "b" });
+const batch = api.env.get("URA_TEST_A") + api.env.get("URA_TEST_B");
+api.env.unset("URA_TEST_SINGLE");
+const after = api.env.get("URA_TEST_SINGLE");
+globalThis.__ura_eval_result = [
+  before === null ? "null" : "set",
+  single, batch, after === null ? "null" : "set",
+].join("|");
+)JS",
+    "null|one|ab|null"
+  );
+  auto commands = drain_commands(engine, 500);
+  if (!ok || !commands || commands->size() != 4)
+    return false;
+  auto* single = std::get_if<EnvSet>(&commands->at(0));
+  auto* a = std::get_if<EnvSet>(&commands->at(1));
+  auto* b = std::get_if<EnvSet>(&commands->at(2));
+  auto* unset = std::get_if<EnvUnset>(&commands->at(3));
+  return single && single->name == "URA_TEST_SINGLE" && single->value == "one"
+    && a && a->name == "URA_TEST_A" && a->value == "a" && b
+    && b->name == "URA_TEST_B" && b->value == "b" && unset
+    && unset->name == "URA_TEST_SINGLE";
+}
+
+bool test_window_capabilities() {
+  ScriptEngine engine;
+  engine.update_snapshot(std::make_shared<const WorldSnapshot>(WorldSnapshot {
+    .windows = {
+      WindowSnapshot {
+        .id = 1, .app_id = "a", .title = "t", .output = 1,
+        .x = 100, .y = 100, .width = 400, .height = 300,
+        .mapped = true, .opacity = 1.0, .border_color = "#00000000",
+        .z_index = 1, .tags = { ":1" },
+      },
+      WindowSnapshot {
+        .id = 2, .app_id = "a", .title = "t", .output = 1,
+        .x = 200, .y = 200, .width = 400, .height = 300,
+        .mapped = true, .opacity = 1.0, .border_color = "#00000000",
+        .z_index = 9, .tags = { ":1" },
+      },
+    },
+    .outputs = {
+      OutputSnapshot {
+        .id = 1, .name = "OUT", .width = 1000, .height = 600,
+        .usable_x = 0, .usable_y = 0, .usable_width = 1000,
+        .usable_height = 600, .focused = true, .tags = { ":1" },
+      },
+    },
+    .focused_window_id = 1,
+    .focused_output_id = 1,
+    .cursor_x = 300,
+    .cursor_y = 300,
+  }));
+
+  bool ok = expect(
+    engine,
+    R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('window-capabilities');
+const win = api.window.get(1);
+const at = api.window.atCursor();
+const pos = api.cursor.pos();
+win.setBorderColor("#ff0000");
+win.center();
+win.beginMove();
+win.beginResize();
+const outside = (() => {
+  return "ok";
+})();
+globalThis.__ura_eval_result = [
+  at ? String(at.id) : "none", pos.x, pos.y, outside, win.border_color,
+].join("|");
+)JS",
+    "2|300|300|ok|#00000000"
+  );
+  if (!ok)
+    return false;
+
+  auto commands = drain_commands(engine, 500);
+  if (!commands || commands->size() != 4)
+    return false;
+  auto* border = std::get_if<WindowSetBorderColor>(&commands->at(0));
+  auto* geometry = std::get_if<WindowSetGeometry>(&commands->at(1));
+  auto* move = std::get_if<WindowBeginMove>(&commands->at(2));
+  auto* resize = std::get_if<WindowBeginResize>(&commands->at(3));
+  if (!border || !geometry || !move || !resize)
+    return false;
+  if (border->id != 1 || border->color != "#ff0000")
+    return false;
+  // 400x300 inside 1000x600 usable area centers at (300, 150).
+  if (geometry->x != 300 || geometry->y != 150 || geometry->width != 400
+      || geometry->height != 300)
+    return false;
+  return move->id == 1 && resize->id == 1;
+}
+
+bool test_regex_rules() {
+  ScriptEngine engine;
+  engine.update_snapshot(std::make_shared<const WorldSnapshot>(WorldSnapshot {
+    .windows = {
+      WindowSnapshot {
+        .id = 5, .app_id = "firefox", .title = "Mozilla Firefox",
+        .output = 1, .x = 0, .y = 0, .width = 100, .height = 100,
+        .mapped = true, .opacity = 1.0, .border_color = "",
+        .z_index = 0, .tags = { ":1" },
+      },
+    },
+    .outputs = {
+      OutputSnapshot {
+        .id = 1, .name = "eDP-1", .width = 1000, .height = 600,
+        .usable_width = 1000, .usable_height = 600, .focused = true,
+        .tags = { ":1" },
+      },
+    },
+    .focused_window_id = 5,
+    .focused_output_id = 1,
+  }));
+
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('regex-rules');
+api.registerRule({ app_id: /^fire/, title: /Mozilla/, floating: true, opacity: 0.75, border_color: "#112233" });
+api.registerRule({ app_id: "other", floating: true });
+globalThis.__ura_eval_result = "rules";
+)JS",
+        "rules"
+      ))
+    return false;
+
+  // Native rules table must carry only the string rule.
+  auto commands = drain_commands(engine, 500);
+  if (!commands || commands->size() != 2)
+    return false;
+  // Each registerRule call replaces the whole native table. The first call
+  // ships an empty table (the RegExp rule is JS-side only); the second ships
+  // its string rule.
+  auto* first = std::get_if<RegisterRuleTable>(&commands->at(0));
+  auto* table = std::get_if<RegisterRuleTable>(&commands->at(1));
+  if (!first || !first->rules.empty())
+    return false;
+  if (!table || table->rules.size() != 1 || table->rules[0].app_id != "other")
+    return false;
+  if (table->rules[0].opacity || table->rules[0].border_color)
+    return false;
+
+  engine.emit_event("window.pre_map", glz::generic { { "id", 5 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  auto applied = drain_commands(engine, 500);
+  if (!applied || applied->size() != 3)
+    return false;
+  bool saw_floating = false;
+  bool saw_opacity = false;
+  bool saw_border = false;
+  for (auto& command : *applied) {
+    if (auto* floating = std::get_if<WindowSetFloating>(&command)) {
+      saw_floating = floating->floating && floating->id == 5;
+    } else if (auto* opacity = std::get_if<WindowSetOpacity>(&command)) {
+      saw_opacity = opacity->opacity == 0.75 && opacity->id == 5;
+    } else if (auto* border = std::get_if<WindowSetBorderColor>(&command)) {
+      saw_border = border->color == "#112233" && border->id == 5;
+    }
+  }
+  return saw_floating && saw_opacity && saw_border;
 }
 
 bool test_types() {
@@ -1781,6 +2100,14 @@ int main(int argc, char** argv) {
     passed = test_lifecycle_events();
   else if (name == "layout-change-event")
     passed = test_layout_change_event();
+  else if (name == "input-namespaces")
+    passed = test_input_namespaces();
+  else if (name == "env-namespace")
+    passed = test_env_namespace();
+  else if (name == "window-capabilities")
+    passed = test_window_capabilities();
+  else if (name == "regex-rules")
+    passed = test_regex_rules();
   else if (name == "types")
     passed = test_types();
   else {
