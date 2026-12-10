@@ -9,6 +9,7 @@
 #include <vector>
 #include <glaze/json/generic.hpp>
 #include <wayland-server-core.h>
+#include "core/wlr.hpp"
 #include <hierro/core/plugin.hpp>
 #include <hierro/core/world.hpp>
 #include "script/commands.hpp"
@@ -22,7 +23,7 @@ struct ScriptState {
   hierro::World* world = nullptr;
   wl_listener display_destroy {};
   bool display_listener_installed = false;
-  wl_event_source* command_source = nullptr;
+  wlr::EventSource command_source;
   std::unordered_map<uint64_t, std::string> keybinds;
   std::vector<WindowRuleSpec> rules;
   std::unordered_set<uint64_t> floating_windows;

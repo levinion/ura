@@ -304,7 +304,7 @@ RenderPass::~RenderPass() {
     wlr_drm_syncobj_timeline_unref(this->signal_timeline);
 }
 
-RenderPass* RenderPass::begin(
+wlr_render_pass* RenderPass::begin(
   Renderer& renderer,
   wlr_buffer* buffer,
   const wlr_buffer_pass_options* options
@@ -312,7 +312,7 @@ RenderPass* RenderPass::begin(
   if (!buffer)
     return nullptr;
 
-  auto* pass = new (std::nothrow) RenderPass();
+  auto pass = std::unique_ptr<RenderPass>(new (std::nothrow) RenderPass());
   if (!pass)
     return nullptr;
 
@@ -323,7 +323,6 @@ RenderPass* RenderPass::begin(
   pass->width = buffer->width;
   pass->height = buffer->height;
   if (pass->width <= 0 || pass->height <= 0) {
-    delete pass;
     return nullptr;
   }
 
@@ -338,14 +337,12 @@ RenderPass* RenderPass::begin(
 
   pass->target = renderer.get_or_create_buffer(buffer);
   if (!pass->target) {
-    delete pass;
     return nullptr;
   }
 
   wlr_dmabuf_attributes attributes {};
   if (wlr_buffer_get_dmabuf(buffer, &attributes)) {
     if (!pass->target->ensure_dmabuf(buffer) || !pass->target->supports_color) {
-      delete pass;
       return nullptr;
     }
     pass->target_is_dmabuf = true;
@@ -361,11 +358,9 @@ RenderPass* RenderPass::begin(
           &stride
         )) {
       ura::log::error("SHM render target is not writable");
-      delete pass;
       return nullptr;
     }
     if (!data) {
-      delete pass;
       return nullptr;
     }
     pass->shm_access = true;
@@ -373,7 +368,6 @@ RenderPass* RenderPass::begin(
     pass->shm_format = format;
     pass->shm_stride = stride;
     if (!pass->target->ensure_shm_target(format, stride, data)) {
-      delete pass;
       return nullptr;
     }
     pass->target_is_shm = true;
@@ -415,7 +409,7 @@ RenderPass* RenderPass::begin(
     clock_gettime(CLOCK_MONOTONIC, &pass->timer->start);
     pass->timer->started = true;
   }
-  return pass;
+  return &pass.release()->base;
 }
 
 void RenderPass::add_rect(const wlr_render_rect_options* options) {

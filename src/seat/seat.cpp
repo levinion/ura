@@ -206,7 +206,6 @@ void SeatState::add_idle_timeout(
   if (it != this->idle_timeouts.end()) {
     it->timeout = timeout;
     it->fired = false;
-    it->timer = -1;
     it->on_idle = std::move(on_idle);
     it->on_resume = std::move(on_resume);
   } else {
@@ -214,6 +213,7 @@ void SeatState::add_idle_timeout(
       IdleTimeout {
         .name = std::move(name),
         .timeout = timeout,
+        .timer = {},
         .on_idle = std::move(on_idle),
         .on_resume = std::move(on_resume),
       }
@@ -237,12 +237,7 @@ bool SeatState::is_idle() const {
 
 void SeatState::cancel_idle_timers() {
   for (auto& stage : this->idle_timeouts) {
-    if (stage.timer != -1) {
-      this->world->resource<RuntimeState>().dispatcher->clear_timer(
-        stage.timer
-      );
-      stage.timer = -1;
-    }
+    stage.timer.disarm();
     stage.fired = false;
   }
 }
@@ -251,15 +246,19 @@ void SeatState::restart_idle_timers() {
   this->cancel_idle_timers();
   if (this->idle_inhibited || this->idle)
     return;
+  auto* display = this->world->resource<WaylandState>().display;
+  if (!display)
+    return;
+  auto* loop = wl_display_get_event_loop(display);
 
   for (auto& stage : this->idle_timeouts) {
     if (stage.timeout.count() <= 0)
       continue;
     auto name = stage.name;
-    stage.timer = this->world->resource<RuntimeState>().dispatcher->set_timeout(
-      [this, name]() { this->handle_idle_stage(name); },
-      stage.timeout
-    );
+    if (stage.timer.create(loop, [this, name] {
+          this->handle_idle_stage(name);
+        }))
+      stage.timer.arm(stage.timeout);
   }
 }
 
@@ -271,7 +270,6 @@ void SeatState::handle_idle_stage(const std::string& name) {
     return;
 
   it->fired = true;
-  it->timer = -1;
   if (!this->idle) {
     this->idle = true;
     this->idle_since = std::chrono::steady_clock::now();

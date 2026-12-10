@@ -6,7 +6,6 @@
 #include <string>
 #include <vector>
 #include <hierro/core/app.hpp>
-#include "core/wlr_headers.hpp"
 
 int main(int argc, char** argv) {
   auto invocation = ura::cli::parse(argc, argv);

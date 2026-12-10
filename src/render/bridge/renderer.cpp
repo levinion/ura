@@ -246,8 +246,7 @@ namespace {
     const wlr_buffer_pass_options* options
   ) {
     auto* self = Renderer::from(renderer);
-    auto* pass = self->begin_buffer_pass(buffer, options);
-    return pass ? &pass->base : nullptr;
+    return self->begin_buffer_pass(buffer, options);
   }
 
   void destroy(wlr_renderer* renderer) {
@@ -505,7 +504,7 @@ bool Renderer::init(wlr_backend* backend) {
   return true;
 }
 
-RenderPass* Renderer::begin_buffer_pass(
+wlr_render_pass* Renderer::begin_buffer_pass(
   wlr_buffer* buffer,
   const wlr_buffer_pass_options* options
 ) {

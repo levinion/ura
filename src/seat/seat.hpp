@@ -53,7 +53,7 @@ struct SeatState {
   struct IdleTimeout {
     std::string name;
     std::chrono::milliseconds timeout { 0 };
-    int timer = -1;
+    wlr::Timer timer;
     bool fired = false;
     std::function<void()> on_idle;
     std::function<void()> on_resume;

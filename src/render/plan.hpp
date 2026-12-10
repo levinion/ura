@@ -12,6 +12,7 @@
 #include <hierro/core/world.hpp>
 #include "util/rect.hpp"
 #include <wayland-server-core.h>
+#include "core/wlr.hpp"
 #include "core/wlr_fwd.hpp"
 
 namespace ura {
@@ -90,7 +91,6 @@ struct FrameOperation {
 // copied over without a field-by-field mirror.
 struct FrameScene {
   bool locked = false;
-  // Visible scene nodes that participated in this build (profiler metric).
   std::size_t items = 0;
   std::vector<FrameSurface> surfaces;
   std::vector<FrameRect> rects;
@@ -201,18 +201,9 @@ struct OutputCompositorState {
   std::vector<std::pair<uint64_t, std::size_t>> surface_index;
   FramePlan spare_plan;
 
-  wl_event_source* retry_source = nullptr;
+  wlr::Timer retry_source;
   uint32_t retry_failures = 0;
   entt::entity retry_entity = entt::null;
-
-  ~OutputCompositorState() {
-    if (this->retry_source) {
-      wl_event_source_remove(this->retry_source);
-      this->retry_source = nullptr;
-    }
-    this->retry_failures = 0;
-    this->retry_entity = entt::null;
-  }
 };
 
 } // namespace ura

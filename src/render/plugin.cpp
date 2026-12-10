@@ -7,9 +7,8 @@
 #include "render/compositor.hpp"
 #include "render/plan.hpp"
 #include "render/planner.hpp"
-#include "render/profiler.hpp"
 #include "render/renderer.hpp"
-#include "scene/animation_system.hpp"
+#include "scene/animator.hpp"
 #include "scene/components.hpp"
 #include "scene/extract.hpp"
 #include "view/frozen_surface_store.hpp"
@@ -90,7 +89,6 @@ std::vector<hierro::PluginId> FramePlugin::requires_plugins() const {
 hierro::Status FramePlugin::build(hierro::App& app) {
   auto& world = app.world();
   world.register_required<Output, OutputCompositorState>();
-  world.ensure_resource<FrameProfiler>();
 
   app.main_schedule_order().insert_after(
     hierro::Stage::PostUpdate,
@@ -147,7 +145,7 @@ hierro::Status FramePlugin::build(hierro::App& app) {
         finished = true;
       }
       if (finished) {
-        if (auto* animations = w.try_resource<AnimationSystem>()) {
+        if (auto* animations = w.try_resource<Animator>()) {
           auto pending = animations->take_pending_destroys();
           auto* store = w.try_resource<FrozenSurfaceStore>();
           for (auto entity : pending) {
@@ -297,7 +295,8 @@ void finish_frame_plan(
     candidates.push_back(
       Candidate {
         .output = candidate_entity,
-        .box = output::logical_geometry(world, candidate_entity).to_wlr_box(),
+        .box =
+          wlr::to_wlr_box(output::logical_geometry(world, candidate_entity)),
       }
     );
   }
@@ -362,24 +361,19 @@ void finish_frame_plan(
 }
 
 void cancel_output_retry(OutputCompositorState& state) {
-  if (state.retry_source) {
-    wl_event_source_remove(state.retry_source);
-    state.retry_source = nullptr;
-  }
+  state.retry_source.reset();
   state.retry_failures = 0;
   state.retry_entity = entt::null;
 }
 
 namespace {
 
-  int handle_output_retry(void* data) {
-    auto* state = static_cast<OutputCompositorState*>(data);
+  void handle_output_retry(OutputCompositorState* state) {
     auto* out = state->world->registry().try_get<Output>(state->retry_entity);
     if (out && out->handle && out->handle->enabled) {
       state->needs_render = true;
       wlr_output_schedule_frame(out->handle);
     }
-    return 0;
   }
 
 } // namespace
@@ -405,14 +399,14 @@ void schedule_output_retry(
       return;
     }
     auto* loop = wl_display_get_event_loop(display);
-    state.retry_source =
-      wl_event_loop_add_timer(loop, handle_output_retry, &state);
-    if (!state.retry_source) {
+    if (!state.retry_source.create(loop, [&state] {
+          handle_output_retry(&state);
+        })) {
       wlr_output_schedule_frame(out->handle);
       return;
     }
   }
-  wl_event_source_timer_update(state.retry_source, static_cast<int>(delay));
+  state.retry_source.arm(std::chrono::milliseconds(delay));
 }
 
 void reset_output_compositor(hierro::World& world, entt::entity entity) {

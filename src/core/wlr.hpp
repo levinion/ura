@@ -1,17 +1,22 @@
 #pragma once
 
+#include <algorithm>
+#include <chrono>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <functional>
 #include <utility>
 #include <hierro/core/function.hpp>
 #include <wayland-server-core.h>
 #include <wayland-util.h>
 #include "core/entity.hpp"
+#include "util/rect.hpp"
 
 extern "C" {
 #include <wlr/types/wlr_buffer.h>
+#include <wlr/util/box.h>
 #include <wlr/types/wlr_damage_ring.h>
 }
 
@@ -171,6 +176,10 @@ public:
     this->source_ = source;
   }
 
+  wl_event_source* get() const {
+    return this->source_;
+  }
+
   wl_event_source* release() {
     auto* source = this->source_;
     this->source_ = nullptr;
@@ -183,6 +192,92 @@ public:
 
 private:
   wl_event_source* source_ = nullptr;
+};
+
+class Timer {
+public:
+  Timer() = default;
+
+  Timer(wl_event_loop* loop, std::function<void()> callback) {
+    this->create(loop, std::move(callback));
+  }
+
+  ~Timer() {
+    this->reset();
+  }
+
+  Timer(const Timer&) = delete;
+  Timer& operator=(const Timer&) = delete;
+
+  Timer(Timer&& other) noexcept : impl_(std::move(other.impl_)) {}
+
+  Timer& operator=(Timer&& other) noexcept {
+    if (this != &other) {
+      this->reset();
+      this->impl_ = std::move(other.impl_);
+    }
+    return *this;
+  }
+
+  bool create(wl_event_loop* loop, std::function<void()> callback) {
+    this->reset();
+    if (!loop)
+      return false;
+    auto impl = std::make_unique<Impl>();
+    impl->callback = std::move(callback);
+    impl->source = wl_event_loop_add_timer(
+      loop,
+      [](void* data) -> int {
+        auto* impl = static_cast<Impl*>(data);
+        auto callback = impl->callback;
+        if (callback)
+          callback();
+        return 0;
+      },
+      impl.get()
+    );
+    if (!impl->source)
+      return false;
+    this->impl_ = std::move(impl);
+    return true;
+  }
+
+  bool arm(std::chrono::milliseconds delay) {
+    if (!this->impl_ || !this->impl_->source)
+      return false;
+    return wl_event_source_timer_update(
+             this->impl_->source,
+             static_cast<int>(std::max<int64_t>(0, delay.count()))
+           )
+      >= 0;
+  }
+
+  void disarm() {
+    if (this->impl_ && this->impl_->source)
+      wl_event_source_timer_update(this->impl_->source, 0);
+  }
+
+  void reset() {
+    if (!this->impl_)
+      return;
+    if (this->impl_->source) {
+      wl_event_source_remove(this->impl_->source);
+      this->impl_->source = nullptr;
+    }
+    this->impl_.reset();
+  }
+
+  explicit operator bool() const {
+    return this->impl_ && this->impl_->source;
+  }
+
+private:
+  struct Impl {
+    wl_event_source* source = nullptr;
+    std::function<void()> callback;
+  };
+
+  std::unique_ptr<Impl> impl_;
 };
 
 class DamageRing {
@@ -256,6 +351,26 @@ public:
 private:
   wlr_buffer* buffer_ = nullptr;
 };
+
+template<typename Scalar>
+Rect<Scalar> from_wlr_box(const wlr_box& box) {
+  return {
+    .x = static_cast<Scalar>(box.x),
+    .y = static_cast<Scalar>(box.y),
+    .width = static_cast<Scalar>(box.width),
+    .height = static_cast<Scalar>(box.height),
+  };
+}
+
+template<typename Scalar>
+wlr_box to_wlr_box(const Rect<Scalar>& rect) {
+  return {
+    .x = static_cast<int>(rect.x),
+    .y = static_cast<int>(rect.y),
+    .width = static_cast<int>(rect.width),
+    .height = static_cast<int>(rect.height),
+  };
+}
 
 } // namespace ura::wlr
 

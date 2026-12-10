@@ -9,7 +9,7 @@
 #include <hierro/core/plugin.hpp>
 #include <hierro/core/plugin_group.hpp>
 #include <hierro/core/status.hpp>
-#include "core/dispatcher.hpp"
+#include "core/wlr.hpp"
 #include "core/entity.hpp"
 #include "script/plugin.hpp"
 #include "view/ext_workspace.hpp"
@@ -38,13 +38,17 @@ inline std::unexpected<Error> ScriptError(std::string message) {
 }
 
 struct RuntimeState {
-  std::unique_ptr<Dispatcher<128>> dispatcher;
+  int wakeup_fd = -1;
+  wlr::EventSource wakeup_source;
   bool quit = false;
+
+  ~RuntimeState();
+
+  void wakeup();
 
   void terminate() {
     this->quit = true;
-    if (this->dispatcher)
-      this->dispatcher->wakeup();
+    this->wakeup();
   }
 };
 

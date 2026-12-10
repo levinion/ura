@@ -1,4 +1,3 @@
-#include "core/dispatcher.hpp"
 #include "core/app.hpp"
 #include "util/keybinding.hpp"
 #include "util/rect.hpp"
@@ -99,56 +98,6 @@ bool test_status_helpers() {
     == std::string_view("InvalidArgument");
 }
 
-bool test_dispatcher_pipe() {
-  auto created = ura::Dispatcher<8>::init();
-  if (!created)
-    return false;
-  auto dispatcher = std::move(created.value());
-
-  int fds[2];
-  if (pipe(fds) != 0)
-    return false;
-
-  int calls = 0;
-  char received = 0;
-  if (!dispatcher->add_task(fds[0], [&] {
-        ++calls;
-        return read(fds[0], &received, sizeof(received)) == 1;
-      })) {
-    close(fds[0]);
-    close(fds[1]);
-    return false;
-  }
-
-  const char sent = 'x';
-  if (write(fds[1], &sent, sizeof(sent)) != 1) {
-    dispatcher->remove_task(fds[0]);
-    close(fds[1]);
-    return false;
-  }
-
-  const auto result = dispatcher->dispatch();
-  dispatcher->remove_task(fds[0]);
-  close(fds[1]);
-  return result && calls == 1 && received == sent;
-}
-
-bool test_dispatcher_timeout() {
-  auto created = ura::Dispatcher<8>::init();
-  if (!created)
-    return false;
-  auto dispatcher = std::move(created.value());
-
-  int calls = 0;
-  const auto timer =
-    dispatcher->set_timeout([&] { ++calls; }, std::chrono::milliseconds(5));
-  if (timer == -1)
-    return false;
-
-  const auto result = dispatcher->dispatch();
-  return result && calls == 1 && !dispatcher->is_task_active(timer);
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -167,10 +116,6 @@ int main(int argc, char** argv) {
     passed = test_keybinding_parser();
   else if (name == "status")
     passed = test_status_helpers();
-  else if (name == "dispatcher-pipe")
-    passed = test_dispatcher_pipe();
-  else if (name == "dispatcher-timeout")
-    passed = test_dispatcher_timeout();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;

@@ -20,6 +20,7 @@ struct CursorState {
   std::string xcursor_name = "left_ptr";
   std::chrono::steady_clock::time_point last_activity =
     std::chrono::steady_clock::now();
+  wlr::Timer focus_timer;
 
   void init();
   void attach_device(wlr_input_device* device);

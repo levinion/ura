@@ -9,6 +9,8 @@
 #include <set>
 #include <vector>
 #include <wayland-server-core.h>
+
+#include "core/wlr.hpp"
 #include <glaze/json/generic_fwd.hpp>
 #include <hierro/core/status.hpp>
 
@@ -147,8 +149,8 @@ private:
 
 struct IpcState {
   std::unique_ptr<IpcServer> server;
-  wl_event_source* listen_source = nullptr;
-  std::unordered_map<int, wl_event_source*> client_sources;
+  wlr::EventSource listen_source;
+  std::unordered_map<int, wlr::EventSource> client_sources;
   wl_listener display_destroy {};
   bool display_listener_installed = false;
   hierro::World* world = nullptr;

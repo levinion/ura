@@ -136,7 +136,7 @@ namespace popup {
       : nullptr;
     if (!out)
       return;
-    auto box = output::logical_geometry(world, target_output).to_wlr_box();
+    auto box = wlr::to_wlr_box(output::logical_geometry(world, target_output));
 
     auto current = popup->parent;
     while (current != entt::null) {

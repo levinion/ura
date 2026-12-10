@@ -1,4 +1,8 @@
 #include "core/app.hpp"
+
+#include <cerrno>
+#include <sys/eventfd.h>
+#include <unistd.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include "core/entity.hpp"
@@ -6,6 +10,22 @@
 #include "core/log.hpp"
 
 namespace ura {
+
+RuntimeState::~RuntimeState() {
+  this->wakeup_source.reset();
+  if (this->wakeup_fd != -1) {
+    close(this->wakeup_fd);
+    this->wakeup_fd = -1;
+  }
+}
+
+void RuntimeState::wakeup() {
+  if (this->wakeup_fd == -1)
+    return;
+  uint64_t value = 1;
+  (void)write(this->wakeup_fd, &value, sizeof(value));
+}
+
 namespace {
 
   void setup_signal() {
@@ -32,11 +52,9 @@ hierro::Status CorePlugin::build(hierro::App& app) {
   // Fetch the reference only after all Core resources have been inserted; the
   // World resource map may relocate its storage during insertion.
   auto& state = app.world().resource<RuntimeState>();
-  auto dispatcher = Dispatcher<128>::init();
-  if (!dispatcher)
-    return std::unexpected(dispatcher.error());
-  state.dispatcher = std::move(*dispatcher);
-  HIERRO_RETURN_IF_ERROR((state.dispatcher->init_wakeup()));
+  state.wakeup_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (state.wakeup_fd == -1)
+    return hierro::IoError("failed to create runtime wakeup eventfd");
 
   app
     .add_system(
@@ -51,13 +69,18 @@ hierro::Status CorePlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status {
-        if (auto* runtime = world.try_resource<RuntimeState>())
-          runtime->dispatcher.reset();
+        if (auto* runtime = world.try_resource<RuntimeState>()) {
+          runtime->wakeup_source.reset();
+          if (runtime->wakeup_fd != -1) {
+            close(runtime->wakeup_fd);
+            runtime->wakeup_fd = -1;
+          }
+        }
         return hierro::Ok();
       }
     )
-    .named("core_reset_dispatcher")
-    .after_system("wayland_destroy_display");
+    .named("core_reset_wakeup")
+    .before_system("wayland_destroy_display");
 
   log::info("Ura core plugin initialized");
   return hierro::Ok();

@@ -286,19 +286,13 @@ void CursorState::process_motion(
     if (delay <= 0) {
       callback();
     } else {
-      static auto timer = -1;
-      this->world->resource<RuntimeState>().dispatcher->clear_timer(timer);
-      timer = this->world->resource<RuntimeState>().dispatcher->set_timeout(
-        [this, callback]() {
-          // the timeout removes itself from the dispatcher when it fires,
-          // leaving `timer` with a stale fd; reset it so the next
-          // clear_timer() can't accidentally kill an unrelated timer
-          // that recycled the same fd number (e.g. a window animation)
-          timer = -1;
-          callback();
-        },
-        std::chrono::milliseconds(delay)
-      );
+      auto* display = this->world->resource<WaylandState>().display;
+      if (display) {
+        auto* loop = wl_display_get_event_loop(display);
+        this->focus_timer.disarm();
+        if (this->focus_timer.create(loop, [callback] { callback(); }))
+          this->focus_timer.arm(std::chrono::milliseconds(delay));
+      }
     }
   }
 }

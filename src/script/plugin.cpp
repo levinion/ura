@@ -322,10 +322,7 @@ namespace {
     auto* state = world.try_resource<ScriptState>();
     if (!state)
       return;
-    if (state->command_source) {
-      wl_event_source_remove(state->command_source);
-      state->command_source = nullptr;
-    }
+    state->command_source.reset();
     if (remove_display_listener && state->display_listener_installed) {
       wl_list_remove(&state->display_destroy.link);
       state->display_listener_installed = false;
@@ -392,13 +389,13 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
 
         state->world = &world;
         auto* loop = wl_display_get_event_loop(wayland->display);
-        state->command_source = wl_event_loop_add_fd(
+        state->command_source.reset(wl_event_loop_add_fd(
           loop,
           state->engine->command_event_fd(),
           WL_EVENT_READABLE,
           handle_command_event,
           state
-        );
+        ));
         if (!state->command_source)
           return hierro::ResourceExhausted(
             "failed to register script command fd"

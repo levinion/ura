@@ -2,8 +2,7 @@
 
 // Forward declarations for wlroots types used by public Ura headers. Public
 // headers must not pull in <wlr/...>; only .cpp files include the internal
-// wlroots header. Types passed by value (wlr_box / wlr_fbox) and the
-// wl_output_transform enum live in util/rect.hpp instead.
+// wlroots header. Value types and conversion helpers live in core/wlr.hpp.
 
 struct wl_event_source;
 struct wlr_allocator;

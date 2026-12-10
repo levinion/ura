@@ -230,14 +230,16 @@ namespace {
       handle_session_lock_destroy(world, raw);
     });
     wlr_session_lock_v1_send_locked(session_lock);
-    // The destroyed listener owns the allocation until the lock object dies.
-    static_cast<void>(lock.release());
+    world.resource<SessionLockProtocolState>().locks.push_back(std::move(lock));
   }
 
   void handle_session_lock_destroy(hierro::World& world, SessionLock* lock) {
     if (world.resource<SeatState>().locked)
       restore_session_after_unlock(world, lock);
-    delete lock;
+    auto& locks = world.resource<SessionLockProtocolState>().locks;
+    std::erase_if(locks, [lock](const auto& value) {
+      return value.get() == lock;
+    });
   }
 
   void handle_session_lock_unlock(hierro::World& world, SessionLock* lock) {

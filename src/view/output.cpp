@@ -1,6 +1,7 @@
 #include "view/output.hpp"
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <ranges>
 #include <string>
 #include <utility>
@@ -17,7 +18,6 @@
 #include "render/renderer.hpp"
 #include "render/planner.hpp"
 #include "render/plan.hpp"
-#include "render/profiler.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
 #include "seat/cursor.hpp"
@@ -81,7 +81,7 @@ namespace {
       .native = out->handle,
       .enabled = out->handle->enabled,
       .name = out->name,
-      .logical_box = geometry.to_wlr_box(),
+      .logical_box = wlr::to_wlr_box(geometry),
       .scale = out->handle->scale,
       .transform = out->handle->transform,
       .software_cursor = has_software_cursor(out->handle),
@@ -507,7 +507,7 @@ namespace output {
       return;
     }
 
-    auto full_area = geometry.to_wlr_box();
+    auto full_area = wlr::to_wlr_box(geometry);
     auto usable_area = full_area;
     for (auto exclusive : { true, false }) {
       for (auto layer : { LayerShellLayer::Overlay,
@@ -532,7 +532,7 @@ namespace output {
       || out->usable_area.width != usable_area.width
       || out->usable_area.height != usable_area.height
     ) {
-      out->usable_area = Rect<int>::from(usable_area);
+      out->usable_area = wlr::from_wlr_box<int>(usable_area);
       emit_compositor_event(
         world,
         "output.usable_geometry",
@@ -555,28 +555,13 @@ namespace output {
       return;
     }
 
-    auto start = FrameProfiler::Clock::now();
     auto plan = build_frame_plan(
       *frame_state,
       *state,
       scene,
       std::move(state->spare_plan)
     );
-    auto after_plan = FrameProfiler::Clock::now();
     finish_frame_plan(world, entity, *frame_state, *state, plan);
-    auto after_merge = FrameProfiler::Clock::now();
-
-    auto* profiler = &world.resource<FrameProfiler>();
-    profiler->record_frame(
-      after_merge - after_merge,
-      after_plan - start,
-      after_merge - after_plan,
-      1,
-      scene.items,
-      scene.surfaces.size(),
-      scene.rects.size(),
-      scene.operations.size()
-    );
 
     if (out->handle->attach_render_locks > 0 && !plan.full_redraw) {
       plan.full_redraw = true;
@@ -590,29 +575,15 @@ namespace output {
 
     if (plan.logical_box.width <= 0 || plan.logical_box.height <= 0) {
       reset_output_compositor(world, entity);
-      profiler->record_skip();
-      profiler->maybe_report();
       return;
     }
     if (!plan.full_redraw && plan.damage.empty()) {
       commit_frame_state(*state, *frame_state);
       state->spare_plan = std::move(plan);
-      profiler->record_skip();
-      profiler->maybe_report();
       return;
     }
 
-    auto render_start = FrameProfiler::Clock::now();
     bool rendered = render_frame(world.resource<RenderState>().renderer, plan);
-    profiler->record_render(
-      FrameProfiler::Clock::now() - render_start,
-      plan.surfaces.size(),
-      plan.damage.size(),
-      plan.operations.size(),
-      plan.full_redraw,
-      rendered
-    );
-    profiler->maybe_report();
     if (!rendered) {
       log::error("Ura frame renderer failed");
       abort_frame(*state);
@@ -692,8 +663,11 @@ namespace output {
     if (!out || !out->handle || !config)
       return;
     size_t states_len;
-    wlr_backend_output_state* states =
-      wlr_output_configuration_v1_build_state(config, &states_len);
+    auto states =
+      std::unique_ptr<wlr_backend_output_state, decltype(&std::free)>(
+        wlr_output_configuration_v1_build_state(config, &states_len),
+        &std::free
+      );
     if (!states) {
       wlr_output_configuration_v1_send_failed(config);
       wlr_output_configuration_v1_destroy(config);
@@ -702,7 +676,7 @@ namespace output {
     if (
       wlr_backend_commit(
         world.resource<WaylandState>().backend,
-        states,
+        states.get(),
         states_len
       )
     ) {
@@ -734,7 +708,6 @@ namespace output {
       wlr_output_configuration_v1_send_failed(config);
       wlr_output_configuration_v1_destroy(config);
     }
-    delete states;
   }
 
   void

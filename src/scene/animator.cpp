@@ -1,16 +1,15 @@
-#include "scene/animation_system.hpp"
+#include "scene/animator.hpp"
 #include <algorithm>
 #include <cmath>
 #include <vector>
 #include "scene/scene.hpp"
 #include "scene/components.hpp"
-#include "core/wlr_headers.hpp"
 
 namespace ura {
 
-AnimationSystem::AnimationSystem(Scene& scene) : scene(scene) {}
+Animator::Animator(Scene& scene) : scene(scene) {}
 
-Rect<double> AnimationSystem::layout_target(entt::entity entity) const {
+Rect<double> Animator::layout_target(entt::entity entity) const {
   auto* layout = this->scene.try_get<WindowLayout>(entity);
   auto* content = this->scene.try_get<SurfaceContent>(entity);
   if (!layout || !content)
@@ -18,20 +17,17 @@ Rect<double> AnimationSystem::layout_target(entt::entity entity) const {
   return layout->resolve(*content);
 }
 
-void AnimationSystem::apply_bounds(
-  entt::entity entity,
-  const Rect<double>& bounds
-) {
+void Animator::apply_bounds(entt::entity entity, const Rect<double>& bounds) {
   this->scene.set_node_bounds(entity, bounds);
 }
 
-void AnimationSystem::finish_transition(entt::entity entity) {
+void Animator::finish_transition(entt::entity entity) {
   auto* transition = this->scene.try_get<WindowTransition>(entity);
   if (transition && transition->phase == WindowTransitionPhase::Animating)
     transition->phase = WindowTransitionPhase::Idle;
 }
 
-void AnimationSystem::start_timed_out_transition(
+void Animator::start_timed_out_transition(
   entt::entity entity,
   WindowTransition& transition,
   AnimationTimePoint now
@@ -45,7 +41,7 @@ void AnimationSystem::start_timed_out_transition(
   this->animate_from(entity, transition.from, target, transition.options, now);
 }
 
-void AnimationSystem::animate(
+void Animator::animate(
   entt::entity entity,
   const Rect<double>& to,
   const AnimationOptions& options,
@@ -55,7 +51,7 @@ void AnimationSystem::animate(
   this->animate_from(entity, this->scene.node_bounds(entity), to, options, now);
 }
 
-void AnimationSystem::animate_from(
+void Animator::animate_from(
   entt::entity entity,
   const Rect<double>& from,
   const Rect<double>& to,
@@ -136,7 +132,7 @@ void AnimationSystem::animate_from(
   this->apply_bounds(entity, from);
 }
 
-void AnimationSystem::settle(entt::entity entity, AnimationTimePoint now) {
+void Animator::settle(entt::entity entity, AnimationTimePoint now) {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   if (!animation || !animation->running)
     return;
@@ -175,7 +171,7 @@ void AnimationSystem::settle(entt::entity entity, AnimationTimePoint now) {
   this->finish_transition(entity);
 }
 
-void AnimationSystem::snap(entt::entity entity, const Rect<double>& to) {
+void Animator::snap(entt::entity entity, const Rect<double>& to) {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   if (animation) {
     animation->running = false;
@@ -185,7 +181,7 @@ void AnimationSystem::snap(entt::entity entity, const Rect<double>& to) {
   this->finish_transition(entity);
 }
 
-void AnimationSystem::cancel(entt::entity entity) {
+void Animator::cancel(entt::entity entity) {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   if (!animation)
     return;
@@ -195,12 +191,12 @@ void AnimationSystem::cancel(entt::entity entity) {
   animation->generation++;
 }
 
-bool AnimationSystem::running(entt::entity entity) const {
+bool Animator::running(entt::entity entity) const {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   return animation && animation->running;
 }
 
-bool AnimationSystem::active(entt::entity entity) const {
+bool Animator::active(entt::entity entity) const {
   if (this->running(entity))
     return true;
   auto* transition = this->scene.try_get<WindowTransition>(entity);
@@ -209,7 +205,7 @@ bool AnimationSystem::active(entt::entity entity) const {
 }
 
 Rect<double>
-AnimationSystem::sample(entt::entity entity, AnimationTimePoint now) const {
+Animator::sample(entt::entity entity, AnimationTimePoint now) const {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   if (!animation || !animation->running)
     return this->scene.node_bounds(entity);
@@ -230,7 +226,7 @@ AnimationSystem::sample(entt::entity entity, AnimationTimePoint now) const {
   return lerp(animation->from, animation->to, eased);
 }
 
-bool AnimationSystem::has_active() const {
+bool Animator::has_active() const {
   auto& registry = this->scene.raw();
   auto animations = registry.view<WindowAnimation>();
   for (auto [entity, animation] : animations.each()) {
@@ -246,7 +242,7 @@ bool AnimationSystem::has_active() const {
   return false;
 }
 
-bool AnimationSystem::tick(AnimationTimePoint now) {
+bool Animator::tick(AnimationTimePoint now) {
   bool changed = false;
   auto& registry = this->scene.raw();
 
@@ -335,7 +331,7 @@ bool AnimationSystem::tick(AnimationTimePoint now) {
   return changed;
 }
 
-void AnimationSystem::flush_pending_destroys() {
+void Animator::flush_pending_destroys() {
   if (this->pending_destroy.empty())
     return;
 
@@ -353,13 +349,13 @@ void AnimationSystem::flush_pending_destroys() {
   }
 }
 
-std::vector<entt::entity> AnimationSystem::take_pending_destroys() {
+std::vector<entt::entity> Animator::take_pending_destroys() {
   auto pending = std::move(this->pending_destroy);
   this->pending_destroy.clear();
   return pending;
 }
 
-void AnimationSystem::set_destroy_callback(
+void Animator::set_destroy_callback(
   std::function<void(entt::entity)> callback
 ) {
   this->destroy_callback = std::move(callback);

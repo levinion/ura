@@ -9,6 +9,7 @@
 #include "core/wlr.hpp"
 #include "core/entity.hpp"
 #include "core/wlr_fwd.hpp"
+#include "view/session_lock.hpp"
 
 namespace ura {
 
@@ -43,6 +44,7 @@ struct LayerShellProtocolState {
 struct SessionLockProtocolState {
   hierro::World* world = nullptr;
   wlr::SignalGroup signals;
+  std::vector<std::unique_ptr<SessionLock>> locks;
   wlr_session_lock_manager_v1* session_lock_manager = nullptr;
   wlr_idle_notifier_v1* idle_notifier = nullptr;
   wlr_idle_inhibit_manager_v1* idle_inhibit_manager = nullptr;

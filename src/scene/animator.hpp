@@ -11,9 +11,9 @@ namespace ura {
 
 class Scene;
 
-class AnimationSystem {
+class Animator {
 public:
-  explicit AnimationSystem(Scene& scene);
+  explicit Animator(Scene& scene);
 
   // Animate from the current visible rectangle to `to`.
   void animate(

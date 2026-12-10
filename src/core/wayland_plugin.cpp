@@ -1,10 +1,22 @@
 #include "core/app.hpp"
+#include <cerrno>
+#include <unistd.h>
 #include <cstdlib>
 #include "core/log.hpp"
 #include "core/process.hpp"
 #include "core/wlr_headers.hpp"
 
 namespace ura {
+
+namespace {
+
+  int handle_runtime_wakeup(int fd, uint32_t, void*) {
+    uint64_t value = 0;
+    while (read(fd, &value, sizeof(value)) > 0) {}
+    return 0;
+  }
+
+} // namespace
 
 std::string_view WaylandPlugin::name() const {
   return "ura_wayland";
@@ -51,7 +63,7 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
         auto* runtime = world.try_resource<RuntimeState>();
         if (
           !wayland || !wayland->display || !wayland->backend || !runtime
-          || !runtime->dispatcher
+          || runtime->wakeup_fd == -1
         )
           return hierro::NotInitialized("Wayland plugin is not initialized");
 
@@ -71,11 +83,15 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
         log::info("Running Wayland compositor on WAYLAND_DISPLAY={}", socket);
 
         auto* loop = wl_display_get_event_loop(wayland->display);
-        HIERRO_RETURN_IF_ERROR(
-          (runtime->dispatcher->add_task(wl_event_loop_get_fd(loop), []() {
-            return true;
-          }))
-        );
+        runtime->wakeup_source.reset(wl_event_loop_add_fd(
+          loop,
+          runtime->wakeup_fd,
+          WL_EVENT_READABLE,
+          handle_runtime_wakeup,
+          nullptr
+        ));
+        if (!runtime->wakeup_source)
+          return hierro::IoError("failed to attach runtime wakeup eventfd");
         return hierro::Ok();
       }
     )
@@ -85,7 +101,7 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
     .add_system<WaylandDispatch>([](hierro::World& world) -> hierro::Status {
       auto* wayland = world.try_resource<WaylandState>();
       auto* runtime = world.try_resource<RuntimeState>();
-      if (!wayland || !wayland->display || !runtime || !runtime->dispatcher)
+      if (!wayland || !wayland->display || !runtime)
         return hierro::NotInitialized("Wayland plugin is not initialized");
 
       if (runtime->quit) {
@@ -93,17 +109,16 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
         return hierro::Ok();
       }
 
-      HIERRO_RETURN_IF_ERROR((runtime->dispatcher->dispatch()));
-
       auto* loop = wl_display_get_event_loop(wayland->display);
-      if (wl_event_loop_dispatch(loop, 0) == -1)
+      wl_display_flush_clients(wayland->display);
+      if (wl_event_loop_dispatch(loop, -1) == -1 && errno != EINTR)
         return hierro::IoError("failed to dispatch Wayland event loop");
 
       if (runtime->quit)
         world.send_event(hierro::AppExit {});
       return hierro::Ok();
     })
-    .named("poll_wayland_dispatcher_system");
+    .named("poll_wayland_event_loop_system");
 
   app
     .add_system<WaylandFlush>([](hierro::World& world) -> hierro::Status {

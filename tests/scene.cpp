@@ -274,8 +274,8 @@ bool test_rect_intersection() {
     return false;
 
   wlr_box box { .x = 1, .y = 2, .width = 3, .height = 4 };
-  auto converted = ura::Rect<double>::from(box);
-  auto round_trip = converted.to_wlr_box();
+  auto converted = ura::wlr::from_wlr_box<double>(box);
+  auto round_trip = ura::wlr::to_wlr_box(converted);
   return round_trip.x == box.x && round_trip.y == box.y
     && round_trip.width == box.width && round_trip.height == box.height;
 }

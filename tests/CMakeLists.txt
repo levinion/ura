@@ -87,7 +87,7 @@ ura_add_test_executable(ura-animation-tests
   ${URA_TEST_SOURCE_DIR}/animation.cpp
   ${PROJECT_SOURCE_DIR}/src/core/entity.cpp
   ${PROJECT_SOURCE_DIR}/src/scene/scene.cpp
-  ${PROJECT_SOURCE_DIR}/src/scene/animation_system.cpp
+  ${PROJECT_SOURCE_DIR}/src/scene/animator.cpp
   ${PROJECT_SOURCE_DIR}/src/util/tag.cpp
 )
 add_test(NAME ura-animation-easing COMMAND ura-animation-tests easing)
@@ -114,14 +114,6 @@ add_test(NAME ura-util-strings COMMAND ura-util-tests strings)
 add_test(NAME ura-util-rgb COMMAND ura-util-tests rgb)
 add_test(NAME ura-util-keybinding COMMAND ura-util-tests keybinding)
 add_test(NAME ura-core-status COMMAND ura-util-tests status)
-add_test(NAME ura-core-dispatcher-pipe COMMAND ura-util-tests dispatcher-pipe)
-add_test(NAME ura-core-dispatcher-timeout COMMAND ura-util-tests dispatcher-timeout)
-set_tests_properties(
-  ura-core-dispatcher-pipe
-  ura-core-dispatcher-timeout
-  PROPERTIES TIMEOUT 5
-)
-
 ura_add_test_executable(ura-hierro-renderer-tests
   ${URA_TEST_SOURCE_DIR}/hierro_renderer.cpp
   ${PROJECT_SOURCE_DIR}/src/render/compositor.cpp

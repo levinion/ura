@@ -153,7 +153,7 @@ private:
   wlr_xdg_toplevel_icon_v1* icon = nullptr;
   bool prepared = false;
   bool initial_map = true;
-  int transition_timer = -1;
+  wlr::Timer transition_timer;
   uint64_t pending_close_target = 0;
   AnimationOptions pending_close_options;
   Rect<double> pending_close_bounds;

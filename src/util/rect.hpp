@@ -1,15 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <optional>
 #include <array>
 #include <cmath>
 #include <type_traits>
-#include <wayland-server-protocol.h>
-extern "C" {
-#include <wlr/util/box.h>
-}
-
-extern "C" {}
+#include <string_view>
 
 namespace ura {
 
@@ -82,24 +78,6 @@ struct Rect {
       .y = top,
       .width = right - left,
       .height = bottom - top,
-    };
-  }
-
-  static Rect from(const wlr_box& box) {
-    return {
-      .x = static_cast<Scalar>(box.x),
-      .y = static_cast<Scalar>(box.y),
-      .width = static_cast<Scalar>(box.width),
-      .height = static_cast<Scalar>(box.height),
-    };
-  }
-
-  wlr_box to_wlr_box() const {
-    return {
-      .x = static_cast<int>(this->x),
-      .y = static_cast<int>(this->y),
-      .width = static_cast<int>(this->width),
-      .height = static_cast<int>(this->height),
     };
   }
 };

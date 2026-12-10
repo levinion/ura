@@ -1,6 +1,6 @@
 #include "core/app.hpp"
 #include "core/entity.hpp"
-#include "scene/animation_system.hpp"
+#include "scene/animator.hpp"
 #include "scene/components.hpp"
 #include "scene/scene.hpp"
 #include "render/plugin.hpp"
@@ -52,7 +52,7 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   app.add_event<SurfaceCommittedEvent>();
 
   auto& scene = world.ensure_resource<Scene>(world);
-  world.ensure_resource<AnimationSystem>(scene);
+  world.ensure_resource<Animator>(scene);
   auto& frozen_store = world.ensure_resource<FrozenSurfaceStore>();
   frozen_store.world = &world;
   world.ensure_resource<SavedOutputConfigs>();
@@ -86,7 +86,7 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::Update,
       [](hierro::World& w) -> hierro::Status {
-        auto* animations = w.try_resource<AnimationSystem>();
+        auto* animations = w.try_resource<Animator>();
         if (!animations)
           return hierro::NotInitialized("scene plugin is not initialized");
 

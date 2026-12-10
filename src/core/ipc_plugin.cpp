@@ -322,15 +322,8 @@ namespace {
   }
 
   void remove_event_sources(IpcState& state) {
-    for (auto& [_, source] : state.client_sources) {
-      if (source)
-        wl_event_source_remove(source);
-    }
     state.client_sources.clear();
-    if (state.listen_source) {
-      wl_event_source_remove(state.listen_source);
-      state.listen_source = nullptr;
-    }
+    state.listen_source.reset();
   }
 
   void shutdown_ipc(hierro::World& world, bool remove_display_listener = true) {
@@ -454,7 +447,10 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
             state->server.get()
           );
           if (source)
-            state->client_sources[fd] = source;
+            state->client_sources.insert_or_assign(
+              fd,
+              wlr::EventSource(source)
+            );
         });
         state->server->set_client_close_handler([&world](int fd) {
           auto* state = world.try_resource<IpcState>();
@@ -463,8 +459,6 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
           auto it = state->client_sources.find(fd);
           if (it == state->client_sources.end())
             return;
-          if (it->second)
-            wl_event_source_remove(it->second);
           state->client_sources.erase(it);
         });
         state->server->set_write_state_handler([&world](int fd, bool writable) {
@@ -476,18 +470,18 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
             return;
           auto mask = WL_EVENT_READABLE | (writable ? WL_EVENT_WRITABLE : 0);
           if (it->second)
-            wl_event_source_fd_update(it->second, mask);
+            wl_event_source_fd_update(it->second.get(), mask);
         });
 
         register_native_methods(*state->server, world);
 
-        state->listen_source = wl_event_loop_add_fd(
+        state->listen_source.reset(wl_event_loop_add_fd(
           loop,
           state->server->fd(),
           WL_EVENT_READABLE,
           handle_ipc_listen_event,
           raw_server
-        );
+        ));
         if (!state->listen_source)
           return hierro::ResourceExhausted("failed to register IPC listener");
 

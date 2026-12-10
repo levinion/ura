@@ -14,9 +14,8 @@
 #include "script/plugin.hpp"
 #include "core/app.hpp"
 #include "core/entity.hpp"
-#include "scene/animation_system.hpp"
+#include "scene/animator.hpp"
 #include "scene/components.hpp"
-#include "render/profiler.hpp"
 #include "scene/scene.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "view/layer_shell.hpp"
@@ -65,9 +64,7 @@ bool has_default_resources(hierro::World& world) {
   return world.has_resource<ura::RuntimeState>()
     && world.has_resource<ura::WaylandState>()
     && world.has_resource<ura::RenderState>()
-    && world.has_resource<ura::Scene>()
-    && world.has_resource<ura::AnimationSystem>()
-    && world.has_resource<ura::FrameProfiler>()
+    && world.has_resource<ura::Scene>() && world.has_resource<ura::Animator>()
     && world.has_resource<ura::FrozenSurfaceStore>()
     && world.has_resource<ura::SavedOutputConfigs>()
     && world.has_resource<ura::OutputProtocolState>()

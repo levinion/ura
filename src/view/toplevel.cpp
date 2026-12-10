@@ -1,7 +1,7 @@
 #include "view/protocols.hpp"
 #include "view/toplevel.hpp"
 #include <cmath>
-#include "scene/animation_system.hpp"
+#include "scene/animator.hpp"
 #include "scene/scene.hpp"
 #include "scene/components.hpp"
 #include "core/wlr_headers.hpp"
@@ -232,7 +232,7 @@ void Toplevel::destroy() {
   // Close animations are opt-in. A plugin requests one from the window-close
   // hook with ura.api.animate_window_close(); the request captured the final
   // committed content while it was still alive.
-  auto* animations = &this->world->resource<AnimationSystem>();
+  auto* animations = &this->world->resource<Animator>();
   auto close_target = this->pending_close_target;
   auto close_bounds = this->pending_close_bounds;
   auto close_options = this->pending_close_options;
@@ -388,7 +388,7 @@ void Toplevel::commit() {
     if (!waiting) {
       auto* animation =
         this->scene_model().try_get<WindowAnimation>(this->entity);
-      auto* animations = &this->world->resource<AnimationSystem>();
+      auto* animations = &this->world->resource<Animator>();
       if (animation && animation->running && animations) {
         auto now = AnimationClock::now();
         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -576,7 +576,7 @@ bool Toplevel::move(int x, int y, const AnimationOptions& options) {
       // move rule is animated, the resize transition must inherit its timing;
       // otherwise the commit would complete with a zero-duration snap.
       transition->inherit(options);
-    } else if (auto* animations = &this->world->resource<AnimationSystem>()) {
+    } else if (auto* animations = &this->world->resource<Animator>()) {
       animations->settle(this->entity);
       auto from = scene->node_bounds(this->entity);
       auto content = this->content();
@@ -666,7 +666,7 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
   if (!transition)
     transition = &scene->ensure_window_transition(this->entity);
 
-  auto* animations = &this->world->resource<AnimationSystem>();
+  auto* animations = &this->world->resource<Animator>();
   if (animations)
     animations->settle(this->entity);
 
@@ -735,7 +735,7 @@ void Toplevel::animate_opacity(float opacity, const AnimationOptions& options) {
     return;
   }
 
-  auto* animations = &this->world->resource<AnimationSystem>();
+  auto* animations = &this->world->resource<Animator>();
   if (!animations) {
     scene->set_opacity(this->entity, opacity_value);
     return;
@@ -761,7 +761,7 @@ void Toplevel::animate_open(
   float to_opacity,
   float to_rotation
 ) {
-  auto* animations = &this->world->resource<AnimationSystem>();
+  auto* animations = &this->world->resource<Animator>();
   auto* scene = &this->scene_model();
   if (!animations || !this->prepared || !this->visibility().visible)
     return;
@@ -891,7 +891,7 @@ void Toplevel::unmap() {
     transition->phase = WindowTransitionPhase::Idle;
     transition->generation++;
   }
-  if (auto* animations = &this->world->resource<AnimationSystem>())
+  if (auto* animations = &this->world->resource<Animator>())
     animations->cancel(this->entity);
 
   this->scene_model().set_visible(this->entity, false);
@@ -1097,7 +1097,7 @@ void Toplevel::start_window_animation(bool timed_out) {
   transition->phase = WindowTransitionPhase::Animating;
   this->cancel_transition_timer();
 
-  if (auto* animations = &this->world->resource<AnimationSystem>()) {
+  if (auto* animations = &this->world->resource<Animator>()) {
     animations->animate_from(
       this->entity,
       transition->from,
@@ -1108,24 +1108,17 @@ void Toplevel::start_window_animation(bool timed_out) {
 }
 
 void Toplevel::cancel_transition_timer() {
-  if (this->transition_timer < 0)
-    return;
-  if (this->world->resource<RuntimeState>().dispatcher)
-    this->world->resource<RuntimeState>().dispatcher->clear_timer(
-      this->transition_timer
-    );
-  this->transition_timer = -1;
+  this->transition_timer.disarm();
 }
 
 void Toplevel::schedule_transition_timeout(uint64_t generation) {
   this->cancel_transition_timer();
-  if (!this->world->resource<RuntimeState>().dispatcher)
+  auto* display = this->world->resource<WaylandState>().display;
+  if (!display)
     return;
-
-  this->transition_timer =
-    this->world->resource<RuntimeState>().dispatcher->set_timeout(
-      [this, generation]() {
-        this->transition_timer = -1;
+  auto* loop = wl_display_get_event_loop(display);
+  if (this->transition_timer.create(loop, [this, generation] {
+        this->transition_timer.reset();
         if (this->entity == entt::null)
           return;
         auto* transition =
@@ -1139,9 +1132,8 @@ void Toplevel::schedule_transition_timeout(uint64_t generation) {
         // Fall back to the last valid content geometry. This moves the window
         // without stretching stale content when a client never answers.
         this->start_window_animation(true);
-      },
-      std::chrono::milliseconds(250)
-    );
+      }))
+    this->transition_timer.arm(std::chrono::milliseconds(250));
 }
 
 void Toplevel::dismiss_popups() {

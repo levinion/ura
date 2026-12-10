@@ -5,7 +5,7 @@
 
 #include "core/entity.hpp"
 #include "scene/animation.hpp"
-#include "scene/animation_system.hpp"
+#include "scene/animator.hpp"
 #include "scene/components.hpp"
 #include "view/toplevel.hpp"
 #include "scene/components.hpp"
@@ -34,7 +34,7 @@ bool near(const ura::Rect<double>& lhs, const ura::Rect<double>& rhs) {
 struct Fixture {
   hierro::World world;
   ura::Scene scene { world };
-  ura::AnimationSystem animations { scene };
+  ura::Animator animations { scene };
   entt::entity entity { entt::null };
 
   Fixture() {

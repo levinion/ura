@@ -256,7 +256,7 @@ struct RenderPass {
   }
 
   static RenderPass* try_from(wlr_render_pass* base);
-  static RenderPass* begin(
+  static wlr_render_pass* begin(
     Renderer& renderer,
     wlr_buffer* buffer,
     const wlr_buffer_pass_options* options
@@ -318,7 +318,7 @@ struct Renderer {
   Renderer& operator=(const Renderer&) = delete;
 
   bool init(wlr_backend* backend);
-  RenderPass*
+  wlr_render_pass*
   begin_buffer_pass(wlr_buffer* buffer, const wlr_buffer_pass_options* options);
   Texture* create_texture_from_buffer(wlr_buffer* buffer);
   Buffer* get_or_create_buffer(wlr_buffer* buffer);
