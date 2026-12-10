@@ -8,6 +8,7 @@
 namespace ura {
 
 struct Tablet {
+  hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
   entt::entity entity = entt::null;
   wlr_tablet* handle = nullptr;

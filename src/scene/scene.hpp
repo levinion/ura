@@ -104,8 +104,6 @@ private:
   );
 };
 
-inline Scene& scene_resource() {
-  return application_world().resource<Scene>();
-}
-
 } // namespace ura
+
+#include "core/legacy_state.hpp"

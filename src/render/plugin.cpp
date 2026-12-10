@@ -376,8 +376,7 @@ namespace {
 
   int handle_output_retry(void* data) {
     auto* state = static_cast<OutputCompositorState*>(data);
-    auto* out =
-      application_world().registry().try_get<Output>(state->retry_entity);
+    auto* out = state->world->registry().try_get<Output>(state->retry_entity);
     if (out && out->handle && out->handle->enabled) {
       state->needs_render = true;
       wlr_output_schedule_frame(out->handle);
@@ -396,12 +395,13 @@ void schedule_output_retry(
   if (!out || !out->handle || !out->handle->enabled)
     return;
 
+  state.world = &world;
   state.retry_entity = entity;
   state.retry_failures = std::min<uint32_t>(state.retry_failures + 1, 5);
   auto delay = std::min<uint32_t>(16u << (state.retry_failures - 1), 250u);
 
   if (!state.retry_source) {
-    auto* display = wayland_state().display;
+    auto* display = world.resource<WaylandState>().display;
     if (!display) {
       wlr_output_schedule_frame(out->handle);
       return;

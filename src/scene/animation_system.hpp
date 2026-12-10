@@ -84,8 +84,6 @@ private:
   void finish_transition(entt::entity entity);
 };
 
-inline AnimationSystem& animation_system() {
-  return application_world().resource<AnimationSystem>();
-}
-
 } // namespace ura
+
+#include "core/legacy_state.hpp"

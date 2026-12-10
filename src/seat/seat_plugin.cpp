@@ -33,9 +33,12 @@ hierro::Status SeatPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = app.world().ensure_resource<SeatState>();
+  state.world = &app.world();
   app.world().ensure_resource<InputProtocolsState>();
-  app.world().ensure_resource<CursorState>();
-  app.world().ensure_resource<TextInputState>();
+  auto& cursor = app.world().ensure_resource<CursorState>();
+  cursor.world = &app.world();
+  auto& text_input = app.world().ensure_resource<TextInputState>();
+  text_input.world = &app.world();
   state.init();
 
   app

@@ -21,25 +21,42 @@
 
 namespace ura {
 
-void on_cursor_motion(wlr_pointer_motion_event* event);
-void on_cursor_motion_absolute(wlr_pointer_motion_absolute_event* event);
-void on_cursor_button(wlr_pointer_button_event* event);
-void on_cursor_axis(wlr_pointer_axis_event* event);
-void on_cursor_frame();
-void on_seat_request_cursor(wlr_seat_pointer_request_set_cursor_event* event);
-void on_seat_request_set_selection(wlr_seat_request_set_selection_event* event);
+void on_cursor_motion(hierro::World& world, wlr_pointer_motion_event* event);
+void on_cursor_motion_absolute(
+  hierro::World& world,
+  wlr_pointer_motion_absolute_event* event
+);
+void on_cursor_button(hierro::World& world, wlr_pointer_button_event* event);
+void on_cursor_axis(hierro::World& world, wlr_pointer_axis_event* event);
+void on_cursor_frame(hierro::World& world);
+void on_seat_request_cursor(
+  hierro::World& world,
+  wlr_seat_pointer_request_set_cursor_event* event
+);
+void on_seat_request_set_selection(
+  hierro::World& world,
+  wlr_seat_request_set_selection_event* event
+);
 void on_cursor_request_set_shape(
+  hierro::World& world,
   wlr_cursor_shape_manager_v1_request_set_shape_event* event
 );
 void on_seat_request_set_primary_selection(
+  hierro::World& world,
   wlr_seat_request_set_primary_selection_event* event
 );
-void on_seat_request_start_drag(wlr_seat_request_start_drag_event* event);
-void on_seat_start_drag();
+void on_seat_request_start_drag(
+  hierro::World& world,
+  wlr_seat_request_start_drag_event* event
+);
+void on_seat_start_drag(hierro::World& world);
 
 void CursorState::init() {
   auto cursor = wlr_cursor_create();
-  wlr_cursor_attach_output_layout(cursor, wayland_state().output_layout);
+  wlr_cursor_attach_output_layout(
+    cursor,
+    this->world->resource<WaylandState>().output_layout
+  );
   auto cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
   this->cursor = cursor;
   this->cursor_mgr = cursor_mgr;
@@ -47,30 +64,42 @@ void CursorState::init() {
   auto& signals = this->signals;
   signals.connect<wlr_pointer_motion_event>(
     &this->cursor->events.motion,
-    [](wlr_pointer_motion_event* event) { on_cursor_motion(event); }
+    [world = this->world](wlr_pointer_motion_event* event) {
+      on_cursor_motion(*world, event);
+    }
   );
   signals.connect<wlr_pointer_motion_absolute_event>(
     &this->cursor->events.motion_absolute,
-    [](wlr_pointer_motion_absolute_event* event) {
-      on_cursor_motion_absolute(event);
+    [world = this->world](wlr_pointer_motion_absolute_event* event) {
+      on_cursor_motion_absolute(*world, event);
     }
   );
   signals.connect<wlr_pointer_button_event>(
     &this->cursor->events.button,
-    [](wlr_pointer_button_event* event) { on_cursor_button(event); }
+    [world = this->world](wlr_pointer_button_event* event) {
+      on_cursor_button(*world, event);
+    }
   );
   signals.connect<wlr_pointer_axis_event>(
     &this->cursor->events.axis,
-    [](wlr_pointer_axis_event* event) { on_cursor_axis(event); }
-  );
-  signals.connect(&this->cursor->events.frame, [] { on_cursor_frame(); });
-  input_protocols_state().cursor_shape_manager =
-    wlr_cursor_shape_manager_v1_create(wayland_state().display, 1);
-  signals.connect<wlr_cursor_shape_manager_v1_request_set_shape_event>(
-    &input_protocols_state().cursor_shape_manager->events.request_set_shape,
-    [](wlr_cursor_shape_manager_v1_request_set_shape_event* event) {
-      on_cursor_request_set_shape(event);
+    [world = this->world](wlr_pointer_axis_event* event) {
+      on_cursor_axis(*world, event);
     }
+  );
+  signals.connect(&this->cursor->events.frame, [world = this->world] {
+    on_cursor_frame(*world);
+  });
+  this->world->resource<InputProtocolsState>().cursor_shape_manager =
+    wlr_cursor_shape_manager_v1_create(
+      this->world->resource<WaylandState>().display,
+      1
+    );
+  signals.connect<wlr_cursor_shape_manager_v1_request_set_shape_event>(
+    &this->world->resource<InputProtocolsState>()
+       .cursor_shape_manager->events.request_set_shape,
+    [world = this->world](
+      wlr_cursor_shape_manager_v1_request_set_shape_event* event
+    ) { on_cursor_request_set_shape(*world, event); }
   );
 }
 
@@ -89,11 +118,11 @@ void CursorState::relative_move(wlr_pointer_motion_event* event) {
     event->unaccel_dy
   );
 
-  seat_state().notify_idle_activity();
+  this->world->resource<SeatState>().notify_idle_activity();
 }
 
 void CursorState::absolute_move(wlr_pointer_motion_absolute_event* event) {
-  seat_state().notify_idle_activity();
+  this->world->resource<SeatState>().notify_idle_activity();
   wlr_cursor_warp_absolute(
     this->cursor,
     &event->pointer->base,
@@ -124,7 +153,7 @@ void CursorState::set_xcursor(std::string name) {
   this->visible = true;
   this->idle_hidden = false;
   if (!was_visible)
-    request_all_output_frames(application_world(), true);
+    request_all_output_frames(*this->world, true);
 }
 
 void CursorState::set_visible(bool flag, bool from_idle) {
@@ -146,7 +175,7 @@ void CursorState::set_visible(bool flag, bool from_idle) {
   if (!flag)
     wlr_cursor_unset_image(this->cursor);
   this->visible = flag;
-  request_all_output_frames(application_world(), true);
+  request_all_output_frames(*this->world, true);
 }
 
 void CursorState::notify_activity() {
@@ -164,17 +193,20 @@ void CursorState::process_motion(
   double dx_unaccel,
   double dy_unaccel
 ) {
-  auto seat = seat_state().seat;
+  auto seat = this->world->resource<SeatState>().seat;
 
   // get foreground surface
-  auto client = Client::foreground(application_world());
+  auto client = Client::foreground(*this->world);
   auto surface = client ? client.value().surface : nullptr;
 
   // send enter if move to another surface
-  if (surface != seat_state().seat->pointer_state.focused_surface) {
+  if (
+    surface
+    != this->world->resource<SeatState>().seat->pointer_state.focused_surface
+  ) {
     if (!surface) {
       wlr_seat_pointer_notify_clear_focus(seat);
-      cursor_state().set_xcursor("left_ptr");
+      this->world->resource<CursorState>().set_xcursor("left_ptr");
     } else
       wlr_seat_pointer_notify_enter(
         seat,
@@ -193,8 +225,8 @@ void CursorState::process_motion(
     );
 
     wlr_relative_pointer_manager_v1_send_relative_motion(
-      input_protocols_state().relative_pointer_manager,
-      seat_state().seat,
+      this->world->resource<InputProtocolsState>().relative_pointer_manager,
+      this->world->resource<SeatState>().seat,
       static_cast<uint64_t>(time_msec) * 1000,
       dx,
       dy,
@@ -203,37 +235,48 @@ void CursorState::process_motion(
     );
   }
 
-  if (surface == seat_state().seat->keyboard_state.focused_surface)
+  if (
+    surface
+    == this->world->resource<SeatState>().seat->keyboard_state.focused_surface
+  )
     return;
 
-  auto focus_follow_mouse =
-    lua_state().lua->get_option<bool>("focus_follow_mouse").value_or(true);
+  auto focus_follow_mouse = this->world->resource<LuaState>()
+                              .lua->get_option<bool>("focus_follow_mouse")
+                              .value_or(true);
 
   // focus if move to another surface
   if (focus_follow_mouse) {
     auto callback = [=]() {
-      auto client = Client::foreground(application_world());
+      auto client = Client::foreground(*this->world);
       auto surface = client ? client.value().surface : nullptr;
-      if (surface == seat_state().seat->keyboard_state.focused_surface)
+      if (
+        surface
+        == this->world->resource<SeatState>()
+             .seat->keyboard_state.focused_surface
+      )
         return;
       if (!surface) {
         if (
-          lua_state().lua->get_option<bool>("unfocus_on_leave").value_or(false)
+          this->world->resource<LuaState>()
+            .lua->get_option<bool>("unfocus_on_leave")
+            .value_or(false)
         )
-          seat_state().unfocus();
+          this->world->resource<SeatState>().unfocus();
       } else {
-        seat_state().focus(client.value());
+        this->world->resource<SeatState>().focus(client.value());
       }
     };
 
-    auto delay =
-      lua_state().lua->get_option<int64_t>("focus_delay").value_or(5);
+    auto delay = this->world->resource<LuaState>()
+                   .lua->get_option<int64_t>("focus_delay")
+                   .value_or(5);
     if (delay <= 0) {
       callback();
     } else {
       static auto timer = -1;
-      runtime_state().dispatcher->clear_timer(timer);
-      timer = runtime_state().dispatcher->set_timeout(
+      this->world->resource<RuntimeState>().dispatcher->clear_timer(timer);
+      timer = this->world->resource<RuntimeState>().dispatcher->set_timeout(
         [=]() {
           // the timeout removes itself from the dispatcher when it fires,
           // leaving `timer` with a stale fd; reset it so the next
@@ -249,10 +292,10 @@ void CursorState::process_motion(
 }
 
 void CursorState::process_button(wlr_pointer_button_event* event) {
-  if (seat_state().locked)
+  if (this->world->resource<SeatState>().locked)
     return;
 
-  auto modifiers = seat_state().get_modifiers();
+  auto modifiers = this->world->resource<SeatState>().get_modifiers();
   auto id = util::construct_keybinding_id(
     modifiers,
     util::KeybindingDeviceType::Mouse | event->button
@@ -265,8 +308,8 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
     event->state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released"
   );
 
-  auto results =
-    lua_state().lua->emit_hook<std::vector<bool>>("mouse-key", args);
+  auto results = this->world->resource<LuaState>()
+                   .lua->emit_hook<std::vector<bool>>("mouse-key", args);
   if (
     results
     && std::find(results->begin(), results->end(), false) != results->end()
@@ -274,38 +317,39 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
     return;
 
   if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    if (lua_state().lua->emit_keybinding(id))
+    if (this->world->resource<LuaState>().lua->emit_keybinding(id))
       return;
   } else if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
     // ignore release event
-    if (lua_state().lua->contains_keybinding(id))
+    if (this->world->resource<LuaState>().lua->contains_keybinding(id))
       return;
   }
 
   // notify focused client with button pressed event
   wlr_seat_pointer_notify_button(
-    seat_state().seat,
+    this->world->resource<SeatState>().seat,
     event->time_msec,
     event->button,
     event->state
   );
 
   // focus pressed toplevel if focus_follow_mouse is not enabled
-  auto focus_follow_mouse =
-    lua_state().lua->get_option<bool>("focus_follow_mouse").value_or(true);
+  auto focus_follow_mouse = this->world->resource<LuaState>()
+                              .lua->get_option<bool>("focus_follow_mouse")
+                              .value_or(true);
   // only works when focus_follow_mouse is disabled
   if (!focus_follow_mouse && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    auto client = Client::foreground(application_world());
+    auto client = Client::foreground(*this->world);
     // unfocus if there's no surface under cursor
     if ((!client || !client.value().surface)) {
-      seat_state().unfocus();
+      this->world->resource<SeatState>().unfocus();
     } else {
       // focus the client under cursor
-      seat_state().focus(client.value());
+      this->world->resource<SeatState>().focus(client.value());
     }
   }
 
-  seat_state().notify_idle_activity();
+  this->world->resource<SeatState>().notify_idle_activity();
 }
 
 void CursorState::destroy() {
@@ -331,7 +375,7 @@ void CursorState::attach_device(wlr_input_device* device) {
 }
 
 void CursorState::process_axis(wlr_pointer_axis_event* event) {
-  if (seat_state().locked)
+  if (this->world->resource<SeatState>().locked)
     return;
 
   uint32_t keycode = 0;
@@ -350,7 +394,7 @@ void CursorState::process_axis(wlr_pointer_axis_event* event) {
   }
 
   if (keycode != 0) {
-    auto modifiers = seat_state().get_modifiers();
+    auto modifiers = this->world->resource<SeatState>().get_modifiers();
     auto id = util::construct_keybinding_id(
       modifiers,
       util::KeybindingDeviceType::Mouse | keycode
@@ -358,21 +402,21 @@ void CursorState::process_axis(wlr_pointer_axis_event* event) {
 
     auto args = flexible::create_table();
     args.set("id", id);
-    auto results =
-      lua_state().lua->emit_hook<std::vector<bool>>("mouse-axis", args);
+    auto results = this->world->resource<LuaState>()
+                     .lua->emit_hook<std::vector<bool>>("mouse-axis", args);
     if (
       results
       && std::find(results->begin(), results->end(), false) != results->end()
     )
       return;
 
-    if (lua_state().lua->emit_keybinding(id)) {
+    if (this->world->resource<LuaState>().lua->emit_keybinding(id)) {
       return;
     }
   }
 
   wlr_seat_pointer_notify_axis(
-    seat_state().seat,
+    this->world->resource<SeatState>().seat,
     event->time_msec,
     event->orientation,
     event->delta,
@@ -380,7 +424,7 @@ void CursorState::process_axis(wlr_pointer_axis_event* event) {
     event->source,
     event->relative_direction
   );
-  seat_state().notify_idle_activity();
+  this->world->resource<SeatState>().notify_idle_activity();
 } // namespace ura
 
 std::string CursorState::get_theme() {
@@ -437,78 +481,100 @@ namespace cursor {
 namespace ura {
 
 // callback when cursor moves
-void on_cursor_motion(wlr_pointer_motion_event* event) {
-  cursor_state().relative_move(event);
+void on_cursor_motion(hierro::World& world, wlr_pointer_motion_event* event) {
+  world.resource<CursorState>().relative_move(event);
 }
 
 // callback on cursor moves absolutely
-void on_cursor_motion_absolute(wlr_pointer_motion_absolute_event* event) {
-  cursor_state().absolute_move(event);
+void on_cursor_motion_absolute(
+  hierro::World& world,
+  wlr_pointer_motion_absolute_event* event
+) {
+  world.resource<CursorState>().absolute_move(event);
 }
 
 // this sends the click/press event
-void on_cursor_button(wlr_pointer_button_event* event) {
-  cursor_state().process_button(event);
+void on_cursor_button(hierro::World& world, wlr_pointer_button_event* event) {
+  world.resource<CursorState>().process_button(event);
 }
 
 // cursor scroll event
-void on_cursor_axis(wlr_pointer_axis_event* event) {
-  cursor_state().process_axis(event);
+void on_cursor_axis(hierro::World& world, wlr_pointer_axis_event* event) {
+  world.resource<CursorState>().process_axis(event);
 }
 
-void on_cursor_frame() {
-  wlr_seat_pointer_notify_frame(seat_state().seat);
+void on_cursor_frame(hierro::World& world) {
+  wlr_seat_pointer_notify_frame(world.resource<SeatState>().seat);
 }
 
 // prefer using cursor_shape_v1 to set cursor, this only used to hide or show the cursor
-void on_seat_request_cursor(wlr_seat_pointer_request_set_cursor_event* event) {
-  auto focused_client = seat_state().seat->pointer_state.focused_client;
+void on_seat_request_cursor(
+  hierro::World& world,
+  wlr_seat_pointer_request_set_cursor_event* event
+) {
+  auto focused_client =
+    world.resource<SeatState>().seat->pointer_state.focused_client;
   if (focused_client == event->seat_client) {
     if (event->surface)
-      cursor_state().set_xcursor("left_ptr");
+      world.resource<CursorState>().set_xcursor("left_ptr");
     else
-      cursor_state().set_visible(false);
+      world.resource<CursorState>().set_visible(false);
   }
 }
 
 void on_seat_request_set_selection(
+  hierro::World& world,
   wlr_seat_request_set_selection_event* event
 ) {
-  wlr_seat_set_selection(seat_state().seat, event->source, event->serial);
-}
-
-void on_seat_request_set_primary_selection(
-  wlr_seat_request_set_primary_selection_event* event
-) {
-  wlr_seat_set_primary_selection(
-    seat_state().seat,
+  wlr_seat_set_selection(
+    world.resource<SeatState>().seat,
     event->source,
     event->serial
   );
 }
 
-void on_seat_request_start_drag(wlr_seat_request_start_drag_event* event) {
+void on_seat_request_set_primary_selection(
+  hierro::World& world,
+  wlr_seat_request_set_primary_selection_event* event
+) {
+  wlr_seat_set_primary_selection(
+    world.resource<SeatState>().seat,
+    event->source,
+    event->serial
+  );
+}
+
+void on_seat_request_start_drag(
+  hierro::World& world,
+  wlr_seat_request_start_drag_event* event
+) {
   if (
     wlr_seat_validate_pointer_grab_serial(
-      seat_state().seat,
+      world.resource<SeatState>().seat,
       event->origin,
       event->serial
     )
   )
-    wlr_seat_start_pointer_drag(seat_state().seat, event->drag, event->serial);
+    wlr_seat_start_pointer_drag(
+      world.resource<SeatState>().seat,
+      event->drag,
+      event->serial
+    );
   else
     wlr_data_source_destroy(event->drag->source);
 }
 
-void on_seat_start_drag() {}
+void on_seat_start_drag(hierro::World& world) {}
 
 void on_cursor_request_set_shape(
+  hierro::World& world,
   wlr_cursor_shape_manager_v1_request_set_shape_event* event
 ) {
-  auto focused_client = seat_state().seat->pointer_state.focused_client;
+  auto focused_client =
+    world.resource<SeatState>().seat->pointer_state.focused_client;
   if (focused_client == event->seat_client) {
     auto cursor_shape_name = wlr_cursor_shape_v1_name(event->shape);
-    cursor_state().set_xcursor(cursor_shape_name);
+    world.resource<CursorState>().set_xcursor(cursor_shape_name);
   }
 }
 

@@ -68,8 +68,8 @@ void ura_ipc_destroy(ura_ipc* ipc) {
   delete ipc;
 }
 
-void on_ura_ipc_request(ura_ipc_request_event* event) {
-  auto result = lua_state().lua->execute(event->script);
+void on_ura_ipc_request(hierro::World& world, ura_ipc_request_event* event) {
+  auto result = world.resource<LuaState>().lua->execute(event->script);
   if (result) {
     ura_ipc_send_reply(event->resource, 0, result.value().c_str());
   } else {

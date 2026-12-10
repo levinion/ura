@@ -22,8 +22,6 @@ struct RenderState {
   wlr_allocator* allocator = nullptr;
 };
 
-inline RenderState& render_state() {
-  return application_world().resource<RenderState>();
-}
-
 } // namespace ura
+
+#include "core/legacy_state.hpp"

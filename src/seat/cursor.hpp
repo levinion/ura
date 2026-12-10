@@ -12,6 +12,7 @@
 namespace ura {
 
 struct CursorState {
+  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   wlr_cursor* cursor = nullptr;
   wlr_xcursor_manager* cursor_mgr = nullptr;
@@ -57,8 +58,6 @@ namespace cursor {
   std::pair<double, double> position(hierro::World& world);
 } // namespace cursor
 
-inline CursorState& cursor_state() {
-  return application_world().resource<CursorState>();
-}
-
 } // namespace ura
+
+#include "core/legacy_state.hpp"

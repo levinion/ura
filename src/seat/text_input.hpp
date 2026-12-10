@@ -13,6 +13,7 @@
 namespace ura {
 
 struct InputMethodPopup {
+  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   wlr_input_popup_surface_v2* popup_surface = nullptr;
   entt::entity parent = entt::null;
@@ -21,6 +22,7 @@ struct InputMethodPopup {
 };
 
 struct TextInputState {
+  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   std::unordered_map<wlr_text_input_v3*, wlr::SignalGroup> text_input_signals;
   wlr::SignalGroup input_method_signals;
@@ -43,8 +45,6 @@ namespace text_input {
   void send_state(hierro::World& world, wlr_text_input_v3* text_input);
 } // namespace text_input
 
-inline TextInputState& text_input_state() {
-  return application_world().resource<TextInputState>();
-}
-
 } // namespace ura
+
+#include "core/legacy_state.hpp"

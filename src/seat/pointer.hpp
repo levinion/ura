@@ -13,6 +13,7 @@ struct libinput_device;
 namespace ura {
 
 struct Pointer {
+  hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
   entt::entity entity = entt::null;
   wlr_pointer* handle = nullptr;

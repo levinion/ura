@@ -24,7 +24,10 @@ struct ura_ipc {
 
 ura_ipc* ura_ipc_create(wl_display* display);
 void ura_ipc_destroy(ura_ipc* ipc);
-void on_ura_ipc_request(struct ura_ipc_request_event* event);
+void on_ura_ipc_request(
+  hierro::World& world,
+  struct ura_ipc_request_event* event
+);
 } // namespace ura
 
 namespace ura {

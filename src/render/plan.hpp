@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <entt/entt.hpp>
+#include <hierro/core/world.hpp>
 
 #include "util/rect.hpp"
 #include <wayland-server-core.h>
@@ -181,6 +182,7 @@ struct PreviousRect {
 // Per-output compositor state. It lives on the Output entity so despawn and
 // teardown cannot leave cached plans, damage history or retry timers behind.
 struct OutputCompositorState {
+  hierro::World* world = nullptr;
   bool needs_render = false;
   bool damage_dirty = true;
   bool scene_dirty = true;

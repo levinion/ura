@@ -16,9 +16,13 @@
 
 namespace ura {
 
-void on_keyboard_modifiers(entt::entity entity);
-void on_keyboard_key(entt::entity entity, wlr_keyboard_key_event* event);
-void on_keyboard_destroy(entt::entity entity);
+void on_keyboard_modifiers(hierro::World& world, entt::entity entity);
+void on_keyboard_key(
+  hierro::World& world,
+  entt::entity entity,
+  wlr_keyboard_key_event* event
+);
+void on_keyboard_destroy(hierro::World& world, entt::entity entity);
 
 void Keyboard::set_repeat(int rate, int delay) {
   wlr_keyboard_set_repeat_info(this->handle, rate, delay);
@@ -40,28 +44,32 @@ void Keyboard::init(wlr_input_device* device) {
   wlr_keyboard_set_repeat_info(keyboard, 40, 300);
   // register callbacks
   auto entity = this->entity;
-  this->listeners.connect(&keyboard->events.modifiers, [entity] {
-    on_keyboard_modifiers(entity);
-  });
+  this->listeners.connect(
+    &keyboard->events.modifiers,
+    [entity, world = this->world] { on_keyboard_modifiers(*world, entity); }
+  );
   this->listeners.connect<wlr_keyboard_key_event>(
     &keyboard->events.key,
-    [entity](wlr_keyboard_key_event* event) { on_keyboard_key(entity, event); }
+    [entity, world = this->world](wlr_keyboard_key_event* event) {
+      on_keyboard_key(*world, entity, event);
+    }
   );
-  this->listeners.connect(&device->events.destroy, [entity] {
-    on_keyboard_destroy(entity);
-  });
+  this->listeners.connect(
+    &device->events.destroy,
+    [entity, world = this->world] { on_keyboard_destroy(*world, entity); }
+  );
   // attach this keyboard to seat
-  wlr_seat_set_keyboard(seat_state().seat, keyboard);
+  wlr_seat_set_keyboard(this->world->resource<SeatState>().seat, keyboard);
 }
 
 void Keyboard::process_modifiers() {
   // disable virtual keyboard if seat is locked
-  if (seat_state().locked && this->virt)
+  if (this->world->resource<SeatState>().locked && this->virt)
     return;
 
-  seat_state().notify_idle_activity();
+  this->world->resource<SeatState>().notify_idle_activity();
 
-  if (!seat_state().locked) {
+  if (!this->world->resource<SeatState>().locked) {
     // send modifier to im grab
     auto kb_grab = this->get_im_grab();
     if (kb_grab) {
@@ -74,19 +82,19 @@ void Keyboard::process_modifiers() {
     }
   }
   // send modifier to client
-  wlr_seat_set_keyboard(seat_state().seat, this->handle);
+  wlr_seat_set_keyboard(this->world->resource<SeatState>().seat, this->handle);
   wlr_seat_keyboard_notify_modifiers(
-    seat_state().seat,
+    this->world->resource<SeatState>().seat,
     &this->handle->modifiers
   );
 }
 
 void Keyboard::process_key(wlr_keyboard_key_event* event) {
   // ignore virtual keyboard events if seat is locked
-  if (seat_state().locked && this->virt)
+  if (this->world->resource<SeatState>().locked && this->virt)
     return;
 
-  seat_state().notify_idle_activity();
+  this->world->resource<SeatState>().notify_idle_activity();
 
   // order: tty > keybinding > input_method > client
   // if seat is locked: tty > client
@@ -94,7 +102,7 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
   // switch tty
   uint32_t keycode = event->keycode + 8; // xkeycode = libinput keycode + 8
   auto sym = xkb_state_key_get_one_sym(this->handle->xkb_state, keycode);
-  auto modifiers = seat_state().get_modifiers();
+  auto modifiers = this->world->resource<SeatState>().get_modifiers();
   auto id = util::construct_keybinding_id(modifiers, sym);
 
   // With Shift held, xkb reports the shifted keysym (e.g. "#" for Shift+3 on
@@ -125,8 +133,8 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
     "state",
     event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? "pressed" : "released"
   );
-  auto results =
-    lua_state().lua->emit_hook<std::vector<bool>>("keyboard-key", args);
+  auto results = this->world->resource<LuaState>()
+                   .lua->emit_hook<std::vector<bool>>("keyboard-key", args);
   if (
     results
     && std::find(results->begin(), results->end(), false) != results->end()
@@ -135,30 +143,33 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
 
   if (
     event->state == WL_KEYBOARD_KEY_STATE_PRESSED
-    && !seat_state().keyboard_shortcuts_inhibited
+    && !this->world->resource<SeatState>().keyboard_shortcuts_inhibited
   ) {
     if (sym >= XKB_KEY_XF86Switch_VT_1 && sym <= XKB_KEY_XF86Switch_VT_12) {
       auto vt = sym - XKB_KEY_XF86Switch_VT_1 + 1;
-      wlr_session_change_vt(wayland_state().session, vt);
+      wlr_session_change_vt(this->world->resource<WaylandState>().session, vt);
       return;
     }
   }
 
-  if (!seat_state().locked) {
-    if (!seat_state().keyboard_shortcuts_inhibited) {
+  if (!this->world->resource<SeatState>().locked) {
+    if (!this->world->resource<SeatState>().keyboard_shortcuts_inhibited) {
       // exec keybinding
       if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-        if (lua_state().lua->emit_keybinding(id))
+        if (this->world->resource<LuaState>().lua->emit_keybinding(id))
           return;
         if (
-          unshifted_id != id && lua_state().lua->emit_keybinding(unshifted_id)
+          unshifted_id != id
+          && this->world->resource<LuaState>().lua->emit_keybinding(
+            unshifted_id
+          )
         )
           return;
       } else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
         // ignore release event in codition
         if (
-          lua_state().lua->contains_keybinding(id)
-          || (unshifted_id != id && lua_state().lua->contains_keybinding(unshifted_id))
+          this->world->resource<LuaState>().lua->contains_keybinding(id)
+          || (unshifted_id != id && this->world->resource<LuaState>().lua->contains_keybinding(unshifted_id))
         )
           return;
       }
@@ -179,9 +190,9 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
   }
 
   // notify client
-  wlr_seat_set_keyboard(seat_state().seat, this->handle);
+  wlr_seat_set_keyboard(this->world->resource<SeatState>().seat, this->handle);
   wlr_seat_keyboard_notify_key(
-    seat_state().seat,
+    this->world->resource<SeatState>().seat,
     event->time_msec,
     event->keycode,
     event->state
@@ -189,7 +200,7 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
 }
 
 wlr_input_method_keyboard_grab_v2* Keyboard::get_im_grab() {
-  auto input_method = text_input_state().input_method;
+  auto input_method = this->world->resource<TextInputState>().input_method;
   auto virtual_keyboard =
     wlr_input_device_get_virtual_keyboard(&this->handle->base);
   if (!input_method || !input_method->keyboard_grab || (virtual_keyboard &&
@@ -237,48 +248,54 @@ namespace keyboard {
 
 namespace ura {
 
-void on_keyboard_modifiers(entt::entity entity) {
-  if (
-    auto* keyboard = (application_world()).registry().try_get<Keyboard>(entity)
-  )
+void on_keyboard_modifiers(hierro::World& world, entt::entity entity) {
+  if (auto* keyboard = (world).registry().try_get<Keyboard>(entity))
     keyboard->process_modifiers();
 }
 
-void on_keyboard_key(entt::entity entity, wlr_keyboard_key_event* event) {
-  auto* keyboard = (application_world()).registry().try_get<Keyboard>(entity);
+void on_keyboard_key(
+  hierro::World& world,
+  entt::entity entity,
+  wlr_keyboard_key_event* event
+) {
+  auto* keyboard = (world).registry().try_get<Keyboard>(entity);
   if (keyboard)
     keyboard->process_key(event);
 }
 
-void on_keyboard_destroy(entt::entity entity) {
-  if (
-    auto* keyboard = (application_world()).registry().try_get<Keyboard>(entity)
-  )
+void on_keyboard_destroy(hierro::World& world, entt::entity entity) {
+  if (auto* keyboard = (world).registry().try_get<Keyboard>(entity))
     keyboard->listeners = wlr::SignalGroup {};
-  destroy_entity(application_world(), entity);
-  seat_state().update_capability();
+  destroy_entity(world, entity);
+  world.resource<SeatState>().update_capability();
 }
 
-void on_new_virtual_keyboard(wlr_virtual_keyboard_v1* virtual_keyboard) {
+void on_new_virtual_keyboard(
+  hierro::World& world,
+  wlr_virtual_keyboard_v1* virtual_keyboard
+) {
   auto device = &virtual_keyboard->keyboard.base;
-  auto entity = spawn_lua_entity(application_world());
-  auto& keyboard = (application_world()).registry().emplace<Keyboard>(entity);
+  auto entity = spawn_lua_entity(world);
+  auto& keyboard = (world).registry().emplace<Keyboard>(entity);
   keyboard.entity = entity;
   keyboard.virt = true;
+  keyboard.world = &world;
   keyboard.init(device);
 }
 
 void on_new_keyboard_shortcuts_inhibitor(
+  hierro::World& world,
   wlr_keyboard_shortcuts_inhibitor_v1* inhibitor
 ) {
-  auto& signals = input_protocols_state().shortcuts_inhibitors[inhibitor];
-  signals.connect(&inhibitor->events.destroy, [inhibitor] {
+  auto& signals =
+    world.resource<InputProtocolsState>().shortcuts_inhibitors[inhibitor];
+  signals.connect(&inhibitor->events.destroy, [&world, inhibitor] {
     wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
-    seat_state().keyboard_shortcuts_inhibited = false;
-    input_protocols_state().shortcuts_inhibitors.erase(inhibitor);
+    world.resource<SeatState>().keyboard_shortcuts_inhibited = false;
+    world.resource<InputProtocolsState>().shortcuts_inhibitors.erase(inhibitor);
   });
   wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
-  seat_state().keyboard_shortcuts_inhibited = true;
+  world.resource<SeatState>().keyboard_shortcuts_inhibited = true;
 }
 
 } // namespace ura

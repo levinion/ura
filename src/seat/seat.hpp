@@ -19,6 +19,7 @@ class Client;
 struct Toplevel;
 
 struct SeatState {
+  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   std::unordered_map<wlr_idle_inhibitor_v1*, wlr::SignalGroup> idle_inhibitors;
   wlr_seat* seat = nullptr;
@@ -69,10 +70,6 @@ private:
   void on_idle_stage(const std::string& name);
 };
 
-inline SeatState& seat_state() {
-  return application_world().resource<SeatState>();
-}
-
 namespace seat {
   void init(hierro::World& world);
   void focus_toplevel(hierro::World& world, entt::entity toplevel);
@@ -88,3 +85,5 @@ namespace seat {
 } // namespace seat
 
 } // namespace ura
+
+#include "core/legacy_state.hpp"

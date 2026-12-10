@@ -24,7 +24,7 @@ namespace ura {
 void extract_render_scene(hierro::World& world, FrameScene& out) {
   (void)world;
   RenderSceneExtractor extractor;
-  extractor.build(out);
+  extractor.build(world, out);
 }
 
 namespace {
@@ -137,11 +137,12 @@ void RenderSceneExtractor::emit_toplevel_borders(
 }
 
 void RenderSceneExtractor::emit_toplevel(
+  hierro::World& world,
   FrameScene& out,
   const Scene& scene,
   entt::entity entity
 ) {
-  auto* toplevel = (application_world()).registry().try_get<Toplevel>(entity);
+  auto* toplevel = world.registry().try_get<Toplevel>(entity);
   if (!toplevel || !toplevel->mapped())
     return;
 
@@ -182,7 +183,7 @@ void RenderSceneExtractor::emit_toplevel(
   );
 
   // Input method popups sit above the regular xdg surface tree.
-  for (auto* popup : text_input_state().popups) {
+  for (auto* popup : world.resource<TextInputState>().popups) {
     if (popup->parent != toplevel->entity)
       continue;
     auto* surface = popup->popup_surface->surface;
@@ -210,12 +211,12 @@ void RenderSceneExtractor::emit_toplevel(
 }
 
 void RenderSceneExtractor::emit_layer_shell(
+  hierro::World& world,
   FrameScene& out,
   const Scene& scene,
   entt::entity entity
 ) {
-  auto* layer_shell =
-    (application_world()).registry().try_get<LayerShell>(entity);
+  auto* layer_shell = world.registry().try_get<LayerShell>(entity);
   if (!layer_shell || !layer_shell->surface || !layer_shell->surface->surface)
     return;
   if (!layer_shell->surface->surface->mapped)
@@ -254,12 +255,12 @@ void RenderSceneExtractor::emit_layer_shell(
 }
 
 void RenderSceneExtractor::emit_session_lock(
+  hierro::World& world,
   FrameScene& out,
   const Scene& scene,
   entt::entity entity
 ) {
-  auto* session_lock =
-    (application_world()).registry().try_get<SessionLockSurface>(entity);
+  auto* session_lock = world.registry().try_get<SessionLockSurface>(entity);
   if (
     !session_lock || session_lock->output == entt::null
     || !session_lock->surface || !session_lock->surface->surface->mapped
@@ -279,8 +280,7 @@ void RenderSceneExtractor::emit_session_lock(
     collect_surface_cb,
     &context
   );
-  auto* output =
-    (application_world()).registry().try_get<Output>(session_lock->output);
+  auto* output = world.registry().try_get<Output>(session_lock->output);
   for (std::size_t i = previous_size; i < out.surfaces.size(); ++i) {
     out.surfaces[i].output_name = output ? output->name : std::string_view {};
     out.surfaces[i].lock_surface = true;
@@ -289,12 +289,14 @@ void RenderSceneExtractor::emit_session_lock(
 }
 
 void RenderSceneExtractor::emit_frozen(
+  hierro::World& world,
   FrameScene& out,
   const Scene& scene,
   entt::entity entity,
   uint64_t resource_id
 ) {
-  auto* resource = frozen_surface_store().render_target(resource_id);
+  auto* resource =
+    world.resource<FrozenSurfaceStore>().render_target(resource_id);
   if (!resource)
     return;
 
@@ -351,6 +353,7 @@ void RenderSceneExtractor::emit_frozen(
 }
 
 void RenderSceneExtractor::emit_entity(
+  hierro::World& world,
   FrameScene& out,
   const Scene& scene,
   entt::entity entity,
@@ -358,24 +361,24 @@ void RenderSceneExtractor::emit_entity(
 ) {
   auto* target = scene.try_get<RenderTarget>(entity);
   if (target && target->resource != 0) {
-    emit_frozen(out, scene, entity, target->resource);
+    emit_frozen(world, out, scene, entity, target->resource);
     return;
   }
 
   if (role == SceneRole::Toplevel)
-    emit_toplevel(out, scene, entity);
+    emit_toplevel(world, out, scene, entity);
   else if (role == SceneRole::LayerShell)
-    emit_layer_shell(out, scene, entity);
+    emit_layer_shell(world, out, scene, entity);
   else if (role == SceneRole::SessionLock)
-    emit_session_lock(out, scene, entity);
+    emit_session_lock(world, out, scene, entity);
 }
 
-void RenderSceneExtractor::build(FrameScene& out) {
+void RenderSceneExtractor::build(hierro::World& world, FrameScene& out) {
   out.clear();
 
-  out.locked = seat_state().locked;
+  out.locked = world.resource<SeatState>().locked;
 
-  auto* scene = application_world().try_resource<Scene>();
+  auto* scene = world.try_resource<Scene>();
   if (!scene)
     return;
   auto& order = scene->ordered_entities();
@@ -394,7 +397,7 @@ void RenderSceneExtractor::build(FrameScene& out) {
     if (!visibility || !visibility->visible || visibility->occluded)
       continue;
     ++out.items;
-    emit_entity(out, *scene, entity, role);
+    emit_entity(world, out, *scene, entity, role);
   }
 }
 

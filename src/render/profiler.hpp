@@ -68,8 +68,6 @@ private:
   void reset();
 };
 
-inline FrameProfiler& frame_profiler() {
-  return application_world().resource<FrameProfiler>();
-}
-
 } // namespace ura
+
+#include "core/legacy_state.hpp"

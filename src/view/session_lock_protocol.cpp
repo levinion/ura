@@ -10,7 +10,10 @@
 namespace ura {
 
 void on_new_session_lock(wlr_session_lock_v1* lock);
-void on_new_idle_inhibitor(wlr_idle_inhibitor_v1* inhibitor);
+void on_new_idle_inhibitor(
+  hierro::World& world,
+  wlr_idle_inhibitor_v1* inhibitor
+);
 
 std::string_view SessionLockPlugin::name() const {
   return "ura_protocol_session_lock";
@@ -40,7 +43,9 @@ hierro::Status SessionLockPlugin::build(hierro::App& app) {
   state.idle_inhibit_manager = wlr_idle_inhibit_v1_create(wayland->display);
   state.signals.connect<wlr_idle_inhibitor_v1>(
     &state.idle_inhibit_manager->events.new_inhibitor,
-    [](wlr_idle_inhibitor_v1* inhibitor) { on_new_idle_inhibitor(inhibitor); }
+    [&world = app.world()](wlr_idle_inhibitor_v1* inhibitor) {
+      on_new_idle_inhibitor(world, inhibitor);
+    }
   );
 
   app

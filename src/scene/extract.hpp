@@ -18,7 +18,7 @@ void extract_render_scene(hierro::World& world, FrameScene& out);
 
 class RenderSceneExtractor {
 public:
-  void build(FrameScene& out);
+  void build(hierro::World& world, FrameScene& out);
 
 private:
   struct EmitContext {
@@ -41,22 +41,37 @@ private:
   static void
   collect_surface_cb(wlr_surface* surface, int sx, int sy, void* data);
   void emit_entity(
+    hierro::World& world,
     FrameScene& out,
     const Scene& scene,
     entt::entity entity,
     SceneRole role
   );
-  void emit_toplevel(FrameScene& out, const Scene& scene, entt::entity entity);
+  void emit_toplevel(
+    hierro::World& world,
+    FrameScene& out,
+    const Scene& scene,
+    entt::entity entity
+  );
   void emit_toplevel_borders(
     FrameScene& out,
     const Toplevel& toplevel,
     const SceneNode& node
   );
-  void
-  emit_layer_shell(FrameScene& out, const Scene& scene, entt::entity entity);
-  void
-  emit_session_lock(FrameScene& out, const Scene& scene, entt::entity entity);
+  void emit_layer_shell(
+    hierro::World& world,
+    FrameScene& out,
+    const Scene& scene,
+    entt::entity entity
+  );
+  void emit_session_lock(
+    hierro::World& world,
+    FrameScene& out,
+    const Scene& scene,
+    entt::entity entity
+  );
   void emit_frozen(
+    hierro::World& world,
     FrameScene& out,
     const Scene& scene,
     entt::entity entity,

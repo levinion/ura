@@ -8,6 +8,7 @@
 namespace ura {
 
 struct Keyboard {
+  hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
   entt::entity entity = entt::null;
   wlr_keyboard* handle = nullptr;

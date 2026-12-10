@@ -127,7 +127,7 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
         }
         if (auto* frozen = world.try_resource<FrozenSurfaceStore>())
           frozen->clear();
-        saved_output_configs().contexts.clear();
+        world.resource<SavedOutputConfigs>().contexts.clear();
         return hierro::Ok();
       }
     )

@@ -51,24 +51,29 @@ namespace ura {
 
 // TODO: impl pointer constraints protocol
 void on_pointer_constraints_new_constraint(
+  hierro::World& world,
   wlr_pointer_constraint_v1* constraint
 ) {
-  auto& signals = input_protocols_state().constraints[constraint];
+  auto& signals = world.resource<InputProtocolsState>().constraints[constraint];
   signals.connect(&constraint->events.set_region, [] {});
-  signals.connect(&constraint->events.destroy, [constraint] {
-    input_protocols_state().constraints.erase(constraint);
+  signals.connect(&constraint->events.destroy, [&world, constraint] {
+    world.resource<InputProtocolsState>().constraints.erase(constraint);
   });
 }
 
-void on_new_virtual_pointer(wlr_virtual_pointer_v1_new_pointer_event* event) {
+void on_new_virtual_pointer(
+  hierro::World& world,
+  wlr_virtual_pointer_v1_new_pointer_event* event
+) {
   auto virtual_pointer = event->new_pointer;
   auto device = &virtual_pointer->pointer.base;
-  auto entity = spawn_lua_entity(application_world());
-  auto& pointer = (application_world()).registry().emplace<Pointer>(entity);
+  auto entity = spawn_lua_entity(world);
+  auto& pointer = (world).registry().emplace<Pointer>(entity);
   pointer.entity = entity;
   pointer.virt = true;
+  pointer.world = &world;
   pointer.init(device);
-  cursor_state().attach_device(device);
+  world.resource<CursorState>().attach_device(device);
 }
 
 } // namespace ura

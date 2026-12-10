@@ -5,8 +5,11 @@
 
 namespace ura {
 
-void on_new_text_input();
-void on_new_input_method(wlr_input_method_v2* input_method);
+void on_new_text_input(hierro::World& world);
+void on_new_input_method(
+  hierro::World& world,
+  wlr_input_method_v2* input_method
+);
 
 void TextInputState::focus_text_input(wlr_surface* surface) {
   auto it = std::find_if(
@@ -106,38 +109,42 @@ namespace text_input {
 // TEXT INPUT V3
 namespace ura {
 
-void on_new_text_input() {
-  if (wl_list_empty(&input_protocols_state().text_input_manager->text_inputs))
+void on_new_text_input(hierro::World& world) {
+  if (
+    wl_list_empty(
+      &world.resource<InputProtocolsState>().text_input_manager->text_inputs
+    )
+  )
     return;
   auto* text_input = URA_WL_CONTAINER_OF(
-    input_protocols_state().text_input_manager->text_inputs.next,
+    world.resource<InputProtocolsState>().text_input_manager->text_inputs.next,
     wlr_text_input_v3,
     link
   );
 
-  auto& state = text_input_state();
+  auto& state = world.resource<TextInputState>();
   state.text_inputs.push_back(text_input);
   auto& signals = state.text_input_signals[text_input];
-  signals.connect(&text_input->events.enable, [text_input] {
-    auto input_method = text_input_state().input_method;
+  signals.connect(&text_input->events.enable, [&world, text_input] {
+    auto input_method = world.resource<TextInputState>().input_method;
     if (input_method) {
       if (!input_method->active)
         wlr_input_method_v2_send_activate(input_method);
-      text_input_state().send_state(text_input);
+      world.resource<TextInputState>().send_state(text_input);
     }
   });
-  signals.connect(&text_input->events.disable, [text_input] {
-    auto input_method = text_input_state().input_method;
+  signals.connect(&text_input->events.disable, [&world, text_input] {
+    auto input_method = world.resource<TextInputState>().input_method;
     if (input_method) {
-      text_input_state().send_state(text_input);
+      world.resource<TextInputState>().send_state(text_input);
       wlr_input_method_v2_send_deactivate(input_method);
     }
   });
-  signals.connect(&text_input->events.commit, [text_input] {
-    text_input_state().send_state(text_input);
+  signals.connect(&text_input->events.commit, [&world, text_input] {
+    world.resource<TextInputState>().send_state(text_input);
   });
-  signals.connect(&text_input->events.destroy, [text_input] {
-    auto& state = text_input_state();
+  signals.connect(&text_input->events.destroy, [&world, text_input] {
+    auto& state = world.resource<TextInputState>();
     if (
       state.input_method && text_input == state.get_active_text_input()
       && state.input_method->active
@@ -148,12 +155,16 @@ void on_new_text_input() {
   });
 }
 
-void on_new_input_method(wlr_input_method_v2* input_method) {
-  auto& state = text_input_state();
+void on_new_input_method(
+  hierro::World& world,
+  wlr_input_method_v2* input_method
+) {
+  auto& state = world.resource<TextInputState>();
   state.input_method = input_method;
   auto& signals = state.input_method_signals;
-  signals.connect(&input_method->events.commit, [input_method] {
-    auto active_text_input = text_input_state().get_active_text_input();
+  signals.connect(&input_method->events.commit, [&world, input_method] {
+    auto active_text_input =
+      world.resource<TextInputState>().get_active_text_input();
     if (!active_text_input)
       return;
     auto& current = input_method->current;
@@ -174,8 +185,8 @@ void on_new_input_method(wlr_input_method_v2* input_method) {
     );
     wlr_text_input_v3_send_done(active_text_input);
   });
-  signals.connect(&input_method->events.destroy, [input_method] {
-    auto& state = text_input_state();
+  signals.connect(&input_method->events.destroy, [&world, input_method] {
+    auto& state = world.resource<TextInputState>();
     if (state.input_method == input_method)
       state.input_method = nullptr;
     state.input_method_signals = wlr::SignalGroup {};
@@ -183,12 +194,13 @@ void on_new_input_method(wlr_input_method_v2* input_method) {
   });
   signals.connect<wlr_input_method_keyboard_grab_v2>(
     &input_method->events.grab_keyboard,
-    [](wlr_input_method_keyboard_grab_v2* keyboard_grab) {
-      auto keyboard = seat_state().seat->keyboard_state.keyboard;
+    [&world](wlr_input_method_keyboard_grab_v2* keyboard_grab) {
+      auto keyboard = world.resource<SeatState>().seat->keyboard_state.keyboard;
       wlr_input_method_keyboard_grab_v2_set_keyboard(keyboard_grab, keyboard);
-      auto& signals = text_input_state().keyboard_grabs[keyboard_grab];
-      signals.connect(&keyboard_grab->events.destroy, [keyboard_grab] {
-        auto seat = seat_state().seat;
+      auto& signals =
+        world.resource<TextInputState>().keyboard_grabs[keyboard_grab];
+      signals.connect(&keyboard_grab->events.destroy, [&world, keyboard_grab] {
+        auto seat = world.resource<SeatState>().seat;
         if (keyboard_grab->keyboard) {
           wlr_seat_set_keyboard(seat, keyboard_grab->keyboard);
           wlr_seat_keyboard_notify_modifiers(
@@ -196,53 +208,62 @@ void on_new_input_method(wlr_input_method_v2* input_method) {
             &keyboard_grab->keyboard->modifiers
           );
         }
-        text_input_state().keyboard_grabs.erase(keyboard_grab);
+        world.resource<TextInputState>().keyboard_grabs.erase(keyboard_grab);
       });
     }
   );
   signals.connect<wlr_input_popup_surface_v2>(
     &input_method->events.new_popup_surface,
-    [](wlr_input_popup_surface_v2* popup_surface) {
+    [&world](wlr_input_popup_surface_v2* popup_surface) {
       auto popup = new InputMethodPopup {};
+      popup->world = &world;
       popup->popup_surface = popup_surface;
       popup->popup_surface->data = popup;
 
-      auto focused = Client::foreground(application_world());
+      auto focused = Client::foreground(world);
       if (!focused || focused->type != SurfaceType::Toplevel) {
         delete popup;
         return;
       }
       popup->parent = focused->entity;
-      text_input_state().popups.push_back(popup);
+      world.resource<TextInputState>().popups.push_back(popup);
 
       auto* raw = popup;
-      popup->signals.connect(&popup_surface->events.destroy, [raw] {
-        std::erase(text_input_state().popups, raw);
+      popup->signals.connect(&popup_surface->events.destroy, [&world, raw] {
+        std::erase(world.resource<TextInputState>().popups, raw);
         delete raw;
-        request_all_output_frames(application_world(), true);
+        request_all_output_frames(world, true);
       });
-      popup->signals.connect(&popup_surface->surface->events.map, [raw] {
-        auto active_text_input = text_input_state().get_active_text_input();
-        if (!active_text_input)
-          return;
-        raw->constrain(active_text_input);
-        request_all_output_frames(application_world(), true);
+      popup->signals.connect(
+        &popup_surface->surface->events.map,
+        [&world, raw] {
+          auto active_text_input =
+            world.resource<TextInputState>().get_active_text_input();
+          if (!active_text_input)
+            return;
+          raw->constrain(active_text_input);
+          request_all_output_frames(world, true);
+        }
+      );
+      popup->signals.connect(&popup_surface->surface->events.unmap, [&world] {
+        request_all_output_frames(world, true);
       });
-      popup->signals.connect(&popup_surface->surface->events.unmap, [] {
-        request_all_output_frames(application_world(), true);
-      });
-      popup->signals.connect(&popup_surface->surface->events.commit, [raw] {
-        if (!raw->popup_surface->surface->mapped)
-          return;
-        auto active_text_input = text_input_state().get_active_text_input();
-        if (!active_text_input)
-          return;
-        raw->constrain(active_text_input);
-        request_all_output_frames(application_world(), true);
-      });
+      popup->signals.connect(
+        &popup_surface->surface->events.commit,
+        [&world, raw] {
+          if (!raw->popup_surface->surface->mapped)
+            return;
+          auto active_text_input =
+            world.resource<TextInputState>().get_active_text_input();
+          if (!active_text_input)
+            return;
+          raw->constrain(active_text_input);
+          request_all_output_frames(world, true);
+        }
+      );
     }
   );
-  if (text_input_state().get_active_text_input())
+  if (world.resource<TextInputState>().get_active_text_input())
     wlr_input_method_v2_send_activate(input_method);
 }
 
@@ -251,8 +272,7 @@ void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
   if (client.type != SurfaceType::Toplevel)
     return;
   auto parent_entity = client.entity;
-  auto* parent =
-    (application_world()).registry().try_get<Toplevel>(parent_entity);
+  auto* parent = this->world->registry().try_get<Toplevel>(parent_entity);
   if (!parent)
     return;
   auto cursor_rect = text_input->current.cursor_rectangle;
@@ -266,7 +286,7 @@ void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
   auto output_entity = parent->output_entity();
   if (output_entity == entt::null)
     return;
-  auto geo = output::logical_geometry(application_world(), output_entity);
+  auto geo = output::logical_geometry(*this->world, output_entity);
   auto parent_bounds = parent->node().bounds;
   auto parent_x = static_cast<int>(std::lround(parent_bounds.x));
   auto parent_y = static_cast<int>(std::lround(parent_bounds.y));
@@ -286,7 +306,7 @@ void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
 
   if (this->geometry != popup_rect) {
     this->geometry = popup_rect;
-    request_all_output_frames(application_world(), true);
+    request_all_output_frames(*this->world, true);
   }
 }
 } // namespace ura

@@ -29,50 +29,66 @@
 
 namespace ura {
 
-void on_new_input(wlr_input_device* device);
-void on_new_idle_inhibitor(wlr_idle_inhibitor_v1* inhibitor);
-void on_seat_request_cursor(wlr_seat_pointer_request_set_cursor_event* event);
-void on_seat_request_set_selection(wlr_seat_request_set_selection_event* event);
+void on_new_input(hierro::World& world, wlr_input_device* device);
+void on_new_idle_inhibitor(
+  hierro::World& world,
+  wlr_idle_inhibitor_v1* inhibitor
+);
+void on_seat_request_cursor(
+  hierro::World& world,
+  wlr_seat_pointer_request_set_cursor_event* event
+);
+void on_seat_request_set_selection(
+  hierro::World& world,
+  wlr_seat_request_set_selection_event* event
+);
 void on_seat_request_set_primary_selection(
+  hierro::World& world,
   wlr_seat_request_set_primary_selection_event* event
 );
-void on_seat_request_start_drag(wlr_seat_request_start_drag_event* event);
-void on_seat_start_drag();
+void on_seat_request_start_drag(
+  hierro::World& world,
+  wlr_seat_request_start_drag_event* event
+);
+void on_seat_start_drag(hierro::World& world);
 
 void SeatState::init() {
-  this->seat = wlr_seat_create(wayland_state().display, "seat0");
+  this->seat =
+    wlr_seat_create(this->world->resource<WaylandState>().display, "seat0");
   this->signals.connect<wlr_input_device>(
-    &wayland_state().backend->events.new_input,
-    [](wlr_input_device* device) { on_new_input(device); }
+    &this->world->resource<WaylandState>().backend->events.new_input,
+    [world = this->world](wlr_input_device* device) {
+      on_new_input(*world, device);
+    }
   );
   this->signals.connect<wlr_seat_pointer_request_set_cursor_event>(
     &this->seat->events.request_set_cursor,
-    [](wlr_seat_pointer_request_set_cursor_event* event) {
-      on_seat_request_cursor(event);
+    [world = this->world](wlr_seat_pointer_request_set_cursor_event* event) {
+      on_seat_request_cursor(*world, event);
     }
   );
   this->signals.connect<wlr_seat_request_set_selection_event>(
     &this->seat->events.request_set_selection,
-    [](wlr_seat_request_set_selection_event* event) {
-      on_seat_request_set_selection(event);
+    [world = this->world](wlr_seat_request_set_selection_event* event) {
+      on_seat_request_set_selection(*world, event);
     }
   );
   this->signals.connect<wlr_seat_request_set_primary_selection_event>(
     &this->seat->events.request_set_primary_selection,
-    [](wlr_seat_request_set_primary_selection_event* event) {
-      on_seat_request_set_primary_selection(event);
+    [world = this->world](wlr_seat_request_set_primary_selection_event* event) {
+      on_seat_request_set_primary_selection(*world, event);
     }
   );
   this->signals.connect<wlr_seat_request_start_drag_event>(
     &this->seat->events.request_start_drag,
-    [](wlr_seat_request_start_drag_event* event) {
-      on_seat_request_start_drag(event);
+    [world = this->world](wlr_seat_request_start_drag_event* event) {
+      on_seat_request_start_drag(*world, event);
     }
   );
-  this->signals.connect(&this->seat->events.start_drag, [] {
-    on_seat_start_drag();
+  this->signals.connect(&this->seat->events.start_drag, [world = this->world] {
+    on_seat_start_drag(*world);
   });
-  cursor_state().init();
+  this->world->resource<CursorState>().init();
 }
 
 Toplevel* SeatState::focused_toplevel() {
@@ -102,10 +118,10 @@ void SeatState::unfocus() {
     if (client->type == SurfaceType::Toplevel)
       client->toplevel()->unfocus();
     else if (client->type == SurfaceType::LayerShell)
-      layer_shell::unfocus(application_world(), client->entity);
+      layer_shell::unfocus(*this->world, client->entity);
     else if (client->type == SurfaceType::Popup)
-      popup::unfocus(application_world(), client->entity);
-    cursor_state().set_xcursor("left_ptr");
+      popup::unfocus(*this->world, client->entity);
+    this->world->resource<CursorState>().set_xcursor("left_ptr");
   }
   this->logical_focused = entt::null;
   if (this->seat->keyboard_state.focused_surface)
@@ -147,15 +163,14 @@ void SeatState::focus_toplevel(entt::entity toplevel) {
 }
 
 void SeatState::focus_layer_shell(entt::entity layer_shell) {
-  auto* shell =
-    (application_world()).registry().try_get<LayerShell>(layer_shell);
+  auto* shell = (*this->world).registry().try_get<LayerShell>(layer_shell);
   if (!shell || !shell->surface)
     return;
   this->focus(Client::from(shell->surface->surface));
 }
 
 void SeatState::focus_lru() {
-  auto mapped_toplevels = ToplevelView::all(application_world())
+  auto mapped_toplevels = ToplevelView::all(*this->world)
     | std::views::filter([](auto v) { return v->mapped(); })
     | std::ranges::to<std::vector<Toplevel*>>();
   auto toplevel = std::max_element(
@@ -164,16 +179,16 @@ void SeatState::focus_lru() {
     [](auto a, auto b) { return a->lru < b->lru; }
   );
   if (toplevel != mapped_toplevels.end())
-    seat_state().focus_toplevel((*toplevel)->entity);
+    this->world->resource<SeatState>().focus_toplevel((*toplevel)->entity);
   else
     this->logical_focused = entt::null;
 }
 
 void SeatState::notify_idle_activity() {
-  wake_outputs(application_world());
-  cursor_state().notify_activity();
+  wake_outputs(*this->world);
+  this->world->resource<CursorState>().notify_activity();
   wlr_idle_notifier_v1_notify_activity(
-    session_lock_protocol_state().idle_notifier,
+    this->world->resource<SessionLockProtocolState>().idle_notifier,
     this->seat
   );
 
@@ -192,7 +207,7 @@ void SeatState::notify_idle_activity() {
       if (stage.on_resume)
         stage.on_resume();
     }
-    lua_state().lua->emit_hook("resume", args);
+    this->world->resource<LuaState>().lua->emit_hook("resume", args);
   }
   this->restart_idle_timers();
 }
@@ -200,7 +215,7 @@ void SeatState::notify_idle_activity() {
 void SeatState::set_idle_inhibitor(bool flag) {
   this->idle_inhibited = flag;
   wlr_idle_notifier_v1_set_inhibited(
-    session_lock_protocol_state().idle_notifier,
+    this->world->resource<SessionLockProtocolState>().idle_notifier,
     flag
   );
   if (flag)
@@ -271,7 +286,9 @@ bool SeatState::is_idle() const {
 void SeatState::cancel_idle_timers() {
   for (auto& stage : this->idle_timeouts) {
     if (stage.timer != -1) {
-      runtime_state().dispatcher->clear_timer(stage.timer);
+      this->world->resource<RuntimeState>().dispatcher->clear_timer(
+        stage.timer
+      );
       stage.timer = -1;
     }
     stage.fired = false;
@@ -287,7 +304,7 @@ void SeatState::restart_idle_timers() {
     if (stage.timeout.count() <= 0)
       continue;
     auto name = stage.name;
-    stage.timer = runtime_state().dispatcher->set_timeout(
+    stage.timer = this->world->resource<RuntimeState>().dispatcher->set_timeout(
       [this, name]() { this->on_idle_stage(name); },
       stage.timeout
     );
@@ -313,18 +330,18 @@ void SeatState::on_idle_stage(const std::string& name) {
   args.set("timeout", std::chrono::duration<double>(it->timeout).count());
   if (it->on_idle)
     it->on_idle();
-  lua_state().lua->emit_hook("idle", args);
+  this->world->resource<LuaState>().lua->emit_hook("idle", args);
 }
 
 void SeatState::update_capability() {
   uint32_t caps = 0;
   if (
-    !(application_world()).registry().view<Pointer>().empty()
-    || !(application_world()).registry().view<Tablet>().empty()
+    !(*this->world).registry().view<Pointer>().empty()
+    || !(*this->world).registry().view<Tablet>().empty()
   ) {
     caps |= WL_SEAT_CAPABILITY_POINTER;
   }
-  if (!(application_world()).registry().view<Keyboard>().empty()) {
+  if (!(*this->world).registry().view<Keyboard>().empty()) {
     caps |= WL_SEAT_CAPABILITY_KEYBOARD;
   }
   wlr_seat_set_capabilities(this->seat, caps);
@@ -355,50 +372,52 @@ void SeatState::attach_new_input(wlr_input_device* device) {
 
   switch (device->type) {
     case WLR_INPUT_DEVICE_KEYBOARD: {
-      auto entity = application_world().spawn();
-      (application_world()).registry().emplace<LuaUserdata>(entity);
-      auto& keyboard =
-        (application_world()).registry().emplace<Keyboard>(entity);
+      auto entity = this->world->spawn();
+      (*this->world).registry().emplace<LuaUserdata>(entity);
+      auto& keyboard = (*this->world).registry().emplace<Keyboard>(entity);
       keyboard.entity = entity;
+      keyboard.world = this->world;
       keyboard.init(device);
       break;
     }
     case WLR_INPUT_DEVICE_POINTER: {
-      cursor_state().attach_device(device);
-      auto entity = application_world().spawn();
-      (application_world()).registry().emplace<LuaUserdata>(entity);
-      auto& pointer = (application_world()).registry().emplace<Pointer>(entity);
+      this->world->resource<CursorState>().attach_device(device);
+      auto entity = this->world->spawn();
+      (*this->world).registry().emplace<LuaUserdata>(entity);
+      auto& pointer = (*this->world).registry().emplace<Pointer>(entity);
       pointer.entity = entity;
+      pointer.world = this->world;
       pointer.init(device);
       break;
     }
     case WLR_INPUT_DEVICE_TABLET: {
-      cursor_state().attach_device(device);
-      auto entity = application_world().spawn();
-      (application_world()).registry().emplace<LuaUserdata>(entity);
-      auto& tablet = (application_world()).registry().emplace<Tablet>(entity);
+      this->world->resource<CursorState>().attach_device(device);
+      auto entity = this->world->spawn();
+      (*this->world).registry().emplace<LuaUserdata>(entity);
+      auto& tablet = (*this->world).registry().emplace<Tablet>(entity);
       tablet.entity = entity;
+      tablet.world = this->world;
       tablet.init(device);
       break;
     }
     case WLR_INPUT_DEVICE_TOUCH: {
-      cursor_state().attach_device(device);
+      this->world->resource<CursorState>().attach_device(device);
       break;
     }
     default:
       break;
   }
 
-  seat_state().update_capability();
+  this->world->resource<SeatState>().update_capability();
 
   auto args = flexible::create_table();
   args.set("name", device->name);
-  lua_state().lua->emit_hook("new-input", args);
+  this->world->resource<LuaState>().lua->emit_hook("new-input", args);
 }
 
 uint32_t SeatState::get_modifiers() {
   uint32_t modifiers = 0u;
-  auto keyboards = (application_world()).registry().view<Keyboard>();
+  auto keyboards = (*this->world).registry().view<Keyboard>();
   for (auto entity : keyboards)
     modifiers |=
       wlr_keyboard_get_modifiers(keyboards.get<Keyboard>(entity).handle);
@@ -451,17 +470,20 @@ namespace seat {
   }
 } // namespace seat
 
-void on_new_input(wlr_input_device* device) {
-  seat_state().attach_new_input(device);
+void on_new_input(hierro::World& world, wlr_input_device* device) {
+  world.resource<SeatState>().attach_new_input(device);
 }
 
-void on_new_idle_inhibitor(wlr_idle_inhibitor_v1* inhibitor) {
-  auto& signals = seat_state().idle_inhibitors[inhibitor];
-  signals.connect(&inhibitor->events.destroy, [inhibitor] {
-    seat_state().set_idle_inhibitor(false);
-    seat_state().idle_inhibitors.erase(inhibitor);
+void on_new_idle_inhibitor(
+  hierro::World& world,
+  wlr_idle_inhibitor_v1* inhibitor
+) {
+  auto& signals = world.resource<SeatState>().idle_inhibitors[inhibitor];
+  signals.connect(&inhibitor->events.destroy, [&world, inhibitor] {
+    world.resource<SeatState>().set_idle_inhibitor(false);
+    world.resource<SeatState>().idle_inhibitors.erase(inhibitor);
   });
-  seat_state().set_idle_inhibitor(true);
+  world.resource<SeatState>().set_idle_inhibitor(true);
 }
 
 } // namespace ura
