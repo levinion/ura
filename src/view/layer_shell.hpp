@@ -13,6 +13,8 @@
 
 namespace ura {
 
+struct LayerShellProtocolState;
+
 struct LayerShell {
   hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
@@ -48,6 +50,7 @@ namespace layer_shell {
   );
   void set_scene_layer(hierro::World& world, entt::entity entity, int z);
   void destroy(hierro::World& world, entt::entity entity);
+  void install_protocols(hierro::World& world, LayerShellProtocolState& state);
   uint64_t id(hierro::World& world, entt::entity entity);
   bool focusable(hierro::World& world, entt::entity entity);
   std::vector<entt::entity> all(hierro::World& world);

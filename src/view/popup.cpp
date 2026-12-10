@@ -17,10 +17,10 @@
 
 namespace ura {
 
-void on_popup_commit(hierro::World& world, entt::entity entity);
-void on_popup_destroy(hierro::World& world, entt::entity entity);
-
 namespace {
+
+  void handle_popup_commit(hierro::World& world, entt::entity entity);
+  void handle_popup_destroy(hierro::World& world, entt::entity entity);
 
   entt::entity parent_entity(hierro::World& world, wlr_surface* surface) {
     if (!surface)
@@ -92,10 +92,10 @@ namespace popup {
 
     auto& signals = world.registry().get<Popup>(entity).listeners;
     signals.connect(&xdg_popup->base->surface->events.commit, [&world, entity] {
-      on_popup_commit(world, entity);
+      handle_popup_commit(world, entity);
     });
     signals.connect(&xdg_popup->events.destroy, [&world, entity] {
-      on_popup_destroy(world, entity);
+      handle_popup_destroy(world, entity);
     });
     return entity;
   }
@@ -213,16 +213,16 @@ namespace popup {
 
 namespace ura {
 
-void on_new_popup(hierro::World& world, wlr_xdg_popup* popup) {
-  popup::spawn(world, popup);
-}
+namespace {
 
-void on_popup_commit(hierro::World& world, entt::entity entity) {
-  popup::commit(world, entity);
-}
+  void handle_popup_commit(hierro::World& world, entt::entity entity) {
+    popup::commit(world, entity);
+  }
 
-void on_popup_destroy(hierro::World& world, entt::entity entity) {
-  popup::destroy(world, entity);
-}
+  void handle_popup_destroy(hierro::World& world, entt::entity entity) {
+    popup::destroy(world, entity);
+  }
+
+} // namespace
 
 } // namespace ura

@@ -25,6 +25,8 @@ extern "C" {}
 
 namespace ura {
 
+struct OutputProtocolState;
+
 struct OutputContext {
   std::vector<Tag> tags;
   Rect<int> logical_geometry;
@@ -90,6 +92,7 @@ namespace output {
   void
   commit(hierro::World& world, entt::entity entity, const RenderScene& scene);
   void destroy(hierro::World& world, entt::entity entity);
+  void install_protocols(hierro::World& world, OutputProtocolState& state);
   void apply(
     hierro::World& world,
     entt::entity entity,

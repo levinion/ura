@@ -2,13 +2,9 @@
 #include "view/protocols.hpp"
 #include "core/app.hpp"
 #include "core/wlr_headers.hpp"
+#include "view/layer_shell.hpp"
 
 namespace ura {
-
-void on_layer_shell_new_surface(
-  hierro::World& world,
-  wlr_layer_surface_v1* surface
-);
 
 std::string_view LayerShellPlugin::name() const {
   return "ura_protocol_layer_shell";
@@ -23,15 +19,11 @@ hierro::Status LayerShellPlugin::build(hierro::App& app) {
   if (!wayland || !wayland->display)
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
-  auto& state = app.world().ensure_resource<LayerShellProtocolState>();
-  state.world = &app.world();
+  auto& world = app.world();
+  auto& state = world.ensure_resource<LayerShellProtocolState>();
+  state.world = &world;
   state.layer_shell = wlr_layer_shell_v1_create(wayland->display, 4);
-  state.signals.connect<wlr_layer_surface_v1>(
-    &state.layer_shell->events.new_surface,
-    [&world = app.world()](wlr_layer_surface_v1* surface) {
-      on_layer_shell_new_surface(world, surface);
-    }
-  );
+  layer_shell::install_protocols(world, state);
 
   app
     .add_system(

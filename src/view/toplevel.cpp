@@ -22,26 +22,28 @@
 
 namespace ura {
 
-void on_toplevel_map(hierro::World& world, entt::entity entity);
-void on_toplevel_unmap(hierro::World& world, entt::entity entity);
-void on_toplevel_commit(hierro::World& world, entt::entity entity);
-void on_toplevel_destroy(hierro::World& world, entt::entity entity);
-void on_toplevel_request_maximize(hierro::World& world, entt::entity entity);
-void on_toplevel_request_fullscreen(hierro::World& world, entt::entity entity);
-void on_toplevel_set_app_id(hierro::World& world, entt::entity entity);
-void on_toplevel_set_title(hierro::World& world, entt::entity entity);
-void on_foreign_toplevel_handle_request_activate(
-  hierro::World& world,
-  entt::entity entity,
-  wlr_foreign_toplevel_handle_v1_activated_event* event
-);
-void on_foreign_toplevel_handle_request_fullscreen(
-  hierro::World& world,
-  entt::entity entity,
-  wlr_foreign_toplevel_handle_v1_fullscreen_event* event
-);
-
 namespace {
+
+  void handle_toplevel_map(hierro::World& world, entt::entity entity);
+  void handle_toplevel_unmap(hierro::World& world, entt::entity entity);
+  void handle_toplevel_commit(hierro::World& world, entt::entity entity);
+  void handle_toplevel_destroy(hierro::World& world, entt::entity entity);
+  void
+  handle_toplevel_request_maximize(hierro::World& world, entt::entity entity);
+  void
+  handle_toplevel_request_fullscreen(hierro::World& world, entt::entity entity);
+  void handle_toplevel_set_app_id(hierro::World& world, entt::entity entity);
+  void handle_toplevel_set_title(hierro::World& world, entt::entity entity);
+  void handle_foreign_toplevel_handle_request_activate(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_foreign_toplevel_handle_v1_activated_event* event
+  );
+  void handle_foreign_toplevel_handle_request_fullscreen(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_foreign_toplevel_handle_v1_fullscreen_event* event
+  );
 
   Rect<double>
   scale_rect_around_center(const Rect<double>& bounds, float scale) {
@@ -137,39 +139,43 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
     auto entity = this->entity;
     this->listeners.connect(
       &xdg_toplevel->base->surface->events.map,
-      [world = this->world, entity] { on_toplevel_map(*world, entity); }
+      [world = this->world, entity] { handle_toplevel_map(*world, entity); }
     );
     this->listeners.connect(
       &xdg_toplevel->base->surface->events.unmap,
-      [world = this->world, entity] { on_toplevel_unmap(*world, entity); }
+      [world = this->world, entity] { handle_toplevel_unmap(*world, entity); }
     );
     this->listeners.connect(
       &xdg_toplevel->base->surface->events.commit,
-      [world = this->world, entity] { on_toplevel_commit(*world, entity); }
+      [world = this->world, entity] { handle_toplevel_commit(*world, entity); }
     );
     this->listeners.connect(
       &xdg_toplevel->events.destroy,
-      [world = this->world, entity] { on_toplevel_destroy(*world, entity); }
+      [world = this->world, entity] { handle_toplevel_destroy(*world, entity); }
     );
     this->listeners.connect(
       &xdg_toplevel->events.request_maximize,
       [world = this->world, entity] {
-        on_toplevel_request_maximize(*world, entity);
+        handle_toplevel_request_maximize(*world, entity);
       }
     );
     this->listeners.connect(
       &xdg_toplevel->events.request_fullscreen,
       [world = this->world, entity] {
-        on_toplevel_request_fullscreen(*world, entity);
+        handle_toplevel_request_fullscreen(*world, entity);
       }
     );
     this->listeners.connect(
       &xdg_toplevel->events.set_app_id,
-      [world = this->world, entity] { on_toplevel_set_app_id(*world, entity); }
+      [world = this->world, entity] {
+        handle_toplevel_set_app_id(*world, entity);
+      }
     );
     this->listeners.connect(
       &xdg_toplevel->events.set_title,
-      [world = this->world, entity] { on_toplevel_set_title(*world, entity); }
+      [world = this->world, entity] {
+        handle_toplevel_set_title(*world, entity);
+      }
     );
   }
 
@@ -181,15 +187,19 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
 
   this->listeners.connect<wlr_foreign_toplevel_handle_v1_fullscreen_event>(
     &this->foreign_handle->events.request_fullscreen,
-    [world = this->world, entity = this->entity](
-      wlr_foreign_toplevel_handle_v1_fullscreen_event* event
-    ) { on_foreign_toplevel_handle_request_fullscreen(*world, entity, event); }
+    [world = this->world,
+     entity =
+       this->entity](wlr_foreign_toplevel_handle_v1_fullscreen_event* event) {
+      handle_foreign_toplevel_handle_request_fullscreen(*world, entity, event);
+    }
   );
   this->listeners.connect<wlr_foreign_toplevel_handle_v1_activated_event>(
     &this->foreign_handle->events.request_activate,
-    [world = this->world, entity = this->entity](
-      wlr_foreign_toplevel_handle_v1_activated_event* event
-    ) { on_foreign_toplevel_handle_request_activate(*world, entity, event); }
+    [world = this->world,
+     entity =
+       this->entity](wlr_foreign_toplevel_handle_v1_activated_event* event) {
+      handle_foreign_toplevel_handle_request_activate(*world, entity, event);
+    }
   );
 }
 
@@ -1667,97 +1677,108 @@ namespace toplevel {
 } // namespace ura
 
 namespace ura {
-void on_toplevel_map(hierro::World& world, entt::entity entity) {
-  if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
-    toplevel->map();
-}
 
-void on_toplevel_unmap(hierro::World& world, entt::entity entity) {
-  if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
-    toplevel->unmap();
-}
+namespace {
 
-void on_toplevel_commit(hierro::World& world, entt::entity entity) {
-  if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
-    toplevel->commit();
-}
-
-void on_toplevel_destroy(hierro::World& world, entt::entity entity) {
-  if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
-    toplevel->destroy();
-}
-
-void on_toplevel_request_maximize(hierro::World& world, entt::entity entity) {
-  auto* toplevel = (world).registry().try_get<Toplevel>(entity);
-  if (!toplevel)
-    return;
-  emit_compositor_event(
-    world,
-    "window.request_maximize",
-    glz::generic { { "id", toplevel->id() } }
-  );
-}
-
-void on_toplevel_request_fullscreen(hierro::World& world, entt::entity entity) {
-  auto* toplevel = (world).registry().try_get<Toplevel>(entity);
-  if (!toplevel)
-    return;
-  auto args = glz::generic {
-    { "id", toplevel->id() },
-    { "requested_fullscreen", toplevel->handle->requested.fullscreen },
-  };
-  auto output =
-    output::find_by_wlr(world, toplevel->handle->requested.fullscreen_output);
-  if (output != entt::null)
-    args["output_id"] = output::id(world, output);
-  if (toplevel->handle->requested.fullscreen)
-    toplevel->set_fullscreen_output(output);
-  emit_compositor_event(world, "window.request_fullscreen", std::move(args));
-}
-
-void on_toplevel_set_app_id(hierro::World& world, entt::entity entity) {
-  auto* toplevel = (world).registry().try_get<Toplevel>(entity);
-  if (toplevel)
-    toplevel->set_app_id(
-      toplevel->handle->app_id ? toplevel->handle->app_id : ""
-    );
-}
-
-void on_toplevel_set_title(hierro::World& world, entt::entity entity) {
-  auto* toplevel = (world).registry().try_get<Toplevel>(entity);
-  if (toplevel)
-    toplevel->set_title(toplevel->handle->title ? toplevel->handle->title : "");
-}
-
-void on_foreign_toplevel_handle_request_activate(
-  hierro::World& world,
-  entt::entity entity,
-  wlr_foreign_toplevel_handle_v1_activated_event* event
-) {
-  (void)event;
-  if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
-    toplevel->activate();
-}
-
-void on_foreign_toplevel_handle_request_fullscreen(
-  hierro::World& world,
-  entt::entity entity,
-  wlr_foreign_toplevel_handle_v1_fullscreen_event* event
-) {
-  auto* toplevel = (world).registry().try_get<Toplevel>(entity);
-  if (!toplevel)
-    return;
-  auto args = glz::generic {
-    { "id", toplevel->id() },
-    { "fullscreen", event->fullscreen },
-  };
-  auto output = output::find_by_wlr(world, event->output);
-  if (output != entt::null) {
-    args["output_id"] = output::id(world, output);
-    if (event->fullscreen)
-      toplevel->set_fullscreen_output(output);
+  void handle_toplevel_map(hierro::World& world, entt::entity entity) {
+    if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
+      toplevel->map();
   }
-  emit_compositor_event(world, "window.request_fullscreen", std::move(args));
-}
+
+  void handle_toplevel_unmap(hierro::World& world, entt::entity entity) {
+    if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
+      toplevel->unmap();
+  }
+
+  void handle_toplevel_commit(hierro::World& world, entt::entity entity) {
+    if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
+      toplevel->commit();
+  }
+
+  void handle_toplevel_destroy(hierro::World& world, entt::entity entity) {
+    if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
+      toplevel->destroy();
+  }
+
+  void
+  handle_toplevel_request_maximize(hierro::World& world, entt::entity entity) {
+    auto* toplevel = (world).registry().try_get<Toplevel>(entity);
+    if (!toplevel)
+      return;
+    emit_compositor_event(
+      world,
+      "window.request_maximize",
+      glz::generic { { "id", toplevel->id() } }
+    );
+  }
+
+  void handle_toplevel_request_fullscreen(
+    hierro::World& world,
+    entt::entity entity
+  ) {
+    auto* toplevel = (world).registry().try_get<Toplevel>(entity);
+    if (!toplevel)
+      return;
+    auto args = glz::generic {
+      { "id", toplevel->id() },
+      { "requested_fullscreen", toplevel->handle->requested.fullscreen },
+    };
+    auto output =
+      output::find_by_wlr(world, toplevel->handle->requested.fullscreen_output);
+    if (output != entt::null)
+      args["output_id"] = output::id(world, output);
+    if (toplevel->handle->requested.fullscreen)
+      toplevel->set_fullscreen_output(output);
+    emit_compositor_event(world, "window.request_fullscreen", std::move(args));
+  }
+
+  void handle_toplevel_set_app_id(hierro::World& world, entt::entity entity) {
+    auto* toplevel = (world).registry().try_get<Toplevel>(entity);
+    if (toplevel)
+      toplevel->set_app_id(
+        toplevel->handle->app_id ? toplevel->handle->app_id : ""
+      );
+  }
+
+  void handle_toplevel_set_title(hierro::World& world, entt::entity entity) {
+    auto* toplevel = (world).registry().try_get<Toplevel>(entity);
+    if (toplevel)
+      toplevel->set_title(
+        toplevel->handle->title ? toplevel->handle->title : ""
+      );
+  }
+
+  void handle_foreign_toplevel_handle_request_activate(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_foreign_toplevel_handle_v1_activated_event* event
+  ) {
+    (void)event;
+    if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
+      toplevel->activate();
+  }
+
+  void handle_foreign_toplevel_handle_request_fullscreen(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_foreign_toplevel_handle_v1_fullscreen_event* event
+  ) {
+    auto* toplevel = (world).registry().try_get<Toplevel>(entity);
+    if (!toplevel)
+      return;
+    auto args = glz::generic {
+      { "id", toplevel->id() },
+      { "fullscreen", event->fullscreen },
+    };
+    auto output = output::find_by_wlr(world, event->output);
+    if (output != entt::null) {
+      args["output_id"] = output::id(world, output);
+      if (event->fullscreen)
+        toplevel->set_fullscreen_output(output);
+    }
+    emit_compositor_event(world, "window.request_fullscreen", std::move(args));
+  }
+
+} // namespace
 
 } // namespace ura

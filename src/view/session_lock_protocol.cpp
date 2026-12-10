@@ -3,10 +3,9 @@
 #include "core/app.hpp"
 #include "core/wlr_headers.hpp"
 #include "seat/seat.hpp"
+#include "view/session_lock.hpp"
 
 namespace ura {
-
-void on_new_session_lock(hierro::World& world, wlr_session_lock_v1* lock);
 
 std::string_view SessionLockPlugin::name() const {
   return "ura_protocol_session_lock";
@@ -29,10 +28,7 @@ hierro::Status SessionLockPlugin::build(hierro::App& app) {
   state.world = &world;
   state.session_lock_manager =
     wlr_session_lock_manager_v1_create(wayland->display);
-  state.signals.connect<wlr_session_lock_v1>(
-    &state.session_lock_manager->events.new_lock,
-    [&world](wlr_session_lock_v1* lock) { on_new_session_lock(world, lock); }
-  );
+  session_lock::install_protocols(world, state);
 
   state.idle_notifier = wlr_idle_notifier_v1_create(wayland->display);
   state.idle_inhibit_manager = wlr_idle_inhibit_v1_create(wayland->display);

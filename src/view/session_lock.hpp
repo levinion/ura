@@ -9,6 +9,8 @@
 
 namespace ura {
 
+struct SessionLockProtocolState;
+
 struct SessionLockSurface {
   hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
@@ -29,6 +31,7 @@ namespace session_lock {
   void update_visibility(hierro::World& world, entt::entity entity);
   void destroy(hierro::World& world, entt::entity entity);
   uint64_t id(hierro::World& world, entt::entity entity);
+  void install_protocols(hierro::World& world, SessionLockProtocolState& state);
 
 } // namespace session_lock
 

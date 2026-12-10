@@ -35,21 +35,21 @@
 
 namespace ura {
 
-void on_output_frame(hierro::World& world, entt::entity entity);
-void on_output_request_state(
-  hierro::World& world,
-  entt::entity entity,
-  wlr_output_event_request_state* event
-);
-void on_output_damage(
-  hierro::World& world,
-  entt::entity entity,
-  wlr_output_event_damage* event
-);
-void on_output_needs_frame(hierro::World& world, entt::entity entity);
-void on_output_destroy(hierro::World& world, entt::entity entity);
-
 namespace {
+
+  void handle_output_frame(hierro::World& world, entt::entity entity);
+  void handle_output_request_state(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_output_event_request_state* event
+  );
+  void handle_output_damage(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_output_event_damage* event
+  );
+  void handle_output_needs_frame(hierro::World& world, entt::entity entity);
+  void handle_output_destroy(hierro::World& world, entt::entity entity);
 
   bool has_software_cursor(wlr_output* output) {
     bool found = false;
@@ -238,25 +238,25 @@ namespace output {
 
     auto& signals = registry.get<Output>(entity).listeners;
     signals.connect(&handle->events.frame, [&world, entity] {
-      on_output_frame(world, entity);
+      handle_output_frame(world, entity);
     });
     signals.connect<wlr_output_event_damage>(
       &handle->events.damage,
       [&world, entity](wlr_output_event_damage* event) {
-        on_output_damage(world, entity, event);
+        handle_output_damage(world, entity, event);
       }
     );
     signals.connect(&handle->events.needs_frame, [&world, entity] {
-      on_output_needs_frame(world, entity);
+      handle_output_needs_frame(world, entity);
     });
     signals.connect<wlr_output_event_request_state>(
       &handle->events.request_state,
       [&world, entity](wlr_output_event_request_state* event) {
-        on_output_request_state(world, entity, event);
+        handle_output_request_state(world, entity, event);
       }
     );
     signals.connect(&handle->events.destroy, [&world, entity] {
-      on_output_destroy(world, entity);
+      handle_output_destroy(world, entity);
     });
 
     if (resume && restored_geometry.width > 0 && restored_geometry.height > 0) {
@@ -818,80 +818,117 @@ namespace output {
 
 namespace ura {
 
-void on_new_output(hierro::World& world, wlr_output* output) {
-  output::spawn(world, output);
-}
+namespace {
 
-void on_output_frame(hierro::World& world, entt::entity entity) {
-  if (auto* state = (world).registry().try_get<OutputCompositorState>(entity)) {
-    state->needs_render = true;
-    state->damage_dirty = true;
+  void handle_new_output(hierro::World& world, wlr_output* output) {
+    output::spawn(world, output);
   }
-}
 
-void on_output_request_state(
-  hierro::World& world,
-  entt::entity entity,
-  wlr_output_event_request_state* event
-) {
-  auto* out = (world).registry().try_get<Output>(entity);
-  if (out && out->handle)
-    wlr_output_commit_state(out->handle, event->state);
-}
-
-void on_output_damage(
-  hierro::World& world,
-  entt::entity entity,
-  wlr_output_event_damage* event
-) {
-  auto& registry = (world).registry();
-  auto* out = registry.try_get<Output>(entity);
-  auto* state = registry.try_get<OutputRenderState>(entity);
-  if (!out || !out->handle || !out->handle->enabled || !event->damage || !state)
-    return;
-  if (auto* ring = state->damage_ring.get())
-    wlr_damage_ring_add(ring, event->damage);
-  request_output_frame(world, entity);
-  if (auto* compositor = registry.try_get<OutputCompositorState>(entity)) {
-    compositor->needs_render = true;
-    compositor->damage_dirty = true;
+  void handle_output_frame(hierro::World& world, entt::entity entity) {
+    if (
+      auto* state = (world).registry().try_get<OutputCompositorState>(entity)
+    ) {
+      state->needs_render = true;
+      state->damage_dirty = true;
+    }
   }
-}
 
-void on_output_needs_frame(hierro::World& world, entt::entity entity) {
-  request_output_frame(world, entity);
-}
-
-void on_output_destroy(hierro::World& world, entt::entity entity) {
-  output::destroy(world, entity);
-}
-
-void on_output_manager_apply(
-  hierro::World& world,
-  wlr_output_configuration_v1* config
-) {
-  auto view = (world).registry().view<Output>();
-  if (!view.empty()) {
-    output::apply(world, *view.begin(), config);
-    return;
+  void handle_output_request_state(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_output_event_request_state* event
+  ) {
+    auto* out = (world).registry().try_get<Output>(entity);
+    if (out && out->handle)
+      wlr_output_commit_state(out->handle, event->state);
   }
-  wlr_output_configuration_v1_send_failed(config);
-  wlr_output_configuration_v1_destroy(config);
-}
 
-void on_output_layout_change(hierro::World& world) {
-  auto view = (world).registry().view<Output>();
-  for (auto entity : view) output::refresh_geometry(world, entity);
-  world.send_event(OutputLayoutChangedEvent {});
-}
+  void handle_output_damage(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_output_event_damage* event
+  ) {
+    auto& registry = (world).registry();
+    auto* out = registry.try_get<Output>(entity);
+    auto* state = registry.try_get<OutputRenderState>(entity);
+    if (
+      !out || !out->handle || !out->handle->enabled || !event->damage || !state
+    )
+      return;
+    if (auto* ring = state->damage_ring.get())
+      wlr_damage_ring_add(ring, event->damage);
+    request_output_frame(world, entity);
+    if (auto* compositor = registry.try_get<OutputCompositorState>(entity)) {
+      compositor->needs_render = true;
+      compositor->damage_dirty = true;
+    }
+  }
 
-void on_output_power_manager_set_mode(
-  hierro::World& world,
-  wlr_output_power_v1_set_mode_event* event
-) {
-  auto entity = output::find_by_wlr(world, event->output);
-  if (entity != entt::null)
-    output::set_dpms_mode(world, entity, event->mode);
-}
+  void handle_output_needs_frame(hierro::World& world, entt::entity entity) {
+    request_output_frame(world, entity);
+  }
+
+  void handle_output_destroy(hierro::World& world, entt::entity entity) {
+    output::destroy(world, entity);
+  }
+
+  void handle_output_manager_apply(
+    hierro::World& world,
+    wlr_output_configuration_v1* config
+  ) {
+    auto view = (world).registry().view<Output>();
+    if (!view.empty()) {
+      output::apply(world, *view.begin(), config);
+      return;
+    }
+    wlr_output_configuration_v1_send_failed(config);
+    wlr_output_configuration_v1_destroy(config);
+  }
+
+  void handle_output_layout_change(hierro::World& world) {
+    auto view = (world).registry().view<Output>();
+    for (auto entity : view) output::refresh_geometry(world, entity);
+    world.send_event(OutputLayoutChangedEvent {});
+  }
+
+  void handle_output_power_manager_set_mode(
+    hierro::World& world,
+    wlr_output_power_v1_set_mode_event* event
+  ) {
+    auto entity = output::find_by_wlr(world, event->output);
+    if (entity != entt::null)
+      output::set_dpms_mode(world, entity, event->mode);
+  }
+
+} // namespace
+
+namespace output {
+
+  void install_protocols(hierro::World& world, OutputProtocolState& state) {
+    auto* wayland = world.try_resource<WaylandState>();
+    if (!wayland || !wayland->backend || !wayland->output_layout)
+      return;
+    state.signals.connect<wlr_output>(
+      &wayland->backend->events.new_output,
+      [&world](wlr_output* output) { handle_new_output(world, output); }
+    );
+    state.signals.connect(&wayland->output_layout->events.change, [&world] {
+      handle_output_layout_change(world);
+    });
+    state.signals.connect<wlr_output_configuration_v1>(
+      &state.output_manager->events.apply,
+      [&world](wlr_output_configuration_v1* config) {
+        handle_output_manager_apply(world, config);
+      }
+    );
+    state.signals.connect<wlr_output_power_v1_set_mode_event>(
+      &state.output_power_manager->events.set_mode,
+      [&world](wlr_output_power_v1_set_mode_event* event) {
+        handle_output_power_manager_set_mode(world, event);
+      }
+    );
+  }
+
+} // namespace output
 
 } // namespace ura

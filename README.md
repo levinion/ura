@@ -31,18 +31,14 @@ Build dependencies include:
 - [CMake](https://cmake.org/) 3.25 or newer
 - Ninja
 - pkgconf
-- Python 3
 - `wayland-scanner` and `wayland-protocols`
 - `slangc` from the [Slang](https://shader-slang.org/) toolchain
-- cargo (optional, for `ura-shell`)
 - make (optional wrapper)
 
-[Hierro](https://github.com/levinion/hierro) and sol2 are managed with
-[CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) and fetched when they are
-not installed system-wide. Set `CPM_SOURCE_CACHE` to share downloaded sources
-between build trees. To build against a local hierro checkout, pass
-`-DCPM_hierro_SOURCE=/path/to/hierro` (and the corresponding
-`CPM_sol2_SOURCE` when needed).
+Hierro, QuickJS-NG, and Lyra are managed with
+[CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) and fetched automatically.
+Set `CPM_SOURCE_CACHE` to share downloaded sources between build trees, or use
+`nix develop` with the provided `flake.nix` for a complete toolchain.
 
 ```shell
 git clone https://github.com/levinion/ura.git
@@ -121,9 +117,15 @@ GPU composition automatically.
 
 ## Configuration
 
-Ura looks for its configuration in `$XDG_CONFIG_HOME/ura/init.lua` when `XDG_CONFIG_HOME` is set, or `$HOME/.config/ura/init.lua` otherwise. If that selected user path is missing, it falls back to `/etc/ura/init.lua`.
+Ura loads JavaScript configuration from `$XDG_CONFIG_HOME/ura/init.js` (or
+`$HOME/.config/ura/init.js`), falling back to `/etc/ura/init.js`. Run
+`ura init` to create `init.js`, `ura.d.ts`, and `jsconfig.json` in one step.
+`ura types` refreshes the embedded type declarations.
 
-The [default configuration file](/assets/init.lua) is installed with Ura at `/etc/ura/init.lua`. If you wish to modify it, it's recommended to copy it to your user directory before making changes.
+Compositor control and inspection are built into the `ura` binary: `ura status`,
+`ura cmd`, `ura eval`, `ura watch`, `ura plugin ...`, and shell completions
+through `ura completions <zsh|bash|fish>`. IPC uses a Unix-domain socket with
+newline-delimited JSON and is configured through `--socket` or `URA_SOCKET`.
 
 The default terminal is [foot](https://codeberg.org/dnkl/foot), which can be launched using the `super+t` shortcut. However, make sure that `foot` is installed before starting Ura, or change it to another terminal of your choice.
 

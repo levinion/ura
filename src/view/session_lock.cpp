@@ -13,15 +13,23 @@
 
 namespace ura {
 
-void on_new_session_lock(hierro::World& world, wlr_session_lock_v1* lock);
-void on_session_lock_unlock(hierro::World& world, SessionLock* lock);
-void on_session_lock_destroy(hierro::World& world, SessionLock* lock);
-void on_session_lock_new_surface(
-  hierro::World& world,
-  wlr_session_lock_surface_v1* surface
-);
-void on_session_lock_surface_commit(hierro::World& world, entt::entity entity);
-void on_session_lock_surface_destroy(hierro::World& world, entt::entity entity);
+namespace {
+
+  void handle_new_session_lock(hierro::World& world, wlr_session_lock_v1* lock);
+  void handle_session_lock_unlock(hierro::World& world, SessionLock* lock);
+  void handle_session_lock_destroy(hierro::World& world, SessionLock* lock);
+  void handle_session_lock_new_surface(
+    hierro::World& world,
+    wlr_session_lock_surface_v1* surface
+  );
+  void
+  handle_session_lock_surface_commit(hierro::World& world, entt::entity entity);
+  void handle_session_lock_surface_destroy(
+    hierro::World& world,
+    entt::entity entity
+  );
+
+} // namespace
 
 namespace session_lock {
 
@@ -59,16 +67,16 @@ namespace session_lock {
 
     auto& signals = world.registry().get<SessionLockSurface>(entity).listeners;
     signals.connect(&surface->events.destroy, [&world, entity] {
-      on_session_lock_surface_destroy(world, entity);
+      handle_session_lock_surface_destroy(world, entity);
     });
     signals.connect(&surface->surface->events.commit, [&world, entity] {
-      on_session_lock_surface_commit(world, entity);
+      handle_session_lock_surface_commit(world, entity);
     });
     signals.connect(&surface->surface->events.map, [&world, entity] {
-      on_session_lock_surface_commit(world, entity);
+      handle_session_lock_surface_commit(world, entity);
     });
     signals.connect(&surface->surface->events.unmap, [&world, entity] {
-      on_session_lock_surface_commit(world, entity);
+      handle_session_lock_surface_commit(world, entity);
     });
     return entity;
   }
@@ -200,104 +208,125 @@ namespace {
 
 } // namespace
 
-void on_new_session_lock(
-  hierro::World& world,
-  wlr_session_lock_v1* session_lock
-) {
-  auto lock = std::make_unique<SessionLock>();
-  lock->lock = session_lock;
-  auto* raw = lock.get();
-  raw->signals.connect<wlr_session_lock_surface_v1>(
-    &session_lock->events.new_surface,
-    [&world](wlr_session_lock_surface_v1* surface) {
-      on_session_lock_new_surface(world, surface);
-    }
-  );
-  raw->signals.connect(&session_lock->events.unlock, [&world, raw] {
-    on_session_lock_unlock(world, raw);
-  });
-  raw->signals.connect(&session_lock->events.destroy, [&world, raw] {
-    on_session_lock_destroy(world, raw);
-  });
-  wlr_session_lock_v1_send_locked(session_lock);
-  // The destroyed listener owns the allocation until the lock object dies.
-  static_cast<void>(lock.release());
-}
+namespace {
 
-void on_session_lock_destroy(hierro::World& world, SessionLock* lock) {
-  if (world.resource<SeatState>().locked)
+  void handle_new_session_lock(
+    hierro::World& world,
+    wlr_session_lock_v1* session_lock
+  ) {
+    auto lock = std::make_unique<SessionLock>();
+    lock->lock = session_lock;
+    auto* raw = lock.get();
+    raw->signals.connect<wlr_session_lock_surface_v1>(
+      &session_lock->events.new_surface,
+      [&world](wlr_session_lock_surface_v1* surface) {
+        handle_session_lock_new_surface(world, surface);
+      }
+    );
+    raw->signals.connect(&session_lock->events.unlock, [&world, raw] {
+      handle_session_lock_unlock(world, raw);
+    });
+    raw->signals.connect(&session_lock->events.destroy, [&world, raw] {
+      handle_session_lock_destroy(world, raw);
+    });
+    wlr_session_lock_v1_send_locked(session_lock);
+    // The destroyed listener owns the allocation until the lock object dies.
+    static_cast<void>(lock.release());
+  }
+
+  void handle_session_lock_destroy(hierro::World& world, SessionLock* lock) {
+    if (world.resource<SeatState>().locked)
+      restore_session_after_unlock(world, lock);
+    delete lock;
+  }
+
+  void handle_session_lock_unlock(hierro::World& world, SessionLock* lock) {
     restore_session_after_unlock(world, lock);
-  delete lock;
-}
-
-void on_session_lock_unlock(hierro::World& world, SessionLock* lock) {
-  restore_session_after_unlock(world, lock);
-}
-
-void on_session_lock_new_surface(
-  hierro::World& world,
-  wlr_session_lock_surface_v1* surface
-) {
-  auto output_entity = output::find_by_wlr(world, surface->output);
-  if (output_entity == entt::null)
-    return;
-
-  auto entity = session_lock::spawn(world, surface);
-  if (entity == entt::null)
-    return;
-
-  auto was_locked = world.resource<SeatState>().locked;
-  world.resource<SeatState>().unfocus();
-  world.resource<CursorState>().set_visible(false);
-  world.resource<SeatState>().locked = true;
-  session_lock::focus(world, entity);
-  request_all_output_frames(world, true);
-  if (!was_locked)
-    emit_compositor_event(world, "session.lock");
-}
-
-void on_session_lock_surface_commit(hierro::World& world, entt::entity entity) {
-  auto* lock = (world).registry().try_get<SessionLockSurface>(entity);
-  if (!lock)
-    return;
-
-  if (lock->surface && lock->surface->surface) {
-    auto* scene = &world.resource<Scene>();
-    session_lock::update_scene_geometry(world, entity);
-    auto* state = &lock->surface->surface->current;
-    if (state->width > 0 && state->height > 0) {
-      scene->set_surface_content(
-        entity,
-        SurfaceContent {
-          .geometry =
-            Rect<int> {
-              .width = state->width,
-              .height = state->height,
-            },
-        }
-      );
-    }
-    session_lock::update_visibility(world, entity);
   }
 
-  auto* out = lock->output != entt::null
-    ? (world).registry().try_get<Output>(lock->output)
-    : nullptr;
-  if (!out || !out->handle || !out->handle->enabled) {
+  void handle_session_lock_new_surface(
+    hierro::World& world,
+    wlr_session_lock_surface_v1* surface
+  ) {
+    auto output_entity = output::find_by_wlr(world, surface->output);
+    if (output_entity == entt::null)
+      return;
+
+    auto entity = session_lock::spawn(world, surface);
+    if (entity == entt::null)
+      return;
+
+    auto was_locked = world.resource<SeatState>().locked;
+    world.resource<SeatState>().unfocus();
+    world.resource<CursorState>().set_visible(false);
+    world.resource<SeatState>().locked = true;
+    session_lock::focus(world, entity);
     request_all_output_frames(world, true);
-    return;
+    if (!was_locked)
+      emit_compositor_event(world, "session.lock");
   }
-  request_output_frame(world, lock->output);
-}
 
-void on_session_lock_surface_destroy(
-  hierro::World& world,
-  entt::entity entity
-) {
-  auto* lock = (world).registry().try_get<SessionLockSurface>(entity);
-  if (lock && lock->surface)
-    world.resource<Scene>().set_visible(entity, false);
-  session_lock::destroy(world, entity);
-}
+  void handle_session_lock_surface_commit(
+    hierro::World& world,
+    entt::entity entity
+  ) {
+    auto* lock = (world).registry().try_get<SessionLockSurface>(entity);
+    if (!lock)
+      return;
+
+    if (lock->surface && lock->surface->surface) {
+      auto* scene = &world.resource<Scene>();
+      session_lock::update_scene_geometry(world, entity);
+      auto* state = &lock->surface->surface->current;
+      if (state->width > 0 && state->height > 0) {
+        scene->set_surface_content(
+          entity,
+          SurfaceContent {
+            .geometry =
+              Rect<int> {
+                .width = state->width,
+                .height = state->height,
+              },
+          }
+        );
+      }
+      session_lock::update_visibility(world, entity);
+    }
+
+    auto* out = lock->output != entt::null
+      ? (world).registry().try_get<Output>(lock->output)
+      : nullptr;
+    if (!out || !out->handle || !out->handle->enabled) {
+      request_all_output_frames(world, true);
+      return;
+    }
+    request_output_frame(world, lock->output);
+  }
+
+  void handle_session_lock_surface_destroy(
+    hierro::World& world,
+    entt::entity entity
+  ) {
+    auto* lock = (world).registry().try_get<SessionLockSurface>(entity);
+    if (lock && lock->surface)
+      world.resource<Scene>().set_visible(entity, false);
+    session_lock::destroy(world, entity);
+  }
+
+} // namespace
+
+namespace session_lock {
+
+  void
+  install_protocols(hierro::World& world, SessionLockProtocolState& state) {
+    state.signals.connect<wlr_session_lock_v1>(
+      &state.session_lock_manager->events.new_lock,
+      [&world](wlr_session_lock_v1* lock) {
+        handle_new_session_lock(world, lock);
+      }
+    );
+  }
+
+} // namespace session_lock
 
 } // namespace ura
