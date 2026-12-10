@@ -221,16 +221,6 @@ foreach(xml ${PROTOCOL_XML})
   list(APPEND URA_PROTOCOL_HEADERS ${protocol_header})
 endforeach()
 
-set(URA_IPC_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/ipc.c)
-add_custom_command(
-  OUTPUT ${URA_IPC_SOURCE}
-  COMMAND ${WAYLAND_SCANNER_EXECUTABLE} private-code
-    ${CMAKE_CURRENT_SOURCE_DIR}/protocols/ura-ipc.xml
-    ${URA_IPC_SOURCE}
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/protocols/ura-ipc.xml
-  VERBATIM
-)
-
 file(GLOB_RECURSE URA_APP_SOURCES CONFIGURE_DEPENDS
   ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
 )
@@ -245,7 +235,6 @@ list(REMOVE_ITEM URA_PLUGIN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 
 set(URA_GENERATED_SOURCES
   ${URA_PROTOCOL_HEADERS}
-  ${URA_IPC_SOURCE}
 )
 add_custom_target(ura-generated-headers DEPENDS
   ${URA_GENERATED_SOURCES}

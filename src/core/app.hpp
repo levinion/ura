@@ -51,6 +51,7 @@ struct RuntimeState {
 
 struct WaylandState {
   wl_display* display = nullptr;
+  std::string socket_name;
   wlr_backend* backend = nullptr;
   wlr_session* session = nullptr;
   wlr_output_layout* output_layout = nullptr;
@@ -79,6 +80,8 @@ struct StartupSet {
   struct PrepareLua {};
 
   struct StartBackend {};
+
+  struct StartIpc {};
 
   struct ReadyLua {};
 };

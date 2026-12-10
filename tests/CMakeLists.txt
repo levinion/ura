@@ -15,6 +15,20 @@ add_test(NAME ura-json-integer-ranges COMMAND ura-json-tests integer-ranges)
 add_test(NAME ura-json-nested-round-trip COMMAND ura-json-tests nested-round-trip)
 add_test(NAME ura-json-invalid-input COMMAND ura-json-tests invalid-json)
 
+
+ura_add_test_executable(ura-ipc-tests
+  ${URA_TEST_SOURCE_DIR}/ipc.cpp
+  ${PROJECT_SOURCE_DIR}/src/core/ipc.cpp
+  ${PROJECT_SOURCE_DIR}/src/core/ipc_client.cpp
+)
+add_test(NAME ura-ipc-ping-methods COMMAND ura-ipc-tests ping-methods)
+add_test(NAME ura-ipc-unknown-method COMMAND ura-ipc-tests unknown-method)
+add_test(NAME ura-ipc-malformed-json COMMAND ura-ipc-tests malformed-json)
+add_test(NAME ura-ipc-async-reply COMMAND ura-ipc-tests async-reply)
+add_test(NAME ura-ipc-events COMMAND ura-ipc-tests events)
+add_test(NAME ura-ipc-socket-path COMMAND ura-ipc-tests socket-path)
+add_test(NAME ura-ipc-socket-cleanup COMMAND ura-ipc-tests socket-cleanup)
+
 ura_add_test_executable(ura-entity-tests
   ${URA_TEST_SOURCE_DIR}/entity.cpp
   ${PROJECT_SOURCE_DIR}/src/core/entity.cpp

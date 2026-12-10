@@ -65,6 +65,7 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
         if (!wlr_backend_start(wayland->backend))
           return hierro::DeviceError("failed to start wlroots backend");
 
+        wayland->socket_name = socket;
         setenv("WAYLAND_DISPLAY", socket, true);
         log::info("Running Wayland compositor on WAYLAND_DISPLAY={}", socket);
 
