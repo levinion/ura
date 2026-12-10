@@ -154,6 +154,7 @@ namespace {
     pointer.world = &world;
     pointer.init(device);
     world.resource<CursorState>().attach_device(device);
+    world.resource<SeatState>().update_capability();
   }
 
 } // namespace

@@ -361,6 +361,7 @@ namespace {
     keyboard.virt = true;
     keyboard.world = &world;
     keyboard.init(device);
+    world.resource<SeatState>().update_capability();
   }
 
   void handle_new_keyboard_shortcuts_inhibitor(
