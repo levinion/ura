@@ -138,7 +138,7 @@ void RenderSceneExtractor::emit_toplevel(
   const Scene& scene,
   entt::entity entity
 ) {
-  auto* toplevel = world.registry().try_get<Toplevel>(entity);
+  auto* toplevel = world.try_get_mut<Toplevel>(entity);
   if (!toplevel || !toplevel->mapped())
     return;
 
@@ -212,7 +212,7 @@ void RenderSceneExtractor::emit_layer_shell(
   const Scene& scene,
   entt::entity entity
 ) {
-  auto* layer_shell = world.registry().try_get<LayerShell>(entity);
+  auto* layer_shell = world.try_get_mut<LayerShell>(entity);
   if (!layer_shell || !layer_shell->surface || !layer_shell->surface->surface)
     return;
   if (!layer_shell->surface->surface->mapped)
@@ -256,7 +256,7 @@ void RenderSceneExtractor::emit_session_lock(
   const Scene& scene,
   entt::entity entity
 ) {
-  auto* session_lock = world.registry().try_get<SessionLockSurface>(entity);
+  auto* session_lock = world.try_get_mut<SessionLockSurface>(entity);
   if (
     !session_lock || session_lock->output == entt::null
     || !session_lock->surface || !session_lock->surface->surface->mapped
@@ -276,7 +276,7 @@ void RenderSceneExtractor::emit_session_lock(
     collect_surface_cb,
     &context
   );
-  auto* output = world.registry().try_get<Output>(session_lock->output);
+  auto* output = world.try_get_mut<Output>(session_lock->output);
   for (std::size_t i = previous_size; i < out.surfaces.size(); ++i) {
     out.surfaces[i].output_name = output ? output->name : std::string_view {};
     out.surfaces[i].lock_surface = true;

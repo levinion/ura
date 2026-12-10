@@ -199,16 +199,16 @@ wlr_input_method_keyboard_grab_v2* Keyboard::get_im_grab() {
 namespace keyboard {
   void
   init(hierro::World& world, entt::entity entity, wlr_input_device* device) {
-    world.registry().get<Keyboard>(entity).init(device);
+    world.get_mut<Keyboard>(entity).init(device);
   }
 
   void
   set_repeat(hierro::World& world, entt::entity entity, int rate, int delay) {
-    world.registry().get<Keyboard>(entity).set_repeat(rate, delay);
+    world.get_mut<Keyboard>(entity).set_repeat(rate, delay);
   }
 
   void process_modifiers(hierro::World& world, entt::entity entity) {
-    world.registry().get<Keyboard>(entity).process_modifiers();
+    world.get_mut<Keyboard>(entity).process_modifiers();
   }
 
   void process_key(
@@ -216,7 +216,7 @@ namespace keyboard {
     entt::entity entity,
     wlr_keyboard_key_event* event
   ) {
-    world.registry().get<Keyboard>(entity).process_key(event);
+    world.get_mut<Keyboard>(entity).process_key(event);
   }
 } // namespace keyboard
 
@@ -232,7 +232,7 @@ namespace {
   ) {
     auto device = &virtual_keyboard->keyboard.base;
     auto entity = spawn_entity(world);
-    auto& keyboard = (world).registry().emplace<Keyboard>(entity);
+    auto& keyboard = (world).emplace<Keyboard>(entity);
     keyboard.entity = entity;
     keyboard.virt = true;
     keyboard.world = &world;

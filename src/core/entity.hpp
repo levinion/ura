@@ -33,9 +33,9 @@ template<typename T>
 std::optional<T>
 get_entity_userdata(hierro::World& world, uint64_t id, std::string_view name) {
   auto entity = from_id(id);
-  if (entity == entt::null || !world.registry().valid(entity))
+  if (entity == entt::null || !world.valid(entity))
     return {};
-  auto* data = world.registry().try_get<EntityUserdata>(entity);
+  auto* data = world.try_get_mut<EntityUserdata>(entity);
   if (!data || !data->value.is_object())
     return {};
   auto* object = data->value.get_if<glz::generic::object_t>();
@@ -85,7 +85,7 @@ public:
 
   bool valid() const {
     return this->world_ && this->entity_ != entt::null
-      && this->world_->registry().valid(this->entity_);
+      && this->world_->valid(this->entity_);
   }
 
   explicit operator bool() const {
@@ -106,23 +106,22 @@ public:
 
   template<typename T>
   T& get() const {
-    return this->world().registry().get<T>(this->entity_);
+    return this->world().get_mut<T>(this->entity_);
   }
 
   template<typename T>
   T* try_get() const {
-    return this->world().registry().try_get<T>(this->entity_);
+    return this->world().try_get_mut<T>(this->entity_);
   }
 
   template<typename T>
   bool has() const {
-    return this->world().registry().all_of<T>(this->entity_);
+    return this->world().has<T>(this->entity_);
   }
 
   template<typename T, typename... Args>
   T& emplace_or_replace(Args&&... args) const {
     return (this->world())
-      .registry()
       .emplace_or_replace<T>(this->entity_, std::forward<Args>(args)...);
   }
 

@@ -227,14 +227,13 @@ Animator::sample(entt::entity entity, AnimationTimePoint now) const {
 }
 
 bool Animator::has_active() const {
-  auto& registry = this->scene.raw();
-  auto animations = registry.view<WindowAnimation>();
+  auto animations = this->scene.world().view<WindowAnimation>();
   for (auto [entity, animation] : animations.each()) {
     if (animation.running)
       return true;
   }
 
-  auto transitions = registry.view<WindowTransition>();
+  auto transitions = this->scene.world().view<WindowTransition>();
   for (auto [entity, transition] : transitions.each()) {
     if (transition.phase == WindowTransitionPhase::WaitingForCommit)
       return true;
@@ -244,10 +243,10 @@ bool Animator::has_active() const {
 
 bool Animator::tick(AnimationTimePoint now) {
   bool changed = false;
-  auto& registry = this->scene.raw();
+  auto& world = this->scene.world();
 
   std::vector<entt::entity> timed_out;
-  auto transitions = registry.view<WindowTransition>();
+  auto transitions = this->scene.world().view<WindowTransition>();
   for (auto [entity, transition] : transitions.each()) {
     if (
       transition.phase == WindowTransitionPhase::WaitingForCommit
@@ -269,7 +268,7 @@ bool Animator::tick(AnimationTimePoint now) {
   }
 
   std::vector<entt::entity> finished;
-  auto animations = registry.view<WindowAnimation>();
+  auto animations = world.view<WindowAnimation>();
   for (auto [entity, animation] : animations.each()) {
     if (animation.destroy_pending && !animation.running) {
       finished.push_back(entity);
@@ -338,13 +337,13 @@ void Animator::flush_pending_destroys() {
   auto pending = std::move(this->pending_destroy);
   this->pending_destroy.clear();
   for (auto entity : pending) {
-    if (!this->scene.raw().valid(entity))
+    if (!this->scene.world().valid(entity))
       continue;
     if (this->destroy_callback) {
       this->destroy_callback(entity);
       continue;
     }
-    this->scene.raw().destroy(entity);
+    this->scene.world().despawn(entity);
     this->scene.invalidate();
   }
 }

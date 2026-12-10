@@ -34,11 +34,14 @@ find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 find_package(Vulkan REQUIRED)
 
-find_program(SLANGC_EXECUTABLE
-  NAMES slangc
-  HINTS /opt/shader-slang-bin/bin /usr/local/bin
-  REQUIRED
-)
+option(URA_COMPILE_SHADERS "Recompile Slang shaders with slangc" OFF)
+if(URA_COMPILE_SHADERS)
+  find_program(SLANGC_EXECUTABLE
+    NAMES slangc
+    HINTS /opt/shader-slang-bin/bin /usr/local/bin
+    REQUIRED
+  )
+endif()
 find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner REQUIRED)
 
 pkg_check_modules(WLROOTS REQUIRED IMPORTED_TARGET wlroots-0.20)
@@ -87,13 +90,16 @@ else()
   CPMFindPackage(
     NAME hierro
     GITHUB_REPOSITORY levinion/hierro
-    GIT_TAG main
+    GIT_TAG 228aed481a9944fb231f4a21505cbfa800fa0846
     GIT_SHALLOW TRUE
     EXCLUDE_FROM_ALL YES
     OPTIONS
       "HIERRO_BUILD_TESTS OFF"
       "HIERRO_BUILD_EXAMPLES OFF"
       "HIERRO_BUILD_SCENE OFF"
+      "HIERRO_BUILD_WINDOW OFF"
+      "HIERRO_BUILD_UI OFF"
+      "HIERRO_BUILD_SCENE2D OFF"
       "HIERRO_BUILD_DEBUG_UI OFF"
       "HIERRO_BUILD_AUDIO OFF"
       "HIERRO_BUILD_PHYSICS2D OFF"
@@ -127,8 +133,8 @@ function(ura_apply_common_options target)
     "URA_PROJECT_VERSION=\"${PROJECT_VERSION}\""
     "WLR_USE_UNSTABLE"
     "HIERRO_NO_SHORT_MACROS"
-    "URA_QUAD_SPV_FILE=\"${PROJECT_BINARY_DIR}/ura_quad.spv\""
-    "URA_QUAD_BINDLESS_SPV_FILE=\"${PROJECT_BINARY_DIR}/ura_quad.bindless.spv\""
+    "URA_QUAD_SPV_FILE=\"${PROJECT_SOURCE_DIR}/src/render/bridge/shaders/ura_quad.spv\""
+    "URA_QUAD_BINDLESS_SPV_FILE=\"${PROJECT_SOURCE_DIR}/src/render/bridge/shaders/ura_quad.bindless.spv\""
     "URA_RUNTIME_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/runtime.js\""
     "URA_URA_DTS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/ura.d.ts\""
     "URA_ZSH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.zsh\""
@@ -154,9 +160,10 @@ function(ura_apply_common_options target)
 endfunction()
 
 set(URA_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/bridge/shaders)
-set(URA_SHADER_SPV ${CMAKE_CURRENT_BINARY_DIR}/ura_quad.spv)
-set(URA_SHADER_BINDLESS_SPV ${CMAKE_CURRENT_BINARY_DIR}/ura_quad.bindless.spv)
+set(URA_SHADER_SPV ${URA_SHADER_DIR}/ura_quad.spv)
+set(URA_SHADER_BINDLESS_SPV ${URA_SHADER_DIR}/ura_quad.bindless.spv)
 
+if(URA_COMPILE_SHADERS)
 add_custom_command(
   OUTPUT ${URA_SHADER_SPV}
   COMMAND ${SLANGC_EXECUTABLE}
@@ -198,10 +205,34 @@ add_custom_command(
     ${URA_SHADER_DIR}/hierro_bindless.slang
   VERBATIM
 )
+endif()
 
-file(GLOB PROTOCOL_XML CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/protocols/*.xml)
+pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
+pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+pkg_check_modules(WLR_PROTOCOLS QUIET wlr-protocols)
+if(WLR_PROTOCOLS_FOUND)
+  pkg_get_variable(WLR_PROTOCOLS_DIR wlr-protocols pkgdatadir)
+else()
+  CPMAddPackage(
+    NAME wlr-protocols
+    GIT_REPOSITORY https://gitlab.freedesktop.org/wlroots/wlr-protocols.git
+    GIT_TAG master
+    DOWNLOAD_ONLY YES
+  )
+  set(WLR_PROTOCOLS_DIR ${wlr-protocols_SOURCE_DIR})
+endif()
+
+set(URA_PROTOCOL_XML
+  ${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml
+  ${WAYLAND_PROTOCOLS_DIR}/stable/tablet/tablet-v2.xml
+  ${WAYLAND_PROTOCOLS_DIR}/staging/cursor-shape/cursor-shape-v1.xml
+  ${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml
+  ${WAYLAND_PROTOCOLS_DIR}/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
+  ${WLR_PROTOCOLS_DIR}/unstable/wlr-layer-shell-unstable-v1.xml
+  ${WLR_PROTOCOLS_DIR}/unstable/wlr-output-power-management-unstable-v1.xml
+)
 set(URA_PROTOCOL_HEADERS)
-foreach(xml ${PROTOCOL_XML})
+foreach(xml ${URA_PROTOCOL_XML})
   get_filename_component(protocol_name ${xml} NAME_WE)
   set(protocol_header ${CMAKE_CURRENT_BINARY_DIR}/${protocol_name}-protocol.h)
   add_custom_command(

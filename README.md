@@ -32,13 +32,15 @@ Build dependencies include:
 - Ninja
 - pkgconf
 - `wayland-scanner` and `wayland-protocols`
-- `slangc` from the [Slang](https://shader-slang.org/) toolchain
 - make (optional wrapper)
 
 Hierro, QuickJS-NG, and Lyra are managed with
 [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) and fetched automatically.
 Set `CPM_SOURCE_CACHE` to share downloaded sources between build trees, or use
 `nix develop` with the provided `flake.nix` for a complete toolchain.
+
+Precompiled SPIR-V shaders are checked in, so `slangc` is only required when
+regenerating them with `-DURA_COMPILE_SHADERS=ON`.
 
 ```shell
 git clone https://github.com/levinion/ura.git

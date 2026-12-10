@@ -1,3 +1,4 @@
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -51,9 +52,9 @@ struct Fixture {
 };
 
 bool test_easing_curve() {
-  auto linear = ura::EasingCurve::from_name("linear");
-  auto cubic = ura::EasingCurve::from_name("in_out_cubic");
-  auto unknown = ura::EasingCurve::from_name("does-not-exist");
+  auto linear = ura::easing_from_name("linear");
+  auto cubic = ura::easing_from_name("in_out_cubic");
+  auto unknown = ura::easing_from_name("does-not-exist");
 
   if (!near(linear.sample(0.0), 0.0) || !near(linear.sample(1.0), 1.0))
     return false;
@@ -65,7 +66,8 @@ bool test_easing_curve() {
   if (!near(cubic.sample(0.5), unknown.sample(0.5)))
     return false;
 
-  auto custom = ura::EasingCurve::from_samples({ 0.f, 0.25f, 1.f });
+  const std::array<float, 3> custom_samples { 0.f, 0.25f, 1.f };
+  auto custom = ura::EasingCurve::from_samples(custom_samples);
   if (!near(custom.sample(0.0), 0.0) || !near(custom.sample(1.0), 1.0))
     return false;
   if (std::abs(custom.sample(0.5) - 0.25f) > 0.01f)
@@ -135,7 +137,7 @@ bool test_flip_interpolation_and_finish() {
   auto start = ura::AnimationClock::now();
   auto options = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(100),
-    .easing = ura::EasingCurve::from_name("linear"),
+    .easing = ura::easing_from_name("linear"),
   };
 
   // Simulate a committed client size change. The animation still starts from
@@ -173,7 +175,7 @@ bool test_retarget_from_current_visual() {
   auto start = ura::AnimationClock::now();
   auto options = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(100),
-    .easing = ura::EasingCurve::from_name("linear"),
+    .easing = ura::easing_from_name("linear"),
   };
 
   fixture.animations.animate_from(
@@ -217,7 +219,7 @@ bool test_resize_timeout_uses_committed_size() {
   transition.deadline = now - std::chrono::milliseconds(1);
   transition.options = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(100),
-    .easing = ura::EasingCurve::from_name("linear"),
+    .easing = ura::easing_from_name("linear"),
   };
 
   fixture.animations.tick(now);
@@ -243,7 +245,7 @@ bool test_opacity_only_animation() {
 
   auto options = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(100),
-    .easing = ura::EasingCurve::from_name("linear"),
+    .easing = ura::easing_from_name("linear"),
     .animate_opacity = true,
     .opacity = 1.f,
   };
@@ -268,7 +270,7 @@ bool test_opacity_survives_retarget() {
 
   auto open_options = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(100),
-    .easing = ura::EasingCurve::from_name("linear"),
+    .easing = ura::easing_from_name("linear"),
     .animate_opacity = true,
     .opacity = 1.f,
   };
@@ -280,7 +282,7 @@ bool test_opacity_survives_retarget() {
   // cancel the independent opacity target.
   auto move_options = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(100),
-    .easing = ura::EasingCurve::from_name("linear"),
+    .easing = ura::easing_from_name("linear"),
   };
   auto retarget = start + std::chrono::milliseconds(50);
   fixture.animations.animate(
@@ -302,7 +304,7 @@ bool test_rotation_animation() {
   auto bounds = fixture.scene.node_bounds(fixture.entity);
   auto options = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(100),
-    .easing = ura::EasingCurve::from_name("linear"),
+    .easing = ura::easing_from_name("linear"),
     .animate_rotation = true,
     .rotation = 1.57079632679f,
   };
@@ -324,7 +326,7 @@ bool test_transition_inherits_move_animation() {
 
   auto move = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(200),
-    .easing = ura::EasingCurve::from_name("out_cubic"),
+    .easing = ura::easing_from_name("out_cubic"),
   };
   transition.inherit(move);
   if (transition.options.duration != std::chrono::milliseconds(200))
@@ -332,7 +334,7 @@ bool test_transition_inherits_move_animation() {
 
   auto shorter = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(50),
-    .easing = ura::EasingCurve::from_name("linear"),
+    .easing = ura::easing_from_name("linear"),
   };
   transition.inherit(shorter);
   return transition.options.duration == std::chrono::milliseconds(200)
@@ -350,7 +352,7 @@ bool test_destroy_on_animation_finish() {
 
   auto options = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(20),
-    .easing = ura::EasingCurve::from_name("linear"),
+    .easing = ura::easing_from_name("linear"),
   };
   fixture.animations.animate_from(
     fixture.entity,

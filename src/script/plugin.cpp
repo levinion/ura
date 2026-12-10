@@ -45,7 +45,7 @@ namespace {
     options.duration =
       std::chrono::milliseconds(static_cast<int64_t>(duration));
     if (!easing.empty())
-      options.easing = EasingCurve::from_name(easing);
+      options.easing = easing_from_name(easing);
     return options;
   }
 
@@ -94,15 +94,12 @@ namespace {
       item.z_index = toplevel->z_order().layer;
       for (const auto& tag : toplevel->tags().values)
         item.tags.push_back(tag.name());
-      if (
-        auto* userdata =
-          world.registry().try_get<EntityUserdata>(toplevel->entity)
-      )
+      if (auto* userdata = world.try_get_mut<EntityUserdata>(toplevel->entity))
         item.userdata = userdata->value;
       snapshot->windows.push_back(std::move(item));
     }
 
-    auto output_view = world.registry().view<Output, OutputTags>();
+    auto output_view = world.view<Output, OutputTags>();
     for (auto entity : output_view) {
       auto* output = &output_view.get<Output>(entity);
       auto* tags = &output_view.get<OutputTags>(entity);
@@ -142,7 +139,7 @@ namespace {
         auto output_entity = toplevel->output_entity();
         if (output_entity == entt::null)
           continue;
-        auto* output = world.registry().try_get<Output>(output_entity);
+        auto* output = world.try_get_mut<Output>(output_entity);
         if (!output || output->name != rule.output)
           continue;
       }

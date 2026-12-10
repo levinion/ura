@@ -116,7 +116,7 @@ namespace {
 
   IpcJson output_list(hierro::World& world) {
     IpcJson::array_t outputs;
-    auto view = world.registry().view<Output, OutputTags>();
+    auto view = world.view<Output, OutputTags>();
     outputs.reserve(view.size_hint());
     for (auto entity : view) {
       auto* output = &view.get<Output>(entity);

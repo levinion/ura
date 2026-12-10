@@ -28,6 +28,7 @@
               wayland
               wayland-protocols
               wayland-scanner
+              wlr-protocols
               libxkbcommon
               libinput
               libdrm

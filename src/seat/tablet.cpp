@@ -76,7 +76,7 @@ void Tablet::init(wlr_input_device* device) {
 namespace tablet {
   void
   init(hierro::World& world, entt::entity entity, wlr_input_device* device) {
-    world.registry().get<Tablet>(entity).init(device);
+    world.get_mut<Tablet>(entity).init(device);
   }
 } // namespace tablet
 
@@ -132,7 +132,7 @@ namespace {
     wlr_tablet_tool_proximity_event* event
   ) {
     auto entity = entity_from_userdata(event->tablet->data);
-    auto* tablet = (world).registry().try_get<Tablet>(entity);
+    auto* tablet = (world).try_get_mut<Tablet>(entity);
     if (!tablet || !tablet->tablet_v2)
       return;
     auto* tablet_v2 = tablet->tablet_v2;
@@ -163,7 +163,7 @@ namespace {
   }
 
   void handle_tablet_destroy(hierro::World& world, entt::entity entity) {
-    if (auto* tablet = (world).registry().try_get<Tablet>(entity))
+    if (auto* tablet = (world).try_get_mut<Tablet>(entity))
       tablet->listeners = wlr::SignalGroup {};
     destroy_entity(world, entity);
   }

@@ -53,22 +53,22 @@ public:
 
   template<typename T>
   T& get(entt::entity entity) {
-    return this->world_.registry().get<T>(entity);
+    return this->world_.get_mut<T>(entity);
   }
 
   template<typename T>
   const T& get(entt::entity entity) const {
-    return this->world_.registry().get<T>(entity);
+    return this->world_.get_mut<T>(entity);
   }
 
   template<typename T>
   T* try_get(entt::entity entity) {
-    return this->world_.registry().try_get<T>(entity);
+    return this->world_.try_get_mut<T>(entity);
   }
 
   template<typename T>
   const T* try_get(entt::entity entity) const {
-    return this->world_.registry().try_get<T>(entity);
+    return this->world_.try_get_mut<T>(entity);
   }
 
   // Entities that make up the composited scene, ordered by
@@ -79,8 +79,6 @@ public:
   SceneRole role_of(entt::entity entity) const;
   void invalidate();
   void destroy(entt::entity entity);
-  entt::registry& raw();
-  const entt::registry& raw() const;
   hierro::World& world();
   const hierro::World& world() const;
 

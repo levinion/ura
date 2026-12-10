@@ -33,8 +33,7 @@ void Scene::attach_toplevel(
   WindowTags tags,
   ZOrder z_order
 ) {
-  auto& registry = this->world_.registry();
-  if (!registry.valid(entity))
+  if (!this->world_.valid(entity))
     return;
 
   if (z_order.order == 0)
@@ -50,16 +49,19 @@ void Scene::attach_toplevel(
   };
   SceneNode node { .bounds = layout.resolve(content) };
 
-  registry.emplace_or_replace<WindowLayout>(entity, layout);
-  registry.emplace_or_replace<SurfaceContent>(entity, content);
-  registry.emplace_or_replace<SceneNode>(entity, node);
-  registry.emplace_or_replace<Visibility>(entity, Visibility {});
-  registry.emplace_or_replace<ZOrder>(entity, z_order);
-  registry.emplace_or_replace<Opacity>(entity, Opacity {});
-  registry.emplace_or_replace<WindowTags>(entity, std::move(tags));
-  registry.emplace_or_replace<WindowTransition>(entity, WindowTransition {});
-  registry.emplace_or_replace<WindowAnimation>(entity, WindowAnimation {});
-  registry.emplace_or_replace<DirtyState>(
+  this->world_.emplace_or_replace<WindowLayout>(entity, layout);
+  this->world_.emplace_or_replace<SurfaceContent>(entity, content);
+  this->world_.emplace_or_replace<SceneNode>(entity, node);
+  this->world_.emplace_or_replace<Visibility>(entity, Visibility {});
+  this->world_.emplace_or_replace<ZOrder>(entity, z_order);
+  this->world_.emplace_or_replace<Opacity>(entity, Opacity {});
+  this->world_.emplace_or_replace<WindowTags>(entity, std::move(tags));
+  this->world_.emplace_or_replace<WindowTransition>(
+    entity,
+    WindowTransition {}
+  );
+  this->world_.emplace_or_replace<WindowAnimation>(entity, WindowAnimation {});
+  this->world_.emplace_or_replace<DirtyState>(
     entity,
     DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
   );
@@ -72,8 +74,7 @@ void Scene::attach_layer_shell(
   Rect<double> target,
   ZOrder z_order
 ) {
-  auto& registry = this->world_.registry();
-  if (!registry.valid(entity))
+  if (!this->world_.valid(entity))
     return;
 
   if (z_order.order == 0)
@@ -89,15 +90,18 @@ void Scene::attach_layer_shell(
   };
   SceneNode node { .bounds = layout.resolve(content) };
 
-  registry.emplace_or_replace<WindowLayout>(entity, layout);
-  registry.emplace_or_replace<SurfaceContent>(entity, content);
-  registry.emplace_or_replace<SceneNode>(entity, node);
-  registry.emplace_or_replace<Visibility>(entity, Visibility {});
-  registry.emplace_or_replace<ZOrder>(entity, z_order);
-  registry.emplace_or_replace<Opacity>(entity, Opacity {});
-  registry.emplace_or_replace<WindowTransition>(entity, WindowTransition {});
-  registry.emplace_or_replace<WindowAnimation>(entity, WindowAnimation {});
-  registry.emplace_or_replace<DirtyState>(
+  this->world_.emplace_or_replace<WindowLayout>(entity, layout);
+  this->world_.emplace_or_replace<SurfaceContent>(entity, content);
+  this->world_.emplace_or_replace<SceneNode>(entity, node);
+  this->world_.emplace_or_replace<Visibility>(entity, Visibility {});
+  this->world_.emplace_or_replace<ZOrder>(entity, z_order);
+  this->world_.emplace_or_replace<Opacity>(entity, Opacity {});
+  this->world_.emplace_or_replace<WindowTransition>(
+    entity,
+    WindowTransition {}
+  );
+  this->world_.emplace_or_replace<WindowAnimation>(entity, WindowAnimation {});
+  this->world_.emplace_or_replace<DirtyState>(
     entity,
     DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
   );
@@ -106,26 +110,25 @@ void Scene::attach_layer_shell(
 }
 
 void Scene::attach_session_lock(entt::entity entity, Rect<double> bounds) {
-  auto& registry = this->world_.registry();
-  if (!registry.valid(entity))
+  if (!this->world_.valid(entity))
     return;
 
-  registry.emplace_or_replace<WindowLayout>(
+  this->world_.emplace_or_replace<WindowLayout>(
     entity,
     WindowLayout { .target = bounds }
   );
-  registry.emplace_or_replace<SurfaceContent>(entity, SurfaceContent {});
-  registry.emplace_or_replace<SceneNode>(
+  this->world_.emplace_or_replace<SurfaceContent>(entity, SurfaceContent {});
+  this->world_.emplace_or_replace<SceneNode>(
     entity,
     SceneNode { .bounds = bounds }
   );
-  registry.emplace_or_replace<Visibility>(entity, Visibility {});
-  registry.emplace_or_replace<ZOrder>(
+  this->world_.emplace_or_replace<Visibility>(entity, Visibility {});
+  this->world_.emplace_or_replace<ZOrder>(
     entity,
     ZOrder { SceneLayer::LockScreen, this->next_order++ }
   );
-  registry.emplace_or_replace<Opacity>(entity, Opacity {});
-  registry.emplace_or_replace<DirtyState>(
+  this->world_.emplace_or_replace<Opacity>(entity, Opacity {});
+  this->world_.emplace_or_replace<DirtyState>(
     entity,
     DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
   );
@@ -198,13 +201,13 @@ Rect<double> Scene::node_bounds(entt::entity entity) const {
 WindowTransition& Scene::ensure_window_transition(entt::entity entity) {
   if (auto* transition = this->try_get<WindowTransition>(entity))
     return *transition;
-  return this->world_.registry().emplace<WindowTransition>(entity);
+  return this->world_.emplace<WindowTransition>(entity);
 }
 
 WindowAnimation& Scene::ensure_window_animation(entt::entity entity) {
   if (auto* animation = this->try_get<WindowAnimation>(entity))
     return *animation;
-  return this->world_.registry().emplace<WindowAnimation>(entity);
+  return this->world_.emplace<WindowAnimation>(entity);
 }
 
 void Scene::set_layer(entt::entity entity, int layer) {
@@ -270,10 +273,9 @@ const std::vector<entt::entity>& Scene::ordered_entities() const {
   if (!this->order_dirty)
     return this->cached_order;
 
-  auto& registry = this->world_.registry();
   auto& order = this->cached_order;
   order.clear();
-  auto view = registry.view<
+  auto view = this->world_.view<
     WindowLayout,
     SurfaceContent,
     SceneNode,
@@ -287,8 +289,8 @@ const std::vector<entt::entity>& Scene::ordered_entities() const {
     order.begin(),
     order.end(),
     [&](entt::entity lhs, entt::entity rhs) {
-      auto& left = registry.get<ZOrder>(lhs);
-      auto& right = registry.get<ZOrder>(rhs);
+      auto& left = this->world_.get<ZOrder>(lhs);
+      auto& right = this->world_.get<ZOrder>(rhs);
       if (left.layer != right.layer)
         return left.layer < right.layer;
       if (left.order != right.order)
@@ -301,24 +303,22 @@ const std::vector<entt::entity>& Scene::ordered_entities() const {
 }
 
 SceneRole Scene::role_of(entt::entity entity) const {
-  auto& registry = this->world_.registry();
-  if (registry.all_of<Toplevel>(entity))
+  if (this->world_.has<Toplevel>(entity))
     return SceneRole::Toplevel;
-  if (registry.all_of<LayerShell>(entity))
+  if (this->world_.has<LayerShell>(entity))
     return SceneRole::LayerShell;
-  if (registry.all_of<Popup>(entity))
+  if (this->world_.has<Popup>(entity))
     return SceneRole::Popup;
-  if (registry.all_of<SessionLockSurface>(entity))
+  if (this->world_.has<SessionLockSurface>(entity))
     return SceneRole::SessionLock;
   return SceneRole::Primitive;
 }
 
 std::optional<uint64_t> Scene::topmost_at(int x, int y) const {
-  auto& registry = this->world_.registry();
   auto& order = this->ordered_entities();
   for (auto entity = order.rbegin(); entity != order.rend(); ++entity) {
-    auto* visibility = registry.try_get<Visibility>(*entity);
-    auto* node = registry.try_get<SceneNode>(*entity);
+    auto* visibility = this->world_.try_get_mut<Visibility>(*entity);
+    auto* node = this->world_.try_get_mut<SceneNode>(*entity);
     if (!visibility || !node || !visibility->visible || visibility->occluded)
       continue;
 
@@ -344,13 +344,12 @@ std::optional<uint64_t> Scene::topmost_at(int x, int y) const {
 }
 
 void Scene::touch(entt::entity entity, DirtyFlag flag, bool notify) {
-  auto& registry = this->world_.registry();
-  if (!registry.valid(entity))
+  if (!this->world_.valid(entity))
     return;
 
-  auto* dirty = registry.try_get<DirtyState>(entity);
+  auto* dirty = this->world_.try_get_mut<DirtyState>(entity);
   if (!dirty) {
-    dirty = &registry.emplace<DirtyState>(entity);
+    dirty = &this->world_.emplace<DirtyState>(entity);
   }
   dirty->flags |= static_cast<uint32_t>(flag);
   if (notify)
@@ -386,14 +385,6 @@ void Scene::notify_visual_dirty(
       .current = current,
     }
   );
-}
-
-entt::registry& Scene::raw() {
-  return this->world_.registry();
-}
-
-const entt::registry& Scene::raw() const {
-  return this->world_.registry();
 }
 
 hierro::World& Scene::world() {

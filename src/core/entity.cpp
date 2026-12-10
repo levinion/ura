@@ -18,21 +18,21 @@ entt::entity from_id(uint64_t id) {
 }
 
 entt::entity spawn_entity(hierro::World& world) {
-  auto entity = world.registry().create();
-  world.registry().emplace<EntityUserdata>(entity);
+  auto entity = world.spawn();
+  world.emplace<EntityUserdata>(entity);
   return entity;
 }
 
 void destroy_entity(hierro::World& world, entt::entity entity) {
-  if (entity != entt::null && world.registry().valid(entity))
+  if (entity != entt::null && world.valid(entity))
     world.despawn(entity);
 }
 
 glz::generic entity_userdata(hierro::World& world, uint64_t id) {
   auto entity = from_id(id);
-  if (entity == entt::null || !world.registry().valid(entity))
+  if (entity == entt::null || !world.valid(entity))
     return {};
-  auto* data = world.registry().try_get<EntityUserdata>(entity);
+  auto* data = world.try_get_mut<EntityUserdata>(entity);
   return data ? data->value : glz::generic {};
 }
 
@@ -42,13 +42,13 @@ void set_entity_userdata(
   glz::generic value
 ) {
   auto entity = from_id(id);
-  if (entity == entt::null || !world.registry().valid(entity))
+  if (entity == entt::null || !world.valid(entity))
     return;
-  if (auto* data = world.registry().try_get<EntityUserdata>(entity)) {
+  if (auto* data = world.try_get_mut<EntityUserdata>(entity)) {
     data->value = std::move(value);
     return;
   }
-  world.registry().emplace<EntityUserdata>(entity, std::move(value));
+  world.emplace<EntityUserdata>(entity, std::move(value));
 }
 
 } // namespace ura

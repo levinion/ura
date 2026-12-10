@@ -32,11 +32,11 @@ libinput_device* Pointer::device() {
 namespace pointer {
   void
   init(hierro::World& world, entt::entity entity, wlr_input_device* device) {
-    world.registry().get<Pointer>(entity).init(device);
+    world.get_mut<Pointer>(entity).init(device);
   }
 
   std::optional<std::string> name(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Pointer>(entity).name();
+    return world.get_mut<Pointer>(entity).name();
   }
 } // namespace pointer
 
@@ -87,7 +87,7 @@ namespace {
     auto virtual_pointer = event->new_pointer;
     auto device = &virtual_pointer->pointer.base;
     auto entity = spawn_entity(world);
-    auto& pointer = (world).registry().emplace<Pointer>(entity);
+    auto& pointer = (world).emplace<Pointer>(entity);
     pointer.entity = entity;
     pointer.virt = true;
     pointer.world = &world;
