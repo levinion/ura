@@ -1,0 +1,58 @@
+name: Publish ura-git to AUR
+
+on:
+  push:
+    branches: ['main']
+    paths: ['packaging/aur/ura-git/**']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish-aur-git:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git openssh base-devel
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare AUR package
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/aur-stage
+          cp packaging/aur/ura-git/PKGBUILD /tmp/aur-stage/PKGBUILD
+          id builder >/dev/null 2>&1 || useradd -m builder
+          chown -R builder:builder /tmp/aur-stage
+          su - builder -c 'cd /tmp/aur-stage && makepkg --printsrcinfo > .SRCINFO'
+
+      - name: Configure SSH
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts
+          git config --global user.name 'levinion'
+          git config --global user.email '${{ secrets.AUR_EMAIL || 'levinnion@gmail.com' }}'
+
+      - name: Publish to AUR
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/aur-ura-git
+          git clone ssh://aur@aur.archlinux.org/ura-git.git /tmp/aur-ura-git
+          cp /tmp/aur-stage/PKGBUILD /tmp/aur-stage/.SRCINFO /tmp/aur-ura-git/
+          cd /tmp/aur-ura-git
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "AUR ura-git already up to date"
+          else
+            git commit -m "Update ura-git PKGBUILD"
+            git push origin master
+          fi

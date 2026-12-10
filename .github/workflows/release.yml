@@ -1,0 +1,139 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release (for example v0.4.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+  CPM_DOWNLOAD_LOCATION: ${{ github.workspace }}/.cpm-cache
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Resolve tag
+        run: echo "TAG=${{ inputs.tag || github.ref_name }}" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            cmake ninja git pkgconf \
+            wlroots0.20 wayland wayland-protocols libxkbcommon libinput \
+            mesa libdrm pixman vulkan-headers vulkan-icd-loader glaze
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Cache CPM sources
+        uses: actions/cache@v4
+        with:
+          path: .cpm-cache
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/CPM.cmake') }}
+          restore-keys: |
+            cpm-${{ runner.os }}-
+
+      - name: Configure
+        run: >
+          cmake -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_INSTALL_PREFIX=/usr
+          -DCMAKE_INSTALL_SYSCONFDIR=/etc
+          -DURA_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Stage tarball
+        run: |
+          mkdir -p dist
+          DESTDIR="$PWD/dist" cmake --install build
+          tar -C dist -czf "ura-${TAG}-linux-x86_64.tar.gz" .
+          sha256sum "ura-${TAG}-linux-x86_64.tar.gz" > "ura-${TAG}-linux-x86_64.tar.gz.sha256"
+          ls -lh "ura-${TAG}-linux-x86_64.tar.gz"*
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          generate_release_notes: true
+          files: |
+            ura-${{ env.TAG }}-linux-x86_64.tar.gz
+            ura-${{ env.TAG }}-linux-x86_64.tar.gz.sha256
+
+  publish-aur:
+    needs: release
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Resolve tag
+        run: echo "TAG=${{ inputs.tag || github.ref_name }}" >> "$GITHUB_ENV"
+
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git openssh curl base-devel
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Prepare AUR package
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          curl -fsSL -o "/tmp/ura-${version}.tar.gz" \
+            "https://github.com/levinion/ura/archive/refs/tags/${TAG}.tar.gz"
+          sha256="$(sha256sum "/tmp/ura-${version}.tar.gz" | awk '{print $1}')"
+          echo "SHA256=${sha256}" >> "$GITHUB_ENV"
+
+          mkdir -p /tmp/aur-stage
+          cp packaging/aur/ura/PKGBUILD /tmp/aur-stage/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${version}/" /tmp/aur-stage/PKGBUILD
+          sed -i "s/^pkgrel=.*/pkgrel=1/" /tmp/aur-stage/PKGBUILD
+          sed -i "s/^sha256sums=.*/sha256sums=('${sha256}')/" /tmp/aur-stage/PKGBUILD
+
+          id builder >/dev/null 2>&1 || useradd -m builder
+          chown -R builder:builder /tmp/aur-stage
+          su - builder -c 'cd /tmp/aur-stage && makepkg --printsrcinfo > .SRCINFO'
+
+      - name: Configure SSH
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts
+          git config --global user.name 'levinion'
+          git config --global user.email '${{ secrets.AUR_EMAIL || 'levinnion@gmail.com' }}'
+
+      - name: Publish to AUR
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/aur-ura
+          git clone ssh://aur@aur.archlinux.org/ura.git /tmp/aur-ura
+          cp /tmp/aur-stage/PKGBUILD /tmp/aur-stage/.SRCINFO /tmp/aur-ura/
+          cd /tmp/aur-ura
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "AUR ura already up to date for ${TAG}"
+          else
+            git commit -m "Release ${TAG}"
+            git push origin master
+          fi
