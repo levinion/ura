@@ -1,6 +1,6 @@
 # Configuration
 
-Reference for `init.js`: where Ura looks for it, how the entry point is invoked, and how keybindings, rules, built-in layouts, animations, commands, and plugins behave. Read it when you are writing or reviewing a configuration.
+Reference for `init.js`, tags, keybindings, window rules, `plugins.json`, and the official layout and animation plugins. Read it when you are writing or reviewing a configuration.
 
 ## Configuration lookup and editor setup
 
@@ -12,22 +12,26 @@ Ura resolves the configuration directory once at startup:
 | 2 | `$HOME/.config/ura/init.js` |
 | 3 | `/etc/ura/init.js` (installed default) |
 
-`ura init` writes `init.js`, `ura.d.ts`, and `jsconfig.json` to the resolved user configuration directory:
+The configuration directory also holds the declarative plugin list and the editor metadata:
+
+| File | Role |
+| --- | --- |
+| `init.js` | Configuration entry point |
+| `plugins.json` | Single source of truth for installed plugins |
+| `ura.d.ts` | TypeScript declarations for the core `"ura"` module |
+| `jsconfig.json` | Maps `"ura"` and every declared plugin to its declarations |
+
+`plugins.json` is plain JSON and belongs in your dotfiles repository. On a new machine, `ura plugin install` with no argument clones every declared plugin again.
+
+`ura init` writes `init.js`, `ura.d.ts`, and `jsconfig.json`. `ura plugin` writes and reads `plugins.json`:
 
 ```sh
 ura init            # keep an existing init.js
 ura init --force    # overwrite init.js, refresh declarations
-ura init ~/src/ura  # initialize another directory
+ura types           # refresh ura.d.ts and jsconfig.json only
 ```
 
-`ura types` writes fresh declarations without touching `init.js`:
-
-```sh
-ura types                       # $XDG_CONFIG_HOME/ura/ura.d.ts
-ura types ./ura.d.ts            # explicit path
-```
-
-`jsconfig.json` maps the built-in module specifiers `"ura"`, `"ura/layouts"`, and `"ura/animations"` to `./ura.d.ts`, and maps every installed package in the package directory to its absolute path. Editors with a TypeScript server then resolve imports and offer completion. `init.js` begins with `// @ts-check`, which enables checking without a build step.
+`jsconfig.json` is generated: it maps `"ura"` to `./ura.d.ts` and every plugin declared in `plugins.json` to its `index.d.ts` (falling back to the package entry). Editors with a TypeScript server then resolve imports and offer completion. `init.js` begins with `// @ts-check`, which enables checking without a build step.
 
 ## Entry point
 
@@ -37,7 +41,7 @@ ura types ./ura.d.ts            # explicit path
 // @ts-check
 
 export default function (ura) {
-  ura.registerKeybind("super+Return", () => ura.spawn(["foot"]));
+  ura.registerKeybind("super+t", () => ura.spawn(["foot"]));
 }
 ```
 
@@ -58,6 +62,16 @@ ura.spawn(["foot", "-a", "scratch", "-e", "sh", "-c", "echo ready"]);
 Arguments are converted to strings. The child inherits the compositor's environment, including `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, and `URA_SOCKET`.
 
 When a user systemd manager is reachable (`$XDG_RUNTIME_DIR/systemd/private` accepts connections), Ura runs the command through `systemd-run --user --scope` so it lands in the user's session. Otherwise it falls back to a direct detached spawn. If `systemd-run` exits early with a failure, Ura logs a warning and retries the direct spawn.
+
+Start session services once, after the first output exists:
+
+```js
+ura.once("output.add", () => {
+  ura.spawn(["kanshi"]);
+  ura.spawn(["wl-paste", "--watch", "cliphist", "store"]);
+  ura.spawn(["dms", "run"]);
+});
+```
 
 ## Keybindings
 
@@ -80,7 +94,7 @@ Chords are `modifier+...+key`. The last token is the key; every preceding token 
 | Caps Lock | `caps` |
 | Mod2, Mod3, Mod5 | `mod2`, `mod3`, `mod5` |
 
-Keys are XKB keysym names (`Return`, `space`, `left`, `XF86AudioRaiseVolume`, and so on). Pointer and wheel chords are also supported with the keys `mouseleft`, `mouseright`, `mousemiddle`, `mouseside`, `mouseextra`, `wheelup`, `wheeldown`, `wheelleft`, and `wheelright`:
+Keys are XKB keysym names (`Return`, `space`, `left`, `bracketleft`, `XF86AudioRaiseVolume`, and so on). Pointer and wheel chords are also supported with the keys `mouseleft`, `mouseright`, `mousemiddle`, `mouseside`, `mouseextra`, `wheelup`, `wheeldown`, `wheelleft`, and `wheelright`:
 
 ```js
 ura.registerKeybind("super+wheelup", () =>
@@ -91,9 +105,58 @@ ura.registerKeybind("super+wheelup", () =>
 Empty chords, missing keys, and non-function handlers throw a `TypeError` at registration time. `registerKeybind` returns a `Disposable`; disposing it removes every chord of that registration:
 
 ```js
-const binding = ura.registerKeybind("super+space", () => ura.spawn(["fuzzel"]));
+const binding = ura.registerKeybind("super+space", () =>
+  ura.runCommand("layout.next")
+);
 binding.dispose();
 ```
+
+## Tags (`namespace:index`)
+
+Ura has no fixed workspace list. A tag is a `namespace:index` pair, and every output and every window carries a set of tags. Windows are visible when their tags intersect the output's selected tags, so tags are both workspaces and dwm-style marks.
+
+| Input | Canonical name | Meaning |
+| --- | --- | --- |
+| `"1"` | `":1"` | Default namespace, index 1 |
+| `"web"` | `"web:1"` | Namespace `web`, index 1 |
+| `"web:2"` | `"web:2"` | Namespace `web`, index 2 |
+
+`ura.tag` inspects the live tag set:
+
+```js
+const parsed = ura.tag.parse("web:2"); // { namespace: "web", index: 2, name: "web:2" }
+ura.tag.format("", 1);                 // ":1"
+ura.tag.all();                         // e.g. [":1", ":2", "web:1"]
+ura.tag.namespaces();                  // e.g. ["", "web"]
+ura.tag.byNamespace("web");            // e.g. ["web:1", "web:2"]
+ura.tag.windows("1");                  // mapped windows on the default tag 1
+```
+
+Viewing and stepping:
+
+```js
+const output = ura.output.focused();
+
+output?.select(["1"]);            // show the default tag 1
+output?.toggleTag("scratch");     // dwm toggleview: add or remove a tag
+output?.selectPrevious();         // back to the tag set selected before
+output?.nextIndex();              // step the primary tag index forward
+output?.prevIndex();              // step back, clamped at index 1
+output?.nextNamespace();          // cycle to the next namespace in use
+output?.prevNamespace();          // cycle to the previous namespace
+output?.selectNamespace("web");   // select the last index seen in a namespace
+```
+
+Marks with tags:
+
+```js
+const windows = ura.window.all();
+windows[0]?.toggleTag("code:1");  // pin, dwm mark style
+windows[0]?.addTag("scratch");    // add without toggling
+windows[0]?.removeTag("scratch"); // removing never leaves a window untagged
+```
+
+Tags are canonicalized by the API, so `"1"` and `":1"` address the same tag. Removing the last tag is a no-op, which keeps every mapped window reachable.
 
 ## Window rules
 
@@ -116,68 +179,132 @@ ura.registerRule({ app_id: "pavucontrol", tags: ["scratch"] });
 ura.registerRule({ title: "Picture-in-Picture", floating: true });
 ```
 
-Tags are plain strings. A tag without a numeric suffix is normalized to `:1`; namespaced tags use `namespace:index`:
-
-```js
-ura.registerKeybind("super+1", () => ura.output.focused()?.select(["1"]));
-ura.registerKeybind("super+2", () => ura.output.focused()?.select(["web:1"]));
-```
-
 `registerRule` returns a `Disposable`.
 
-## Built-in modules
+## Plugins and `plugins.json`
 
-Both modules are embedded in the compositor binary and need no installation.
+Plugins are external ES modules declared in `<config>/plugins.json`:
+
+```json
+{
+  "plugins": [
+    "https://github.com/levinion/ura#dev:plugins/ura-layouts",
+    "https://github.com/levinion/ura#dev:plugins/ura-animations"
+  ]
+}
+```
+
+Repositories are cloned once into `$XDG_DATA_HOME/ura/packages/repos/<repo>` (or `~/.local/share/ura/packages/repos/<repo>`). Multiple entries from the same repository share one clone; nothing is symlinked and no per-plugin manifest is written. System packages live directly under `/usr/share/ura/packages/`.
+
+Sources accept these forms:
+
+| Form | Example |
+| --- | --- |
+| Plain URL or local path | `https://github.com/example/ura-plugin` |
+| Fragment ref | `https://github.com/levinion/ura#dev` |
+| Fragment ref and subdirectory | `https://github.com/levinion/ura#dev:plugins/ura-layouts` |
+| Fragment subdirectory only | `https://github.com/levinion/ura#:plugins/ura-layouts` |
+| GitHub tree URL | `https://github.com/levinion/ura/tree/dev/plugins/ura-layouts` |
+
+```sh
+ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
+ura plugin install            # sync every entry in plugins.json
+ura plugin list
+ura plugin upgrade            # pull each unique repository once
+ura plugin remove ura/layouts
+```
+
+A plugin package declares its module entry in `package.json`:
+
+```json
+{
+  "name": "ura/layouts",
+  "version": "0.4.0",
+  "main": "index.js",
+  "types": "index.d.ts"
+}
+```
+
+The package `name` becomes the import specifier. Declared plugins are also scanned for auto-loaded extension files in their `ura.extensions` list; files under `<config>/extensions/*.js` are discovered as loose extensions.
+
+## Official plugins
 
 ### ura/layouts
 
-`tiling` is the default export. It arranges visible, non-floating, non-fullscreen windows on each output as weighted horizontal columns:
+```sh
+ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
+```
 
 ```js
-import tiling from "ura/layouts";
+import layouts from "ura/layouts";
 
 export default function (ura) {
-  ura.use(tiling, {
+  ura.use(layouts, {
+    default: "tiling",
+    order: ["tiling", "master_stack", "monocle", "floating"],
+    scope: "tag",
     inner: 10,
     outer: 10,
-    animation: { duration: 200, easing: "linear" },
   });
 }
 ```
 
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `inner` | `number` | `10` | Gap between columns, in logical pixels |
-| `outer` | `number \| { top, right, bottom, left }` | `10` | Gap between the tiling area and the output's usable area |
-| `animation` | `AnimationOptions` | none | Applied to every geometry change; omit for instant retiling |
+| `default` | `"tiling" \| "master_stack" \| "monocle" \| "floating"` | `"tiling"` | Layout used before any explicit switch |
+| `order` | layout name array | all four | Cycle order for `layout.next` and `layout.prev` |
+| `scope` | `"tag" \| "output"` | `"tag"` | Track the active layout per output tag or per output |
+| `inner` | `number` | `10` | Gap between columns and stacked windows |
+| `outer` | `number \| { top, right, bottom, left }` | `10` | Gap between the tiling area and the usable area |
+| `master_ratio` | `number` | `0.55` | Initial master width fraction, clamped to `[0.2, 0.8]` |
+| `resize_step` | `number` | `0.05` | Fraction of the screen width transferred per expand or shrink |
+| `min_fraction` | `number` | `0.1` | Smallest allowed column fraction |
+| `focus_commands` | `boolean` | `true` | Register the `layout.focus_*` commands |
 
-Each window has a weight, initially `1`. `layout.expand` and `layout.shrink` add or subtract `ratio` (default `0.1`); weights never drop below `0.1`. Retiling runs on window map, unmap, close, tag changes, output tag changes, usable-geometry changes, output add, and output resume.
+Strategies:
 
-Registered commands:
+| Layout | Behavior |
+| --- | --- |
+| `tiling` | Weighted horizontal columns. Every column owns a normalized width fraction; `layout.expand` and `layout.shrink` move a fixed fraction of the screen width between the focused column and its neighbor, so the step stays constant with any window count. |
+| `master_stack` | The first window occupies the left master column, the rest stack vertically on the right. `layout.expand` and `layout.shrink` adjust the master ratio instead of column fractions. |
+| `monocle` | Every visible tiled window receives the full tiling area. |
+| `floating` | Does not force geometry on existing windows. Unplaced, non-fullscreen windows are centered in the usable area, with a cascade offset when an origin is already taken. |
+
+Commands:
 
 | Command | Arguments | Effect |
 | --- | --- | --- |
-| `layout.focus-left` | none | Focus the nearest window to the left |
-| `layout.focus-right` | none | Focus the nearest window to the right |
-| `layout.focus-up` | none | Focus the nearest window above |
-| `layout.focus-down` | none | Focus the nearest window below |
-| `layout.expand` | `{ ratio?: number }` | Increase the focused window's weight |
-| `layout.shrink` | `{ ratio?: number }` | Decrease the focused window's weight |
-| `layout.toggle-monocle` | none | Raise the focused window over the tiling area, or restore it |
+| `layout.set` | `{ name }` or a layout name | Switch the active layout and retile |
+| `layout.next` | none | Cycle forward in `order` |
+| `layout.prev` | none | Cycle backward in `order` |
+| `layout.toggle` | `{ name }` or a layout name | Switch to `name`, or restore the previous layout when it is already active |
+| `layout.current` | none | Return `{ layout, scope }` for the focused output |
+| `layout.expand` | `{ step? }` | Give the focused window more space |
+| `layout.shrink` | `{ step? }` | Give the focused window less space |
+| `layout.focus_left` | none | Focus the nearest window to the left |
+| `layout.focus_right` | none | Focus the nearest window to the right |
+| `layout.focus_up` | none | Focus the nearest window above |
+| `layout.focus_down` | none | Focus the nearest window below |
 
-`monocle` gives every window the full usable area; its only option is `animation`. `floating` registers the focus commands and leaves window placement to rules and animation calls:
+`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Retiling runs on window map, unmap, close, tag changes, output tag changes, usable-geometry changes, output add, and output resume.
+
+Directional focus is also exported standalone, for configurations that do not use the manager:
 
 ```js
-import { floating, monocle } from "ura/layouts";
+import { directionalFocus, focusDirection } from "ura/layouts";
 
 export default function (ura) {
-  ura.use(monocle, { animation: { duration: 160 } });
+  const focus = directionalFocus(ura, { commands: true });
+  ura.registerKeybind("super+h", () => focusDirection(ura, "left"));
+  // focus.dispose();
 }
 ```
 
 ### ura/animations
 
-The default export animates window open and close fades:
+```sh
+ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
+```
 
 ```js
 import animations, { easings } from "ura/animations";
@@ -186,20 +313,42 @@ export default function (ura) {
   ura.use(animations, {
     duration: 200,
     easing: easings.easeOutCubic,
-    open: true,
-    close: true,
+    window_open: { style: "popin", scale: 0.88 },
+    window_move: { duration: 200 },
+    window_close: { style: "slide", direction: "bottom", distance: 32 },
   });
 }
 ```
 
+Global options:
+
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `duration` | `number` | `200` | Fade duration in milliseconds |
-| `easing` | `EasingSpec` | `easings.easeOutCubic` | Curve used for the fade |
-| `open` | `boolean` | `true` | Animate `window.map` from opacity 0 to 1 |
-| `close` | `boolean` | `true` | Animate `window.pre_unmap` from the current opacity to 0 |
+| `enabled` | `boolean` | `true` | Master switch for every category |
+| `slowdown` | `number` | `1.0` | Multiplies every duration; clamped at `0` |
+| `duration` | `number` | `200` | Default duration in milliseconds |
+| `easing` | `EasingSpec` | `easings.easeOutCubic` | Default curve |
 
-The `easings` export contains preset curves and two constructors:
+Category options accept `false` to disable a category, or an object that inherits the global values:
+
+| Category | Defaults | Fields |
+| --- | --- | --- |
+| `window_open` | `style: "popin"`, `scale: 0.88`, `fade: true` | `enabled`, `style`, `duration`, `easing`, `scale`, `fade`, `direction`, `distance`, `rotation` |
+| `window_move` | `enabled: true` | `enabled`, `duration`, `easing` |
+| `window_close` | `style: "fade"`, `fade: true` | Same fields as `window_open` |
+
+Transition styles:
+
+| Style | Behavior |
+| --- | --- |
+| `popin` | Starts scaled around the target center by `scale`, with an optional fade |
+| `slide` | Starts shifted from the target by `direction` (`bottom`, `top`, `left`, `right`) and `distance` in pixels (default `48`), with an optional fade |
+| `fade` | Starts at the target geometry with opacity 0 |
+| `none` | No animation |
+
+The plugin cooperates with layouts through `ura.registerTransition()`: layouts call `setGeometry` without animation options, and the first geometry of a new window receives the open transition, later geometry receives the move transition, and `window.pre_unmap` runs the close transition. Layouts never duplicate animation configuration.
+
+The `easings` export contains presets and two constructors:
 
 | Preset | Cubic Bézier |
 | --- | --- |
@@ -218,29 +367,29 @@ const curve = easings.cubicBezier(0.2, 0, 0.2, 1);
 const bounce = easings.spring({ stiffness: 300, damping: 26 });
 ```
 
-`cubicBezier(x1, y1, x2, y2)` returns a four-element tuple. `spring(options)` returns a function of `t` in `[0, 1]`, normalized so `f(1) === 1`; defaults are `stiffness: 300` and `damping: 26`.
+`cubicBezier(x1, y1, x2, y2)` returns a four-element tuple. `spring(options)` returns a function of `t` in `[0, 1]` with `f(0) === 0` and `f(1) === 1`; defaults are `stiffness: 300` and `damping: 26`.
 
 ## Custom commands
 
 Register commands to expose operations to keybindings, `ura.runCommand()`, and `ura cmd`:
 
 ```js
-ura.registerCommand("window.close-focused", {
+ura.registerCommand("window.close_focused", {
   description: "Close the focused window",
   handler: () => ura.window.focused()?.close(),
 });
 
-ura.registerKeybind("super+q", () => ura.runCommand("window.close-focused"));
+ura.registerKeybind("super+q", () => ura.runCommand("window.close_focused"));
 ```
 
 ```sh
-ura cmd window.close-focused
-ura cmd --json layout.expand
+ura cmd window.close_focused
+ura cmd --json layout.current
 ```
 
 The handler receives the parsed argument object. `runCommand` returns the handler's return value; `ura cmd` prints the JSON `result` field. Registered commands are listed by `ura script status` and can be invoked through `ura cmd <name>`.
 
-## Scoped extensions and plugins
+## Scoped extensions
 
 `ura.use(plugin, options)` runs `plugin` in a child scope and returns a `Disposable`:
 
@@ -259,33 +408,100 @@ const scratchpad = ura.use((child) => {
 scratchpad.dispose();
 ```
 
-Disposing a scope removes its listeners, commands, keybindings, rules, and timers, recursively disposes child scopes, and calls the `dispose()` returned by the plugin.
+Disposing a scope removes its listeners, commands, keybindings, rules, timers, and transition resolvers, recursively disposes child scopes, and calls the `dispose()` returned by the plugin.
 
-Plugins installed as packages are discovered from the package directories and loaded at startup:
+## Complete example
 
-| Directory | Scope |
-| --- | --- |
-| `$XDG_DATA_HOME/ura/packages` (or `~/.local/share/ura/packages`) | User packages |
-| `/usr/share/ura/packages` | System packages |
+The following `init.js` wires the official plugins, autostart, window rules, tag navigation, and layout shortcuts in one place:
 
-```sh
-ura plugin list
-ura plugin install https://github.com/example/ura-plugin
-ura plugin update [name]
-ura plugin remove name
-```
+```js
+// @ts-check
 
-`install` clones the repository into the user package directory; the package name is the last path segment with any `.git` suffix removed. `update` runs `git pull --ff-only` for one package or all of them. Installing and removing packages refreshes `jsconfig.json` when the configuration directory already exists.
+import layouts from "ura/layouts";
+import animations, { easings } from "ura/animations";
 
-A package declares the files to load in `package.json`:
+export default function (ura) {
+  ura.use(layouts, {
+    default: "tiling",
+    scope: "tag",
+    inner: 10,
+    outer: 10,
+    resize_step: 0.05,
+    min_fraction: 0.1,
+  });
 
-```json
-{
-  "name": "example-plugin",
-  "ura": {
-    "extensions": ["index.js"]
+  ura.use(animations, {
+    duration: 200,
+    easing: easings.easeOutCubic,
+    window_open: { style: "popin", scale: 0.88, fade: true },
+    window_move: { duration: 200, easing: easings.spring() },
+    window_close: { style: "slide", direction: "bottom", distance: 32 },
+  });
+
+  ura.once("output.add", () => {
+    ura.spawn(["kanshi"]);
+    ura.spawn(["wl-paste", "--watch", "cliphist", "store"]);
+    ura.spawn(["dms", "run"]);
+  });
+
+  ura.registerRule({ app_id: "mpv", floating: true });
+  ura.registerRule({ app_id: "pavucontrol", floating: true, tags: ["scratch"] });
+  ura.registerRule({ title: "Picture-in-Picture", floating: true });
+
+  const output = () => ura.output.focused();
+  const focused = () => ura.window.focused();
+
+  // Applications.
+  ura.registerKeybind("super+t", () => ura.spawn(["foot"]));
+  ura.registerKeybind("super+q", () => focused()?.close());
+  ura.registerKeybind("super+f", () => {
+    const window = focused();
+    if (window) window.setFullscreen(!window.fullscreen);
+  });
+  ura.registerKeybind("alt+space", () => {
+    const window = focused();
+    if (window) window.setFloating(!window.floating);
+  });
+  ura.registerKeybind("super+shift+r", () => ura.reload());
+  ura.registerKeybind("super+shift+e", () => ura.quit());
+
+  // Layouts and focus.
+  ura.registerKeybind("super+space", () => ura.runCommand("layout.next"));
+  ura.registerKeybind("super+m", () =>
+    ura.runCommand("layout.toggle", { name: "monocle" })
+  );
+  ura.registerKeybind("super+left", () => ura.runCommand("layout.shrink"));
+  ura.registerKeybind("super+right", () => ura.runCommand("layout.expand"));
+  for (const [key, direction] of [
+    ["h", "left"],
+    ["j", "down"],
+    ["k", "up"],
+    ["l", "right"],
+  ]) {
+    ura.registerKeybind(`super+${key}`, () =>
+      ura.runCommand(`layout.focus_${direction}`)
+    );
   }
+
+  // Tags: view, toggle view, move, mark, step, namespaces, previous.
+  for (let index = 1; index <= 5; index++) {
+    ura.registerKeybind(`super+${index}`, () =>
+      output()?.select([String(index)])
+    );
+    ura.registerKeybind(`super+ctrl+${index}`, () =>
+      output()?.toggleTag(String(index))
+    );
+    ura.registerKeybind(`super+shift+${index}`, () =>
+      focused()?.setTags([String(index)])
+    );
+    ura.registerKeybind(`super+alt+${index}`, () =>
+      focused()?.toggleTag(String(index))
+    );
+  }
+  ura.registerKeybind("super+tab", () => output()?.selectPrevious());
+  ura.registerKeybind("super+bracketleft", () => output()?.prevIndex());
+  ura.registerKeybind("super+bracketright", () => output()?.nextIndex());
+  ura.registerKeybind("super+ctrl+left", () => output()?.prevNamespace());
+  ura.registerKeybind("super+ctrl+right", () => output()?.nextNamespace());
 }
 ```
-
-Each listed file is evaluated as an ES module. Extension files placed directly in `<config>/extensions/*.js` (or the equivalent directory under the data and system roots) are also discovered. Extension errors appear in the log at startup and after `ura reload`.

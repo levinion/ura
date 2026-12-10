@@ -32,7 +32,7 @@ With no subcommand, `ura` starts the compositor. Subcommands are control clients
 
 ### `ura init [config_dir] [--force]`
 
-Writes `init.js`, `ura.d.ts`, and `jsconfig.json` to `config_dir`, defaulting to the configuration directory. An existing `init.js` is kept unless `--force` is passed.
+Writes `init.js`, `ura.d.ts`, and `jsconfig.json` to `config_dir`, defaulting to the configuration directory. An existing `init.js` is kept unless `--force` is passed; `plugins.json` is left untouched.
 
 ```sh
 ura init
@@ -42,7 +42,7 @@ ura init ~/scratch/ura
 
 ### `ura types [output_path]`
 
-Writes `ura.d.ts` and the matching `jsconfig.json`. The default output is `<config>/ura.d.ts`.
+Writes `ura.d.ts` and the matching `jsconfig.json`. The default output is `<config>/ura.d.ts`. The path mapping covers `"ura"` plus every plugin declared in `plugins.json`.
 
 ```sh
 ura types
@@ -79,7 +79,8 @@ ura cmd windows
 ura cmd --json windows | jq '.[].app_id'
 ura cmd focus 12
 ura cmd layout.expand
-ura cmd --json layout.expand
+ura cmd --json layout.current
+ura cmd window.close_focused
 ```
 
 An unknown name or failing handler exits with status 1 and prints the error to stderr.
@@ -132,23 +133,29 @@ Reloads extensions and re-evaluates `init.js` from disk. Prints `{"ok":true}`.
 ura reload
 ```
 
-### `ura plugin <list|install|update|remove> [arg]`
+### `ura plugin <list|install|upgrade|remove> [arg]`
 
-Manages packages in the user package directory.
+Manages plugins declared in `<config>/ura/plugins.json`. Repositories are cached once under `$XDG_DATA_HOME/ura/packages/repos/<repo>`; multiple entries from the same repository share one clone.
 
 | Action | Argument | Behavior |
 | --- | --- | --- |
-| `list` | none | Print package names from the user and system directories |
-| `install` | Git URL | Clone into the user package directory and refresh `jsconfig.json` |
-| `update` | optional name | Run `git pull --ff-only` for one package or all of them |
-| `remove` | name | Delete the package directory and refresh `jsconfig.json` |
+| `list` | none | Print each declared plugin as `name`, `source`, and `present` or `missing`, followed by system packages |
+| `install` | optional source | Clone and declare one plugin, or sync every entry from `plugins.json` when the source is omitted |
+| `upgrade` | optional name | Run `git pull --ff-only` once per unique repository |
+| `remove` | name | Drop the declaration and delete the repository when no entry references it |
+
+Sources accept a plain URL or local path, `<url>#<ref>`, `<url>#<ref>:<subdir>`, `<url>#:<subdir>`, and GitHub `/tree/<ref>[/<subdir>]` URLs:
 
 ```sh
 ura plugin list
-ura plugin install https://github.com/example/ura-plugin
-ura plugin update ura-plugin
-ura plugin remove ura-plugin
+ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
+ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
+ura plugin install            # restore every declared plugin on a new machine
+ura plugin upgrade            # pull each repository once
+ura plugin remove ura/layouts
 ```
+
+`install` writes the source string into `plugins.json` and refreshes `jsconfig.json` when the configuration directory already exists. `remove` accepts the plugin name or the exact source string.
 
 ### `ura completions <zsh|bash|fish>`
 
@@ -158,9 +165,18 @@ Writes a completion script to stdout.
 ura completions zsh > ~/.zfunc/_ura
 ```
 
-### `ura help`
+### `ura help [subcommand]`
 
-Prints the same synopsis as `-h`. All subcommands accept `-h` as well.
+Prints the top-level synopsis, or the help block for one subcommand. Every subcommand also has its own `-h` / `--help` synopsis with examples.
+
+```sh
+ura help
+ura help plugin
+ura plugin --help
+ura eval --help
+```
+
+`ura help missing` exits with status 1.
 
 ## IPC protocol
 

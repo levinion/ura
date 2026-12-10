@@ -1,6 +1,6 @@
 # Quickstart
 
-Install Ura, create a configuration, start a session, and connect the external tools that make a desktop. Aimed at first-time users on a Linux machine with a TTY or a display manager.
+Install Ura, create a configuration, add the official plugins, start a session, and connect the external tools that make a desktop. Aimed at first-time users on a Linux machine with a TTY or a display manager.
 
 ## 1. Install Ura
 
@@ -74,10 +74,19 @@ This writes three files to `$XDG_CONFIG_HOME/ura` (or `~/.config/ura`):
 | File | Purpose |
 | --- | --- |
 | `init.js` | Configuration entry point |
-| `ura.d.ts` | TypeScript declarations for the full script API |
-| `jsconfig.json` | Maps `"ura"`, `"ura/layouts"`, `"ura/animations"`, and installed packages to their declarations |
+| `ura.d.ts` | TypeScript declarations for the core `"ura"` module |
+| `jsconfig.json` | Maps `"ura"` and every declared plugin to its declarations |
 
-`ura init --force` overwrites an existing `init.js`. `ura types` refreshes only the declarations and the path mapping, which is useful after installing plugins.
+The default `init.js` runs without any plugin. Install the official plugins to get tiling and transitions:
+
+```sh
+ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
+ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
+```
+
+Both commands share one repository cache. The first clone lands in `$XDG_DATA_HOME/ura/packages/repos/ura`; the second reuses it. Both plugins are declared in `<config>/ura/plugins.json`, which is the single source of truth for installed plugins. On a new machine, `ura plugin install` with no argument clones every declared plugin again.
+
+`ura init --force` overwrites an existing `init.js`. `ura types` refreshes the declarations and the path mapping, which is useful after installing or removing plugins.
 
 `init.js` starts with `// @ts-check`, so editors with a TypeScript language server complete the API and flag type errors. Use any editor that understands `jsconfig.json`; no extra setup is required.
 
@@ -99,19 +108,14 @@ The default configuration uses [foot](https://codeberg.org/dnkl/foot) as the ter
 | --- | --- |
 | `super+t` | Spawn `foot` |
 | `super+q` | Close the focused window |
-| `super+shift+r` | Reload configuration |
-| `super+shift+e` | Quit Ura |
 | `super+f` | Toggle fullscreen |
 | `alt+space` | Toggle floating |
-| `super+h` | Focus the window left |
-| `super+j` | Focus the window below |
-| `super+k` | Focus the window above |
-| `super+l` | Focus the window right |
-| `super+left` | Shrink the focused window |
-| `super+right` | Expand the focused window |
-| `super+shift+f` | Toggle monocle for the focused window |
+| `super+shift+r` | Reload configuration |
+| `super+shift+e` | Quit Ura |
+| `super+1` … `super+5` | Select tag 1 to 5 |
+| `super+tab` | Select the previous tag |
 
-The default layout is a weighted horizontal tiling layout with `inner: 10`, `outer: 10`, and 200 ms open and close fades.
+The default configuration does not include a layout plugin, so new windows keep the geometry requested by their clients. Install `ura/layouts`, then follow [`configuration.md`](configuration.md) to wire `layout.next` to `super+space`, `layout.toggle` to `super+m`, and directional focus to `super+h/j/k/l`.
 
 ## 4. Pair with desktop tools
 
@@ -134,6 +138,7 @@ Use `ura.once("output.add", ...)` when a tool needs an output to exist before it
 | If you want to... | Use |
 | --- | --- |
 | Change shortcuts, autostart commands, or window rules | `init.js`; see [`configuration.md`](configuration.md) |
-| Adjust gaps, tiling and monocle behavior, or open and close fades | Built-in `"ura/layouts"` and `"ura/animations"`; see [`configuration.md`](configuration.md) |
-| Bundle reusable behavior with clean teardown | Scoped extensions with `ura.use()` or `ura plugin`; see [`configuration.md`](configuration.md) and [`api.md`](api.md) |
+| Adjust gaps, layout strategies, or open and close transitions | The official `ura/layouts` and `ura/animations` plugins; see [`configuration.md`](configuration.md) |
+| Navigate tags, namespaces, and window marks | `ura.tag` and the tag methods on window and output handles; see [`api.md`](api.md) |
+| Install or update external behavior | `plugins.json` through `ura plugin`; see [`cli-and-ipc.md`](cli-and-ipc.md) |
 | Script or query a running session from a shell or a bar | `ura cmd`, `ura eval`, `ura watch`, or the socket protocol; see [`cli-and-ipc.md`](cli-and-ipc.md) |

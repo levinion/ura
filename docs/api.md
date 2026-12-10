@@ -6,13 +6,15 @@ Exact TypeScript signatures live in [`../src/script/ura.d.ts`](../src/script/ura
 
 ## Runtime and modules
 
-Configuration runs in an isolated [QuickJS-NG](https://github.com/quickjs-ng/quickjs) realm. Each realm evaluates `init.js` and the discovered extensions as ES modules. Three specifiers are built into the binary:
+Configuration runs in an isolated [QuickJS-NG](https://github.com/quickjs-ng/quickjs) realm. Each realm evaluates `init.js` and the discovered extensions as ES modules. Only `"ura"` is built into the binary:
 
-| Specifier | Exports |
+| Specifier | Source |
 | --- | --- |
-| `"ura"` | The root API object and its named exports (`window`, `output`, `spawn`, `notify`, `quit`, `reload`, `runCommand`, `log`, `use`) |
-| `"ura/layouts"` | `tiling` (default), `monocle`, `floating` |
-| `"ura/animations"` | `animations` (default), `easings` |
+| `"ura"` | Built into the compositor: the root API and its named exports |
+| `"ura/layouts"` | Official plugin, resolved through `plugins.json` |
+| `"ura/animations"` | Official plugin, resolved through `plugins.json` |
+
+External specifiers resolve through the declared plugins in `<config>/plugins.json`, followed by plain packages under `/usr/share/ura/packages/`. A bare directory in the user package cache is not importable until it is declared.
 
 Relative imports resolve against the importing file, so a configuration can split helpers into local modules:
 
@@ -28,8 +30,8 @@ The `"ura"` module exposes a `UraApi`. The default export of `init.js`, and of e
 
 | Interface | Provides |
 | --- | --- |
-| `UraApi` | `window`, `output`, `spawn`, `notify`, `quit`, `reload`, `runCommand`, `log`, `use` |
-| `ExtensionAPI` | Everything in `UraApi`, plus `on`, `once`, `registerCommand`, `registerKeybind`, `registerRule`, `timer`, and `dispose` |
+| `UraApi` | `window`, `output`, `tag`, `spawn`, `notify`, `quit`, `reload`, `runCommand`, `log`, `use` |
+| `ExtensionAPI` | Everything in `UraApi`, plus `on`, `once`, `registerCommand`, `registerKeybind`, `registerRule`, `registerTransition`, `timer`, and `dispose` |
 
 Subscriptions, commands, keybindings, rules, and timers registered through an `ExtensionAPI` belong to that scope. The root `UraApi` has no scope of its own, so `ura.use()` is the way to create one.
 
@@ -39,7 +41,7 @@ Subscriptions, commands, keybindings, rules, and timers registered through an `E
 export default function (ura) {
   const workspace = ura.use((child, options) => {
     child.registerKeybind("super+grave", () =>
-      child.runCommand("layout.toggle-monocle")
+      child.runCommand("layout.toggle", { name: "monocle" })
     );
 
     return {
@@ -68,9 +70,70 @@ Disposing a scope performs these steps in order:
 | 5 | Remove keybindings and sync the native keymap |
 | 6 | Remove window rules |
 | 7 | Cancel timers |
-| 8 | Remove the scope from its parent |
+| 8 | Remove transition resolvers registered in the scope |
+| 9 | Remove the scope from its parent |
 
 `ura.reload()` and `ura reload` also destroy the whole QuickJS realm: every scope is disposed, the realm is rebuilt from disk, and `init.js` plus discovered extensions are evaluated again. Anything held outside the API (files, sockets, child processes) must be released in the plugin's own `dispose()`.
+
+## Tags
+
+Tags are `namespace:index` pairs. `ura.tag` inspects the live tag set, and window and output handles edit it. Tags are always canonicalized: `"1"` becomes `":1"`, `"web"` becomes `"web:1"`, and `"web:2"` stays `"web:2"`.
+
+| Method | Returns |
+| --- | --- |
+| `ura.tag.parse(value)` | `{ namespace, index, name }`, or `null` for an empty value |
+| `ura.tag.format(namespace, index)` | Canonical name; `index` is clamped to at least `1` |
+| `ura.tag.all()` | Sorted, deduplicated tags present on outputs and mapped windows |
+| `ura.tag.namespaces()` | Sorted namespaces in use, `""` first |
+| `ura.tag.byNamespace(namespace)` | Active tags within one namespace |
+| `ura.tag.windows(tag)` | Mapped windows that carry the canonical tag |
+
+```js
+const tag = ura.tag.parse("web:2"); // { namespace: "web", index: 2, name: "web:2" }
+ura.tag.format("web", 2);           // "web:2"
+ura.tag.namespaces();               // [ "", "web" ]
+ura.tag.windows("1");               // windows on the default tag 1
+```
+
+`WindowHandle` tag methods:
+
+| Method | Effect |
+| --- | --- |
+| `setTags(tags)` | Replace the window tags |
+| `addTag(tag)` | Add a canonical tag if it is not present |
+| `removeTag(tag)` | Remove a canonical tag; a window is never left without tags |
+| `toggleTag(tag)` | Add the tag, or remove it when it is the only remaining mark |
+
+```js
+const window = ura.window.focused();
+window?.toggleTag("code:1");
+window?.addTag("scratch");
+window?.removeTag("scratch");
+window?.setTags(["1"]);
+```
+
+`OutputHandle` tag navigation:
+
+| Method | Effect |
+| --- | --- |
+| `select(tags)` | Replace the selected tag set |
+| `toggleTag(tag)` | Add or remove one tag from the selected set |
+| `selectPrevious()` | Restore the tag set selected before the last change |
+| `selectNamespace(namespace, index?)` | Select a namespace at `index`, the last index seen, or the lowest active index |
+| `nextIndex(step?)` | Step the primary tag index forward (default `1`) |
+| `prevIndex(step?)` | Step the primary tag index backward, clamped at `1` |
+| `nextNamespace()` / `prevNamespace()` | Cycle through the namespaces in use |
+| `windows()` | Mapped windows visible on the selected tags |
+
+```js
+const output = ura.output.focused();
+output?.select(["1"]);
+output?.toggleTag("scratch");
+output?.nextIndex();
+output?.prevIndex();
+output?.selectPrevious();
+output?.nextNamespace();
+```
 
 ## Windows
 
@@ -113,6 +176,9 @@ Disposing a scope performs these steps in order:
 | `setOpacity(value, options?)` | Set opacity, optionally animated |
 | `setZIndex(z)` | Set the stacking layer |
 | `setTags(tags)` | Replace the window tags |
+| `addTag(tag)` | Add a tag mark |
+| `removeTag(tag)` | Remove a tag mark, never leaving the window untagged |
+| `toggleTag(tag)` | Add or remove a tag mark |
 | `setFloating(flag)` | Toggle floating |
 | `setFullscreen(flag)` | Toggle fullscreen |
 
@@ -149,7 +215,7 @@ for (const win of ura.window.all()) {
 | `focused` | `boolean` | Focus state |
 | `tags` | `string[]` | Selected tags |
 
-`OutputHandle.select(tags)` replaces the output's selected tags. Tags without a numeric suffix are normalized to `:1`, and namespaced tags use `name:index`:
+`OutputHandle.select(tags)` replaces the output's selected tags. The handle also exposes `toggleTag`, `selectPrevious`, `selectNamespace`, `nextIndex`, `prevIndex`, `nextNamespace`, `prevNamespace`, and `windows`; see [Tags](#tags).
 
 A practical use of the usable area is centering a floating window without overlapping bars:
 
@@ -169,14 +235,20 @@ if (output && win) {
 }
 ```
 
-## Animations and easing
+## Animations and transitions
 
-`AnimationOptions` is accepted by `move`, `resize`, `setGeometry`, `setOpacity`, and the built-in layout options:
+`AnimationOptions` is accepted by `move`, `resize`, `setGeometry`, `setOpacity`, and plugins that drive geometry:
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `duration` | `number` | `0` | Animation length in milliseconds |
 | `easing` | `EasingSpec` | `"linear"` | Curve applied over the duration |
+| `from` | `Rect` | none | Start geometry; the transition begins from this rect |
+| `from_opacity` | `number` | none | Snap the starting opacity before the transition |
+| `opacity` | `number` | none | Target opacity |
+| `rotation` | `number` | none | Target rotation in radians around the window center |
+
+`Rect` is `{ x, y, width, height }` in logical pixels.
 
 `EasingSpec` accepts four forms:
 
@@ -187,7 +259,26 @@ if (output && win) {
 | Sample array | `[0, 0.4, 0.8, 1]` | Resampled to the animation timeline |
 | Function | `(t) => t * t` | Sampled at 65 points over `[0, 1]` |
 
-Function and array inputs are normalized in JavaScript to finite numbers. If a curve produces `NaN`, `Infinity`, or a non-numeric value, the compositor falls back to linear instead of failing, and the window operation still completes.
+Function and array inputs are normalized in JavaScript to finite numbers. If a curve produces `NaN`, `Infinity`, or a non-numeric value, the compositor falls back to linear instead of failing, and the window operation still completes. The same applies to `from` and the opacity and rotation fields: non-finite values are ignored.
+
+### Scoped transition resolvers
+
+`ExtensionAPI.registerTransition(resolver)` supplies default options for calls that omit them:
+
+```js
+const transition = ura.registerTransition((context) => {
+  if (context.kind === "geometry")
+    return { duration: 200, easing: "linear", from: context.to };
+  return null;
+});
+
+ura.window.focused()?.setGeometry(100, 80, 1200, 800);
+transition.dispose();
+```
+
+`TransitionContext` is `{ window, to, kind }`, where `kind` is `"geometry"`, `"move"`, or `"resize"`. The resolver returns `AnimationOptions`, `null`, or `undefined`. Resolvers are scoped and evaluated last-registered first; `null` or `undefined` passes the request to the next resolver. Options passed explicitly to `move`, `resize`, or `setGeometry` always win over resolvers.
+
+Disposing the returned handle, or disposing the scope that registered it, removes the resolver. The `ura/animations` plugin uses this hook for `window_open`, `window_move`, and `window_close`, so layout plugins never duplicate animation configuration.
 
 ## Events
 
