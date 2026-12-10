@@ -44,6 +44,20 @@ namespace {
     entt::entity entity,
     wlr_foreign_toplevel_handle_v1_fullscreen_event* event
   );
+  void handle_foreign_toplevel_handle_request_close(
+    hierro::World& world,
+    entt::entity entity
+  );
+  void handle_foreign_toplevel_handle_request_maximize(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_foreign_toplevel_handle_v1_maximized_event* event
+  );
+  void handle_foreign_toplevel_handle_request_minimize(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_foreign_toplevel_handle_v1_minimized_event* event
+  );
 
   Rect<double>
   scale_rect_around_center(const Rect<double>& bounds, float scale) {
@@ -197,6 +211,28 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
      entity =
        this->entity](wlr_foreign_toplevel_handle_v1_activated_event* event) {
       handle_foreign_toplevel_handle_request_activate(*world, entity, event);
+    }
+  );
+  this->listeners.connect<wlr_foreign_toplevel_handle_v1_maximized_event>(
+    &this->foreign_handle->events.request_maximize,
+    [world = this->world,
+     entity =
+       this->entity](wlr_foreign_toplevel_handle_v1_maximized_event* event) {
+      handle_foreign_toplevel_handle_request_maximize(*world, entity, event);
+    }
+  );
+  this->listeners.connect<wlr_foreign_toplevel_handle_v1_minimized_event>(
+    &this->foreign_handle->events.request_minimize,
+    [world = this->world,
+     entity =
+       this->entity](wlr_foreign_toplevel_handle_v1_minimized_event* event) {
+      handle_foreign_toplevel_handle_request_minimize(*world, entity, event);
+    }
+  );
+  this->listeners.connect(
+    &this->foreign_handle->events.request_close,
+    [world = this->world, entity = this->entity]() {
+      handle_foreign_toplevel_handle_request_close(*world, entity);
     }
   );
 }
@@ -1803,6 +1839,44 @@ namespace {
         toplevel->set_fullscreen_output(output);
     }
     emit_compositor_event(world, "window.request_fullscreen", std::move(args));
+  }
+
+  void handle_foreign_toplevel_handle_request_close(
+    hierro::World& world,
+    entt::entity entity
+  ) {
+    if (auto* toplevel = (world).try_get_mut<Toplevel>(entity))
+      toplevel->close();
+  }
+
+  void handle_foreign_toplevel_handle_request_maximize(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_foreign_toplevel_handle_v1_maximized_event* event
+  ) {
+    auto* toplevel = (world).try_get_mut<Toplevel>(entity);
+    if (!toplevel)
+      return;
+    emit_compositor_event(
+      world,
+      "window.request_maximize",
+      glz::generic { { "id", toplevel->id() }, { "maximized", event->maximized } }
+    );
+  }
+
+  void handle_foreign_toplevel_handle_request_minimize(
+    hierro::World& world,
+    entt::entity entity,
+    wlr_foreign_toplevel_handle_v1_minimized_event* event
+  ) {
+    auto* toplevel = (world).try_get_mut<Toplevel>(entity);
+    if (!toplevel)
+      return;
+    emit_compositor_event(
+      world,
+      "window.request_minimize",
+      glz::generic { { "id", toplevel->id() }, { "minimized", event->minimized } }
+    );
   }
 
 } // namespace

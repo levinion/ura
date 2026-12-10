@@ -309,7 +309,8 @@ Disposing the returned handle, or disposing the scope that registered it, remove
 | `window.icon` | `{ id }` | The icon changed |
 | `window.tags` | `{ id, from, to }` | The window tags changed |
 | `window.request_fullscreen` | `{ id, requested_fullscreen?, fullscreen?, output_id? }` | A client requests fullscreen |
-| `window.request_maximize` | `{ id }` | A client requests maximize |
+| `window.request_maximize` | `{ id, maximized? }` | A client or foreign-toplevel client requests maximize |
+| `window.request_minimize` | `{ id, minimized }` | A foreign-toplevel client requests minimize |
 | `output.add` | `{ id }` | An output is created and enabled |
 | `output.resume` | `{ id }` | A stored output configuration is restored |
 | `output.tags` | `{ id, from, to }` | The output tags changed |

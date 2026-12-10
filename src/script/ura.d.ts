@@ -211,7 +211,8 @@ declare module "ura" {
       fullscreen?: boolean;
       output_id?: number;
     };
-    "window.request_maximize": { id: number };
+    "window.request_maximize": { id: number; maximized?: boolean };
+    "window.request_minimize": { id: number; minimized: boolean };
     "output.add": { id: number };
     "output.resume": { id: number };
     "output.tags": { id: number; from: string[]; to: string[] };
