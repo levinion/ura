@@ -141,6 +141,7 @@ declare module "ura" {
     notify(summary: string, body: string): void;
     quit(): void;
     reload(): void;
+    runCommand(name: string, args?: unknown): unknown;
     log(...args: unknown[]): void;
     use<Options = undefined>(
       plugin: (ura: ExtensionAPI, options: Options) => void | Disposable,
@@ -180,9 +181,94 @@ declare module "ura" {
   export const notify: UraApi["notify"];
   export const quit: UraApi["quit"];
   export const reload: UraApi["reload"];
+  export const runCommand: UraApi["runCommand"];
   export const log: UraApi["log"];
   export const use: UraApi["use"];
 
   const ura: UraApi;
   export default ura;
+}
+
+declare module "ura/animations" {
+  import type {
+    AnimationOptions,
+    Disposable,
+    EasingSpec,
+    ExtensionAPI,
+  } from "ura";
+
+  export type BezierEasing = [number, number, number, number];
+
+  export interface SpringOptions {
+    stiffness?: number;
+    damping?: number;
+  }
+
+  export interface Easings {
+    readonly linear: "linear";
+    readonly easeInQuad: BezierEasing;
+    readonly easeOutQuad: BezierEasing;
+    readonly easeInOutQuad: BezierEasing;
+    readonly easeInCubic: BezierEasing;
+    readonly easeOutCubic: BezierEasing;
+    readonly easeInOutCubic: BezierEasing;
+    readonly easeOutExpo: BezierEasing;
+    readonly easeInOutSine: BezierEasing;
+    cubicBezier(
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number
+    ): BezierEasing;
+    spring(options?: SpringOptions): (t: number) => number;
+  }
+
+  export const easings: Easings;
+
+  export interface AnimationsOptions extends AnimationOptions {
+    open?: boolean;
+    close?: boolean;
+    easing?: EasingSpec;
+  }
+
+  export default function animations(
+    ura: ExtensionAPI,
+    options?: AnimationsOptions
+  ): void | Disposable;
+}
+
+declare module "ura/layouts" {
+  import type {
+    AnimationOptions,
+    Disposable,
+    ExtensionAPI,
+  } from "ura";
+
+  export interface OuterEdges {
+    top?: number;
+    right?: number;
+    bottom?: number;
+    left?: number;
+  }
+
+  export interface TilingOptions {
+    inner?: number;
+    outer?: number | OuterEdges;
+    animation?: AnimationOptions;
+  }
+
+  export interface MonocleOptions {
+    animation?: AnimationOptions;
+  }
+
+  export function tiling(
+    ura: ExtensionAPI,
+    options?: TilingOptions
+  ): void | Disposable;
+  export function monocle(
+    ura: ExtensionAPI,
+    options?: MonocleOptions
+  ): void | Disposable;
+  export function floating(ura: ExtensionAPI): void | Disposable;
+  export default tiling;
 }

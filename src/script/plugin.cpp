@@ -39,6 +39,18 @@ namespace {
     return (std::filesystem::path(home) / suffix).string();
   }
 
+  std::string config_path() {
+    if (const auto* path = std::getenv("XDG_CONFIG_HOME"); path && *path)
+      return (std::filesystem::path(path) / "ura").string();
+    return home_path(".config/ura");
+  }
+
+  std::string data_path() {
+    if (const auto* path = std::getenv("XDG_DATA_HOME"); path && *path)
+      return (std::filesystem::path(path) / "ura").string();
+    return home_path(".local/share/ura");
+  }
+
   EasingCurve easing_curve(const EasingParam& easing) {
     if (auto* bezier = std::get_if<std::array<float, 4>>(&easing))
       return EasingCurve::cubic_bezier(
@@ -382,11 +394,11 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   ScriptOptions options;
-  auto home = home_path("");
-  if (!home.empty()) {
-    options.extension_dirs.push_back(home + "/.config/ura");
-    options.extension_dirs.push_back(home + "/.local/share/ura");
-    options.package_dirs.push_back(home + "/.local/share/ura/packages");
+  if (auto config = config_path(); !config.empty())
+    options.extension_dirs.push_back(std::move(config));
+  if (auto data = data_path(); !data.empty()) {
+    options.extension_dirs.push_back(data);
+    options.package_dirs.push_back(data + "/packages");
   }
   options.extension_dirs.push_back("/usr/share/ura");
   options.package_dirs.push_back("/usr/share/ura/packages");
@@ -441,7 +453,9 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
             "script extension reload failed: {}",
             status.error().message
           );
-        auto init = home_path(".config/ura/init.js");
+        auto init = config_path();
+        if (!init.empty())
+          init += "/init.js";
         std::error_code ec;
         if (!init.empty() && !std::filesystem::is_regular_file(init, ec)) {
           init = "/etc/ura/init.js";
@@ -547,9 +561,13 @@ void emit_compositor_event(
       state->pending_cursor_move = std::move(data);
     return;
   }
-  state->snapshot_dirty = true;
-  if (state->engine->has_event_subscribers(event_name))
+  if (state->engine->has_event_subscribers(event_name)) {
+    state->engine->update_snapshot(build_snapshot(world));
+    state->snapshot_dirty = false;
     state->engine->emit_event(std::string(event_name), std::move(data));
+    return;
+  }
+  state->snapshot_dirty = true;
 }
 
 bool dispatch_script_keybinding(hierro::World& world, uint64_t id) {

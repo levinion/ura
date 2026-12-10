@@ -48,6 +48,14 @@ std::string temp_dir(std::string_view suffix) {
   return path.string();
 }
 
+std::string read_text(const std::filesystem::path& path) {
+  std::ifstream file(path);
+  return std::string(
+    std::istreambuf_iterator<char>(file),
+    std::istreambuf_iterator<char>()
+  );
+}
+
 bool test_types() {
   auto output = std::filesystem::path(temp_dir("types")) / "ura.d.ts";
   Invocation invocation;
@@ -148,9 +156,53 @@ bool test_completions_and_init() {
   init.command = InitCmd { dir.string(), false };
   if (run(init) != 0)
     return false;
+  auto jsconfig = read_text(dir / "jsconfig.json");
   return std::filesystem::exists(dir / "init.js")
     && std::filesystem::exists(dir / "ura.d.ts")
-    && std::filesystem::exists(dir / "jsconfig.json");
+    && jsconfig.find("\"ura/layouts\"") != std::string::npos
+    && jsconfig.find("\"ura/animations\"") != std::string::npos;
+}
+
+bool test_jsconfig_packages() {
+  auto home = temp_dir("jsconfig-home");
+  auto data = temp_dir("jsconfig-data");
+  auto config = temp_dir("jsconfig-config");
+  setenv("HOME", home.c_str(), 1);
+  setenv("XDG_DATA_HOME", data.c_str(), 1);
+  setenv("XDG_CONFIG_HOME", config.c_str(), 1);
+
+  auto package = std::filesystem::path(data) / "ura" / "packages" / "demo";
+  std::error_code ec;
+  std::filesystem::create_directories(package, ec);
+  std::filesystem::create_directories(
+    std::filesystem::path(config) / "ura",
+    ec
+  );
+
+  Invocation types;
+  types.command = TypesCmd {};
+  if (run(types) != 0)
+    return false;
+
+  auto jsconfig_path = std::filesystem::path(config) / "ura" / "jsconfig.json";
+  auto jsconfig = read_text(jsconfig_path);
+  if (
+    jsconfig.find("\"ura\"") == std::string::npos
+    || jsconfig.find("\"ura/layouts\"") == std::string::npos
+    || jsconfig.find("\"ura/animations\"") == std::string::npos
+    || jsconfig.find("\"demo\"") == std::string::npos
+    || jsconfig.find(package.string()) == std::string::npos
+  )
+    return false;
+
+  Invocation remove;
+  remove.command = PluginCmd { "remove", "demo" };
+  if (run(remove) != 0)
+    return false;
+  jsconfig = read_text(jsconfig_path);
+  return jsconfig.find("\"demo\"") == std::string::npos
+    && jsconfig.find("\"ura/layouts\"") != std::string::npos
+    && jsconfig.find("\"ura/animations\"") != std::string::npos;
 }
 
 bool test_errors() {
@@ -182,6 +234,8 @@ int main(int argc, char** argv) {
     passed = test_plugin_safety();
   else if (name == "completions-init")
     passed = test_completions_and_init();
+  else if (name == "jsconfig-packages")
+    passed = test_jsconfig_packages();
   else if (name == "errors")
     passed = test_errors();
   else {

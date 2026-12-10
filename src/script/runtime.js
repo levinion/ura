@@ -247,6 +247,9 @@ const ura = {
   reload() {
     raw.reload();
   },
+  runCommand(name, args = {}) {
+    return invokeCommand(String(name), JSON.stringify(args ?? {}));
+  },
   log(...args) {
     raw.log(args.map((value) => String(value)).join(" "));
   },
@@ -518,6 +521,7 @@ function createExtensionApi(scopeId) {
     notify: ura.notify,
     quit: ura.quit,
     reload: ura.reload,
+    runCommand: ura.runCommand,
     log: ura.log,
     on(event, handler) {
       return addListener(scope, event, handler, false);
@@ -551,7 +555,7 @@ function createExtensionApi(scopeId) {
   };
 }
 
-function runCommand(name, argsJson) {
+function invokeCommand(name, argsJson) {
   const entry = commands.get(String(name));
   if (!entry) throw new Error(`unknown command: ${name}`);
   return entry.handler(JSON.parse(argsJson));
@@ -560,7 +564,7 @@ function runCommand(name, argsJson) {
 globalThis.__ura_create_api = createExtensionApi;
 globalThis.__ura_dispose_scope = disposeScope;
 globalThis.__ura_dispatch_event = dispatchEvent;
-globalThis.__ura_run_command = runCommand;
+globalThis.__ura_run_command = invokeCommand;
 
 export const window = ura.window;
 export const output = ura.output;
@@ -568,6 +572,7 @@ export const spawn = ura.spawn;
 export const notify = ura.notify;
 export const quit = ura.quit;
 export const reload = ura.reload;
+export const runCommand = ura.runCommand;
 export const log = ura.log;
 export const use = ura.use;
 export { createExtensionApi };

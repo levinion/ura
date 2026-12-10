@@ -53,8 +53,23 @@ namespace {
     return (std::filesystem::path(home) / suffix).string();
   }
 
+  std::string data_home() {
+    if (const auto* path = std::getenv("XDG_DATA_HOME"); path && *path)
+      return path;
+    return home_path(".local/share");
+  }
+
+  std::string config_path() {
+    if (const auto* path = std::getenv("XDG_CONFIG_HOME"); path && *path)
+      return (std::filesystem::path(path) / "ura").string();
+    return home_path(".config/ura");
+  }
+
   std::string packages_path() {
-    return home_path(".local/share/ura/packages");
+    auto data = data_home();
+    if (data.empty())
+      return {};
+    return (std::filesystem::path(data) / "ura" / "packages").string();
   }
 
   std::optional<uint64_t> parse_id(const std::string& value) {
@@ -83,22 +98,67 @@ namespace {
   void write_jsconfig(const std::filesystem::path& path) {
     if (path.empty())
       return;
+
+    Json paths = Json::object_t {};
+    paths["ura"] = Json::array_t { "./ura.d.ts" };
+    paths["ura/layouts"] = Json::array_t { "./ura.d.ts" };
+    paths["ura/animations"] = Json::array_t { "./ura.d.ts" };
+
+    auto packages = packages_path();
     std::error_code ec;
-    if (std::filesystem::exists(path, ec))
+    if (!packages.empty() && std::filesystem::is_directory(packages, ec)) {
+      std::vector<std::filesystem::path> entries;
+      for (const auto& entry :
+           std::filesystem::directory_iterator(packages, ec))
+        if (entry.is_directory())
+          entries.push_back(entry.path());
+      std::ranges::sort(entries);
+      for (const auto& entry : entries) {
+        auto name = entry.filename().string();
+        if (name == "ura")
+          continue;
+        auto absolute = std::filesystem::absolute(entry, ec);
+        if (ec) {
+          ec.clear();
+          absolute = entry;
+        }
+        paths[name] = Json::array_t { absolute.lexically_normal().string() };
+      }
+    }
+
+    Json compiler = Json::object_t {
+      { "allowJs", true },           { "checkJs", true },
+      { "module", "ESNext" },        { "target", "ES2022" },
+      { "paths", std::move(paths) },
+    };
+    Json config = Json::object_t {
+      { "compilerOptions", std::move(compiler) },
+      { "include", Json::array_t { "**/*.js", "**/*.ts", "ura.d.ts" } },
+    };
+    auto text = json_text(config);
+    if (text.empty())
       return;
-    std::ofstream config(path, std::ios::binary | std::ios::trunc);
-    if (!config)
+
+    if (path.has_parent_path())
+      std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file)
       return;
-    config << R"JSON({
-  "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
-    "module": "ESNext",
-    "target": "ES2022"
-  },
-  "include": ["**/*.js", "**/*.ts", "ura.d.ts"]
-}
-)JSON";
+    file << text << '\n';
+  }
+
+  void sync_jsconfig_if_configured() {
+    auto dir = config_path();
+    if (dir.empty())
+      return;
+    std::error_code ec;
+    std::filesystem::path root(dir);
+    if (
+      !std::filesystem::exists(root / "jsconfig.json", ec)
+      && !std::filesystem::exists(root / "init.js", ec)
+    )
+      return;
+    write_jsconfig(root / "jsconfig.json");
   }
 
   bool write_types(const std::filesystem::path& path) {
@@ -434,8 +494,12 @@ namespace {
   }
 
   int run_types(const TypesCmd& command) {
-    auto output =
-      command.path.empty() ? home_path(".config/ura/ura.d.ts") : command.path;
+    auto output = command.path;
+    if (output.empty()) {
+      auto dir = config_path();
+      if (!dir.empty())
+        output = (std::filesystem::path(dir) / "ura.d.ts").string();
+    }
     if (output.empty()) {
       std::println(stderr, "ura types: cannot determine HOME");
       return 1;
@@ -448,7 +512,7 @@ namespace {
   }
 
   int run_init(const InitCmd& command) {
-    auto dir = command.dir.empty() ? home_path(".config/ura") : command.dir;
+    auto dir = command.dir.empty() ? config_path() : command.dir;
     if (dir.empty()) {
       std::println(stderr, "ura init: cannot determine HOME");
       return 1;
@@ -567,9 +631,12 @@ namespace {
       auto destination = std::filesystem::path(local) / name;
       std::error_code ec;
       std::filesystem::create_directories(local, ec);
-      return spawn_process_sync(
+      auto status = spawn_process_sync(
         { "git", "clone", "--", command.arg, destination.string() }
       );
+      if (status == 0)
+        sync_jsconfig_if_configured();
+      return status;
     }
 
     if (command.action == "remove") {
@@ -584,6 +651,7 @@ namespace {
         std::println(stderr, "ura plugin remove: {}", ec.message());
         return 1;
       }
+      sync_jsconfig_if_configured();
       return 0;
     }
 

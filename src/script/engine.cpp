@@ -53,6 +53,8 @@ namespace {
   }
 
   std::filesystem::path default_package_dir(std::string_view suffix) {
+    if (const auto* data = std::getenv("XDG_DATA_HOME"); data && *data)
+      return std::filesystem::path(data) / "ura" / suffix;
     if (const auto* home = std::getenv("HOME"); home && *home)
       return std::filesystem::path(home) / ".local/share/ura" / suffix;
     return std::filesystem::path("/usr/share/ura") / suffix;
@@ -1276,8 +1278,8 @@ struct ScriptEngine::Impl {
   ) {
     auto* impl = static_cast<Impl*>(opaque);
     std::string name = module_name ? module_name : "";
-    if (name == "ura")
-      return js_strdup(ctx, "ura");
+    if (name == "ura" || name == "ura/animations" || name == "ura/layouts")
+      return js_strdup(ctx, name.c_str());
 
     std::string resolved;
     if (!name.empty() && (name[0] == '.' || name[0] == '/')) {
@@ -1315,6 +1317,12 @@ struct ScriptEngine::Impl {
     if (name == "ura") {
       source = std::string(script::builtin_runtime_js());
       filename = "ura";
+    } else if (name == "ura/animations") {
+      source = std::string(script::builtin_animations_js());
+      filename = "ura/animations";
+    } else if (name == "ura/layouts") {
+      source = std::string(script::builtin_layouts_js());
+      filename = "ura/layouts";
     } else if (!read_file(name, source)) {
       JS_ThrowReferenceError(ctx, "could not load module '%s'", name.c_str());
       return nullptr;

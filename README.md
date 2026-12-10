@@ -126,7 +126,7 @@ Compositor control and inspection are built into the `ura` binary: `ura status`,
 through `ura completions <zsh|bash|fish>`. IPC uses a Unix-domain socket with
 newline-delimited JSON and is configured through `--socket` or `URA_SOCKET`.
 
-The default terminal is [foot](https://codeberg.org/dnkl/foot), which can be launched using the `super+Return` shortcut. However, make sure that `foot` is installed before starting Ura, or change it to another terminal of your choice.
+The default terminal is [foot](https://codeberg.org/dnkl/foot), which can be launched using the `super+t` shortcut. However, make sure that `foot` is installed before starting Ura, or change it to another terminal of your choice.
 
 ### Keybindings
 
@@ -135,11 +135,11 @@ Pass a single chord or an array of chords. Modifiers and the key are joined by
 
 ```js
 export default function (ura) {
-  ura.registerKeybind("super+Return", () => ura.spawn(["foot"]));
+  ura.registerKeybind("super+t", () => ura.spawn(["foot"]));
   ura.registerKeybind(["super+q", "super+shift+q"], () => {
     ura.window.focused()?.close();
   });
-  ura.registerKeybind("super+r", () => ura.reload());
+  ura.registerKeybind("super+shift+r", () => ura.reload());
 }
 ```
 
@@ -153,6 +153,31 @@ const keybind = ura.registerKeybind("super+space", () => {
 
 keybind.dispose();
 ```
+
+### Built-in modules
+
+Ura embeds two dependency-free modules in the compositor binary:
+
+```js
+import animations, { easings } from "ura/animations";
+import tiling from "ura/layouts";
+
+export default function (ura) {
+  ura.use(tiling, {
+    inner: 10,
+    outer: 10,
+    animation: { duration: 200, easing: easings.easeOutCubic },
+  });
+  ura.use(animations, {
+    duration: 200,
+    easing: easings.easeOutCubic,
+  });
+}
+```
+
+`ura/layouts` also exports `monocle` and `floating` alternatives. The generated
+`jsconfig.json` maps both built-in modules and installed packages so editors can
+resolve every import.
 
 ### Window rules and commands
 

@@ -29,6 +29,7 @@ add_test(NAME ura-cli-types COMMAND ura-cli-tests types)
 add_test(NAME ura-cli-eval-cmd COMMAND ura-cli-tests eval-cmd)
 add_test(NAME ura-cli-plugin-safety COMMAND ura-cli-tests plugin-safety)
 add_test(NAME ura-cli-completions-init COMMAND ura-cli-tests completions-init)
+add_test(NAME ura-cli-jsconfig-packages COMMAND ura-cli-tests jsconfig-packages)
 add_test(NAME ura-cli-errors COMMAND ura-cli-tests errors)
 
 ura_add_test_executable(ura-script-tests
@@ -46,6 +47,9 @@ add_test(NAME ura-script-window-commands COMMAND ura-script-tests window-command
 add_test(NAME ura-script-keybind-chords COMMAND ura-script-tests keybind-chords)
 add_test(NAME ura-script-command-dispose COMMAND ura-script-tests command-dispose)
 add_test(NAME ura-script-use-scope COMMAND ura-script-tests use-scope)
+add_test(NAME ura-script-builtin-animations COMMAND ura-script-tests builtin-animations)
+add_test(NAME ura-script-builtin-layouts COMMAND ura-script-tests builtin-layouts)
+add_test(NAME ura-script-init-command COMMAND ura-script-tests init-script)
 add_test(NAME ura-script-types COMMAND ura-script-tests types)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 
