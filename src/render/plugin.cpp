@@ -110,7 +110,7 @@ hierro::Status FramePlugin::build(hierro::App& app) {
       bool needs_extract = false;
       for (auto entity : view) {
         auto& state = view.get<OutputCompositorState>(entity);
-        if ((state.needs_render || state.damage_dirty) && state.scene_dirty) {
+        if (state.needs_render && state.scene_dirty) {
           needs_extract = true;
           state.scene_dirty = false;
         }
@@ -129,7 +129,7 @@ hierro::Status FramePlugin::build(hierro::App& app) {
       auto view = w.view<Output, OutputCompositorState>();
       for (auto entity : view) {
         auto& state = view.get<OutputCompositorState>(entity);
-        if (!state.needs_render && !state.damage_dirty)
+        if (!state.needs_render)
           continue;
         state.needs_render = false;
         output::commit(w, entity, scene);
@@ -190,7 +190,6 @@ void request_output_frame(hierro::World& world, entt::entity output) {
   if (!out || !out->handle || !out->handle->enabled)
     return;
   if (auto* compositor = world.try_get_mut<OutputCompositorState>(output)) {
-    compositor->needs_render = true;
     compositor->damage_dirty = true;
     compositor->scene_dirty = true;
   }
@@ -370,10 +369,8 @@ namespace {
 
   void handle_output_retry(OutputCompositorState* state) {
     auto* out = state->world->try_get_mut<Output>(state->retry_entity);
-    if (out && out->handle && out->handle->enabled) {
-      state->needs_render = true;
+    if (out && out->handle && out->handle->enabled)
       wlr_output_schedule_frame(out->handle);
-    }
   }
 
 } // namespace

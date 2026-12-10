@@ -47,6 +47,7 @@ add_test(NAME ura-script-window-commands COMMAND ura-script-tests window-command
 add_test(NAME ura-script-keybind-chords COMMAND ura-script-tests keybind-chords)
 add_test(NAME ura-script-command-dispose COMMAND ura-script-tests command-dispose)
 add_test(NAME ura-script-use-scope COMMAND ura-script-tests use-scope)
+add_test(NAME ura-script-reload-from-disk COMMAND ura-script-tests reload-from-disk)
 add_test(NAME ura-script-builtin-animations COMMAND ura-script-tests builtin-animations)
 add_test(NAME ura-script-builtin-layouts COMMAND ura-script-tests builtin-layouts)
 add_test(NAME ura-script-init-command COMMAND ura-script-tests init-script)

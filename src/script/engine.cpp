@@ -98,11 +98,7 @@ struct ScriptEngine::Impl {
     }
     this->cv.notify_all();
     this->thread.join();
-    this->clear_timers();
-    if (this->ctx)
-      JS_FreeContext(this->ctx);
-    if (this->runtime)
-      JS_FreeRuntime(this->runtime);
+    this->shutdown_context();
     if (this->command_fd != -1)
       close(this->command_fd);
   }
@@ -308,6 +304,30 @@ struct ScriptEngine::Impl {
       return false;
     }
     return this->eval_module_source(source, path, result);
+  }
+
+  void shutdown_context() {
+    if (this->ctx)
+      this->clear_timers();
+    this->subscriptions.clear();
+    this->active_scopes.clear();
+    this->active_extensions.store(0);
+    this->next_scope = 1;
+    this->next_timer_id = 1;
+    {
+      std::scoped_lock lock(this->state_mutex);
+      this->command_names.clear();
+      this->last_error.clear();
+    }
+    if (this->ctx) {
+      JS_FreeContext(this->ctx);
+      this->ctx = nullptr;
+    }
+    if (this->runtime) {
+      JS_FreeRuntime(this->runtime);
+      this->runtime = nullptr;
+    }
+    this->running.store(false);
   }
 
   hierro::Status initialize() {
@@ -1223,8 +1243,6 @@ struct ScriptEngine::Impl {
 
   hierro::Status reload_impl() {
     for (auto scope : this->active_scopes) this->dispose_scope(scope);
-    this->active_scopes.clear();
-    this->active_extensions.store(0);
 
     std::vector<std::string> paths;
     {
@@ -1241,6 +1259,12 @@ struct ScriptEngine::Impl {
       std::scoped_lock lock(this->mutex);
       this->extension_paths = paths;
     }
+
+    // QuickJS caches modules per runtime. Recreate the realm so reloads
+    // observe edits to init.js and its local imports.
+    this->shutdown_context();
+    if (auto status = this->initialize(); !status)
+      return status;
 
     hierro::Status last = hierro::Ok();
     for (const auto& path : paths) {

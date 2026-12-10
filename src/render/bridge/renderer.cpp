@@ -375,8 +375,8 @@ bool Renderer::init(wlr_backend* backend) {
     && has_extension(vk::EXTImageDrmFormatModifierExtensionName);
   this->foreign_queue_supported =
     has_extension(vk::EXTQueueFamilyForeignExtensionName);
-  this->timeline_supported =
-    has_extension(vk::KHRExternalSemaphoreFdExtensionName)
+  this->timeline_supported = this->dmabuf_supported
+    && has_extension(vk::KHRExternalSemaphoreFdExtensionName)
     && supports_sync_file(physical);
 
   // SHM is always available: it is the fallback for headless and nested

@@ -825,13 +825,9 @@ namespace {
       return;
     if (auto* ring = state->damage_ring.get())
       wlr_damage_ring_add(ring, event->damage);
-    request_output_frame(world, entity);
-    if (
-      auto* compositor = registry.try_get_mut<OutputCompositorState>(entity)
-    ) {
-      compositor->needs_render = true;
+    if (auto* compositor = registry.try_get_mut<OutputCompositorState>(entity))
       compositor->damage_dirty = true;
-    }
+    wlr_output_schedule_frame(out->handle);
   }
 
   void handle_output_needs_frame(hierro::World& world, entt::entity entity) {

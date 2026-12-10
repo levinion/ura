@@ -1,5 +1,5 @@
 [Desktop Entry]
 Name=Ura
-Comment=A highly customizable Wayland compositor driven by Lua
+Comment=A minimalist Wayland compositor driven by JavaScript
 Exec=ura
 Type=Application

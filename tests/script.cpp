@@ -539,6 +539,47 @@ globalThis.__ura_eval_result = 'disposed';)JS",
   return engine.drain_commands().empty();
 }
 
+bool test_reload_from_disk() {
+  auto root = std::filesystem::temp_directory_path()
+    / ("ura-reload-disk-" + std::to_string(getpid()));
+  auto extension = root / "hot.js";
+  auto helper = root / "hot-helper.js";
+  auto write_extension = [&](std::string_view value) {
+    write_text(
+      helper,
+      "export const value = \"" + std::string(value) + "\";\n"
+    );
+    write_text(
+      extension,
+      "import { value } from './hot-helper.js';\n"
+      "export default function (ura) {\n"
+      "  ura.registerCommand('hot', { handler: () => value });\n"
+      "}\n"
+    );
+  };
+
+  write_extension("one");
+  ScriptEngine engine;
+  if (auto status = engine.load_extension_file(extension.string()); !status) {
+    std::filesystem::remove_all(root);
+    return false;
+  }
+  if (run_command(engine, "hot") != "one") {
+    std::filesystem::remove_all(root);
+    return false;
+  }
+
+  write_extension("two");
+  if (auto status = engine.reload(); !status) {
+    std::filesystem::remove_all(root);
+    return false;
+  }
+  auto info = engine.status();
+  auto updated = run_command(engine, "hot");
+  std::filesystem::remove_all(root);
+  return info.active_extensions == 1 && updated == "two";
+}
+
 bool test_builtin_animations() {
   ScriptEngine engine;
   auto snapshot = std::make_shared<WorldSnapshot>();
@@ -848,6 +889,8 @@ int main(int argc, char** argv) {
     passed = test_command_dispose();
   else if (name == "use-scope")
     passed = test_use_scope();
+  else if (name == "reload-from-disk")
+    passed = test_reload_from_disk();
   else if (name == "builtin-animations")
     passed = test_builtin_animations();
   else if (name == "builtin-layouts")

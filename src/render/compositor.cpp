@@ -1,3 +1,4 @@
+#include "core/log.hpp"
 #include "core/wlr.hpp"
 #include "render/compositor.hpp"
 #include "render/bridge/internal.hpp"
@@ -124,10 +125,21 @@ namespace {
         return false;
       if (this->try_direct_scanout())
         return true;
-      if (!this->acquire_buffer())
+      if (!this->acquire_buffer()) {
+        ura::log::error(
+          "frame render failed for output {}: acquire_buffer",
+          this->output->name
+        );
         return false;
-      if (!this->build_damage())
+      }
+      if (!this->build_damage()) {
+        if (!pixman_region32_empty(&this->damage))
+          ura::log::error(
+            "frame render failed for output {}: build_damage",
+            this->output->name
+          );
         return false;
+      }
 
       wlr_output_state_set_buffer(&this->state, this->buffer);
       wlr_output_state_set_damage(&this->state, &this->damage);
@@ -144,6 +156,10 @@ namespace {
       if (!this->pass) {
         if (plan.damage_ring)
           wlr_damage_ring_add_whole(plan.damage_ring);
+        ura::log::error(
+          "frame render failed for output {}: begin_buffer_pass",
+          this->output->name
+        );
         return false;
       }
 
@@ -160,9 +176,20 @@ namespace {
       if (!wlr_render_pass_submit(pass)) {
         if (plan.damage_ring)
           wlr_damage_ring_add_whole(plan.damage_ring);
+        ura::log::error(
+          "frame render failed for output {}: render_pass_submit",
+          this->output->name
+        );
         return false;
       }
-      return this->commit_output(use_timeline);
+      if (!this->commit_output(use_timeline)) {
+        ura::log::error(
+          "frame render failed for output {}: commit_output",
+          this->output->name
+        );
+        return false;
+      }
+      return true;
     }
 
   private:
