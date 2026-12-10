@@ -3,46 +3,35 @@
 #include "core/log.hpp"
 
 #include <cstdint>
+#include <iostream>
 #include <print>
 #include <string>
 #include <vector>
 
-#include <cxxopts.hpp>
 #include <hierro/core/app.hpp>
 
 #include "core/wlr_headers.hpp"
 
 int main(int argc, char** argv) {
-  if (argc > 1 && !std::string(argv[1]).starts_with('-')) {
-    std::vector<std::string> args;
-    args.reserve(static_cast<std::size_t>(argc - 2));
-    for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
-    return ura::cli::run(argv[1], args);
+  auto invocation = ura::cli::parse(argc, argv);
+  if (!invocation.error.empty()) {
+    std::cerr << "ura: " << invocation.error << '\n';
+    std::cerr << invocation.help_output;
+    return 1;
   }
 
-  auto options = cxxopts::Options(
-    "ura",
-    "A highly customizable Wayland compositor driven by JavaScript"
-  );
-
-  options.add_options()(
-    "v,version",
-    "Show version information",
-    cxxopts::value<bool>()->default_value("false")
-  )("h,help", "Print help message");
-
-  auto result = options.parse(argc, argv);
-
-  if (result["version"].as<bool>()) {
+  if (invocation.version) {
     std::println("Ura {}", URA_PROJECT_VERSION);
     return 0;
   }
 
-  if (result.contains("help")) {
-    std::println("{}", ura::cli::help_text());
-    std::println("{}", options.help());
+  if (invocation.help || invocation.command == "help") {
+    std::cout << invocation.help_output;
     return 0;
   }
+
+  if (!invocation.command.empty())
+    return ura::cli::run(invocation.command, invocation.args);
 
   hierro::App app;
   app.add_plugins(ura::DefaultPlugins {});

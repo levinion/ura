@@ -11,6 +11,7 @@ _ura() {
     'repl:Interactive JavaScript REPL'
     'types:Write ura.d.ts and jsconfig.json'
     'plugin:Manage extension packages'
+    'completions:Write shell completion script'
     'help:Show help'
   )
   _arguments -s \

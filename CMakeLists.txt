@@ -46,7 +46,6 @@ pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 pkg_check_modules(LIBNOTIFY REQUIRED IMPORTED_TARGET libnotify)
 pkg_check_modules(LIBINPUT REQUIRED IMPORTED_TARGET libinput)
-pkg_check_modules(CXXOPTS REQUIRED IMPORTED_TARGET cxxopts)
 pkg_check_modules(GBM REQUIRED IMPORTED_TARGET gbm)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 pkg_check_modules(PIXMAN REQUIRED IMPORTED_TARGET pixman-1)
@@ -73,6 +72,14 @@ CPMAddPackage(
     "QJS_BUILD_CLI_STATIC OFF"
     "QJS_ENABLE_INSTALL OFF"
     "QJS_BUILD_LIBC OFF"
+)
+
+CPMAddPackage(
+  NAME lyra
+  GITHUB_REPOSITORY bfgroup/Lyra
+  GIT_TAG 1.8.0
+  GIT_SHALLOW TRUE
+  DOWNLOAD_ONLY YES
 )
 
 pkg_check_modules(HIERRO_NATIVE QUIET IMPORTED_TARGET hierro-native)
@@ -102,7 +109,6 @@ set(URA_LINK_LIBRARIES
   PkgConfig::XKBCOMMON
   PkgConfig::LIBNOTIFY
   PkgConfig::LIBINPUT
-  PkgConfig::CXXOPTS
   PkgConfig::GBM
   PkgConfig::LIBDRM
   PkgConfig::PIXMAN
@@ -119,16 +125,17 @@ function(ura_apply_common_options target)
     ${PROJECT_SOURCE_DIR}/src
     ${PROJECT_BINARY_DIR}
     ${PROJECT_SOURCE_DIR}
+    ${lyra_SOURCE_DIR}/include
   )
   target_compile_definitions(${target} PRIVATE
     "URA_PROJECT_VERSION=\"${PROJECT_VERSION}\""
     "WLR_USE_UNSTABLE"
     "HIERRO_NO_SHORT_MACROS"
-    "CXXOPTS_NO_EXCEPTIONS"
     "URA_QUAD_SPV_FILE=\"${PROJECT_BINARY_DIR}/ura_quad.spv\""
     "URA_QUAD_BINDLESS_SPV_FILE=\"${PROJECT_BINARY_DIR}/ura_quad.bindless.spv\""
     "URA_RUNTIME_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/runtime.js\""
     "URA_URA_DTS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/ura.d.ts\""
+    "URA_ZSH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.zsh\""
     "VULKAN_HPP_NO_EXCEPTIONS"
   )
   target_compile_options(${target} PRIVATE
@@ -236,9 +243,6 @@ ura_apply_common_options(ura)
 add_dependencies(ura ura-generated-headers)
 
 install(TARGETS ura RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ura
-  DESTINATION ${CMAKE_INSTALL_DATADIR}
-)
 install(FILES assets/init.js
   DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/ura
 )
@@ -247,10 +251,6 @@ install(FILES src/script/ura.d.ts
 )
 install(FILES assets/ura.desktop
   DESTINATION ${CMAKE_INSTALL_DATADIR}/wayland-sessions
-)
-install(FILES
-  assets/completions/zsh/_ura
-  DESTINATION ${CMAKE_INSTALL_DATADIR}/zsh/site-functions
 )
 
 if(URA_BUILD_TESTS)

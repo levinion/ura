@@ -83,6 +83,25 @@ bool test_eval_cmd() {
   return ping && eval;
 }
 
+bool test_completions_and_errors() {
+  auto completion = ura::cli::zsh_completion_text();
+  bool completion_ok = completion.find("#compdef ura") != std::string_view::npos
+    && completion.find("completions") != std::string_view::npos
+    && completion.find("eval") != std::string_view::npos;
+  if (!completion_ok)
+    return false;
+  if (ura::cli::run("completions", { "fish" }) == 0)
+    return false;
+  if (ura::cli::run("not-a-command", {}) == 0)
+    return false;
+
+  char arg0[] = "ura";
+  char arg1[] = "--bogus";
+  char* argv[] = { arg0, arg1 };
+  auto parsed = ura::cli::parse(2, argv);
+  return !parsed.error.empty();
+}
+
 bool test_plugin_safety() {
   auto home = temp_dir("home");
   setenv("HOME", home.c_str(), 1);
@@ -111,6 +130,8 @@ int main(int argc, char** argv) {
     passed = test_eval_cmd();
   else if (name == "plugin-safety")
     passed = test_plugin_safety();
+  else if (name == "completions-errors")
+    passed = test_completions_and_errors();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;

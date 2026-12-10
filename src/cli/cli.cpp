@@ -11,6 +11,7 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <sys/wait.h>
@@ -22,6 +23,9 @@
 #include "core/ipc.hpp"
 #include "core/ipc_client.hpp"
 #include "script/runtime.hpp"
+#include "cli/completions.hpp"
+
+#include <lyra/lyra.hpp>
 
 namespace ura::cli {
 
@@ -151,6 +155,10 @@ namespace {
   int run_cmd(const std::vector<std::string>& args) {
     if (args.empty()) {
       std::cerr << "ura cmd: missing command\n";
+      return 1;
+    }
+    if (args[0].starts_with('-')) {
+      std::cerr << "ura cmd: invalid option: " << args[0] << '\n';
       return 1;
     }
     auto client = IpcClient::connect();
@@ -479,6 +487,146 @@ namespace {
 
 } // namespace
 
+Invocation parse(int argc, char** argv) {
+  Invocation invocation;
+  std::string eval_code;
+  std::string eval_file;
+  std::string cmd_name;
+  std::vector<std::string> cmd_args;
+  std::vector<std::string> watch_events;
+  std::string script_action;
+  bool repl_editor = false;
+  std::string types_path;
+  std::string plugin_action;
+  std::string plugin_arg;
+  std::string completion_shell;
+
+  auto eval_command = lyra::command("eval", [&](const lyra::group&) {
+                        invocation.command = "eval";
+                        if (!eval_code.empty())
+                          invocation.args = { "-c", eval_code };
+                        else if (!eval_file.empty())
+                          invocation.args = { eval_file };
+                      }).help("Evaluate JavaScript.");
+  eval_command.add_argument(
+    lyra::opt(eval_code, "code").name("-c").name("--code").optional()
+  );
+  eval_command.add_argument(lyra::arg(eval_file, "file").optional());
+
+  auto cmd_command = lyra::command("cmd", [&](const lyra::group&) {
+                       invocation.command = "cmd";
+                       invocation.args.push_back(cmd_name);
+                       invocation.args.insert(
+                         invocation.args.end(),
+                         cmd_args.begin(),
+                         cmd_args.end()
+                       );
+                     }).help("Query or control the compositor.");
+  cmd_command.add_argument(lyra::arg(cmd_name, "command").required());
+  cmd_command.add_argument(lyra::arg(cmd_args, "args"));
+  ;
+  auto watch_command = lyra::command("watch", [&](const lyra::group&) {
+                         invocation.command = "watch";
+                         invocation.args = watch_events;
+                       }).help("Stream compositor events.");
+  watch_command.add_argument(lyra::arg(watch_events, "events"));
+
+  auto script_command = lyra::command("script", [&](const lyra::group&) {
+                          invocation.command = "script";
+                          invocation.args = { script_action };
+                        }).help("Manage the script engine.");
+  script_command.add_argument(
+    lyra::arg(script_action, "action").choices("status", "cancel", "reload")
+  );
+
+  auto reload_command = lyra::command("reload", [&](const lyra::group&) {
+                          invocation.command = "reload";
+                        }).help("Reload scripts.");
+
+  auto repl_command = lyra::command("repl", [&](const lyra::group&) {
+                        invocation.command = "repl";
+                        if (repl_editor)
+                          invocation.args.push_back("--editor");
+                      }).help("Interactive JavaScript REPL.");
+  repl_command.add_argument(lyra::opt(repl_editor).name("--editor").optional());
+
+  auto types_command = lyra::command("types", [&](const lyra::group&) {
+                         invocation.command = "types";
+                         if (!types_path.empty())
+                           invocation.args.push_back(types_path);
+                       }).help("Write ura.d.ts and jsconfig.json.");
+  types_command.add_argument(lyra::arg(types_path, "output_path").optional());
+
+  auto plugin_command = lyra::command("plugin", [&](const lyra::group&) {
+                          invocation.command = "plugin";
+                          invocation.args.push_back(plugin_action);
+                          if (!plugin_arg.empty())
+                            invocation.args.push_back(plugin_arg);
+                        }).help("Manage extension packages.");
+  plugin_command.add_argument(
+    lyra::arg(plugin_action, "action")
+      .choices("list", "install", "update", "remove")
+  );
+  plugin_command.add_argument(lyra::arg(plugin_arg, "arg").optional());
+
+  auto completions_command =
+    lyra::command("completions", [&](const lyra::group&) {
+      invocation.command = "completions";
+      invocation.args = { completion_shell };
+    }).help("Write a shell completion script.");
+  completions_command.add_argument(
+    lyra::arg(completion_shell, "shell").choices("zsh")
+  );
+
+  auto help_command = lyra::command("help", [&](const lyra::group&) {
+                        invocation.command = "help";
+                      }).help("Show this help.");
+
+  lyra::group global;
+  global.add_argument(lyra::help(invocation.help));
+  global.add_argument(
+    lyra::opt(invocation.version).name("-v").name("--version").optional()
+  );
+
+  lyra::group commands;
+  commands.require(0, 1);
+  commands.add_argument(eval_command);
+  commands.add_argument(cmd_command);
+  commands.add_argument(watch_command);
+  commands.add_argument(script_command);
+  commands.add_argument(reload_command);
+  commands.add_argument(repl_command);
+  commands.add_argument(types_command);
+  commands.add_argument(plugin_command);
+  commands.add_argument(completions_command);
+  commands.add_argument(help_command);
+
+  for (auto* command : { &eval_command,
+                         &cmd_command,
+                         &watch_command,
+                         &script_command,
+                         &reload_command,
+                         &repl_command,
+                         &types_command,
+                         &plugin_command,
+                         &completions_command,
+                         &help_command })
+    command->add_argument(lyra::help(invocation.help));
+
+  auto cli = lyra::cli().add_argument(global).add_argument(commands);
+  auto result = cli.parse({ argc, argv });
+  std::ostringstream help;
+  help << cli;
+  invocation.help_output = help.str();
+  if (!result)
+    invocation.error = result.message();
+  return invocation;
+}
+
+std::string_view zsh_completion_text() {
+  return zsh_completion();
+}
+
 std::string help_text() {
   return R"TEXT(Usage: ura [compositor flags]
        ura <command> [args...]
@@ -492,6 +640,7 @@ Commands:
   repl [--editor]               Interactive JavaScript REPL
   types [output_path]           Write ura.d.ts and jsconfig.json
   plugin <list|install|update|remove> Manage extension packages
+  completions <zsh>             Write shell completion script
   help                          Show this help
 
 Compositor options:
@@ -526,6 +675,14 @@ int run(std::string_view command, const std::vector<std::string>& args) {
     return run_types(args);
   if (command == "plugin")
     return run_plugin(args);
+  if (command == "completions") {
+    if (args.size() != 1 || args[0] != "zsh") {
+      std::cerr << "ura completions: supported shells: zsh\n";
+      return 1;
+    }
+    std::cout << zsh_completion_text();
+    return 0;
+  }
   if (command == "--help" || command == "-h")
     return std::cout << help_text(), 0;
   std::cerr << "ura: unknown command: " << command << '\n';

@@ -27,6 +27,7 @@ ura_add_test_executable(ura-cli-tests
 add_test(NAME ura-cli-types COMMAND ura-cli-tests types)
 add_test(NAME ura-cli-eval-cmd COMMAND ura-cli-tests eval-cmd)
 add_test(NAME ura-cli-plugin-safety COMMAND ura-cli-tests plugin-safety)
+add_test(NAME ura-cli-completions-errors COMMAND ura-cli-tests completions-errors)
 
 ura_add_test_executable(ura-script-tests
   ${URA_TEST_SOURCE_DIR}/script.cpp
