@@ -858,6 +858,12 @@ namespace output {
       // Publish what was actually applied: the client configuration may
       // carry a zero-sized mode (see above) and the output manager would
       // assert when it tries to send that to the other clients.
+      //
+      // TODO(output): rebuild the manager configuration from the current
+      // Output state (wlr_output_configuration_v1_create +
+      // wlr_output_configuration_head_v1_create per output) instead of
+      // patching the client's request like sway/river do. That removes this
+      // fixup and cannot miss fields as the published state grows.
       wlr::for_each<wlr_output_configuration_head_v1>(
         &config->heads,
         &wlr_output_configuration_head_v1::link,
