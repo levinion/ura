@@ -325,11 +325,7 @@ class WindowHandle {
     raw.windowSetZIndex(this.id, Number(z));
   }
   setTags(tags) {
-    const next = canonical_tags(tags);
-    // An empty tag set would strand the window on no output at all; the
-    // toggle/add/remove helpers already preserve the last tag.
-    if (next.length === 0) return;
-    raw.windowSetTags(this.id, next);
+    raw.windowSetTags(this.id, canonical_tags(tags));
   }
   addTag(tag) {
     const wanted = canonical_tag(tag);
