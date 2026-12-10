@@ -315,7 +315,10 @@ namespace {
           if (auto tag = Tag::parse_or_default(value))
             parsed.push_back(std::move(*tag));
         }
-        toplevel->set_tags(std::move(parsed));
+        // Never strand a window with no tags: it would be invisible on
+        // every output with no way back through the tag UI.
+        if (!parsed.empty())
+          toplevel->set_tags(std::move(parsed));
       }
     } else if (auto* fullscreen = std::get_if<WindowSetFullscreen>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, fullscreen->id))

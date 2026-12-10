@@ -478,6 +478,36 @@ bool test_window_commands() {
   snapshot->focused_output_id = 1;
   engine.update_snapshot(snapshot);
 
+  // setTags([]) is a no-op: an empty tag set would strand the window.
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.window.get(7).setTags([]);
+globalThis.__ura_eval_result = 'ok';)JS",
+        "ok"
+      ))
+    return false;
+  auto stray = drain_commands(engine, 300);
+  if (stray) {
+    for (auto& command : *stray)
+      if (std::get_if<WindowSetTags>(&command))
+        return false;
+  }
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.window.get(7).setTags(['2']);
+globalThis.__ura_eval_result = 'ok';)JS",
+        "ok"
+      ))
+    return false;
+  auto tag_commands = drain_commands(engine);
+  if (!tag_commands || tag_commands->size() != 1)
+    return false;
+  auto* tag_command = std::get_if<WindowSetTags>(&tag_commands->front());
+  if (!tag_command || tag_command->tags != std::vector<std::string> { ":2" })
+    return false;
+
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
