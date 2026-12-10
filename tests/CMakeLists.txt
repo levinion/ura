@@ -17,6 +17,17 @@ add_test(NAME ura-json-invalid-input COMMAND ura-json-tests invalid-json)
 
 
 
+
+ura_add_test_executable(ura-cli-tests
+  ${URA_TEST_SOURCE_DIR}/cli.cpp
+  ${PROJECT_SOURCE_DIR}/src/cli/cli.cpp
+  ${PROJECT_SOURCE_DIR}/src/core/ipc.cpp
+  ${PROJECT_SOURCE_DIR}/src/core/ipc_client.cpp
+)
+add_test(NAME ura-cli-types COMMAND ura-cli-tests types)
+add_test(NAME ura-cli-eval-cmd COMMAND ura-cli-tests eval-cmd)
+add_test(NAME ura-cli-plugin-safety COMMAND ura-cli-tests plugin-safety)
+
 ura_add_test_executable(ura-script-tests
   ${URA_TEST_SOURCE_DIR}/script.cpp
   ${PROJECT_SOURCE_DIR}/src/script/engine.cpp
@@ -129,33 +140,3 @@ ura_add_test_executable(ura-plugins-tests
 )
 add_test(NAME ura-plugins COMMAND ura-plugins-tests)
 set_tests_properties(ura-plugins PROPERTIES TIMEOUT 120)
-
-
-
-find_program(BASH_EXECUTABLE NAMES bash)
-if(BASH_EXECUTABLE)
-  add_test(NAME ura-cmd-syntax
-    COMMAND ${BASH_EXECUTABLE} -n ${PROJECT_SOURCE_DIR}/tools/scripts/ura-cmd)
-  add_test(NAME ura-repl-syntax
-    COMMAND ${BASH_EXECUTABLE} -n ${PROJECT_SOURCE_DIR}/tools/scripts/ura-repl)
-  add_test(NAME ura-cmd-help
-    COMMAND ${BASH_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/scripts/ura-cmd help)
-  add_test(NAME ura-repl-help
-    COMMAND ${BASH_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/scripts/ura-repl --help)
-endif()
-
-find_program(PYTHON3_EXECUTABLE NAMES python3)
-if(PYTHON3_EXECUTABLE)
-  add_test(NAME ura-plugin-help
-    COMMAND ${PYTHON3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/scripts/ura-plugin --help)
-endif()
-
-find_program(CARGO_EXECUTABLE NAMES cargo)
-if(CARGO_EXECUTABLE)
-  add_test(
-    NAME ura-shell-cli
-    COMMAND ${CARGO_EXECUTABLE} test --locked
-      --manifest-path ${PROJECT_SOURCE_DIR}/tools/ura-shell/Cargo.toml
-    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/tools/ura-shell
-  )
-endif()

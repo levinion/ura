@@ -1,9 +1,11 @@
+#include "cli/cli.hpp"
 #include "core/app.hpp"
 #include "core/log.hpp"
 
 #include <cstdint>
 #include <print>
 #include <string>
+#include <vector>
 
 #include <cxxopts.hpp>
 #include <hierro/core/app.hpp>
@@ -12,12 +14,10 @@
 
 int main(int argc, char** argv) {
   if (argc > 1 && !std::string(argv[1]).starts_with('-')) {
-    argv = &argv[1];
-    auto cmd = "ura-" + std::string(argv[0]);
-    argv[0] = cmd.data();
-    execvp(argv[0], argv);
-    std::println("ura: command not found: {}", cmd);
-    return 1;
+    std::vector<std::string> args;
+    args.reserve(static_cast<std::size_t>(argc - 2));
+    for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+    return ura::cli::run(argv[1], args);
   }
 
   auto options = cxxopts::Options(
@@ -39,6 +39,7 @@ int main(int argc, char** argv) {
   }
 
   if (result.contains("help")) {
+    std::println("{}", ura::cli::help_text());
     std::println("{}", options.help());
     return 0;
   }

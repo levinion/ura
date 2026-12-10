@@ -250,42 +250,8 @@ install(FILES assets/ura.desktop
 )
 install(FILES
   assets/completions/zsh/_ura
-  assets/completions/zsh/_ura-shell
-  assets/completions/zsh/_ura-plugin
-  assets/completions/zsh/_ura-cmd
   DESTINATION ${CMAKE_INSTALL_DATADIR}/zsh/site-functions
 )
-install(FILES
-  tools/scripts/ura-cmd
-  tools/scripts/ura-plugin
-  tools/scripts/ura-repl
-  DESTINATION ${CMAKE_INSTALL_BINDIR}
-  PERMISSIONS
-    OWNER_READ OWNER_WRITE OWNER_EXECUTE
-    GROUP_READ GROUP_EXECUTE
-    WORLD_READ WORLD_EXECUTE
-)
-
-find_program(CARGO_EXECUTABLE NAMES cargo)
-if(CARGO_EXECUTABLE)
-  set(URA_SHELL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/tools/ura-shell)
-  set(URA_SHELL_BIN ${CMAKE_CURRENT_BINARY_DIR}/ura-shell-bin)
-  add_custom_command(
-    OUTPUT ${URA_SHELL_BIN}
-    COMMAND ${CARGO_EXECUTABLE} build --release --locked
-      --manifest-path ${URA_SHELL_DIR}/Cargo.toml
-    COMMAND ${CMAKE_COMMAND} -E copy
-      ${URA_SHELL_DIR}/target/release/ura-shell
-      ${URA_SHELL_BIN}
-    DEPENDS
-      ${URA_SHELL_DIR}/Cargo.toml
-      ${URA_SHELL_DIR}/Cargo.lock
-      ${URA_SHELL_DIR}/src/main.rs
-    VERBATIM
-  )
-  add_custom_target(ura-shell ALL DEPENDS ${URA_SHELL_BIN})
-  install(PROGRAMS ${URA_SHELL_BIN} DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME ura-shell)
-endif()
 
 if(URA_BUILD_TESTS)
   enable_testing()
