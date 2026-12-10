@@ -54,5 +54,5 @@ jobs:
             echo "AUR ura-git already up to date"
           else
             git commit -m "Update ura-git PKGBUILD"
-            git push origin master
+            git push origin HEAD:master
           fi

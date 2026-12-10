@@ -15,12 +15,13 @@ permissions:
 
 env:
   CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
-  CPM_DOWNLOAD_LOCATION: ${{ github.workspace }}/.cpm-cache
 
 jobs:
   release:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
+    outputs:
+      bin_sha256: ${{ steps.bin-sha.outputs.bin_sha256 }}
     steps:
       - name: Resolve tag
         run: echo "TAG=${{ inputs.tag || github.ref_name }}" >> "$GITHUB_ENV"
@@ -60,12 +61,14 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
       - name: Stage tarball
+        id: bin-sha
         run: |
           mkdir -p dist
           DESTDIR="$PWD/dist" cmake --install build
           tar -C dist -czf "ura-${TAG}-linux-x86_64.tar.gz" .
           sha256sum "ura-${TAG}-linux-x86_64.tar.gz" > "ura-${TAG}-linux-x86_64.tar.gz.sha256"
           ls -lh "ura-${TAG}-linux-x86_64.tar.gz"*
+          echo "bin_sha256=$(awk '{print $1}' "ura-${TAG}-linux-x86_64.tar.gz.sha256")" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -92,24 +95,33 @@ jobs:
         with:
           ref: ${{ env.TAG }}
 
-      - name: Prepare AUR package
+      - name: Prepare AUR packages
+        env:
+          BIN_SHA256: ${{ needs.release.outputs.bin_sha256 }}
         run: |
           set -euo pipefail
           version="${TAG#v}"
           curl -fsSL -o "/tmp/ura-${version}.tar.gz" \
             "https://github.com/levinion/ura/archive/refs/tags/${TAG}.tar.gz"
           sha256="$(sha256sum "/tmp/ura-${version}.tar.gz" | awk '{print $1}')"
-          echo "SHA256=${sha256}" >> "$GITHUB_ENV"
-
-          mkdir -p /tmp/aur-stage
-          cp packaging/aur/ura/PKGBUILD /tmp/aur-stage/PKGBUILD
-          sed -i "s/^pkgver=.*/pkgver=${version}/" /tmp/aur-stage/PKGBUILD
-          sed -i "s/^pkgrel=.*/pkgrel=1/" /tmp/aur-stage/PKGBUILD
-          sed -i "s/^sha256sums=.*/sha256sums=('${sha256}')/" /tmp/aur-stage/PKGBUILD
 
           id builder >/dev/null 2>&1 || useradd -m builder
-          chown -R builder:builder /tmp/aur-stage
-          su - builder -c 'cd /tmp/aur-stage && makepkg --printsrcinfo > .SRCINFO'
+
+          for pkg in ura ura-bin; do
+            stage="/tmp/aur-stage-${pkg}"
+            mkdir -p "$stage"
+            cp "packaging/aur/${pkg}/PKGBUILD" "${stage}/PKGBUILD"
+            sed -i "s/^pkgver=.*/pkgver=${version}/" "${stage}/PKGBUILD"
+            sed -i "s/^pkgrel=.*/pkgrel=1/" "${stage}/PKGBUILD"
+            if [ "$pkg" = "ura" ]; then
+              pkg_sha256="${sha256}"
+            else
+              pkg_sha256="${BIN_SHA256}"
+            fi
+            sed -i "s/^sha256sums=.*/sha256sums=('${pkg_sha256}')/" "${stage}/PKGBUILD"
+            chown -R builder:builder "$stage"
+            su - builder -c "cd ${stage} && makepkg --printsrcinfo > .SRCINFO"
+          done
 
       - name: Configure SSH
         env:
@@ -126,14 +138,18 @@ jobs:
       - name: Publish to AUR
         run: |
           set -euo pipefail
-          rm -rf /tmp/aur-ura
-          git clone ssh://aur@aur.archlinux.org/ura.git /tmp/aur-ura
-          cp /tmp/aur-stage/PKGBUILD /tmp/aur-stage/.SRCINFO /tmp/aur-ura/
-          cd /tmp/aur-ura
-          git add PKGBUILD .SRCINFO
-          if git diff --cached --quiet; then
-            echo "AUR ura already up to date for ${TAG}"
-          else
-            git commit -m "Release ${TAG}"
-            git push origin master
-          fi
+          for pkg in ura ura-bin; do
+            echo "==> ${pkg}"
+            rm -rf "/tmp/aur-${pkg}"
+            git clone "ssh://aur@aur.archlinux.org/${pkg}.git" "/tmp/aur-${pkg}"
+            cp "/tmp/aur-stage-${pkg}/PKGBUILD" "/tmp/aur-stage-${pkg}/.SRCINFO" "/tmp/aur-${pkg}/"
+            cd "/tmp/aur-${pkg}"
+            git add PKGBUILD .SRCINFO
+            if git diff --cached --quiet; then
+              echo "AUR ${pkg} already up to date for ${TAG}"
+            else
+              git commit -m "Release ${TAG}"
+              git push origin HEAD:master
+            fi
+            cd /
+          done
