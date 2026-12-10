@@ -1,5 +1,5 @@
 #include "script/plugin.hpp"
-
+#include "script/events.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -11,9 +11,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-
 #include <glaze/json/generic.hpp>
-
 #include "core/app.hpp"
 #include "core/entity.hpp"
 #include "core/ipc.hpp"
@@ -510,6 +508,25 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
   return hierro::Ok();
 }
 
+bool has_event_interest(
+  const hierro::World& world,
+  std::string_view event_name
+) {
+  if (event_name == "window.open")
+    return true;
+  if (
+    auto* ipc = world.try_resource<IpcState>();
+    ipc && ipc->server && ipc->server->has_event_subscribers(event_name)
+  )
+    return true;
+  if (
+    auto* state = world.try_resource<ScriptState>();
+    state && state->engine && state->engine->has_event_subscribers(event_name)
+  )
+    return true;
+  return false;
+}
+
 void emit_compositor_event(
   hierro::World& world,
   std::string_view event_name,
@@ -522,7 +539,7 @@ void emit_compositor_event(
   if (!state || !state->engine)
     return;
 
-  if (event_name == "window-new") {
+  if (event_name == "window.open") {
     if (auto id = event_id(data))
       apply_window_rules(world, *id);
   }

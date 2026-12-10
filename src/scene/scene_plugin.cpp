@@ -1,5 +1,4 @@
 #include "core/app.hpp"
-
 #include "core/entity.hpp"
 #include "scene/animation_system.hpp"
 #include "scene/components.hpp"

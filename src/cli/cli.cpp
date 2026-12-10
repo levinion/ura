@@ -1,5 +1,4 @@
 #include "cli/cli.hpp"
-
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -18,14 +17,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
-
 #include <glaze/json/generic.hpp>
-
 #include "core/ipc.hpp"
 #include "core/ipc_client.hpp"
 #include "script/runtime.hpp"
 #include "cli/completions.hpp"
-
 #include <lyra/lyra.hpp>
 
 namespace ura::cli {

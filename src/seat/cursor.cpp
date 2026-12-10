@@ -9,15 +9,10 @@
 #include "seat/seat.hpp"
 #include "script/events.hpp"
 #include "script/plugin.hpp"
-#include "core/app.hpp"
 #include "core/wlr_headers.hpp"
 #include "render/plugin.hpp"
-#include "view/client.hpp"
 #include "view/layer_shell.hpp"
 #include "view/toplevel.hpp"
-#include "view/protocols.hpp"
-#include "seat/seat.hpp"
-#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -235,16 +230,14 @@ void CursorState::process_motion(
     );
   }
 
-  emit_compositor_event(
-    *this->world,
-    "cursor.move",
-    glz::generic {
+  emit_compositor_event(*this->world, "cursor.move", [&] {
+    return glz::generic {
       { "x", this->cursor->x },
       { "y", this->cursor->y },
       { "dx", dx },
       { "dy", dy },
-    }
-  );
+    };
+  });
 
   if (
     surface
@@ -305,16 +298,14 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
     util::KeybindingDeviceType::Mouse | event->button
   );
 
-  emit_compositor_event(
-    *this->world,
-    "mouse-key",
-    glz::generic {
+  emit_compositor_event(*this->world, "seat.mouse_button", [=] {
+    return glz::generic {
       { "id", id },
       { "state",
         event->state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed"
                                                         : "released" },
-    }
-  );
+    };
+  });
 
   if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
     if (dispatch_script_keybinding(*this->world, id))
@@ -399,11 +390,9 @@ void CursorState::process_axis(wlr_pointer_axis_event* event) {
       util::KeybindingDeviceType::Mouse | keycode
     );
 
-    emit_compositor_event(
-      *this->world,
-      "mouse-axis",
-      glz::generic { { "id", id } }
-    );
+    emit_compositor_event(*this->world, "seat.mouse_axis", [=] {
+      return glz::generic { { "id", id } };
+    });
 
     if (dispatch_script_keybinding(*this->world, id)) {
       return;
@@ -465,13 +454,6 @@ namespace cursor {
 } // namespace cursor
 
 } // namespace ura
-
-#include "seat/seat.hpp"
-#include "view/protocols.hpp"
-#include "seat/cursor.hpp"
-#include "seat/seat.hpp"
-#include "core/wlr_headers.hpp"
-#include "view/protocols.hpp"
 
 namespace ura {
 

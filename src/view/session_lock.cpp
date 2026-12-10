@@ -1,5 +1,4 @@
 #include "view/session_lock.hpp"
-
 #include "view/protocols.hpp"
 #include "core/entity.hpp"
 #include "core/wlr.hpp"
@@ -7,11 +6,10 @@
 #include "core/wlr_headers.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
-#include "seat/seat.hpp"
 #include "render/plugin.hpp"
 #include "view/output.hpp"
 #include "script/events.hpp"
-#include "view/protocols.hpp"
+#include "seat/cursor.hpp"
 
 namespace ura {
 
@@ -178,19 +176,6 @@ namespace session_lock {
 } // namespace session_lock
 } // namespace ura
 
-#include "view/protocols.hpp"
-#include "core/entity.hpp"
-#include "core/wlr.hpp"
-#include "core/app.hpp"
-#include "core/wlr_headers.hpp"
-#include "scene/scene.hpp"
-#include "seat/seat.hpp"
-#include "seat/cursor.hpp"
-#include "seat/seat.hpp"
-#include "render/plugin.hpp"
-#include "view/output.hpp"
-#include "view/session_lock.hpp"
-
 namespace ura {
 namespace {
 
@@ -210,7 +195,7 @@ namespace {
     }
     request_all_output_frames(world, true);
     if (was_locked)
-      emit_compositor_event(world, "session-unlock");
+      emit_compositor_event(world, "session.unlock");
   }
 
 } // namespace
@@ -268,7 +253,7 @@ void on_session_lock_new_surface(
   session_lock::focus(world, entity);
   request_all_output_frames(world, true);
   if (!was_locked)
-    emit_compositor_event(world, "session-lock");
+    emit_compositor_event(world, "session.lock");
 }
 
 void on_session_lock_surface_commit(hierro::World& world, entt::entity entity) {

@@ -6,15 +6,9 @@
 #include "view/toplevel.hpp"
 #include "core/app.hpp"
 #include "seat/seat.hpp"
-#include "core/app.hpp"
 #include "core/wlr.hpp"
-#include "view/protocols.hpp"
-#include "view/client.hpp"
-#include "view/layer_shell.hpp"
 #include "view/popup.hpp"
 #include "view/session_lock.hpp"
-#include "view/toplevel.hpp"
-#include "seat/seat.hpp"
 #include "seat/cursor.hpp"
 #include "seat/keyboard.hpp"
 #include "seat/pointer.hpp"
@@ -24,7 +18,6 @@
 #include "seat/text_input.hpp"
 #include "script/events.hpp"
 #include "script/plugin.hpp"
-#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -197,7 +190,7 @@ void SeatState::notify_idle_activity() {
     auto elapsed = std::chrono::duration<double>(
       std::chrono::steady_clock::now() - this->idle_since
     );
-    auto args = glz::generic { { "idle", elapsed.count() } };
+    auto args = glz::generic { { "idle.timeout", elapsed.count() } };
 
     for (auto& stage : this->idle_timeouts) {
       if (!stage.fired)
@@ -206,7 +199,7 @@ void SeatState::notify_idle_activity() {
       if (stage.on_resume)
         stage.on_resume();
     }
-    emit_compositor_event(*this->world, "resume", std::move(args));
+    emit_compositor_event(*this->world, "idle.resume", std::move(args));
   }
   this->restart_idle_timers();
 }
@@ -330,7 +323,7 @@ void SeatState::on_idle_stage(const std::string& name) {
   };
   if (it->on_idle)
     it->on_idle();
-  emit_compositor_event(*this->world, "idle", std::move(args));
+  emit_compositor_event(*this->world, "idle.timeout", std::move(args));
 }
 
 void SeatState::update_capability() {
@@ -412,7 +405,7 @@ void SeatState::attach_new_input(wlr_input_device* device) {
 
   emit_compositor_event(
     *this->world,
-    "new-input",
+    "seat.input_add",
     glz::generic { { "name", device->name ? device->name : "" } }
   );
 }
@@ -489,7 +482,3 @@ void on_new_idle_inhibitor(
 }
 
 } // namespace ura
-
-#include "seat/seat.hpp"
-#include "seat/seat.hpp"
-#include "core/wlr_headers.hpp"

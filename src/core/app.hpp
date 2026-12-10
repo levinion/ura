@@ -5,12 +5,10 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-
 #include <hierro/core/app.hpp>
 #include <hierro/core/plugin.hpp>
 #include <hierro/core/plugin_group.hpp>
 #include <hierro/core/status.hpp>
-
 #include "core/dispatcher.hpp"
 #include "core/entity.hpp"
 #include "script/plugin.hpp"

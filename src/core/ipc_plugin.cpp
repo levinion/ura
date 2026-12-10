@@ -1,14 +1,11 @@
 #include "core/app.hpp"
-
 #include <cstdlib>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
 #include <glaze/json/generic.hpp>
-
 #include "core/ipc.hpp"
 #include "core/log.hpp"
 #include "core/wlr_headers.hpp"

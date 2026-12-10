@@ -8,23 +8,20 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
-
 extern "C" {
 #include <wlr/types/wlr_damage_ring.h>
 }
-
-#include "core/entity.hpp"
 #include "core/entity.hpp"
 #include "render/plan.hpp"
-#include "util/rect.hpp"
 #include "util/rect.hpp"
 #include "scene/components.hpp"
 #include "util/tag.hpp"
 #include "core/wlr_fwd.hpp"
 #include "core/wlr.hpp"
+
+extern "C" {}
 
 namespace ura {
 

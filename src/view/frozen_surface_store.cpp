@@ -1,5 +1,4 @@
 #include "view/frozen_surface_store.hpp"
-
 #include "core/entity.hpp"
 #include "render/renderer.hpp"
 #include "scene/scene.hpp"

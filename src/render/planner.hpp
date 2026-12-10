@@ -2,7 +2,6 @@
 
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
-
 #include "render/plan.hpp"
 
 namespace ura {

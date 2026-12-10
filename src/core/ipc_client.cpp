@@ -1,52 +1,49 @@
 #include "core/ipc_client.hpp"
-
 #include <cerrno>
 #include <cstring>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
-
 #include <glaze/json/generic.hpp>
-
 
 namespace ura {
 
 namespace {
 
-struct ipc_json_opts: glz::opts {
-  bool validate_trailing_whitespace = true;
-};
+  struct ipc_json_opts: glz::opts {
+    bool validate_trailing_whitespace = true;
+  };
 
-bool parse_json(std::string_view input, IpcJson& value) {
-  return !glz::read<ipc_json_opts {}>(value, input);
-}
-
-std::string stringify_json(const IpcJson& value) {
-  std::string result;
-  if (glz::write_json(value, result))
-    return {};
-  return result;
-}
-
-constexpr std::size_t max_line_size = 1024 * 1024;
-
-std::optional<uint64_t> json_id(const IpcJson& value) {
-  if (value.is_number()) {
-    auto id = value.get<double>();
-    if (id >= 0)
-      return static_cast<uint64_t>(id);
+  bool parse_json(std::string_view input, IpcJson& value) {
+    return !glz::read<ipc_json_opts {}>(value, input);
   }
-  return {};
-}
 
-const IpcJson* object_member(const IpcJson& value, std::string_view key) {
-  const auto* object = value.get_if<IpcJson::object_t>();
-  if (!object)
-    return nullptr;
-  auto it = object->find(key);
-  return it == object->end() ? nullptr : &it->second;
-}
+  std::string stringify_json(const IpcJson& value) {
+    std::string result;
+    if (glz::write_json(value, result))
+      return {};
+    return result;
+  }
+
+  constexpr std::size_t max_line_size = 1024 * 1024;
+
+  std::optional<uint64_t> json_id(const IpcJson& value) {
+    if (value.is_number()) {
+      auto id = value.get<double>();
+      if (id >= 0)
+        return static_cast<uint64_t>(id);
+    }
+    return {};
+  }
+
+  const IpcJson* object_member(const IpcJson& value, std::string_view key) {
+    const auto* object = value.get_if<IpcJson::object_t>();
+    if (!object)
+      return nullptr;
+    auto it = object->find(key);
+    return it == object->end() ? nullptr : &it->second;
+  }
 
 } // namespace
 
@@ -84,11 +81,7 @@ hierro::StatusOr<IpcClient> IpcClient::connect(std::string_view socket_path) {
   address.sun_family = AF_UNIX;
   if (socket_path.size() >= sizeof(address.sun_path))
     return hierro::InvalidArgument("IPC socket path is too long");
-  std::memcpy(
-    address.sun_path,
-    socket_path.data(),
-    socket_path.size()
-  );
+  std::memcpy(address.sun_path, socket_path.data(), socket_path.size());
   address.sun_path[socket_path.size()] = '\0';
 
   int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
@@ -97,7 +90,9 @@ hierro::StatusOr<IpcClient> IpcClient::connect(std::string_view socket_path) {
       std::string("failed to create IPC client socket: ") + std::strerror(errno)
     );
 
-  if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == -1) {
+  if (
+    ::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == -1
+  ) {
     if (errno != EINPROGRESS) {
       auto error =
         std::string("failed to connect IPC socket: ") + std::strerror(errno);
@@ -112,7 +107,9 @@ hierro::StatusOr<IpcClient> IpcClient::connect(std::string_view socket_path) {
     }
     int error = 0;
     socklen_t length = sizeof(error);
-    if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == -1 || error) {
+    if (
+      ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == -1 || error
+    ) {
       ::close(fd);
       return hierro::IoError(
         std::string("failed to connect IPC socket: ") + std::strerror(error)
@@ -145,12 +142,8 @@ void IpcClient::set_timeout(int timeout_ms) {
 hierro::Status IpcClient::send_all(std::string_view data) {
   std::size_t sent = 0;
   while (sent < data.size()) {
-    auto n = ::send(
-      this->fd_,
-      data.data() + sent,
-      data.size() - sent,
-      MSG_NOSIGNAL
-    );
+    auto n =
+      ::send(this->fd_, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
     if (n > 0) {
       sent += static_cast<std::size_t>(n);
       continue;
@@ -172,8 +165,7 @@ hierro::Status IpcClient::send_all(std::string_view data) {
 
 hierro::StatusOr<std::string> IpcClient::read_line() {
   while (true) {
-    if (auto newline = this->buffer_.find('\n');
-        newline != std::string::npos) {
+    if (auto newline = this->buffer_.find('\n'); newline != std::string::npos) {
       auto line = this->buffer_.substr(0, newline);
       this->buffer_.erase(0, newline + 1);
       if (!line.empty() && line.back() == '\r')
@@ -206,10 +198,8 @@ hierro::StatusOr<std::string> IpcClient::read_line() {
   }
 }
 
-hierro::StatusOr<IpcJson> IpcClient::call(
-  std::string_view method,
-  const IpcJson& params
-) {
+hierro::StatusOr<IpcJson>
+IpcClient::call(std::string_view method, const IpcJson& params) {
   if (this->fd_ == -1)
     return hierro::NotInitialized("IPC client is not connected");
 
@@ -256,9 +246,8 @@ hierro::StatusOr<IpcJson> IpcClient::call(
     if (!ok->get<bool>()) {
       const auto* error = object_member(response, "error");
       return hierro::Internal(
-        error && error->is_string()
-          ? error->get<std::string>()
-          : std::string("IPC request failed")
+        error && error->is_string() ? error->get<std::string>()
+                                    : std::string("IPC request failed")
       );
     }
 

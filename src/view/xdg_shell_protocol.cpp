@@ -1,16 +1,12 @@
 #include "view/protocols.hpp"
-
 #include "core/app.hpp"
 #include "core/wlr_headers.hpp"
-#include "core/app.hpp"
 #include "scene/components.hpp"
 #include "seat/seat.hpp"
 #include "view/client.hpp"
 #include "view/popup.hpp"
 #include "view/toplevel.hpp"
-#include "view/client.hpp"
 #include "view/layer_shell.hpp"
-#include "view/toplevel.hpp"
 
 namespace ura {
 namespace {

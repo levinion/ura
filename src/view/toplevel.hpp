@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/entity.hpp"
-#include "core/entity.hpp"
 #include "scene/components.hpp"
 #include "core/wlr_fwd.hpp"
 #include "util/rect.hpp"

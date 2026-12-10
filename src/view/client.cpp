@@ -1,5 +1,4 @@
 #include "view/client.hpp"
-
 #include "core/entity.hpp"
 #include "core/wlr_headers.hpp"
 #include "view/layer_shell.hpp"
@@ -10,7 +9,6 @@
 #include "seat/text_input.hpp"
 #include "seat/seat.hpp"
 #include "seat/cursor.hpp"
-#include "core/entity.hpp"
 
 namespace ura {
 

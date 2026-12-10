@@ -1,4 +1,5 @@
 #pragma once
+
 #include <wayland-server-protocol.h>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-keysyms.h>

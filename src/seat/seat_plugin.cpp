@@ -1,8 +1,6 @@
 #include "core/app.hpp"
-
 #include "core/entity.hpp"
 #include "view/protocols.hpp"
-#include "core/app.hpp"
 #include "core/wlr_headers.hpp"
 #include "seat/cursor.hpp"
 #include "seat/seat.hpp"
@@ -10,8 +8,6 @@
 #include "seat/keyboard.hpp"
 #include "seat/pointer.hpp"
 #include "seat/tablet.hpp"
-#include "seat/seat.hpp"
-#include "core/app.hpp"
 
 namespace ura {
 

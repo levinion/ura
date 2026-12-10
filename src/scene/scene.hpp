@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <optional>
 #include <vector>
-
 #include "core/entity.hpp"
 #include "scene/components.hpp"
 

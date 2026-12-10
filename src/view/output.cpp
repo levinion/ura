@@ -1,21 +1,17 @@
 #include "view/output.hpp"
-
 #include <algorithm>
 #include <array>
 #include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
-
 #include "view/protocols.hpp"
 #include "core/entity.hpp"
 #include "core/log.hpp"
 #include "core/wlr.hpp"
 #include "core/app.hpp"
-#include "core/app.hpp"
 #include "view/ext_workspace.hpp"
 #include "core/wlr_headers.hpp"
-#include "view/protocols.hpp"
 #include "scene/components.hpp"
 #include "render/compositor.hpp"
 #include "render/renderer.hpp"
@@ -25,7 +21,6 @@
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
 #include "seat/cursor.hpp"
-#include "seat/seat.hpp"
 #include "util/rect.hpp"
 #include "util/tag.hpp"
 #include "render/plugin.hpp"
@@ -37,9 +32,6 @@
 #include "view/client.hpp"
 #include "script/events.hpp"
 #include "script/plugin.hpp"
-#include "view/layer_shell.hpp"
-#include "view/toplevel.hpp"
-#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -313,9 +305,9 @@ namespace output {
 
     auto args = glz::generic { { "id", id(world, entity) } };
     if (resume)
-      emit_compositor_event(world, "output-resume", args);
+      emit_compositor_event(world, "output.resume", args);
     else
-      emit_compositor_event(world, "output-new", std::move(args));
+      emit_compositor_event(world, "output.add", std::move(args));
 
     return entity;
   }
@@ -509,7 +501,7 @@ namespace output {
       out->usable_area = {};
       emit_compositor_event(
         world,
-        "output-usable-geometry-change",
+        "output.usable_geometry",
         glz::generic { { "id", id(world, entity) } }
       );
       return;
@@ -543,7 +535,7 @@ namespace output {
       out->usable_area = Rect<int>::from(usable_area);
       emit_compositor_event(
         world,
-        "output-usable-geometry-change",
+        "output.usable_geometry",
         glz::generic { { "id", id(world, entity) } }
       );
     }
@@ -775,7 +767,7 @@ namespace output {
     };
     emit_compositor_event(
       world,
-      "output-tags-change",
+      "output.tags",
       glz::generic {
         { "id", id(world, entity) },
         { "from", tag_names(old_tags) },
@@ -823,23 +815,6 @@ namespace output {
 } // namespace output
 
 } // namespace ura
-
-#include "view/protocols.hpp"
-#include "core/entity.hpp"
-#include "core/wlr.hpp"
-#include "core/app.hpp"
-#include "core/wlr_headers.hpp"
-#include "view/protocols.hpp"
-#include "scene/components.hpp"
-#include "seat/seat.hpp"
-#include "seat/seat.hpp"
-#include "render/plan.hpp"
-#include "render/plugin.hpp"
-#include "view/output.hpp"
-#include "view/toplevel.hpp"
-#include "view/client.hpp"
-#include "view/layer_shell.hpp"
-#include "view/toplevel.hpp"
 
 namespace ura {
 

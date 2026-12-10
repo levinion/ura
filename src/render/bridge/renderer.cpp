@@ -2,7 +2,6 @@
 #include "render/bridge/internal.hpp"
 #include "core/log.hpp"
 #include "render/bridge/shaders.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cstdint>

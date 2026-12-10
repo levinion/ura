@@ -46,11 +46,11 @@ export default function (ura) {
     },
   });
 
-  ura.on("window-new", (event) => {
+  ura.on("window.open", (event) => {
     ura.log(`window opened: ${event.id}`);
   });
 
-  ura.on("window-focus", (event) => {
+  ura.on("window.focus", (event) => {
     ura.log(`window focused: ${event.id}`);
   });
 

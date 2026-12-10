@@ -1,11 +1,7 @@
 #include "core/wlr.hpp"
 #include "view/protocols.hpp"
-
-#include "core/app.hpp"
 #include "core/app.hpp"
 #include "core/wlr_headers.hpp"
-#include "core/app.hpp"
-#include "view/protocols.hpp"
 #include "scene/components.hpp"
 #include "view/output.hpp"
 

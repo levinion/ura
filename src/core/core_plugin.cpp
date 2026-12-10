@@ -1,12 +1,9 @@
 #include "core/app.hpp"
-
 #include <signal.h>
 #include <sys/wait.h>
-
 #include "core/entity.hpp"
 #include "core/wlr.hpp"
 #include "core/log.hpp"
-#include "core/app.hpp"
 
 namespace ura {
 namespace {

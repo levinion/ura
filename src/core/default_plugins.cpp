@@ -1,10 +1,7 @@
 #include "core/app.hpp"
-
 #include <cstdlib>
 #include <string_view>
-
 #include <hierro/core/log.hpp>
-
 #include "render/plugin.hpp"
 
 namespace ura {

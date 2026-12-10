@@ -1,10 +1,8 @@
 #pragma once
 
 #include <cstdint>
-
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
-
 #include "core/wlr_fwd.hpp"
 #include "core/entity.hpp"
 #include "core/wlr.hpp"

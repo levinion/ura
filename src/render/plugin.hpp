@@ -2,11 +2,9 @@
 
 #include <string_view>
 #include <vector>
-
 #include <entt/entt.hpp>
 #include <hierro/core/app.hpp>
 #include <hierro/core/plugin.hpp>
-
 #include "core/app.hpp"
 #include "core/wlr_fwd.hpp"
 #include "util/rect.hpp"

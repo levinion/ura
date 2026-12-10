@@ -4,10 +4,8 @@
 #include <deque>
 #include <string>
 #include <string_view>
-
 #include <glaze/json/generic_fwd.hpp>
 #include <hierro/core/status.hpp>
-
 #include "core/ipc.hpp"
 
 namespace ura {
@@ -36,10 +34,8 @@ public:
   void close();
   void set_timeout(int timeout_ms);
 
-  hierro::StatusOr<IpcJson> call(
-    std::string_view method,
-    const IpcJson& params = {}
-  );
+  hierro::StatusOr<IpcJson>
+  call(std::string_view method, const IpcJson& params = {});
   hierro::StatusOr<IpcJson> read_event();
 
 private:

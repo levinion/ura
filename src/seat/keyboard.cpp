@@ -1,9 +1,7 @@
 #include "view/protocols.hpp"
 #include "core/app.hpp"
 #include "seat/seat.hpp"
-#include "core/app.hpp"
 #include "core/wlr.hpp"
-#include "seat/seat.hpp"
 #include "seat/text_input.hpp"
 #include "script/events.hpp"
 #include "script/plugin.hpp"
@@ -11,7 +9,7 @@
 #include "seat/keyboard.hpp"
 #include <wayland-server-protocol.h>
 #include "core/wlr_headers.hpp"
-#include "view/protocols.hpp"
+#include "core/entity.hpp"
 
 namespace ura {
 
@@ -128,16 +126,14 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
     }
   }
 
-  emit_compositor_event(
-    *this->world,
-    "keyboard-key",
-    glz::generic {
+  emit_compositor_event(*this->world, "seat.key", [=] {
+    return glz::generic {
       { "id", id },
       { "state",
         event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? "pressed"
                                                       : "released" },
-    }
-  );
+    };
+  });
 
   if (
     event->state == WL_KEYBOARD_KEY_STATE_PRESSED
@@ -232,15 +228,6 @@ namespace keyboard {
 } // namespace keyboard
 
 } // namespace ura
-
-#include "core/entity.hpp"
-#include "core/app.hpp"
-#include "seat/seat.hpp"
-#include "view/protocols.hpp"
-#include "core/wlr.hpp"
-#include "seat/seat.hpp"
-#include "seat/keyboard.hpp"
-#include "core/wlr_headers.hpp"
 
 namespace ura {
 

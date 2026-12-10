@@ -2,9 +2,7 @@
 
 #include <memory>
 #include <unordered_map>
-
 #include <hierro/core/world.hpp>
-
 #include "core/wlr.hpp"
 #include "core/entity.hpp"
 #include "core/wlr_fwd.hpp"

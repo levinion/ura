@@ -3,11 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-
 #include <entt/entt.hpp>
 #include <string>
 #include <vector>
-
 #include "scene/animation.hpp"
 #include "core/wlr_fwd.hpp"
 #include "util/rect.hpp"

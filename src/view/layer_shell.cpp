@@ -1,25 +1,19 @@
 #include "view/layer_shell.hpp"
-
 #include <algorithm>
 #include <chrono>
-
 #include "view/protocols.hpp"
 #include "core/entity.hpp"
 #include "core/wlr.hpp"
 #include "core/app.hpp"
 #include "core/wlr_headers.hpp"
-#include "view/protocols.hpp"
 #include "scene/scene.hpp"
-#include "seat/seat.hpp"
 #include "seat/seat.hpp"
 #include "render/plugin.hpp"
 #include "view/output.hpp"
 #include "view/surface_extensions.hpp"
 #include "view/client.hpp"
-#include "view/layer_shell.hpp"
 #include "view/toplevel.hpp"
 #include "script/events.hpp"
-#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -417,15 +411,6 @@ namespace layer_shell {
 
 } // namespace layer_shell
 } // namespace ura
-
-#include "view/protocols.hpp"
-#include "core/entity.hpp"
-#include "core/wlr.hpp"
-#include "core/app.hpp"
-#include "core/wlr_headers.hpp"
-#include "view/protocols.hpp"
-#include "view/layer_shell.hpp"
-#include "view/output.hpp"
 
 namespace ura {
 

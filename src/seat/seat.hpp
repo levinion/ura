@@ -6,10 +6,8 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
-
 #include "core/wlr.hpp"
 #include "core/wlr_fwd.hpp"
 

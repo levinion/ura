@@ -1,7 +1,6 @@
 #pragma once
 
 #include <hierro/core/world.hpp>
-
 #include "render/plan.hpp"
 #include "scene/scene.hpp"
 

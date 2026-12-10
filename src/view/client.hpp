@@ -2,10 +2,8 @@
 
 #include <optional>
 #include <utility>
-
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
-
 #include "core/wlr_fwd.hpp"
 #include "view/toplevel.hpp"
 

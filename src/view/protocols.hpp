@@ -3,11 +3,9 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
 #include <hierro/core/app.hpp>
 #include <hierro/core/plugin.hpp>
 #include <hierro/core/plugin_group.hpp>
-
 #include "core/wlr.hpp"
 #include "core/entity.hpp"
 #include "core/wlr_fwd.hpp"

@@ -1,5 +1,4 @@
 #include "script/engine.hpp"
-
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -24,10 +23,8 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
 #include <glaze/json/generic.hpp>
 #include <quickjs.h>
-
 #include "script/commands.hpp"
 #include "script/runtime.hpp"
 #include "script/snapshot.hpp"
@@ -306,7 +303,7 @@ struct ScriptEngine::Impl {
   std::map<int64_t, Timer> timers;
   std::int64_t next_timer_id = 1;
   mutable std::mutex subscription_mutex;
-  std::unordered_map<std::string, int> subscriptions;
+  std::map<std::string, int, std::less<>> subscriptions;
 
   void enqueue(std::function<void()> task) {
     {
@@ -1444,7 +1441,7 @@ void ScriptEngine::update_snapshot(
 
 bool ScriptEngine::has_event_subscribers(std::string_view event) const {
   std::scoped_lock lock(this->impl_->subscription_mutex);
-  auto it = this->impl_->subscriptions.find(std::string(event));
+  auto it = this->impl_->subscriptions.find(event);
   if (it != this->impl_->subscriptions.end() && it->second > 0)
     return true;
   auto wildcard = this->impl_->subscriptions.find("*");

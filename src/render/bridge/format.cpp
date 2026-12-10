@@ -1,5 +1,4 @@
 #include "render/bridge/internal.hpp"
-
 #include <algorithm>
 #include <cstring>
 

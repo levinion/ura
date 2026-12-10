@@ -1,8 +1,5 @@
 #include "scene/scene.hpp"
-
 #include <algorithm>
-
-#include "scene/components.hpp"
 #include "scene/components.hpp"
 #include "view/layer_shell.hpp"
 #include "view/popup.hpp"

@@ -1,8 +1,6 @@
 #include "view/popup.hpp"
-
 #include <cmath>
 #include <string>
-
 #include "view/protocols.hpp"
 #include "core/entity.hpp"
 #include "core/wlr.hpp"
@@ -16,7 +14,6 @@
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
 #include "script/events.hpp"
-#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -213,13 +210,6 @@ namespace popup {
 
 } // namespace popup
 } // namespace ura
-
-#include "view/protocols.hpp"
-#include "core/entity.hpp"
-#include "core/wlr.hpp"
-#include "core/app.hpp"
-#include "core/wlr_headers.hpp"
-#include "view/popup.hpp"
 
 namespace ura {
 

@@ -1,9 +1,8 @@
 #pragma once
-#include "core/wlr.hpp"
 
+#include "core/wlr.hpp"
 #include <drm_fourcc.h>
 #include <pixman.h>
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -15,13 +14,10 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
 #include <hierro/hierro.hpp>
 #include <hierro/native/vulkan.hpp>
 #include <vulkan/vulkan.hpp>
-
 #include "render/renderer.hpp"
-
 #include "core/wlr_headers.hpp"
 
 namespace ura::render::hierro_backend {

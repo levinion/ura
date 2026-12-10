@@ -1,5 +1,4 @@
 #include "util/tag.hpp"
-
 #include <charconv>
 #include <cctype>
 #include <string>

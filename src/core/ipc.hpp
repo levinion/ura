@@ -6,11 +6,9 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
+#include <set>
 #include <vector>
-
 #include <wayland-server-core.h>
-
 #include <glaze/json/generic_fwd.hpp>
 #include <hierro/core/status.hpp>
 
@@ -85,6 +83,7 @@ public:
   std::vector<std::string> methods() const;
 
   void subscribe(uint64_t client_id, std::vector<std::string> events);
+  bool has_event_subscribers(std::string_view event_name) const;
 
   uint64_t current_client_id() const {
     return this->active_client_id_;
@@ -104,7 +103,7 @@ private:
     uint64_t id = 0;
     std::string input;
     std::string output;
-    std::unordered_set<std::string> subscriptions;
+    std::set<std::string, std::less<>> subscriptions;
     bool discarding = false;
   };
 

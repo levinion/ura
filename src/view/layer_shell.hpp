@@ -3,10 +3,8 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
-
 #include "util/rect.hpp"
 #include "scene/components.hpp"
 #include "core/wlr_fwd.hpp"

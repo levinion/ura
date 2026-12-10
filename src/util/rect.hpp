@@ -4,11 +4,12 @@
 #include <array>
 #include <cmath>
 #include <type_traits>
-
-extern "C" {
 #include <wayland-server-protocol.h>
+extern "C" {
 #include <wlr/util/box.h>
 }
+
+extern "C" {}
 
 namespace ura {
 

@@ -1,8 +1,6 @@
 #include "render/plugin.hpp"
-
 #include <algorithm>
 #include <vector>
-
 #include "core/log.hpp"
 #include "core/wlr.hpp"
 #include "core/wlr_headers.hpp"

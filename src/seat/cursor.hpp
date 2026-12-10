@@ -4,7 +4,6 @@
 #include <chrono>
 #include <string>
 #include <utility>
-
 #include "core/wlr.hpp"
 #include "core/entity.hpp"
 #include "core/wlr_fwd.hpp"

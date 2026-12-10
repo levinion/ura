@@ -1,6 +1,5 @@
 #include "render/profiler.hpp"
 #include "core/log.hpp"
-
 #include <cstdlib>
 #include <cstring>
 #include "core/wlr_headers.hpp"

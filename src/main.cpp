@@ -1,14 +1,11 @@
 #include "cli/cli.hpp"
 #include "core/app.hpp"
 #include "core/log.hpp"
-
 #include <cstdint>
 #include <print>
 #include <string>
 #include <vector>
-
 #include <hierro/core/app.hpp>
-
 #include "core/wlr_headers.hpp"
 
 int main(int argc, char** argv) {

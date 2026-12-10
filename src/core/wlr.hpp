@@ -5,17 +5,15 @@
 #include <cstdint>
 #include <memory>
 #include <utility>
-
 #include <hierro/core/function.hpp>
-
-extern "C" {
 #include <wayland-server-core.h>
 #include <wayland-util.h>
+#include "core/entity.hpp"
+
+extern "C" {
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_damage_ring.h>
 }
-
-#include "core/entity.hpp"
 
 namespace ura::wlr {
 

@@ -1,17 +1,17 @@
 #include "core/wlr.hpp"
 #include "render/bridge/internal.hpp"
 #include "core/log.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <new>
 #include <unistd.h>
-
 extern "C" {
 #include <wlr/util/transform.h>
 }
+
+extern "C" {}
 
 namespace ura::render::hierro_backend {
 

@@ -3,9 +3,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
-
 #include <hierro/core/log.hpp>
-
 #include <libnotify/notification.h>
 #include <libnotify/notify.h>
 

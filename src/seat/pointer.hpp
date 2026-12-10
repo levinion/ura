@@ -2,13 +2,11 @@
 
 #include <optional>
 #include <string>
-
-struct libinput_device;
-
-#include "core/entity.hpp"
 #include "core/entity.hpp"
 #include "core/wlr_fwd.hpp"
 #include "core/wlr.hpp"
+
+struct libinput_device;
 
 namespace ura {
 

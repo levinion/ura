@@ -1,5 +1,4 @@
 #include "core/ipc.hpp"
-
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
@@ -12,7 +11,6 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
-
 #include <glaze/json/generic.hpp>
 
 namespace ura {
@@ -212,6 +210,18 @@ std::vector<std::string> IpcServer::methods() const {
   result.reserve(this->methods_.size());
   for (const auto& [name, _] : this->methods_) result.push_back(name);
   return result;
+}
+
+bool IpcServer::has_event_subscribers(std::string_view event_name) const {
+  std::scoped_lock lock(this->mutex_->value);
+  for (const auto& [_, client] : this->clients_) {
+    if (
+      client.subscriptions.contains(event_name)
+      || client.subscriptions.contains("*")
+    )
+      return true;
+  }
+  return false;
 }
 
 void IpcServer::subscribe(uint64_t client_id, std::vector<std::string> events) {
@@ -559,7 +569,7 @@ void IpcServer::publish_event(
   std::vector<int> targets;
   for (auto& [fd, client] : this->clients_) {
     if (
-      client.subscriptions.contains(std::string(event_name))
+      client.subscriptions.contains(event_name)
       || client.subscriptions.contains("*")
     )
       targets.push_back(fd);

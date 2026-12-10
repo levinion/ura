@@ -1,16 +1,12 @@
 #include "core/wlr.hpp"
 #include "view/surface_extensions.hpp"
-
 #include <cmath>
-
 #include "render/planner.hpp"
 #include "core/wlr_headers.hpp"
 #include "view/protocols.hpp"
 #include "scene/components.hpp"
 #include "scene/scene.hpp"
 #include "core/app.hpp"
-#include "core/app.hpp"
-#include "view/protocols.hpp"
 
 namespace ura {
 

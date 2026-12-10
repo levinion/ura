@@ -1,10 +1,8 @@
 #pragma once
 
 #include <entt/entt.hpp>
-
 #include <functional>
 #include <vector>
-
 #include "core/entity.hpp"
 #include "scene/animation.hpp"
 #include "scene/components.hpp"

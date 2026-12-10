@@ -5,12 +5,9 @@
 #include <set>
 #include <unordered_map>
 #include <vector>
-
 #include <wayland-server-core.h>
-
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
-
 #include "core/wlr.hpp"
 #include "util/tag.hpp"
 

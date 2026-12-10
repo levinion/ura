@@ -1,20 +1,18 @@
 #include "core/wlr.hpp"
 #include "view/ext_workspace.hpp"
-
 #include <algorithm>
 #include <utility>
-
 #include "core/entity.hpp"
 #include "core/wlr_headers.hpp"
 #include "view/output.hpp"
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
 #include "view/toplevel.hpp"
-#include "view/toplevel.hpp"
-
 extern "C" {
 #include <wlr/types/wlr_ext_workspace_v1.h>
 }
+
+extern "C" {}
 
 namespace ura {
 

@@ -7,13 +7,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-
 #include <glaze/json/generic.hpp>
 #include <wayland-server-core.h>
-
 #include <hierro/core/plugin.hpp>
 #include <hierro/core/world.hpp>
-
 #include "script/commands.hpp"
 #include "script/engine.hpp"
 #include "script/snapshot.hpp"

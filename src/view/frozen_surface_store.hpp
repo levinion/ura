@@ -3,10 +3,8 @@
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
-
 #include <entt/entt.hpp>
 #include "core/entity.hpp"
-
 #include "util/rect.hpp"
 #include "core/wlr_fwd.hpp"
 

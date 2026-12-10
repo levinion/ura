@@ -1,9 +1,7 @@
 #include "scene/animation_system.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <vector>
-
 #include "scene/scene.hpp"
 #include "scene/components.hpp"
 #include "core/wlr_headers.hpp"

@@ -1,11 +1,9 @@
 #include "render/planner.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <optional>
 #include <utility>
 #include <vector>
-
 #include "core/wlr_headers.hpp"
 
 namespace ura {

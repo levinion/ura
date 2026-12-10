@@ -1,6 +1,11 @@
 #include "seat/pointer.hpp"
 #include "core/wlr_headers.hpp"
 #include "view/protocols.hpp"
+#include "core/entity.hpp"
+#include "core/app.hpp"
+#include "seat/seat.hpp"
+#include "core/wlr.hpp"
+#include "seat/cursor.hpp"
 
 namespace ura {
 
@@ -36,16 +41,6 @@ namespace pointer {
 } // namespace pointer
 
 } // namespace ura
-
-#include "view/protocols.hpp"
-#include "core/entity.hpp"
-#include "core/app.hpp"
-#include "seat/seat.hpp"
-#include "core/wlr.hpp"
-#include "seat/pointer.hpp"
-#include "seat/seat.hpp"
-#include "seat/cursor.hpp"
-#include "core/wlr_headers.hpp"
 
 namespace ura {
 

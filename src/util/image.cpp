@@ -1,10 +1,7 @@
 #include "util/image.hpp"
-
 #include <string>
-
 #include <vector>
 #include <gdk-pixbuf/gdk-pixbuf.h>
-
 #include "core/wlr_headers.hpp"
 
 namespace ura {

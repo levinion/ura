@@ -5,7 +5,6 @@
 #include <string>
 #include <variant>
 #include <vector>
-
 #include <glaze/json/generic.hpp>
 
 namespace ura {

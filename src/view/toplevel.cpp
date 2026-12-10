@@ -1,8 +1,6 @@
 #include "view/protocols.hpp"
 #include "view/toplevel.hpp"
-
 #include <cmath>
-
 #include "scene/animation_system.hpp"
 #include "scene/scene.hpp"
 #include "scene/components.hpp"
@@ -11,12 +9,9 @@
 #include "core/wlr.hpp"
 #include "core/app.hpp"
 #include "seat/seat.hpp"
-#include "core/app.hpp"
 #include "core/entity.hpp"
 #include "view/output.hpp"
 #include "view/ext_workspace.hpp"
-#include "view/protocols.hpp"
-#include "seat/seat.hpp"
 #include "seat/text_input.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "render/plugin.hpp"
@@ -24,8 +19,6 @@
 #include "view/client.hpp"
 #include "script/events.hpp"
 #include "view/layer_shell.hpp"
-#include "view/toplevel.hpp"
-#include "view/protocols.hpp"
 
 namespace ura {
 
@@ -222,7 +215,7 @@ void Toplevel::destroy() {
 
   emit_compositor_event(
     *this->world,
-    "window-close",
+    "window.close",
     glz::generic { { "id", this->id() } }
   );
 
@@ -368,7 +361,7 @@ void Toplevel::commit() {
 
     emit_compositor_event(
       *this->world,
-      "window-new",
+      "window.open",
       glz::generic {
         { "id", this->id() },
         { "pid", this->pid() },
@@ -438,7 +431,7 @@ void Toplevel::focus() {
 
   emit_compositor_event(
     *this->world,
-    "window-focus",
+    "window.focus",
     glz::generic { { "id", this->id() } }
   );
 }
@@ -461,7 +454,7 @@ void Toplevel::unfocus() {
 
   emit_compositor_event(
     *this->world,
-    "window-unfocus",
+    "window.unfocus",
     glz::generic { { "id", this->id() } }
   );
 }
@@ -518,7 +511,7 @@ namespace toplevel {
 
 void Toplevel::activate() {
   auto args = glz::generic { { "id", this->id() } };
-  emit_compositor_event(*this->world, "pre-window-activate", args);
+  emit_compositor_event(*this->world, "window.pre_activate", args);
 
   auto output = this->output_entity();
   if (output == entt::null)
@@ -526,7 +519,7 @@ void Toplevel::activate() {
   auto tags = this->tags().values;
   output::set_tags(*this->world, output, std::move(tags));
   this->world->resource<SeatState>().focus_toplevel(this->entity);
-  emit_compositor_event(*this->world, "window-activate", std::move(args));
+  emit_compositor_event(*this->world, "window.activate", std::move(args));
 }
 
 bool Toplevel::move(int x, int y) {
@@ -593,11 +586,9 @@ bool Toplevel::move(int x, int y, const AnimationOptions& options) {
     scene->sync_scene_node(this->entity);
   }
 
-  emit_compositor_event(
-    *this->world,
-    "window-move",
-    glz::generic { { "id", this->id() } }
-  );
+  emit_compositor_event(*this->world, "window.move", [this] {
+    return glz::generic { { "id", this->id() } };
+  });
 
   return true;
 }
@@ -656,11 +647,9 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
     wlr_xdg_toplevel_set_size(this->handle, width, height);
     scene->sync_scene_node(this->entity);
 
-    emit_compositor_event(
-      *this->world,
-      "window-resize",
-      glz::generic { { "id", this->id() } }
-    );
+    emit_compositor_event(*this->world, "window.resize", [this] {
+      return glz::generic { { "id", this->id() } };
+    });
     return true;
   }
 
@@ -722,11 +711,9 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
     this->schedule_transition_timeout(transition->generation);
   }
 
-  emit_compositor_event(
-    *this->world,
-    "window-resize",
-    glz::generic { { "id", this->id() } }
-  );
+  emit_compositor_event(*this->world, "window.resize", [this] {
+    return glz::generic { { "id", this->id() } };
+  });
   return true;
 }
 
@@ -848,7 +835,7 @@ void Toplevel::map() {
     { "pid", this->pid() },
   };
 
-  emit_compositor_event(*this->world, "pre-window-map", args);
+  emit_compositor_event(*this->world, "window.pre_map", args);
 
   this->scene_model().set_visible(this->entity, true);
   this->scene_model().sync_scene_node(this->entity);
@@ -861,7 +848,7 @@ void Toplevel::map() {
     this->pending_close_bounds = {};
   }
 
-  emit_compositor_event(*this->world, "window-map", std::move(args));
+  emit_compositor_event(*this->world, "window.map", std::move(args));
 
   this->initial_map = false;
 }
@@ -882,7 +869,7 @@ void Toplevel::unmap() {
   }
 
   auto args = glz::generic { { "id", this->id() } };
-  emit_compositor_event(*this->world, "pre-window-unmap", args);
+  emit_compositor_event(*this->world, "window.pre_unmap", args);
 
   // Hidden windows must not keep a pending commit transition or a running
   // layout animation alive. They are re-synchronized on the next map/commit.
@@ -907,7 +894,7 @@ void Toplevel::unmap() {
     this->world->resource<SeatState>().focus_lru();
   }
 
-  emit_compositor_event(*this->world, "window-unmap", std::move(args));
+  emit_compositor_event(*this->world, "window.unmap", std::move(args));
 }
 
 std::string Toplevel::title() {
@@ -930,7 +917,7 @@ void Toplevel::set_icon(wlr_xdg_toplevel_icon_v1* next) {
   this->icon = next;
   emit_compositor_event(
     *this->world,
-    "window-icon-change",
+    "window.icon",
     glz::generic { { "id", this->id() } }
   );
 }
@@ -971,7 +958,7 @@ void Toplevel::set_title(std::string title) {
   wlr_foreign_toplevel_handle_v1_set_title(this->foreign_handle, title.data());
   emit_compositor_event(
     *this->world,
-    "window-title-change",
+    "window.title",
     glz::generic { { "id", this->id() } }
   );
 }
@@ -988,7 +975,7 @@ void Toplevel::set_app_id(std::string app_id) {
   );
   emit_compositor_event(
     *this->world,
-    "window-app_id-change",
+    "window.app_id",
     glz::generic { { "id", this->id() } }
   );
 }
@@ -1384,7 +1371,7 @@ void Toplevel::set_tags(std::vector<Tag>&& tags) {
   };
   emit_compositor_event(
     *this->world,
-    "window-tags-change",
+    "window.tags",
     glz::generic {
       { "id", this->id() },
       { "from", tag_names(old_tags) },
@@ -1679,14 +1666,6 @@ namespace toplevel {
 
 } // namespace ura
 
-#include "view/protocols.hpp"
-#include "core/entity.hpp"
-#include "core/wlr.hpp"
-#include "core/app.hpp"
-#include "core/wlr_headers.hpp"
-#include "view/output.hpp"
-#include "view/toplevel.hpp"
-
 namespace ura {
 void on_toplevel_map(hierro::World& world, entt::entity entity) {
   if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
@@ -1714,7 +1693,7 @@ void on_toplevel_request_maximize(hierro::World& world, entt::entity entity) {
     return;
   emit_compositor_event(
     world,
-    "window-request-maximize",
+    "window.request_maximize",
     glz::generic { { "id", toplevel->id() } }
   );
 }
@@ -1733,7 +1712,7 @@ void on_toplevel_request_fullscreen(hierro::World& world, entt::entity entity) {
     args["output_id"] = output::id(world, output);
   if (toplevel->handle->requested.fullscreen)
     toplevel->set_fullscreen_output(output);
-  emit_compositor_event(world, "window-request-fullscreen", std::move(args));
+  emit_compositor_event(world, "window.request_fullscreen", std::move(args));
 }
 
 void on_toplevel_set_app_id(hierro::World& world, entt::entity entity) {
@@ -1778,7 +1757,7 @@ void on_foreign_toplevel_handle_request_fullscreen(
     if (event->fullscreen)
       toplevel->set_fullscreen_output(output);
   }
-  emit_compositor_event(world, "window-request-fullscreen", std::move(args));
+  emit_compositor_event(world, "window.request_fullscreen", std::move(args));
 }
 
 } // namespace ura

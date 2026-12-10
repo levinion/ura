@@ -1,12 +1,7 @@
 #include "core/app.hpp"
-
 #include <cstdlib>
-
 #include "core/log.hpp"
-#include "core/app.hpp"
-#include "core/app.hpp"
 #include "core/wlr_headers.hpp"
-#include "core/app.hpp"
 
 namespace ura {
 

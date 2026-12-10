@@ -2,19 +2,18 @@
 #include "render/compositor.hpp"
 #include "render/bridge/internal.hpp"
 #include "render/renderer.hpp"
-
 #include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <vector>
-
 #include "core/wlr_headers.hpp"
-
 extern "C" {
 #include <wlr/render/swapchain.h>
 #include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 }
+
+extern "C" {}
 
 namespace ura {
 

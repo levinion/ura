@@ -8,13 +8,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
-
 #include "util/rect.hpp"
 #include <wayland-server-core.h>
-
 #include "core/wlr_fwd.hpp"
 
 namespace ura {

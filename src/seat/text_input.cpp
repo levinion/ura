@@ -2,6 +2,15 @@
 #include <algorithm>
 #include "core/wlr_headers.hpp"
 #include "view/protocols.hpp"
+#include "core/app.hpp"
+#include "seat/seat.hpp"
+#include <wayland-util.h>
+#include "core/wlr.hpp"
+#include "view/client.hpp"
+#include "view/output.hpp"
+#include "render/plugin.hpp"
+#include "view/layer_shell.hpp"
+#include "view/toplevel.hpp"
 
 namespace ura {
 
@@ -88,23 +97,6 @@ namespace text_input {
 } // namespace text_input
 
 } // namespace ura
-
-#include "core/app.hpp"
-#include "seat/seat.hpp"
-#include "view/protocols.hpp"
-#include <wayland-util.h>
-#include <algorithm>
-#include "core/wlr.hpp"
-#include "seat/text_input.hpp"
-#include "seat/seat.hpp"
-#include "view/client.hpp"
-#include "view/output.hpp"
-#include "core/wlr_headers.hpp"
-#include "render/plugin.hpp"
-#include "view/client.hpp"
-#include "view/layer_shell.hpp"
-#include "view/toplevel.hpp"
-#include "view/protocols.hpp"
 
 // TEXT INPUT V3
 namespace ura {

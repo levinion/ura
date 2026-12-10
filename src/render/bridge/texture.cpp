@@ -1,6 +1,5 @@
 #include "render/bridge/internal.hpp"
 #include "core/log.hpp"
-
 #include <cstring>
 #include <new>
 

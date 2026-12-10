@@ -84,8 +84,55 @@ declare module "ura" {
     cancel(): void;
   }
 
+  export interface UraEventMap {
+    "window.open": { id: number; pid?: number };
+    "window.close": { id: number };
+    "window.focus": { id: number };
+    "window.unfocus": { id: number };
+    "window.pre_activate": { id: number };
+    "window.activate": { id: number };
+    "window.pre_map": { id: number; initial?: boolean; pid?: number };
+    "window.map": { id: number; initial?: boolean; pid?: number };
+    "window.pre_unmap": { id: number };
+    "window.unmap": { id: number };
+    "window.move": { id: number };
+    "window.resize": { id: number };
+    "window.title": { id: number };
+    "window.app_id": { id: number };
+    "window.icon": { id: number };
+    "window.tags": { id: number; from: string[]; to: string[] };
+    "window.request_fullscreen": {
+      id: number;
+      requested_fullscreen?: boolean;
+      fullscreen?: boolean;
+      output_id?: number;
+    };
+    "window.request_maximize": { id: number };
+    "output.add": { id: number };
+    "output.resume": { id: number };
+    "output.tags": { id: number; from: string[]; to: string[] };
+    "output.usable_geometry": { id: number };
+    "seat.input_add": { name: string };
+    "seat.key": { id: number; state: "pressed" | "released" };
+    "seat.mouse_button": { id: number; state: "pressed" | "released" };
+    "seat.mouse_axis": { id: number };
+    "session.lock": null;
+    "session.unlock": null;
+    "idle.timeout": { name: string; timeout: number };
+    "idle.resume": { idle: number };
+    "cursor.move": { x: number; y: number; dx: number; dy: number };
+  }
+
   export interface ExtensionAPI {
+    on<K extends keyof UraEventMap>(
+      event: K,
+      handler: (data: UraEventMap[K]) => void
+    ): number;
     on(event: string, handler: (data: unknown) => void): number;
+    once<K extends keyof UraEventMap>(
+      event: K,
+      handler: (data: UraEventMap[K]) => void
+    ): number;
     once(event: string, handler: (data: unknown) => void): number;
     off(id: number): boolean;
     registerCommand(name: string, spec: CommandSpec): string;

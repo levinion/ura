@@ -7,9 +7,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
 #include <hierro/core/status.hpp>
-
 #include "script/commands.hpp"
 #include "script/snapshot.hpp"
 

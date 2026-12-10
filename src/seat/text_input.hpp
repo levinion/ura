@@ -3,9 +3,7 @@
 #include <memory>
 #include <unordered_map>
 #include <vector>
-
 #include <entt/entt.hpp>
-
 #include "core/wlr.hpp"
 #include "core/entity.hpp"
 #include "util/rect.hpp"

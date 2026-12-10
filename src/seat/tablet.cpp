@@ -1,12 +1,15 @@
 #include "view/protocols.hpp"
 #include "seat/tablet.hpp"
 #include "seat/seat.hpp"
-#include "view/protocols.hpp"
 #include "core/app.hpp"
-#include "seat/seat.hpp"
 #include "core/wlr.hpp"
 #include "core/wlr_headers.hpp"
-#include "view/protocols.hpp"
+#include "core/entity.hpp"
+#include <utility>
+#include "view/client.hpp"
+#include "render/plugin.hpp"
+#include "view/layer_shell.hpp"
+#include "view/toplevel.hpp"
 
 namespace ura {
 
@@ -72,22 +75,6 @@ namespace tablet {
 } // namespace tablet
 
 } // namespace ura
-
-#include "view/protocols.hpp"
-#include "core/entity.hpp"
-#include <utility>
-#include "core/wlr.hpp"
-#include "seat/seat.hpp"
-#include "core/app.hpp"
-#include "seat/seat.hpp"
-#include "seat/tablet.hpp"
-#include "view/client.hpp"
-#include "core/wlr_headers.hpp"
-#include "render/plugin.hpp"
-#include "view/client.hpp"
-#include "view/layer_shell.hpp"
-#include "view/toplevel.hpp"
-#include "view/protocols.hpp"
 
 namespace ura {
 

@@ -1,14 +1,11 @@
 #include "scene/extract.hpp"
-
 #include <array>
 #include <cmath>
 #include <string_view>
 #include <vector>
-
 #include "seat/seat.hpp"
 #include "core/entity.hpp"
 #include "scene/scene.hpp"
-#include "seat/seat.hpp"
 #include "seat/text_input.hpp"
 #include "util/rect.hpp"
 #include "view/layer_shell.hpp"
@@ -16,7 +13,6 @@
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
 #include "view/frozen_surface_store.hpp"
-#include "core/entity.hpp"
 #include "core/wlr_headers.hpp"
 
 namespace ura {
