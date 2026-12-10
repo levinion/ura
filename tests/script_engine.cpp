@@ -12,6 +12,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -891,6 +892,9 @@ bool test_reload_validation() {
     std::filesystem::remove_all(root);
     return false;
   }
+  // Drop the initial registration commands (keybind table) so the staged
+  // leak check below only sees commands queued by the failed reload.
+  (void)drain_commands(engine, 300);
 
   // Missing import: the reload must fail without touching the live realm.
   write_text(
@@ -917,6 +921,38 @@ bool test_reload_validation() {
   if (
     syntax || after_syntax.last_error.empty()
     || after_syntax.active_extensions != 1 || syntax_command != "ok"
+  ) {
+    std::filesystem::remove_all(root);
+    return false;
+  }
+
+  // Runtime throw inside the default export: compile-only validation used
+  // to miss this and tear the live realm down. The staged realm must be
+  // discarded whole: no staged keybind table reaches the compositor and the
+  // old command keeps answering.
+  write_text(
+    init,
+    "export default function (ura) {\n"
+    "  ura.registerCommand('probe', { handler: () => 'staged' });\n"
+    "  ura.registerKeybind('super+x', () => {});\n"
+    "  throw new Error('init exploded');\n"
+    "}\n"
+  );
+  auto exploded = engine.reload();
+  auto after_exploded = engine.status();
+  auto exploded_command = run_command(engine, "probe");
+  auto stray = drain_commands(engine, 300);
+  bool staged_leaked = false;
+  if (stray) {
+    for (auto& command : *stray)
+      if (std::get_if<RegisterKeybindTable>(&command))
+        staged_leaked = true;
+  }
+  if (
+    exploded
+    || after_exploded.last_error.find("init exploded") == std::string::npos
+    || after_exploded.active_extensions != 1
+    || exploded_command != "ok" || staged_leaked
   ) {
     std::filesystem::remove_all(root);
     return false;
@@ -1303,6 +1339,69 @@ globalThis.__ura_eval_result = "rules";
   }
   return saw_floating && saw_opacity && saw_border;
 }
+bool test_timer_validation() {
+  ScriptEngine engine;
+  // Non-finite and negative delays throw RangeError synchronously.
+  for (const char* delay : { "Number.NaN", "Number.POSITIVE_INFINITY", "-1" }) {
+    auto code = std::string(
+      "import { createExtensionApi } from 'ura';"
+      "const api = createExtensionApi('timer-validation');"
+      "let thrown = '';\n"
+      "try { api.timer.after("
+    ) + delay + ", () => {}); } catch (error) { thrown = error.constructor.name; }\n"
+      "globalThis.__ura_eval_result = thrown;";
+    if (evaluate(engine, code) != "RangeError")
+      return false;
+  }
+  // every() validates the same way.
+  if (evaluate(
+        engine,
+        "import { createExtensionApi } from 'ura';"
+        "const api = createExtensionApi('timer-validation-every');"
+        "let thrown = '';"
+        "try { api.timer.every(Number.NaN, () => {}); }"
+        " catch (error) { thrown = error.constructor.name; }"
+        "globalThis.__ura_eval_result = thrown;"
+      )
+      != "RangeError")
+    return false;
+
+  // every(0) clamps to 1 ms: it fires, but cannot busy-spin thousands of
+  // times in a short window.
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+globalThis.__timer_api = createExtensionApi('timer-every-clamp');
+globalThis.__every_count = 0;
+globalThis.__every_handle = globalThis.__timer_api.timer.every(
+  0,
+  () => { globalThis.__every_count++; }
+);
+globalThis.__ura_eval_result = 'armed';
+)JS",
+        "armed"
+      ))
+    return false;
+  std::this_thread::sleep_for(120ms);
+  auto count_text = evaluate(
+    engine,
+    "globalThis.__ura_eval_result = String(globalThis.__every_count ?? -1);"
+  );
+  (void)expect(
+    engine,
+    "globalThis.__every_handle.dispose();"
+    "globalThis.__ura_eval_result = 'disposed';",
+    "disposed"
+  );
+  if (count_text.empty())
+    return false;
+  char* end = nullptr;
+  long count = std::strtol(count_text.c_str(), &end, 10);
+  if (end == count_text.c_str() || *end != '\0')
+    return false;
+  return count >= 1 && count < 1000;
+}
+
 bool test_types() {
   auto types = ura::script::builtin_ura_dts();
   return !types.empty()
@@ -1351,6 +1450,8 @@ int main(int argc, char** argv) {
     passed = test_keybind_chords();
   else if (name == "keybind-dispatch")
     passed = test_keybind_dispatch();
+  else if (name == "timer-validation")
+    passed = test_timer_validation();
   else if (name == "command-dispose")
     passed = test_command_dispose();
   else if (name == "use-scope")

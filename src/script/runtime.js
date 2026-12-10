@@ -885,6 +885,13 @@ function registerTransition(scope, resolver) {
 }
 
 function addTimer(scope, ms, fn, repeat) {
+  const delay = Number(ms);
+  if (!Number.isFinite(delay) || delay < 0) {
+    throw new RangeError(
+      `timer delay must be a finite non-negative number: ${ms}`
+    );
+  }
+  const interval = repeat ? Math.max(1, delay) : delay;
   const id = nextTimer++;
   const callback = () => {
     if (!repeat) {
@@ -897,8 +904,8 @@ function addTimer(scope, ms, fn, repeat) {
     }
   };
   const nativeId = repeat
-    ? globalThis.setInterval(callback, Math.max(0, Number(ms)))
-    : globalThis.setTimeout(callback, Math.max(0, Number(ms)));
+    ? globalThis.setInterval(callback, interval)
+    : globalThis.setTimeout(callback, interval);
   timers.set(id, { scope, nativeId, repeat });
   return { dispose: () => cancelTimer(id) };
 }

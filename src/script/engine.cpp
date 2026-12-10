@@ -104,6 +104,25 @@ struct ScriptEngine::Impl {
     hierro::Status status;
   };
 
+  // A fully isolated realm used to stage a reload. Its bridge queues
+  // commands, timers, subscriptions, and env writes locally so a failed
+  // load can be discarded without touching the live realm.
+  struct Stage {
+    JSRuntime* runtime = nullptr;
+    JSContext* ctx = nullptr;
+    script::RawBridge bridge;
+    std::vector<CompositorCommand> commands;
+    int command_fd = -1;
+    std::map<int64_t, script::Timer> timers;
+    int64_t next_timer_id = 1;
+    std::map<std::string, int, std::less<>> subscriptions;
+    std::vector<std::string> command_names;
+    std::unordered_map<std::string, std::optional<std::string>> env_overlay;
+    std::vector<std::uint64_t> active_scopes;
+    std::uint64_t next_scope = 1;
+    std::string error;
+  };
+
   explicit Impl(ScriptOptions options) : options(std::move(options)) {
     if (this->options.package_dirs.empty()) {
       this->options.package_dirs.push_back(util::packages_dir());
@@ -293,15 +312,21 @@ struct ScriptEngine::Impl {
     );
   }
 
-  bool eval_module_source(
+  // Evaluate a module in an arbitrary realm. Errors are reported through
+  // `error` instead of last_error so staged reloads can discard them without
+  // touching the live realm's state.
+  bool eval_module_source_in(
+    JSContext* ctx,
+    JSRuntime* runtime,
     std::string_view source,
     std::string_view filename,
-    JsValue& result
+    JsValue& result,
+    std::string& error
   ) {
     auto compiled = JsValue(
-      this->ctx,
+      ctx,
       JS_Eval(
-        this->ctx,
+        ctx,
         source.data(),
         source.size(),
         std::string(filename).c_str(),
@@ -309,38 +334,77 @@ struct ScriptEngine::Impl {
       )
     );
     if (compiled.is_exception()) {
-      this->append_error(exception_text(this->ctx));
+      error = exception_text(ctx);
       return false;
     }
     auto* module = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled.get()));
-    result = JsValue(this->ctx, JS_EvalFunction(this->ctx, compiled.release()));
+    result = JsValue(ctx, JS_EvalFunction(ctx, compiled.release()));
     if (result.is_exception()) {
-      this->append_error(exception_text(this->ctx));
+      error = exception_text(ctx);
       return false;
     }
-    this->drain_jobs();
+    if (runtime) {
+      JSContext* job_ctx = nullptr;
+      while (JS_ExecutePendingJob(runtime, &job_ctx) > 0) {}
+    }
     // Module evaluation is asynchronous: JS_EvalFunction() returns the module
     // promise and a top-level throw rejects it. Without checking the promise
     // the error would be silently dropped (init.js would "load" fine).
     if (
       JS_IsPromise(result.get())
-      && JS_PromiseState(this->ctx, result.get()) == JS_PROMISE_REJECTED
+      && JS_PromiseState(ctx, result.get()) == JS_PROMISE_REJECTED
     ) {
       auto reason =
-        JsValue(this->ctx, JS_PromiseResult(this->ctx, result.get()));
-      this->append_error(value_text(this->ctx, reason.get()));
-      (void)JS_PromiseMarkAsHandled(this->ctx, result.get());
+        JsValue(ctx, JS_PromiseResult(ctx, result.get()));
+      error = value_text(ctx, reason.get());
+      (void)JS_PromiseMarkAsHandled(ctx, result.get());
       return false;
     }
     auto namespace_value =
-      JsValue(this->ctx, JS_GetModuleNamespace(this->ctx, module));
+      JsValue(ctx, JS_GetModuleNamespace(ctx, module));
     if (namespace_value.is_exception()) {
-      this->append_error(exception_text(this->ctx));
+      error = exception_text(ctx);
       return false;
     }
     if (!namespace_value.is_undefined())
       result = std::move(namespace_value);
     return true;
+  }
+
+  bool eval_module_source(
+    std::string_view source,
+    std::string_view filename,
+    JsValue& result
+  ) {
+    std::string error;
+    if (
+      !this->eval_module_source_in(
+        this->ctx, this->runtime, source, filename, result, error
+      )
+    ) {
+      this->append_error(std::move(error));
+      return false;
+    }
+    return true;
+  }
+
+  JsValue call_global_in(
+    JSContext* ctx,
+    std::string_view name,
+    int argc,
+    JSValueConst* argv
+  ) {
+    auto global_object = JsValue(ctx, JS_GetGlobalObject(ctx));
+    auto function = JsValue(
+      ctx,
+      JS_GetPropertyStr(ctx, global_object.get(), std::string(name).c_str())
+    );
+    if (!JS_IsFunction(ctx, function.get()))
+      return {};
+    return JsValue(
+      ctx,
+      JS_Call(ctx, function.get(), JS_UNDEFINED, argc, argv)
+    );
   }
 
   void drain_jobs() {
@@ -681,18 +745,139 @@ struct ScriptEngine::Impl {
       this->append_error(exception_text(this->ctx));
   }
 
-  // Compile every extension and resolve its imports in a throwaway realm.
-  // JS_EVAL_FLAG_COMPILE_ONLY and JS_ResolveModule have no side effects, so a
-  // broken edit is rejected before the live realm and its keybindings are
-  // touched. Package resolution reads plugins.json from disk on each call, so
-  // newly declared plugins are visible even if the live realm predates them.
-  hierro::Status validate_extensions(const std::vector<std::string>& paths) {
-    auto status = script::validate_module_files(paths, this->options);
-    if (!status)
-      this->append_error(status.error().message);
-    return status;
+  void bind_stage(Stage& stage) {
+    stage.bridge.command_mutex = &this->command_mutex;
+    stage.bridge.commands = &stage.commands;
+    stage.bridge.command_fd = &stage.command_fd;
+    stage.bridge.state_mutex = &this->state_mutex;
+    stage.bridge.command_names = &stage.command_names;
+    stage.bridge.snapshot = &this->snapshot;
+    stage.bridge.subscription_mutex = &this->subscription_mutex;
+    stage.bridge.subscriptions = &stage.subscriptions;
+    stage.bridge.timers = &stage.timers;
+    stage.bridge.next_timer_id = &stage.next_timer_id;
+    stage.bridge.env_overlay = &stage.env_overlay;
   }
 
+  void destroy_stage(Stage& stage) {
+    if (stage.ctx)
+      script::clear_timers(stage.ctx, stage.timers);
+    stage.timers.clear();
+    if (stage.ctx) {
+      JS_FreeContext(stage.ctx);
+      stage.ctx = nullptr;
+    }
+    if (stage.runtime) {
+      JS_FreeRuntime(stage.runtime);
+      stage.runtime = nullptr;
+    }
+    stage.commands.clear();
+  }
+
+  hierro::Status initialize_stage(Stage& stage) {
+    stage.runtime = JS_NewRuntime();
+    if (!stage.runtime)
+      return hierro::ResourceExhausted("failed to create QuickJS runtime");
+    JS_SetMemoryLimit(stage.runtime, 64 * 1024 * 1024);
+    JS_SetMaxStackSize(stage.runtime, 1024 * 1024);
+    JS_SetInterruptHandler(stage.runtime, &Impl::interrupt_callback, this);
+    JS_SetModuleLoaderFunc(
+      stage.runtime,
+      &script::normalize_module,
+      &script::load_module,
+      &this->module_host
+    );
+
+    stage.ctx = JS_NewContext(stage.runtime);
+    if (!stage.ctx)
+      return hierro::ResourceExhausted("failed to create QuickJS context");
+    JS_SetContextOpaque(stage.ctx, &stage.bridge);
+
+    script::install_raw_api(stage.ctx);
+    script::install_timers(stage.ctx);
+
+    JsValue result;
+    if (
+      !this->eval_module_source_in(
+        stage.ctx,
+        stage.runtime,
+        script::builtin_runtime_js(),
+        "ura",
+        result,
+        stage.error
+      )
+    )
+      return hierro::Internal("failed to initialize built-in runtime");
+    return hierro::Ok();
+  }
+
+  void create_extension_in(Stage& stage, const std::string& path, hierro::Status& status) {
+    if (!stage.ctx) {
+      status = hierro::NotInitialized("script worker is not initialized");
+      return;
+    }
+    std::string source;
+    JsValue module;
+    if (!read_file(path, source)) {
+      status = hierro::Internal(
+        "failed to load extension: " + path + ": cannot read extension: " + path
+      );
+      return;
+    }
+    if (
+      !this->eval_module_source_in(
+        stage.ctx, stage.runtime, source, path, module, stage.error
+      )
+    ) {
+      std::string message = "failed to load extension: " + path;
+      if (!stage.error.empty())
+        message += ": " + stage.error;
+      status = hierro::Internal(std::move(message));
+      return;
+    }
+    auto default_export = JsValue(
+      stage.ctx,
+      JS_GetPropertyStr(stage.ctx, module.get(), "default")
+    );
+    if (default_export.is_exception()) {
+      status = hierro::Internal(exception_text(stage.ctx));
+      return;
+    }
+    if (!JS_IsFunction(stage.ctx, default_export.get())) {
+      status = hierro::Ok();
+      return;
+    }
+
+    auto scope_id = stage.next_scope++;
+    auto scope_value = JsValue(stage.ctx, JS_NewInt64(stage.ctx, scope_id));
+    JSValueConst scope_arg = scope_value.get();
+    auto api = this->call_global_in(stage.ctx, "__ura_create_api", 1, &scope_arg);
+    if (api.is_exception()) {
+      status = hierro::Internal(exception_text(stage.ctx));
+      return;
+    }
+    JSValueConst api_arg = api.get();
+    auto result = JsValue(
+      stage.ctx,
+      JS_Call(stage.ctx, default_export.get(), JS_UNDEFINED, 1, &api_arg)
+    );
+    if (result.is_exception()) {
+      stage.error = exception_text(stage.ctx);
+      std::string message = "failed to load extension: " + path;
+      if (!stage.error.empty())
+        message += ": " + stage.error;
+      status = hierro::Internal(std::move(message));
+      return;
+    }
+    stage.active_scopes.push_back(scope_id);
+    status = hierro::Ok();
+  }
+
+  // Atomic reload: load every extension (including executing init.js) in a
+  // staging realm first. Only a fully successful load disposes the live
+  // scopes, swaps the staged realm in, and forwards its queued commands.
+  // Any compile, resolution, or runtime failure discards the staging realm
+  // and leaves the live realm, its keybindings, and its commands untouched.
   hierro::Status reload_impl() {
     std::vector<std::string> paths;
     {
@@ -705,34 +890,77 @@ struct ScriptEngine::Impl {
       return !std::filesystem::is_regular_file(path, ec);
     });
 
-    // Refuse a reload that cannot fully load. The live realm, its scopes,
-    // keybindings, and commands stay as they are.
-    if (auto status = this->validate_extensions(paths); !status)
-      return status;
+    if (paths.empty()) {
+      auto message =
+        std::string("no configuration found; run 'ura init' to create one");
+      this->append_error(message);
+      return hierro::NotFound(std::move(message));
+    }
 
-    for (auto scope : this->active_scopes) this->dispose_scope(scope);
+    Stage stage;
+    this->bind_stage(stage);
+    if (auto status = this->initialize_stage(stage); !status) {
+      this->destroy_stage(stage);
+      this->append_error(status.error().message);
+      return status;
+    }
+
+    for (const auto& path : paths) {
+      hierro::Status status = hierro::Ok();
+      this->create_extension_in(stage, path, status);
+      if (!status) {
+        this->destroy_stage(stage);
+        this->append_error(status.error().message);
+        return status;
+      }
+    }
+
+    // Success: dispose the old scopes in the old realm, then swap.
+    auto old_scopes = this->active_scopes;
+    for (auto scope : old_scopes) this->dispose_scope(scope);
+    this->shutdown_context();
+
+    this->runtime = stage.runtime;
+    stage.runtime = nullptr;
+    this->ctx = stage.ctx;
+    stage.ctx = nullptr;
+    JS_SetContextOpaque(this->ctx, &this->raw_bridge);
+
+    this->timers = std::move(stage.timers);
+    this->subscriptions = std::move(stage.subscriptions);
+    this->env_overlay = std::move(stage.env_overlay);
+    this->active_scopes = std::move(stage.active_scopes);
+    this->next_scope = stage.next_scope;
+    this->next_timer_id = stage.next_timer_id;
+    {
+      std::scoped_lock lock(this->state_mutex);
+      this->command_names = std::move(stage.command_names);
+      this->last_error.clear();
+    }
+    this->active_extensions.store(this->active_scopes.size());
+    this->running.store(true);
+    this->refresh_memory();
 
     {
       std::scoped_lock lock(this->mutex);
       this->extension_paths = paths;
     }
 
-    // QuickJS caches modules per runtime. Recreate the realm so reloads
-    // observe edits to init.js and its local imports.
-    this->shutdown_context();
-    if (auto status = this->initialize(); !status)
-      return status;
-
-    hierro::Status last = hierro::Ok();
-    for (const auto& path : paths) {
-      hierro::Status status = hierro::Ok();
-      this->create_extension(path, status);
-      if (!status) {
-        last = status;
-        this->append_error(status.error().message);
+    // Forward everything the staged realm queued (keybind/rule tables,
+    // spawns, geometry) to the compositor in one wakeup.
+    if (!stage.commands.empty()) {
+      {
+        std::scoped_lock lock(this->command_mutex);
+        for (auto& command : stage.commands)
+          this->commands.push_back(std::move(command));
+      }
+      if (this->command_fd != -1) {
+        uint64_t value = 1;
+        (void)write(this->command_fd, &value, sizeof(value));
       }
     }
-    return last;
+    this->destroy_stage(stage);
+    return hierro::Ok();
   }
 
   hierro::Status load_extension_impl(const std::string& path) {

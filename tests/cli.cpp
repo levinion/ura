@@ -181,6 +181,56 @@ make_plugin(std::filesystem::path dir, std::string_view name) {
   return dir;
 }
 
+bool test_plugins_json_malformed() {
+  auto home = temp_dir("malformed-home");
+  auto data = temp_dir("malformed-data");
+  auto config = temp_dir("malformed-config");
+  setenv("HOME", home.c_str(), 1);
+  setenv("XDG_DATA_HOME", data.c_str(), 1);
+  setenv("XDG_CONFIG_HOME", config.c_str(), 1);
+  auto config_dir = std::filesystem::path(config) / "ura";
+  std::filesystem::create_directories(config_dir);
+
+  auto list = [&]() {
+    Invocation invocation;
+    invocation.command = PluginCmd { "list", "" };
+    return run(invocation);
+  };
+
+  // Missing file: an empty plugin list, success.
+  if (list() != 0)
+    return false;
+
+  const std::vector<std::pair<std::string, std::string>> malformed {
+    { "not-json", "{oops" },
+    { "array-top", "[1,2,3]" },
+    { "plugins-number", "{\"plugins\": 42}" },
+    { "plugins-non-string", "{\"plugins\": [42]}" },
+    { "empty-file", "" },
+  };
+  for (auto& [name, content] : malformed) {
+    (void)name;
+    write_text_file(config_dir / "plugins.json", content);
+    if (list() == 0)
+      return false;
+    // install must fail fast too rather than overwriting the bad file.
+    Invocation install;
+    install.command = PluginCmd { "install", "" };
+    if (run(install) == 0)
+      return false;
+    if (read_text(config_dir / "plugins.json") != content)
+      return false;
+  }
+
+  // Valid schema again: success.
+  write_text_file(config_dir / "plugins.json", "{\"plugins\": []}");
+  if (list() != 0)
+    return false;
+  if (!ura::write_plugin_sources(config_dir, {}))
+    return false;
+  return list() == 0;
+}
+
 bool test_plugins_json() {
   auto home = temp_dir("plugins-home");
   auto data = temp_dir("plugins-data");
@@ -437,6 +487,8 @@ int main(int argc, char** argv) {
     passed = test_plugin_source();
   else if (name == "plugins-json")
     passed = test_plugins_json();
+  else if (name == "plugins-json-malformed")
+    passed = test_plugins_json_malformed();
   else if (name == "plugin-install")
     passed = test_plugin_install_source();
   else if (name == "plugin-upgrade")

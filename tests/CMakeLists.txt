@@ -25,6 +25,7 @@ add_test(NAME ura-cli-types COMMAND ura-cli-tests types)
 add_test(NAME ura-cli-eval-cmd COMMAND ura-cli-tests eval-cmd)
 add_test(NAME ura-cli-plugin-source COMMAND ura-cli-tests plugin-source)
 add_test(NAME ura-cli-plugins-json COMMAND ura-cli-tests plugins-json)
+add_test(NAME ura-cli-plugins-json-malformed COMMAND ura-cli-tests plugins-json-malformed)
 add_test(NAME ura-cli-plugin-install COMMAND ura-cli-tests plugin-install)
 add_test(NAME ura-cli-plugin-upgrade COMMAND ura-cli-tests plugin-upgrade)
 add_test(NAME ura-cli-help COMMAND ura-cli-tests help)
@@ -64,6 +65,7 @@ add_test(NAME ura-script-env-namespace COMMAND ura-script-engine-tests env-names
 add_test(NAME ura-script-window-capabilities COMMAND ura-script-engine-tests window-capabilities)
 add_test(NAME ura-script-regex-rules COMMAND ura-script-engine-tests regex-rules)
 add_test(NAME ura-script-types COMMAND ura-script-engine-tests types)
+add_test(NAME ura-script-timer-validation COMMAND ura-script-engine-tests timer-validation)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 
 ura_add_test_executable(ura-script-plugins-tests

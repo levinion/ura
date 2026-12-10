@@ -632,6 +632,12 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
           log::error("script init failed: {}", status.error().message);
           return status;
         }
+        if (state->engine->status().active_extensions == 0)
+          log::warn(
+            "script: no extensions were loaded from {}; "
+            "the session will have no keybindings",
+            init->string()
+          );
         state->snapshot_dirty = true;
         return hierro::Ok();
       }

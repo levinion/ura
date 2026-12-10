@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <glaze/json/generic.hpp>
 #include "cli/config_sync.hpp"
 #include "core/process.hpp"
 #include "script/module_loader.hpp"
@@ -27,6 +28,48 @@ bool plugin_target_inside(
   auto value = normalize_path(target);
   return value == base
     || (value.size() > base.size() && value.rfind(base + "/", 0) == 0);
+}
+
+// A missing plugins.json is an empty list. An existing file that cannot be
+// read, parsed, or matched to the expected schema is a hard error so a
+// corrupt file never silently drops every plugin.
+bool plugins_json_malformed(std::string& error) {
+  auto config = util::config_dir();
+  if (config.empty())
+    return false;
+  auto path = plugins_json_path(config);
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec))
+    return false;
+
+  std::string content;
+  if (!read_file(path.string(), content)) {
+    error = "cannot read " + path.string();
+    return true;
+  }
+  glz::generic value;
+  if (glz::read_json(value, content)) {
+    error = "invalid JSON in " + path.string();
+    return true;
+  }
+  auto* object = value.get_if<glz::generic::object_t>();
+  if (!object) {
+    error = "expected a JSON object in " + path.string();
+    return true;
+  }
+  auto it = object->find("plugins");
+  if (it != object->end()) {
+    if (!it->second.is_array()) {
+      error = "\"plugins\" must be an array in " + path.string();
+      return true;
+    }
+    for (auto& entry : it->second.get<glz::generic::array_t>())
+      if (!entry.is_string()) {
+        error = "\"plugins\" entries must be strings in " + path.string();
+        return true;
+      }
+  }
+  return false;
 }
 
 int clone_plugin_repo(
@@ -250,6 +293,16 @@ int plugin_remove(const std::string& name) {
 } // namespace
 
 int run_plugin(const PluginCmd& command) {
+  if (
+    command.action == "list" || command.action == "install"
+    || command.action == "upgrade" || command.action == "remove"
+  ) {
+    std::string error;
+    if (plugins_json_malformed(error)) {
+      std::println(stderr, "ura plugin: malformed plugins.json: {}", error);
+      return 1;
+    }
+  }
   if (command.action == "list")
     return plugin_list();
   if (command.action == "install")
