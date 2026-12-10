@@ -240,12 +240,18 @@ function syncRules() {
 
 function addListener(scope, event, handler, once) {
   const id = nextListener++;
-  listeners.set(id, { scope, event: String(event), handler, once });
+  const name = String(event);
+  listeners.set(id, { scope, event: name, handler, once });
+  raw.subscribeEvent(name);
   return id;
 }
 
 function removeListener(id) {
-  return listeners.delete(id);
+  const entry = listeners.get(id);
+  if (!entry) return false;
+  listeners.delete(id);
+  raw.unsubscribeEvent(entry.event);
+  return true;
 }
 
 function dispatchEvent(event, dataJson) {
@@ -253,7 +259,7 @@ function dispatchEvent(event, dataJson) {
   const name = String(event);
   for (const [id, entry] of [...listeners]) {
     if (entry.event !== name && entry.event !== "*") continue;
-    if (entry.once) listeners.delete(id);
+    if (entry.once) removeListener(id);
     try {
       entry.handler(data);
     } catch (error) {
@@ -348,7 +354,7 @@ function cancelTimer(id) {
 function disposeScope(scopeId) {
   const scope = String(scopeId);
   for (const [id, entry] of [...listeners]) {
-    if (entry.scope === scope) listeners.delete(id);
+    if (entry.scope === scope) removeListener(id);
   }
   for (const [name, entry] of [...commands]) {
     if (entry.scope === scope) unregisterCommand(scope, name);

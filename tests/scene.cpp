@@ -24,9 +24,9 @@ bool test_snapshot_order() {
   hierro::World world;
   ura::Scene scene(world);
 
-  auto first = ura::spawn_lua_entity(world);
+  auto first = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(first);
-  auto second = ura::spawn_lua_entity(world);
+  auto second = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(second);
 
   scene.attach_toplevel(
@@ -63,7 +63,7 @@ bool test_snapshot_order() {
 bool test_epoch_and_stale_handle() {
   hierro::World world;
   ura::Scene scene(world);
-  auto entity = ura::spawn_lua_entity(world);
+  auto entity = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(entity);
 
   scene.attach_toplevel(
@@ -91,8 +91,8 @@ bool test_layer_shell_order() {
   hierro::World world;
   ura::Scene scene(world);
 
-  auto toplevel = ura::spawn_lua_entity(world);
-  auto layer_shell = ura::spawn_lua_entity(world);
+  auto toplevel = ura::spawn_entity(world);
+  auto layer_shell = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(toplevel);
   world.registry().emplace<ura::LayerShell>(layer_shell);
 
@@ -127,9 +127,9 @@ bool test_layer_shell_order() {
 bool test_snapshot_cache() {
   hierro::World world;
   ura::Scene scene(world);
-  auto first = ura::spawn_lua_entity(world);
+  auto first = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(first);
-  auto second = ura::spawn_lua_entity(world);
+  auto second = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(second);
 
   scene.attach_toplevel(
@@ -186,7 +186,7 @@ bool test_snapshot_cache() {
 bool test_components_and_dirty_state() {
   hierro::World world;
   ura::Scene scene(world);
-  auto entity = ura::spawn_lua_entity(world);
+  auto entity = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(entity);
 
   scene.attach_toplevel(
@@ -220,7 +220,7 @@ bool test_components_and_dirty_state() {
 bool test_rotation_hit_test() {
   hierro::World world;
   ura::Scene scene(world);
-  auto entity = ura::spawn_lua_entity(world);
+  auto entity = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(entity);
 
   scene.attach_toplevel(
@@ -283,7 +283,7 @@ bool test_rect_intersection() {
 bool test_session_lock_role() {
   hierro::World world;
   ura::Scene scene(world);
-  auto entity = ura::spawn_lua_entity(world);
+  auto entity = ura::spawn_entity(world);
   world.registry().emplace<ura::SessionLockSurface>(entity);
 
   scene.attach_session_lock(

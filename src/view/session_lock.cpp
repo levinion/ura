@@ -10,6 +10,7 @@
 #include "seat/seat.hpp"
 #include "render/plugin.hpp"
 #include "view/output.hpp"
+#include "script/events.hpp"
 #include "view/protocols.hpp"
 
 namespace ura {
@@ -31,7 +32,7 @@ namespace session_lock {
     if (!surface)
       return entt::null;
     auto entity = world.spawn();
-    world.registry().emplace<LuaUserdata>(entity);
+    world.registry().emplace<EntityUserdata>(entity);
     auto output_entity = output::find_by_wlr(world, surface->output);
     auto& lock_surface = world.registry().emplace<SessionLockSurface>(
       entity,
@@ -179,8 +180,6 @@ namespace session_lock {
 
 #include "view/protocols.hpp"
 #include "core/entity.hpp"
-#include "lua/lua.hpp"
-#include "lua/lua.hpp"
 #include "core/wlr.hpp"
 #include "core/app.hpp"
 #include "core/wlr_headers.hpp"
@@ -210,8 +209,8 @@ namespace {
         world.resource<Scene>().set_visible(lock_entity, false);
     }
     request_all_output_frames(world, true);
-    if (was_locked && world.resource<LuaState>().lua)
-      world.resource<LuaState>().lua->emit_hook("session-unlock", {});
+    if (was_locked)
+      emit_compositor_event(world, "session-unlock");
   }
 
 } // namespace
@@ -268,8 +267,8 @@ void on_session_lock_new_surface(
   world.resource<SeatState>().locked = true;
   session_lock::focus(world, entity);
   request_all_output_frames(world, true);
-  if (!was_locked && world.resource<LuaState>().lua)
-    world.resource<LuaState>().lua->emit_hook("session-lock", {});
+  if (!was_locked)
+    emit_compositor_event(world, "session-lock");
 }
 
 void on_session_lock_surface_commit(hierro::World& world, entt::entity entity) {

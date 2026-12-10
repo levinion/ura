@@ -13,6 +13,7 @@
 
 #include "core/dispatcher.hpp"
 #include "core/entity.hpp"
+#include "script/plugin.hpp"
 #include "view/ext_workspace.hpp"
 #include "view/protocols.hpp"
 
@@ -81,6 +82,8 @@ struct StartupSet {
 
   struct StartBackend {};
 
+  struct StartScript {};
+
   struct StartIpc {};
 
   struct ReadyLua {};
@@ -118,13 +121,6 @@ public:
 };
 
 class IpcPlugin final: public hierro::Plugin {
-public:
-  std::string_view name() const override;
-  hierro::Status build(hierro::App& app) override;
-  std::vector<hierro::PluginId> requires_plugins() const override;
-};
-
-class LuaPlugin final: public hierro::Plugin {
 public:
   std::string_view name() const override;
   hierro::Status build(hierro::App& app) override;

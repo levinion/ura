@@ -1,13 +1,12 @@
 #include "view/protocols.hpp"
 #include "core/app.hpp"
-#include "lua/lua.hpp"
 #include "seat/seat.hpp"
 #include "core/app.hpp"
 #include "core/wlr.hpp"
-#include "lua/lua.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
-#include "util/flexible.hpp"
+#include "script/events.hpp"
+#include "script/plugin.hpp"
 #include "util/keybinding.hpp"
 #include "seat/keyboard.hpp"
 #include <wayland-server-protocol.h>
@@ -32,7 +31,6 @@ void Keyboard::init(wlr_input_device* device) {
   auto keyboard = wlr_keyboard_from_input_device(device);
   this->handle = keyboard;
   keyboard->data = entity_to_userdata(this->entity);
-  auto data = entity_to_userdata(this->entity);
   // setup xkb_keymap
   auto xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
   auto xkb_keymap =
@@ -127,19 +125,16 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
     }
   }
 
-  auto args = flexible::create_table();
-  args.set("id", id);
-  args.set(
-    "state",
-    event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? "pressed" : "released"
+  emit_compositor_event(
+    *this->world,
+    "keyboard-key",
+    glz::generic {
+      { "id", id },
+      { "state",
+        event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? "pressed"
+                                                      : "released" },
+    }
   );
-  auto results = this->world->resource<LuaState>()
-                   .lua->emit_hook<std::vector<bool>>("keyboard-key", args);
-  if (
-    results
-    && std::find(results->begin(), results->end(), false) != results->end()
-  )
-    return;
 
   if (
     event->state == WL_KEYBOARD_KEY_STATE_PRESSED
@@ -156,20 +151,18 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
     if (!this->world->resource<SeatState>().keyboard_shortcuts_inhibited) {
       // exec keybinding
       if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-        if (this->world->resource<LuaState>().lua->emit_keybinding(id))
+        if (dispatch_script_keybinding(*this->world, id))
           return;
         if (
           unshifted_id != id
-          && this->world->resource<LuaState>().lua->emit_keybinding(
-            unshifted_id
-          )
+          && dispatch_script_keybinding(*this->world, unshifted_id)
         )
           return;
       } else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
         // ignore release event in codition
         if (
-          this->world->resource<LuaState>().lua->contains_keybinding(id)
-          || (unshifted_id != id && this->world->resource<LuaState>().lua->contains_keybinding(unshifted_id))
+          has_script_keybinding(*this->world, id)
+          || (unshifted_id != id && has_script_keybinding(*this->world, unshifted_id))
         )
           return;
       }
@@ -275,7 +268,7 @@ void on_new_virtual_keyboard(
   wlr_virtual_keyboard_v1* virtual_keyboard
 ) {
   auto device = &virtual_keyboard->keyboard.base;
-  auto entity = spawn_lua_entity(world);
+  auto entity = spawn_entity(world);
   auto& keyboard = (world).registry().emplace<Keyboard>(entity);
   keyboard.entity = entity;
   keyboard.virt = true;

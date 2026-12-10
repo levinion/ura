@@ -7,6 +7,14 @@
 #include "util/flexible.hpp"
 
 namespace ura {
+
+class LuaPlugin final: public hierro::Plugin {
+public:
+  std::string_view name() const override;
+  hierro::Status build(hierro::App& app) override;
+  std::vector<hierro::PluginId> requires_plugins() const override;
+};
+
 class Lua {
 public:
   sol::state state;

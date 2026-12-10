@@ -1,0 +1,552 @@
+#include "script/plugin.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <fcntl.h>
+#include <filesystem>
+#include <spawn.h>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include <glaze/json/generic.hpp>
+
+#include "core/app.hpp"
+#include "core/entity.hpp"
+#include "core/ipc.hpp"
+#include "core/log.hpp"
+#include "core/wlr_headers.hpp"
+#include "scene/animation.hpp"
+#include "scene/components.hpp"
+#include "seat/seat.hpp"
+#include "util/keybinding.hpp"
+#include "util/tag.hpp"
+#include "view/output.hpp"
+#include "view/toplevel.hpp"
+
+extern char** environ;
+
+namespace ura {
+
+namespace {
+
+  std::string home_path(std::string_view suffix) {
+    const auto* home = std::getenv("HOME");
+    if (!home || !*home)
+      return {};
+    return (std::filesystem::path(home) / suffix).string();
+  }
+
+  AnimationOptions
+  animation_options(double duration, const std::string& easing) {
+    AnimationOptions options;
+    options.duration =
+      std::chrono::milliseconds(static_cast<int64_t>(duration));
+    if (!easing.empty())
+      options.easing = EasingCurve::from_name(easing);
+    return options;
+  }
+
+  std::optional<uint64_t> event_id(const glz::generic& data) {
+    auto* object = data.get_if<glz::generic::object_t>();
+    if (!object)
+      return {};
+    auto it = object->find("id");
+    if (it == object->end() || !it->second.is_number())
+      return {};
+    return static_cast<uint64_t>(it->second.get<double>());
+  }
+
+  std::shared_ptr<const WorldSnapshot> build_snapshot(hierro::World& world) {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    auto* seat = world.try_resource<SeatState>();
+    auto focused_window = seat ? seat->focused_toplevel() : nullptr;
+    auto focused_output = output::current(world);
+
+    if (focused_window)
+      snapshot->focused_window_id = focused_window->id();
+    if (focused_output != entt::null)
+      snapshot->focused_output_id = output::id(world, focused_output);
+
+    for (auto* toplevel : ToplevelView::all(world)) {
+      if (!toplevel)
+        continue;
+      WindowSnapshot item;
+      item.id = toplevel->id();
+      item.app_id = toplevel->app_id();
+      item.title = toplevel->title();
+      auto output_entity = toplevel->output_entity();
+      item.output = output_entity == entt::null ? 0 : to_id(output_entity);
+      auto bounds = toplevel->node().bounds;
+      item.x = bounds.x;
+      item.y = bounds.y;
+      item.width = bounds.width;
+      item.height = bounds.height;
+      item.focused = toplevel->is_focused();
+      item.fullscreen = toplevel->is_fullscreen();
+      item.maximized = toplevel->is_maximized();
+      item.mapped = toplevel->mapped();
+      if (auto* script = world.try_resource<ScriptState>())
+        item.floating = script->floating_windows.contains(item.id);
+      item.opacity = toplevel->opacity().value;
+      item.z_index = toplevel->z_order().layer;
+      for (const auto& tag : toplevel->tags().values)
+        item.tags.push_back(tag.name());
+      if (
+        auto* userdata =
+          world.registry().try_get<EntityUserdata>(toplevel->entity)
+      )
+        item.userdata = userdata->value;
+      snapshot->windows.push_back(std::move(item));
+    }
+
+    auto output_view = world.registry().view<Output, OutputTags>();
+    for (auto entity : output_view) {
+      auto* output = &output_view.get<Output>(entity);
+      auto* tags = &output_view.get<OutputTags>(entity);
+      auto geometry = output::logical_geometry(world, entity);
+      OutputSnapshot item;
+      item.id = output::id(world, entity);
+      item.name = output->name;
+      item.x = geometry.x;
+      item.y = geometry.y;
+      item.width = geometry.width;
+      item.height = geometry.height;
+      item.usable_x = output->usable_area.x;
+      item.usable_y = output->usable_area.y;
+      item.usable_width = output->usable_area.width;
+      item.usable_height = output->usable_area.height;
+      item.scale = output::scale(world, entity);
+      item.focused = entity == focused_output;
+      for (const auto& tag : tags->values) item.tags.push_back(tag.name());
+      snapshot->outputs.push_back(std::move(item));
+    }
+    return snapshot;
+  }
+
+  void apply_window_rules(hierro::World& world, uint64_t id) {
+    auto* state = world.try_resource<ScriptState>();
+    if (!state || state->rules.empty())
+      return;
+    auto* toplevel = toplevel::from_id(world, id);
+    if (!toplevel)
+      return;
+    for (const auto& rule : state->rules) {
+      if (!rule.app_id.empty() && rule.app_id != toplevel->app_id())
+        continue;
+      if (!rule.title.empty() && rule.title != toplevel->title())
+        continue;
+      if (!rule.output.empty()) {
+        auto output_entity = toplevel->output_entity();
+        if (output_entity == entt::null)
+          continue;
+        auto* output = world.registry().try_get<Output>(output_entity);
+        if (!output || output->name != rule.output)
+          continue;
+      }
+      if (!rule.tags.empty()) {
+        std::vector<Tag> tags;
+        for (const auto& value : rule.tags) {
+          if (auto tag = Tag::parse_or_default(value))
+            tags.push_back(std::move(*tag));
+        }
+        toplevel->set_tags(std::move(tags));
+      }
+      if (rule.floating) {
+        if (*rule.floating)
+          state->floating_windows.insert(id);
+        else
+          state->floating_windows.erase(id);
+      }
+      if (rule.fullscreen)
+        toplevel->set_fullscreen(*rule.fullscreen);
+    }
+  }
+
+  void run_command(hierro::World& world, const CompositorCommand& command) {
+    if (auto* close = std::get_if<WindowClose>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, close->id))
+        toplevel->close();
+    } else if (auto* focus = std::get_if<WindowFocus>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, focus->id))
+        toplevel->focus();
+    } else if (auto* move = std::get_if<WindowMove>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, move->id))
+        toplevel->move(
+          move->x,
+          move->y,
+          animation_options(move->duration, move->easing)
+        );
+    } else if (auto* resize = std::get_if<WindowResize>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, resize->id))
+        toplevel->resize(
+          resize->width,
+          resize->height,
+          animation_options(resize->duration, resize->easing)
+        );
+    } else if (auto* opacity = std::get_if<WindowSetOpacity>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, opacity->id)) {
+        if (opacity->duration > 0) {
+          toplevel->animate_opacity(
+            static_cast<float>(opacity->opacity),
+            animation_options(opacity->duration, opacity->easing)
+          );
+        } else {
+          toplevel->set_opacity(static_cast<float>(opacity->opacity));
+        }
+      }
+    } else if (auto* tags = std::get_if<WindowSetTags>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, tags->id)) {
+        std::vector<Tag> parsed;
+        for (const auto& value : tags->tags) {
+          if (auto tag = Tag::parse_or_default(value))
+            parsed.push_back(std::move(*tag));
+        }
+        toplevel->set_tags(std::move(parsed));
+      }
+    } else if (auto* fullscreen = std::get_if<WindowSetFullscreen>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, fullscreen->id))
+        toplevel->set_fullscreen(fullscreen->fullscreen);
+    } else if (auto* floating = std::get_if<WindowSetFloating>(&command)) {
+      if (auto* state = world.try_resource<ScriptState>()) {
+        if (floating->floating)
+          state->floating_windows.insert(floating->id);
+        else
+          state->floating_windows.erase(floating->id);
+      }
+    } else if (auto* output_tags = std::get_if<OutputSelectTags>(&command)) {
+      std::vector<Tag> parsed;
+      for (const auto& value : output_tags->tags) {
+        if (auto tag = Tag::parse_or_default(value))
+          parsed.push_back(std::move(*tag));
+      }
+      output::set_tags(world, from_id(output_tags->id), std::move(parsed));
+    } else if (auto* spawn = std::get_if<SpawnProcess>(&command)) {
+      if (spawn->argv.empty())
+        return;
+      auto storage = spawn->argv;
+      std::vector<char*> argv;
+      argv.reserve(storage.size() + 1);
+      for (auto& value : storage) argv.push_back(value.data());
+      argv.push_back(nullptr);
+      posix_spawn_file_actions_t actions;
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addopen(
+        &actions,
+        STDIN_FILENO,
+        "/dev/null",
+        O_RDONLY,
+        0
+      );
+      posix_spawn_file_actions_addopen(
+        &actions,
+        STDOUT_FILENO,
+        "/dev/null",
+        O_WRONLY,
+        0
+      );
+      posix_spawn_file_actions_addopen(
+        &actions,
+        STDERR_FILENO,
+        "/dev/null",
+        O_WRONLY,
+        0
+      );
+      pid_t pid = 0;
+      posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), environ);
+      posix_spawn_file_actions_destroy(&actions);
+    } else if (auto* notify = std::get_if<Notify>(&command)) {
+      log::notify(notify->summary, notify->body);
+    } else if (std::get_if<CompositorQuit>(&command)) {
+      if (auto* runtime = world.try_resource<RuntimeState>())
+        runtime->terminate();
+    } else if (auto* table = std::get_if<RegisterKeybindTable>(&command)) {
+      if (auto* state = world.try_resource<ScriptState>()) {
+        state->keybinds.clear();
+        for (const auto& spec : table->keybinds) {
+          auto pattern =
+            spec.mods.empty() ? spec.key : spec.mods + "+" + spec.key;
+          if (auto id = util::get_keybinding_id(pattern))
+            state->keybinds[*id] = spec.command;
+        }
+      }
+    } else if (auto* table = std::get_if<RegisterRuleTable>(&command)) {
+      if (auto* state = world.try_resource<ScriptState>())
+        state->rules = table->rules;
+    }
+  }
+
+  void coalesce(std::vector<CompositorCommand>& commands) {
+    std::vector<CompositorCommand> result;
+    result.reserve(commands.size());
+    for (auto& command : commands) {
+      auto id = std::visit(
+        [](auto& value) -> std::optional<uint64_t> {
+          using T = std::decay_t<decltype(value)>;
+          if constexpr (
+            std::is_same_v<T, WindowMove> || std::is_same_v<T, WindowResize>
+            || std::is_same_v<T, WindowSetOpacity>
+          )
+            return value.id;
+          return {};
+        },
+        command
+      );
+      if (!id) {
+        result.push_back(std::move(command));
+        continue;
+      }
+      auto existing =
+        std::find_if(result.begin(), result.end(), [&](auto& candidate) {
+          return std::visit(
+            [&](auto& value) {
+              using T = std::decay_t<decltype(value)>;
+              if constexpr (
+                std::is_same_v<T, WindowMove> || std::is_same_v<T, WindowResize>
+                || std::is_same_v<T, WindowSetOpacity>
+              )
+                return candidate.index() == command.index() && value.id == *id;
+              return false;
+            },
+            candidate
+          );
+        });
+      if (existing != result.end())
+        *existing = std::move(command);
+      else
+        result.push_back(std::move(command));
+    }
+    commands = std::move(result);
+  }
+
+  void drain_commands(hierro::World& world, ScriptState& state) {
+    if (!state.engine)
+      return;
+    auto commands = state.engine->drain_commands();
+    coalesce(commands);
+    for (const auto& command : commands) {
+      run_command(world, command);
+      state.snapshot_dirty = true;
+    }
+  }
+
+  int on_command_event(int, uint32_t, void* data) {
+    auto* state = static_cast<ScriptState*>(data);
+    if (!state || !state->world)
+      return 0;
+    drain_commands(*state->world, *state);
+    return 0;
+  }
+
+  void
+  shutdown_script(hierro::World& world, bool remove_display_listener = true) {
+    auto* state = world.try_resource<ScriptState>();
+    if (!state)
+      return;
+    if (state->command_source) {
+      wl_event_source_remove(state->command_source);
+      state->command_source = nullptr;
+    }
+    if (remove_display_listener && state->display_listener_installed) {
+      wl_list_remove(&state->display_destroy.link);
+      state->display_listener_installed = false;
+    }
+    state->engine.reset();
+  }
+
+  void on_display_destroy(wl_listener* listener, void*) {
+    ScriptState* state = nullptr;
+    state = wl_container_of(listener, state, display_destroy);
+    state->display_listener_installed = false;
+    if (state->world)
+      shutdown_script(*state->world, false);
+  }
+
+} // namespace
+
+std::string_view ScriptPlugin::name() const {
+  return "ura_script";
+}
+
+std::vector<hierro::PluginId> ScriptPlugin::requires_plugins() const {
+  return {
+    hierro::plugin_id<WaylandPlugin>(),
+    hierro::plugin_id<ScenePlugin>(),
+    hierro::plugin_id<SeatPlugin>(),
+  };
+}
+
+hierro::Status ScriptPlugin::build(hierro::App& app) {
+  auto& world = app.world();
+  auto* wayland = world.try_resource<WaylandState>();
+  if (!wayland || !wayland->display)
+    return hierro::FailedPrecondition("Wayland plugin must be built first");
+
+  ScriptOptions options;
+  auto home = home_path("");
+  if (!home.empty()) {
+    options.extension_dirs.push_back(home + "/.config/ura");
+    options.extension_dirs.push_back(home + "/.local/share/ura");
+    options.package_dirs.push_back(home + "/.local/share/ura/packages");
+  }
+  options.extension_dirs.push_back("/usr/share/ura");
+  options.package_dirs.push_back("/usr/share/ura/packages");
+
+  auto& state = world.ensure_resource<ScriptState>();
+  state.world = &world;
+  state.engine = std::make_unique<ScriptEngine>(std::move(options));
+  if (!state.engine)
+    return hierro::ResourceExhausted("failed to create script engine");
+
+  app.configure_set<StartupSet::StartScript>(hierro::Stage::Startup)
+    .after<StartupSet::StartBackend>()
+    .before<StartupSet::StartIpc>();
+
+  app
+    .add_system(
+      hierro::Stage::Startup,
+      [](hierro::World& world) -> hierro::Status {
+        auto* wayland = world.try_resource<WaylandState>();
+        auto* state = world.try_resource<ScriptState>();
+        if (!wayland || !wayland->display || !state || !state->engine)
+          return hierro::NotInitialized("script plugin is not initialized");
+
+        state->world = &world;
+        auto* loop = wl_display_get_event_loop(wayland->display);
+        state->command_source = wl_event_loop_add_fd(
+          loop,
+          state->engine->command_event_fd(),
+          WL_EVENT_READABLE,
+          on_command_event,
+          state
+        );
+        if (!state->command_source)
+          return hierro::ResourceExhausted(
+            "failed to register script command fd"
+          );
+
+        state->display_destroy.notify = on_display_destroy;
+        wl_display_add_destroy_listener(
+          wayland->display,
+          &state->display_destroy
+        );
+        state->display_listener_installed = true;
+
+        if (auto status = state->engine->discover_extensions(); !status)
+          log::warn(
+            "script extension discovery failed: {}",
+            status.error().message
+          );
+        if (auto status = state->engine->reload(); !status)
+          log::warn(
+            "script extension reload failed: {}",
+            status.error().message
+          );
+        if (auto init = home_path(".config/ura/init.js"); !init.empty()) {
+          std::error_code ec;
+          if (std::filesystem::is_regular_file(init, ec)) {
+            if (auto status = state->engine->load_extension_file(init); !status)
+              log::warn("script init failed: {}", status.error().message);
+          }
+        }
+        state->snapshot_dirty = true;
+        return hierro::Ok();
+      }
+    )
+    .in_set<StartupSet::StartScript>()
+    .named("start_script_engine");
+
+  app
+    .add_system(
+      hierro::Stage::PreUpdate,
+      [](hierro::World& world) -> hierro::Status {
+        auto* state = world.try_resource<ScriptState>();
+        if (!state || !state->engine || !state->pending_cursor_move)
+          return hierro::Ok();
+        if (state->engine->has_event_subscribers("cursor.move"))
+          state->engine->emit_event(
+            "cursor.move",
+            std::move(*state->pending_cursor_move)
+          );
+        state->pending_cursor_move.reset();
+        return hierro::Ok();
+      }
+    )
+    .named("flush_script_cursor_move_system");
+
+  app
+    .add_system(
+      hierro::Stage::Update,
+      [](hierro::World& world) -> hierro::Status {
+        auto* state = world.try_resource<ScriptState>();
+        if (!state || !state->engine || !state->snapshot_dirty)
+          return hierro::Ok();
+        state->engine->update_snapshot(build_snapshot(world));
+        state->snapshot_dirty = false;
+        return hierro::Ok();
+      }
+    )
+    .named("publish_script_snapshot_system");
+
+  app
+    .add_system(
+      hierro::Stage::Shutdown,
+      [](hierro::World& world) -> hierro::Status {
+        shutdown_script(world);
+        return hierro::Ok();
+      }
+    )
+    .named("script_shutdown")
+    .after_system("ipc_shutdown")
+    .before_system("wayland_destroy_display");
+
+  return hierro::Ok();
+}
+
+void emit_compositor_event(
+  hierro::World& world,
+  std::string_view event_name,
+  glz::generic data
+) {
+  if (auto* ipc = world.try_resource<IpcState>(); ipc && ipc->server)
+    ipc->server->publish_event(event_name, data);
+
+  auto* state = world.try_resource<ScriptState>();
+  if (!state || !state->engine)
+    return;
+
+  if (event_name == "window-new") {
+    if (auto id = event_id(data))
+      apply_window_rules(world, *id);
+  }
+
+  if (event_name == "cursor.move") {
+    if (state->engine->has_event_subscribers(event_name))
+      state->pending_cursor_move = std::move(data);
+    return;
+  }
+  state->snapshot_dirty = true;
+  if (state->engine->has_event_subscribers(event_name))
+    state->engine->emit_event(std::string(event_name), std::move(data));
+}
+
+bool dispatch_script_keybinding(hierro::World& world, uint64_t id) {
+  auto* state = world.try_resource<ScriptState>();
+  if (!state || !state->engine)
+    return false;
+  auto it = state->keybinds.find(id);
+  if (it == state->keybinds.end())
+    return false;
+  state->engine->run_command_async(it->second, glz::generic {}, {});
+  return true;
+}
+
+bool has_script_keybinding(hierro::World& world, uint64_t id) {
+  auto* state = world.try_resource<ScriptState>();
+  return state && state->keybinds.contains(id);
+}
+
+} // namespace ura

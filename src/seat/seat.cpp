@@ -4,10 +4,8 @@
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
 #include "view/toplevel.hpp"
-#include "util/flexible.hpp"
 #include "core/app.hpp"
 #include "seat/seat.hpp"
-#include "lua/lua.hpp"
 #include "core/app.hpp"
 #include "core/wlr.hpp"
 #include "view/protocols.hpp"
@@ -24,7 +22,8 @@
 #include <algorithm>
 #include <ranges>
 #include "seat/text_input.hpp"
-#include "lua/lua.hpp"
+#include "script/events.hpp"
+#include "script/plugin.hpp"
 #include "view/protocols.hpp"
 
 namespace ura {
@@ -198,8 +197,7 @@ void SeatState::notify_idle_activity() {
     auto elapsed = std::chrono::duration<double>(
       std::chrono::steady_clock::now() - this->idle_since
     );
-    auto args = flexible::create_table();
-    args.set("idle", elapsed.count());
+    auto args = glz::generic { { "idle", elapsed.count() } };
 
     for (auto& stage : this->idle_timeouts) {
       if (!stage.fired)
@@ -208,7 +206,7 @@ void SeatState::notify_idle_activity() {
       if (stage.on_resume)
         stage.on_resume();
     }
-    this->world->resource<LuaState>().lua->emit_hook("resume", args);
+    emit_compositor_event(*this->world, "resume", std::move(args));
   }
   this->restart_idle_timers();
 }
@@ -326,12 +324,13 @@ void SeatState::on_idle_stage(const std::string& name) {
     this->idle_since = std::chrono::steady_clock::now();
   }
 
-  auto args = flexible::create_table();
-  args.set("name", it->name);
-  args.set("timeout", std::chrono::duration<double>(it->timeout).count());
+  auto args = glz::generic {
+    { "name", it->name },
+    { "timeout", std::chrono::duration<double>(it->timeout).count() },
+  };
   if (it->on_idle)
     it->on_idle();
-  this->world->resource<LuaState>().lua->emit_hook("idle", args);
+  emit_compositor_event(*this->world, "idle", std::move(args));
 }
 
 void SeatState::update_capability() {
@@ -374,7 +373,7 @@ void SeatState::attach_new_input(wlr_input_device* device) {
   switch (device->type) {
     case WLR_INPUT_DEVICE_KEYBOARD: {
       auto entity = this->world->spawn();
-      (*this->world).registry().emplace<LuaUserdata>(entity);
+      (*this->world).registry().emplace<EntityUserdata>(entity);
       auto& keyboard = (*this->world).registry().emplace<Keyboard>(entity);
       keyboard.entity = entity;
       keyboard.world = this->world;
@@ -384,7 +383,7 @@ void SeatState::attach_new_input(wlr_input_device* device) {
     case WLR_INPUT_DEVICE_POINTER: {
       this->world->resource<CursorState>().attach_device(device);
       auto entity = this->world->spawn();
-      (*this->world).registry().emplace<LuaUserdata>(entity);
+      (*this->world).registry().emplace<EntityUserdata>(entity);
       auto& pointer = (*this->world).registry().emplace<Pointer>(entity);
       pointer.entity = entity;
       pointer.world = this->world;
@@ -394,7 +393,7 @@ void SeatState::attach_new_input(wlr_input_device* device) {
     case WLR_INPUT_DEVICE_TABLET: {
       this->world->resource<CursorState>().attach_device(device);
       auto entity = this->world->spawn();
-      (*this->world).registry().emplace<LuaUserdata>(entity);
+      (*this->world).registry().emplace<EntityUserdata>(entity);
       auto& tablet = (*this->world).registry().emplace<Tablet>(entity);
       tablet.entity = entity;
       tablet.world = this->world;
@@ -411,9 +410,11 @@ void SeatState::attach_new_input(wlr_input_device* device) {
 
   this->world->resource<SeatState>().update_capability();
 
-  auto args = flexible::create_table();
-  args.set("name", device->name);
-  this->world->resource<LuaState>().lua->emit_hook("new-input", args);
+  emit_compositor_event(
+    *this->world,
+    "new-input",
+    glz::generic { { "name", device->name ? device->name : "" } }
+  );
 }
 
 uint32_t SeatState::get_modifiers() {

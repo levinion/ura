@@ -12,7 +12,7 @@
 #include "core/ipc.hpp"
 #include "core/log.hpp"
 #include "core/wlr_headers.hpp"
-#include "lua/lua.hpp"
+#include "script/plugin.hpp"
 #include "scene/components.hpp"
 #include "seat/seat.hpp"
 #include "util/tag.hpp"
@@ -229,23 +229,96 @@ namespace {
       }
     );
 
-    server.register_method(
+    server.register_async_method(
       "script.eval",
-      [&world](const IpcJson& params) -> hierro::StatusOr<IpcJson> {
+      [&world](const IpcJson& params, IpcReplyFn reply) {
         const auto* code = object_member(params, "code");
-        if (!code || !code->is_string())
-          return hierro::StatusOr<IpcJson>(
-            hierro::InvalidArgument("params.code must be a string")
-          );
-        auto* lua = world.try_resource<LuaState>();
-        if (!lua || !lua->lua)
-          return hierro::StatusOr<IpcJson>(
-            hierro::NotInitialized("Lua is not initialized")
-          );
-        auto result = lua->lua->execute(code->get<std::string>());
-        if (!result)
-          return hierro::StatusOr<IpcJson>(std::unexpected(result.error()));
-        return IpcJson { { "output", *result } };
+        auto* state = world.try_resource<ScriptState>();
+        if (!code || !code->is_string()) {
+          reply.error("params.code must be a string");
+          return;
+        }
+        if (!state || !state->engine) {
+          reply.error("script engine is not initialized");
+          return;
+        }
+        state->engine->eval_async(
+          code->get<std::string>(),
+          [reply](hierro::StatusOr<std::string> result) mutable {
+            if (!result)
+              reply.error(result.error().message);
+            else
+              reply(IpcJson { { "output", *result } });
+          }
+        );
+      }
+    );
+
+    server.register_method("script.status", [&world](const IpcJson&) {
+      auto* state = world.try_resource<ScriptState>();
+      if (!state || !state->engine)
+        return IpcJson { { "running", false } };
+      auto status = state->engine->status();
+      IpcJson::array_t commands;
+      for (auto& name : status.commands) commands.emplace_back(std::move(name));
+      return IpcJson {
+        { "running", status.running },
+        { "active_extensions", status.active_extensions },
+        { "commands", IpcJson(std::move(commands)) },
+        { "last_error", status.last_error },
+        { "memory_usage", status.memory_usage },
+      };
+    });
+
+    server.register_method("script.cancel", [&world](const IpcJson&) {
+      auto* state = world.try_resource<ScriptState>();
+      if (state && state->engine)
+        state->engine->cancel_current();
+      return IpcJson { { "cancelled", true } };
+    });
+
+    server.register_async_method(
+      "script.reload",
+      [&world](const IpcJson&, IpcReplyFn reply) {
+        auto* state = world.try_resource<ScriptState>();
+        if (!state || !state->engine) {
+          reply.error("script engine is not initialized");
+          return;
+        }
+        (void)state->engine->discover_extensions({});
+        state->engine->reload_async([reply](hierro::Status status) mutable {
+          if (!status)
+            reply.error(status.error().message);
+          else
+            reply(IpcJson { { "ok", true } });
+        });
+      }
+    );
+
+    server.register_async_method(
+      "command.run",
+      [&world](const IpcJson& params, IpcReplyFn reply) {
+        const auto* name = object_member(params, "name");
+        if (!name || !name->is_string()) {
+          reply.error("params.name must be a string");
+          return;
+        }
+        auto* state = world.try_resource<ScriptState>();
+        if (!state || !state->engine) {
+          reply.error("script engine is not initialized");
+          return;
+        }
+        const auto* args = object_member(params, "args");
+        state->engine->run_command_async(
+          name->get<std::string>(),
+          args ? *args : IpcJson {},
+          [reply](hierro::StatusOr<std::string> result) mutable {
+            if (!result)
+              reply.error(result.error().message);
+            else
+              reply(IpcJson { { "result", *result } });
+          }
+        );
       }
     );
   }
@@ -310,7 +383,10 @@ std::string_view IpcPlugin::name() const {
 }
 
 std::vector<hierro::PluginId> IpcPlugin::requires_plugins() const {
-  return { hierro::plugin_id<WaylandPlugin>() };
+  return {
+    hierro::plugin_id<WaylandPlugin>(),
+    hierro::plugin_id<ScriptPlugin>(),
+  };
 }
 
 hierro::Status IpcPlugin::build(hierro::App& app) {
@@ -324,7 +400,7 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
   state.world = &world;
 
   app.configure_set<StartupSet::StartIpc>(hierro::Stage::Startup)
-    .after<StartupSet::StartBackend>()
+    .after<StartupSet::StartScript>()
     .before<StartupSet::ReadyLua>();
 
   app

@@ -6,13 +6,11 @@
 #include "scene/animation_system.hpp"
 #include "scene/scene.hpp"
 #include "scene/components.hpp"
-#include "util/flexible.hpp"
 #include "core/wlr_headers.hpp"
 #include "util/rect.hpp"
 #include "core/wlr.hpp"
 #include "core/app.hpp"
 #include "seat/seat.hpp"
-#include "lua/lua.hpp"
 #include "core/app.hpp"
 #include "core/entity.hpp"
 #include "view/output.hpp"
@@ -20,11 +18,11 @@
 #include "view/protocols.hpp"
 #include "seat/seat.hpp"
 #include "seat/text_input.hpp"
-#include "lua/lua.hpp"
 #include "view/frozen_surface_store.hpp"
 #include "render/plugin.hpp"
 #include "view/surface_extensions.hpp"
 #include "view/client.hpp"
+#include "script/events.hpp"
 #include "view/layer_shell.hpp"
 #include "view/toplevel.hpp"
 #include "view/protocols.hpp"
@@ -222,9 +220,11 @@ void Toplevel::destroy() {
   wlr_foreign_toplevel_handle_v1_destroy(this->foreign_handle);
   this->dismiss_popups();
 
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-  this->world->resource<LuaState>().lua->emit_hook("window-close", args);
+  emit_compositor_event(
+    *this->world,
+    "window-close",
+    glz::generic { { "id", this->id() } }
+  );
 
   // Close animations are opt-in. A plugin requests one from the window-close
   // hook with ura.api.animate_window_close(); the request captured the final
@@ -237,7 +237,7 @@ void Toplevel::destroy() {
   auto close_opacity = this->pending_close_opacity;
 
   if (animations && close_target != 0 && close_options.duration.count() > 0) {
-    auto ghost = spawn_lua_entity(*this->world);
+    auto ghost = spawn_entity(*this->world);
     auto& registry = (*this->world).registry();
     auto& scene = this->scene_model();
     registry.emplace_or_replace<WindowLayout>(ghost, this->layout());
@@ -366,10 +366,14 @@ void Toplevel::commit() {
     this->apply_pending_fullscreen_output();
     this->scene_model().sync_scene_node(this->entity);
 
-    auto args = flexible::create_table();
-    args.set("id", this->id());
-    args.set("pid", this->pid());
-    this->world->resource<LuaState>().lua->emit_hook("window-new", args);
+    emit_compositor_event(
+      *this->world,
+      "window-new",
+      glz::generic {
+        { "id", this->id() },
+        { "pid", this->pid() },
+      }
+    );
   }
 
   auto started_transition = this->check_transition_commit();
@@ -432,9 +436,11 @@ void Toplevel::focus() {
   this->world->resource<TextInputState>().focus_text_input(surface);
   this->lru = std::chrono::steady_clock::now().time_since_epoch().count();
 
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-  this->world->resource<LuaState>().lua->emit_hook("window-focus", args);
+  emit_compositor_event(
+    *this->world,
+    "window-focus",
+    glz::generic { { "id", this->id() } }
+  );
 }
 
 void Toplevel::unfocus() {
@@ -453,9 +459,11 @@ void Toplevel::unfocus() {
 
   this->dismiss_popups();
 
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-  this->world->resource<LuaState>().lua->emit_hook("window-unfocus", args);
+  emit_compositor_event(
+    *this->world,
+    "window-unfocus",
+    glz::generic { { "id", this->id() } }
+  );
 }
 
 // get toplevel instance from wlr_surface, it asserts the surface's role is xdg_toplevel
@@ -499,7 +507,7 @@ namespace toplevel {
       return entt::null;
     auto entity = world.spawn();
     auto& registry = world.registry();
-    registry.emplace<LuaUserdata>(entity);
+    registry.emplace<EntityUserdata>(entity);
     auto& toplevel = registry.emplace<Toplevel>(entity);
     toplevel.world = &world;
     toplevel.entity = entity;
@@ -509,19 +517,8 @@ namespace toplevel {
 } // namespace toplevel
 
 void Toplevel::activate() {
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-
-  auto results =
-    this->world->resource<LuaState>().lua->emit_hook<std::vector<bool>>(
-      "pre-window-activate",
-      args
-    );
-  if (
-    results
-    && std::find(results->begin(), results->end(), false) != results->end()
-  )
-    return;
+  auto args = glz::generic { { "id", this->id() } };
+  emit_compositor_event(*this->world, "pre-window-activate", args);
 
   auto output = this->output_entity();
   if (output == entt::null)
@@ -529,7 +526,7 @@ void Toplevel::activate() {
   auto tags = this->tags().values;
   output::set_tags(*this->world, output, std::move(tags));
   this->world->resource<SeatState>().focus_toplevel(this->entity);
-  this->world->resource<LuaState>().lua->emit_hook("window-activate", args);
+  emit_compositor_event(*this->world, "window-activate", std::move(args));
 }
 
 bool Toplevel::move(int x, int y) {
@@ -596,9 +593,11 @@ bool Toplevel::move(int x, int y, const AnimationOptions& options) {
     scene->sync_scene_node(this->entity);
   }
 
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-  this->world->resource<LuaState>().lua->emit_hook("window-move", args);
+  emit_compositor_event(
+    *this->world,
+    "window-move",
+    glz::generic { { "id", this->id() } }
+  );
 
   return true;
 }
@@ -657,9 +656,11 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
     wlr_xdg_toplevel_set_size(this->handle, width, height);
     scene->sync_scene_node(this->entity);
 
-    auto args = flexible::create_table();
-    args.set("id", this->id());
-    this->world->resource<LuaState>().lua->emit_hook("window-resize", args);
+    emit_compositor_event(
+      *this->world,
+      "window-resize",
+      glz::generic { { "id", this->id() } }
+    );
     return true;
   }
 
@@ -721,9 +722,11 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
     this->schedule_transition_timeout(transition->generation);
   }
 
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-  this->world->resource<LuaState>().lua->emit_hook("window-resize", args);
+  emit_compositor_event(
+    *this->world,
+    "window-resize",
+    glz::generic { { "id", this->id() } }
+  );
   return true;
 }
 
@@ -839,12 +842,13 @@ void Toplevel::map() {
   )
     return;
 
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-  args.set("initial", this->initial_map);
-  args.set("pid", this->pid());
+  auto args = glz::generic {
+    { "id", this->id() },
+    { "initial", this->initial_map },
+    { "pid", this->pid() },
+  };
 
-  this->world->resource<LuaState>().lua->emit_hook("pre-window-map", args);
+  emit_compositor_event(*this->world, "pre-window-map", args);
 
   this->scene_model().set_visible(this->entity, true);
   this->scene_model().sync_scene_node(this->entity);
@@ -857,7 +861,7 @@ void Toplevel::map() {
     this->pending_close_bounds = {};
   }
 
-  this->world->resource<LuaState>().lua->emit_hook("window-map", args);
+  emit_compositor_event(*this->world, "window-map", std::move(args));
 
   this->initial_map = false;
 }
@@ -877,9 +881,8 @@ void Toplevel::unmap() {
     return;
   }
 
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-  this->world->resource<LuaState>().lua->emit_hook("pre-window-unmap", args);
+  auto args = glz::generic { { "id", this->id() } };
+  emit_compositor_event(*this->world, "pre-window-unmap", args);
 
   // Hidden windows must not keep a pending commit transition or a running
   // layout animation alive. They are re-synchronized on the next map/commit.
@@ -904,7 +907,7 @@ void Toplevel::unmap() {
     this->world->resource<SeatState>().focus_lru();
   }
 
-  this->world->resource<LuaState>().lua->emit_hook("window-unmap", args);
+  emit_compositor_event(*this->world, "window-unmap", std::move(args));
 }
 
 std::string Toplevel::title() {
@@ -925,9 +928,11 @@ void Toplevel::set_icon(wlr_xdg_toplevel_icon_v1* next) {
   if (this->icon)
     wlr_xdg_toplevel_icon_v1_unref(this->icon);
   this->icon = next;
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-  this->world->resource<LuaState>().lua->emit_hook("window-icon-change", args);
+  emit_compositor_event(
+    *this->world,
+    "window-icon-change",
+    glz::generic { { "id", this->id() } }
+  );
 }
 
 std::string Toplevel::icon_name() {
@@ -964,9 +969,11 @@ void Toplevel::set_title(std::string title) {
   )
     meta->title = title;
   wlr_foreign_toplevel_handle_v1_set_title(this->foreign_handle, title.data());
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-  this->world->resource<LuaState>().lua->emit_hook("window-title-change", args);
+  emit_compositor_event(
+    *this->world,
+    "window-title-change",
+    glz::generic { { "id", this->id() } }
+  );
 }
 
 void Toplevel::set_app_id(std::string app_id) {
@@ -979,11 +986,10 @@ void Toplevel::set_app_id(std::string app_id) {
     this->foreign_handle,
     app_id.data()
   );
-  auto args = flexible::create_table();
-  args.set("id", this->id());
-  this->world->resource<LuaState>().lua->emit_hook(
+  emit_compositor_event(
+    *this->world,
     "window-app_id-change",
-    args
+    glz::generic { { "id", this->id() } }
   );
 }
 
@@ -1370,17 +1376,21 @@ void Toplevel::set_tags(std::vector<Tag>&& tags) {
     this->world->resource<SeatState>().focus_lru();
   }
 
-  auto args = flexible::create_table();
-  args.set("id", this->id());
   auto tag_names = [](const std::vector<Tag>& values) {
-    std::vector<std::string> names;
+    glz::generic::array_t names;
     names.reserve(values.size());
-    for (auto& tag : values) names.push_back(tag.name());
-    return names;
+    for (auto& tag : values) names.emplace_back(tag.name());
+    return glz::generic(std::move(names));
   };
-  args.set("from", sol::as_table(tag_names(old_tags)));
-  args.set("to", sol::as_table(tag_names(this->tags().values)));
-  this->world->resource<LuaState>().lua->emit_hook("window-tags-change", args);
+  emit_compositor_event(
+    *this->world,
+    "window-tags-change",
+    glz::generic {
+      { "id", this->id() },
+      { "from", tag_names(old_tags) },
+      { "to", tag_names(this->tags().values) },
+    }
+  );
 }
 
 bool Toplevel::is_tag_matched() {
@@ -1671,12 +1681,9 @@ namespace toplevel {
 
 #include "view/protocols.hpp"
 #include "core/entity.hpp"
-#include "lua/lua.hpp"
-#include "lua/lua.hpp"
 #include "core/wlr.hpp"
 #include "core/app.hpp"
 #include "core/wlr_headers.hpp"
-#include "util/flexible.hpp"
 #include "view/output.hpp"
 #include "view/toplevel.hpp"
 
@@ -1705,25 +1712,28 @@ void on_toplevel_request_maximize(hierro::World& world, entt::entity entity) {
   auto* toplevel = (world).registry().try_get<Toplevel>(entity);
   if (!toplevel)
     return;
-  auto args = flexible::create_table();
-  args.set("id", toplevel->id());
-  world.resource<LuaState>().lua->emit_hook("window-request-maximize", args);
+  emit_compositor_event(
+    world,
+    "window-request-maximize",
+    glz::generic { { "id", toplevel->id() } }
+  );
 }
 
 void on_toplevel_request_fullscreen(hierro::World& world, entt::entity entity) {
   auto* toplevel = (world).registry().try_get<Toplevel>(entity);
   if (!toplevel)
     return;
-  auto args = flexible::create_table();
-  args.set("id", toplevel->id());
-  args.set("requested_fullscreen", toplevel->handle->requested.fullscreen);
+  auto args = glz::generic {
+    { "id", toplevel->id() },
+    { "requested_fullscreen", toplevel->handle->requested.fullscreen },
+  };
   auto output =
     output::find_by_wlr(world, toplevel->handle->requested.fullscreen_output);
   if (output != entt::null)
-    args.set("output_id", output::id(world, output));
+    args["output_id"] = output::id(world, output);
   if (toplevel->handle->requested.fullscreen)
     toplevel->set_fullscreen_output(output);
-  world.resource<LuaState>().lua->emit_hook("window-request-fullscreen", args);
+  emit_compositor_event(world, "window-request-fullscreen", std::move(args));
 }
 
 void on_toplevel_set_app_id(hierro::World& world, entt::entity entity) {
@@ -1758,16 +1768,17 @@ void on_foreign_toplevel_handle_request_fullscreen(
   auto* toplevel = (world).registry().try_get<Toplevel>(entity);
   if (!toplevel)
     return;
-  auto args = flexible::create_table();
-  args.set("id", toplevel->id());
-  args.set("fullscreen", event->fullscreen);
+  auto args = glz::generic {
+    { "id", toplevel->id() },
+    { "fullscreen", event->fullscreen },
+  };
   auto output = output::find_by_wlr(world, event->output);
   if (output != entt::null) {
-    args.set("output_id", output::id(world, output));
+    args["output_id"] = output::id(world, output);
     if (event->fullscreen)
       toplevel->set_fullscreen_output(output);
   }
-  world.resource<LuaState>().lua->emit_hook("window-request-fullscreen", args);
+  emit_compositor_event(world, "window-request-fullscreen", std::move(args));
 }
 
 } // namespace ura

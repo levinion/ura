@@ -7,7 +7,8 @@
 #include "core/wlr.hpp"
 #include "core/app.hpp"
 #include "seat/seat.hpp"
-#include "lua/lua.hpp"
+#include "script/events.hpp"
+#include "script/plugin.hpp"
 #include "core/app.hpp"
 #include "core/wlr_headers.hpp"
 #include "render/plugin.hpp"
@@ -16,7 +17,6 @@
 #include "view/toplevel.hpp"
 #include "view/protocols.hpp"
 #include "seat/seat.hpp"
-#include "lua/lua.hpp"
 #include "view/protocols.hpp"
 
 namespace ura {
@@ -235,19 +235,29 @@ void CursorState::process_motion(
     );
   }
 
+  emit_compositor_event(
+    *this->world,
+    "cursor.move",
+    glz::generic {
+      { "x", this->cursor->x },
+      { "y", this->cursor->y },
+      { "dx", dx },
+      { "dy", dy },
+    }
+  );
+
   if (
     surface
     == this->world->resource<SeatState>().seat->keyboard_state.focused_surface
   )
     return;
 
-  auto focus_follow_mouse = this->world->resource<LuaState>()
-                              .lua->get_option<bool>("focus_follow_mouse")
-                              .value_or(true);
+  auto* script = this->world->try_resource<ScriptState>();
+  auto focus_follow_mouse = script ? script->focus_follow_mouse : true;
 
   // focus if move to another surface
   if (focus_follow_mouse) {
-    auto callback = [=]() {
+    auto callback = [this, script]() {
       auto client = Client::foreground(*this->world);
       auto surface = client ? client.value().surface : nullptr;
       if (
@@ -257,27 +267,21 @@ void CursorState::process_motion(
       )
         return;
       if (!surface) {
-        if (
-          this->world->resource<LuaState>()
-            .lua->get_option<bool>("unfocus_on_leave")
-            .value_or(false)
-        )
+        if (script && script->unfocus_on_leave)
           this->world->resource<SeatState>().unfocus();
       } else {
         this->world->resource<SeatState>().focus(client.value());
       }
     };
 
-    auto delay = this->world->resource<LuaState>()
-                   .lua->get_option<int64_t>("focus_delay")
-                   .value_or(5);
+    auto delay = script ? script->focus_delay : 5;
     if (delay <= 0) {
       callback();
     } else {
       static auto timer = -1;
       this->world->resource<RuntimeState>().dispatcher->clear_timer(timer);
       timer = this->world->resource<RuntimeState>().dispatcher->set_timeout(
-        [=]() {
+        [this, callback]() {
           // the timeout removes itself from the dispatcher when it fires,
           // leaving `timer` with a stale fd; reset it so the next
           // clear_timer() can't accidentally kill an unrelated timer
@@ -301,27 +305,23 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
     util::KeybindingDeviceType::Mouse | event->button
   );
 
-  auto args = flexible::create_table();
-  args.set("id", id);
-  args.set(
-    "state",
-    event->state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released"
+  emit_compositor_event(
+    *this->world,
+    "mouse-key",
+    glz::generic {
+      { "id", id },
+      { "state",
+        event->state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed"
+                                                        : "released" },
+    }
   );
 
-  auto results = this->world->resource<LuaState>()
-                   .lua->emit_hook<std::vector<bool>>("mouse-key", args);
-  if (
-    results
-    && std::find(results->begin(), results->end(), false) != results->end()
-  )
-    return;
-
   if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    if (this->world->resource<LuaState>().lua->emit_keybinding(id))
+    if (dispatch_script_keybinding(*this->world, id))
       return;
   } else if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
     // ignore release event
-    if (this->world->resource<LuaState>().lua->contains_keybinding(id))
+    if (has_script_keybinding(*this->world, id))
       return;
   }
 
@@ -334,9 +334,8 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
   );
 
   // focus pressed toplevel if focus_follow_mouse is not enabled
-  auto focus_follow_mouse = this->world->resource<LuaState>()
-                              .lua->get_option<bool>("focus_follow_mouse")
-                              .value_or(true);
+  auto* script = this->world->try_resource<ScriptState>();
+  auto focus_follow_mouse = script ? script->focus_follow_mouse : true;
   // only works when focus_follow_mouse is disabled
   if (!focus_follow_mouse && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
     auto client = Client::foreground(*this->world);
@@ -400,17 +399,13 @@ void CursorState::process_axis(wlr_pointer_axis_event* event) {
       util::KeybindingDeviceType::Mouse | keycode
     );
 
-    auto args = flexible::create_table();
-    args.set("id", id);
-    auto results = this->world->resource<LuaState>()
-                     .lua->emit_hook<std::vector<bool>>("mouse-axis", args);
-    if (
-      results
-      && std::find(results->begin(), results->end(), false) != results->end()
-    )
-      return;
+    emit_compositor_event(
+      *this->world,
+      "mouse-axis",
+      glz::generic { { "id", id } }
+    );
 
-    if (this->world->resource<LuaState>().lua->emit_keybinding(id)) {
+    if (dispatch_script_keybinding(*this->world, id)) {
       return;
     }
   }

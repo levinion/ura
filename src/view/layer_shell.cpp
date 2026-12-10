@@ -18,6 +18,7 @@
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
 #include "view/toplevel.hpp"
+#include "script/events.hpp"
 #include "view/protocols.hpp"
 
 namespace ura {
@@ -71,7 +72,7 @@ namespace layer_shell {
       return entt::null;
     auto entity = world.spawn();
     auto& registry = world.registry();
-    registry.emplace<LuaUserdata>(entity);
+    registry.emplace<EntityUserdata>(entity);
 
     auto output_entity = output::find_by_wlr(world, layer_surface->output);
     if (output_entity == entt::null)

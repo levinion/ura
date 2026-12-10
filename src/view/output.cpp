@@ -10,8 +10,6 @@
 #include "view/protocols.hpp"
 #include "core/entity.hpp"
 #include "core/log.hpp"
-#include "lua/lua.hpp"
-#include "lua/lua.hpp"
 #include "core/wlr.hpp"
 #include "core/app.hpp"
 #include "core/app.hpp"
@@ -28,7 +26,6 @@
 #include "seat/seat.hpp"
 #include "seat/cursor.hpp"
 #include "seat/seat.hpp"
-#include "util/flexible.hpp"
 #include "util/rect.hpp"
 #include "util/tag.hpp"
 #include "render/plugin.hpp"
@@ -38,6 +35,8 @@
 #include "view/surface_extensions.hpp"
 #include "view/toplevel.hpp"
 #include "view/client.hpp"
+#include "script/events.hpp"
+#include "script/plugin.hpp"
 #include "view/layer_shell.hpp"
 #include "view/toplevel.hpp"
 #include "view/protocols.hpp"
@@ -196,7 +195,7 @@ namespace output {
 
     auto entity = world.spawn();
     auto& registry = world.registry();
-    registry.emplace<LuaUserdata>(entity);
+    registry.emplace<EntityUserdata>(entity);
     Output component;
     component.handle = handle;
     component.name = handle->name;
@@ -206,10 +205,9 @@ namespace output {
 
     handle->data = entity_to_userdata(entity);
 
+    auto* script = world.try_resource<ScriptState>();
     auto default_tags =
-      world.resource<LuaState>()
-        .lua->get_option<std::vector<std::string>>("default_output_tags")
-        .value_or(std::vector<std::string> { ":1" });
+      script ? script->default_output_tags : std::vector<std::string> { ":1" };
     auto& tags = registry.get<OutputTags>(entity).values;
     tags.clear();
     for (auto& value : default_tags) {
@@ -313,12 +311,11 @@ namespace output {
       world.resource<WaylandState>().ext_workspace->refresh();
     }
 
-    auto args = flexible::create_table();
-    args.set("id", id(world, entity));
+    auto args = glz::generic { { "id", id(world, entity) } };
     if (resume)
-      world.resource<LuaState>().lua->emit_hook("output-resume", args);
+      emit_compositor_event(world, "output-resume", args);
     else
-      world.resource<LuaState>().lua->emit_hook("output-new", args);
+      emit_compositor_event(world, "output-new", std::move(args));
 
     return entity;
   }
@@ -510,11 +507,10 @@ namespace output {
       if (out->usable_area.empty())
         return;
       out->usable_area = {};
-      auto args = flexible::create_table();
-      args.set("id", id(world, entity));
-      world.resource<LuaState>().lua->emit_hook(
+      emit_compositor_event(
+        world,
         "output-usable-geometry-change",
-        args
+        glz::generic { { "id", id(world, entity) } }
       );
       return;
     }
@@ -545,11 +541,10 @@ namespace output {
       || out->usable_area.height != usable_area.height
     ) {
       out->usable_area = Rect<int>::from(usable_area);
-      auto args = flexible::create_table();
-      args.set("id", id(world, entity));
-      world.resource<LuaState>().lua->emit_hook(
+      emit_compositor_event(
+        world,
         "output-usable-geometry-change",
-        args
+        glz::generic { { "id", id(world, entity) } }
       );
     }
   }
@@ -772,20 +767,21 @@ namespace output {
     }
     world.resource<SeatState>().focus_lru();
 
-    auto args = flexible::create_table();
-    args.set("id", id(world, entity));
     auto tag_names = [](const std::vector<Tag>& values) {
-      std::vector<std::string> names;
+      glz::generic::array_t names;
       names.reserve(values.size());
-      for (auto& tag : values) names.push_back(tag.name());
-      return names;
+      for (auto& tag : values) names.emplace_back(tag.name());
+      return glz::generic(std::move(names));
     };
-    args.set("from", sol::as_table(tag_names(old_tags)));
-    args.set(
-      "to",
-      sol::as_table(tag_names(world.registry().get<OutputTags>(entity).values))
+    emit_compositor_event(
+      world,
+      "output-tags-change",
+      glz::generic {
+        { "id", id(world, entity) },
+        { "from", tag_names(old_tags) },
+        { "to", tag_names(world.registry().get<OutputTags>(entity).values) },
+      }
     );
-    world.resource<LuaState>().lua->emit_hook("output-tags-change", args);
   }
 
   uint64_t id(hierro::World& world, entt::entity entity) {

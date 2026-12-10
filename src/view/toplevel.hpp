@@ -163,7 +163,7 @@ private:
 
   template<typename T>
   std::optional<T> get_userdata(std::string_view name) const {
-    return get_lua_userdata<T>(*this->world, this->id(), name);
+    return get_entity_userdata<T>(*this->world, this->id(), name);
   }
 };
 

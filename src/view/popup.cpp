@@ -15,6 +15,7 @@
 #include "view/output.hpp"
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
+#include "script/events.hpp"
 #include "view/protocols.hpp"
 
 namespace ura {
@@ -80,7 +81,7 @@ namespace popup {
     if (!xdg_popup)
       return entt::null;
     auto entity = world.spawn();
-    world.registry().emplace<LuaUserdata>(entity);
+    world.registry().emplace<EntityUserdata>(entity);
     auto parent = parent_entity(world, xdg_popup->parent);
     auto& popup = world.registry().emplace<Popup>(
       entity,

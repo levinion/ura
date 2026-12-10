@@ -1,0 +1,47 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include <glaze/json/generic.hpp>
+#include <wayland-server-core.h>
+
+#include <hierro/core/plugin.hpp>
+#include <hierro/core/world.hpp>
+
+#include "script/commands.hpp"
+#include "script/engine.hpp"
+#include "script/snapshot.hpp"
+
+namespace ura {
+
+struct ScriptState {
+  std::unique_ptr<ScriptEngine> engine;
+  hierro::World* world = nullptr;
+  wl_listener display_destroy {};
+  bool display_listener_installed = false;
+  wl_event_source* command_source = nullptr;
+  std::unordered_map<uint64_t, std::string> keybinds;
+  std::vector<WindowRuleSpec> rules;
+  std::unordered_set<uint64_t> floating_windows;
+  std::optional<glz::generic> pending_cursor_move;
+  bool snapshot_dirty = true;
+  std::vector<std::string> default_output_tags { ":1" };
+  bool focus_follow_mouse = true;
+  bool unfocus_on_leave = false;
+  int focus_delay = 5;
+};
+
+class ScriptPlugin final: public hierro::Plugin {
+public:
+  std::string_view name() const override;
+  hierro::Status build(hierro::App& app) override;
+  std::vector<hierro::PluginId> requires_plugins() const override;
+};
+
+} // namespace ura

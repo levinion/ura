@@ -42,6 +42,7 @@ public:
   ScriptEngine& operator=(const ScriptEngine&) = delete;
 
   void update_snapshot(std::shared_ptr<const WorldSnapshot> snapshot);
+  bool has_event_subscribers(std::string_view event) const;
 
   void eval_async(
     std::string code,
@@ -55,6 +56,7 @@ public:
   hierro::Status load_extension_file(std::string path);
   hierro::Status discover_extensions(const std::vector<std::string>& dirs = {});
   hierro::Status reload();
+  void reload_async(std::function<void(hierro::Status)> callback);
 
   void cancel_current();
   bool wait_until_idle(std::chrono::milliseconds timeout);

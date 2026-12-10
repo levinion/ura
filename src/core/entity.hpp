@@ -4,12 +4,13 @@
 #include <limits>
 #include <optional>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include <entt/entt.hpp>
 #include <hierro/core/world.hpp>
 
-#include "util/flexible.hpp"
+#include <glaze/json/generic.hpp>
 
 namespace ura {
 
@@ -22,34 +23,46 @@ void unbind_world(const hierro::World& world);
 bool world_bound();
 hierro::World& application_world();
 
-struct LuaUserdata {
-  flexible::object value;
+struct EntityUserdata {
+  glz::generic value;
 };
 
 uint64_t to_id(entt::entity entity);
 entt::entity from_id(uint64_t id);
 
-// Generic entity with the Lua userdata bridge component.
-entt::entity spawn_lua_entity(hierro::World& world);
+// Generic entity with the script userdata bridge component.
+entt::entity spawn_entity(hierro::World& world);
 void destroy_entity(hierro::World& world, entt::entity entity);
 
-flexible::object lua_userdata(hierro::World& world, uint64_t id);
-void set_lua_userdata(
-  hierro::World& world,
-  uint64_t id,
-  flexible::object value
-);
+glz::generic entity_userdata(hierro::World& world, uint64_t id);
+void set_entity_userdata(hierro::World& world, uint64_t id, glz::generic value);
 
 template<typename T>
 std::optional<T>
-get_lua_userdata(hierro::World& world, uint64_t id, std::string_view name) {
+get_entity_userdata(hierro::World& world, uint64_t id, std::string_view name) {
   auto entity = from_id(id);
   if (entity == entt::null || !world.registry().valid(entity))
     return {};
-  auto* data = world.registry().try_get<LuaUserdata>(entity);
-  if (!data || !data->value.is<sol::table>())
+  auto* data = world.registry().try_get<EntityUserdata>(entity);
+  if (!data || !data->value.is_object())
     return {};
-  return data->value.as<sol::table>().get<std::optional<T>>(name);
+  auto* object = data->value.get_if<glz::generic::object_t>();
+  if (!object)
+    return {};
+  auto it = object->find(name);
+  if (it == object->end())
+    return {};
+  if constexpr (std::is_same_v<T, bool>) {
+    if (it->second.is_boolean())
+      return it->second.get<bool>();
+  } else if constexpr (std::is_integral_v<T> || std::is_floating_point_v<T>) {
+    if (it->second.is_number())
+      return it->second.as<T>();
+  } else if constexpr (std::is_same_v<T, std::string>) {
+    if (it->second.is_string())
+      return it->second.get<std::string>();
+  }
+  return {};
 }
 
 // wlroots role objects store only this tagged entity pointer in their data

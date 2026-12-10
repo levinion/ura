@@ -71,7 +71,14 @@ void notify(std::string summary, std::string body) {
 }
 
 flexible::object get_userdata(uint64_t id) {
-  return lua_userdata(application_world(), id);
+  auto value = entity_userdata(application_world(), id);
+  std::string text;
+  if (glz::write_json(value, text))
+    return {};
+  ura::util::json parsed;
+  if (!ura::util::parse_json(text, parsed))
+    return {};
+  return flexible::from(parsed);
 }
 
 void set_env(std::string name, std::string value) {
@@ -202,7 +209,14 @@ void unset_env(std::string name) {
 }
 
 void set_userdata(uint64_t id, flexible::object obj) {
-  set_lua_userdata(application_world(), id, obj);
+  auto value = flexible::to_json(obj);
+  std::string text;
+  if (glz::write_json(value, text))
+    return;
+  glz::generic json;
+  if (glz::read_json(json, text))
+    return;
+  set_entity_userdata(application_world(), id, std::move(json));
 }
 
 } // namespace ura::api::core

@@ -67,7 +67,7 @@ void on_new_virtual_pointer(
 ) {
   auto virtual_pointer = event->new_pointer;
   auto device = &virtual_pointer->pointer.base;
-  auto entity = spawn_lua_entity(world);
+  auto entity = spawn_entity(world);
   auto& pointer = (world).registry().emplace<Pointer>(entity);
   pointer.entity = entity;
   pointer.virt = true;

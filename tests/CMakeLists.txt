@@ -130,14 +130,7 @@ ura_add_test_executable(ura-plugins-tests
 add_test(NAME ura-plugins COMMAND ura-plugins-tests)
 set_tests_properties(ura-plugins PROPERTIES TIMEOUT 120)
 
-find_program(LUAJIT_EXECUTABLE NAMES luajit)
-if(LUAJIT_EXECUTABLE)
-  add_test(
-    NAME ura-animation-lua
-    COMMAND ${LUAJIT_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/lua/animation.lua
-    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-  )
-endif()
+
 
 find_program(BASH_EXECUTABLE NAMES bash)
 if(BASH_EXECUTABLE)

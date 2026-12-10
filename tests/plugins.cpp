@@ -11,7 +11,7 @@
 
 #include "core/entity.hpp"
 #include "core/ipc.hpp"
-#include "lua/lua.hpp"
+#include "script/plugin.hpp"
 #include "core/app.hpp"
 #include "core/entity.hpp"
 #include "scene/animation_system.hpp"
@@ -42,7 +42,7 @@ public:
   }
 
   std::vector<hierro::PluginId> requires_plugins() const override {
-    return { hierro::plugin_id<ura::LuaPlugin>() };
+    return { hierro::plugin_id<ura::ScriptPlugin>() };
   }
 
   hierro::Status build(hierro::App& app) override {
@@ -79,7 +79,7 @@ bool has_default_resources(hierro::World& world) {
     && world.has_resource<ura::CursorState>()
     && world.has_resource<ura::TextInputState>()
     && world.has_resource<ura::IpcState>()
-    && world.has_resource<ura::LuaState>();
+    && world.has_resource<ura::ScriptState>();
 }
 
 bool test_required_components(hierro::World& world) {
@@ -121,7 +121,7 @@ bool test_required_components(hierro::World& world) {
       ura::ToplevelMeta,
       ura::ToplevelBorder,
       ura::ToplevelFullscreen,
-      ura::LuaUserdata>(toplevel)
+      ura::EntityUserdata>(toplevel)
     && registry.all_of<ura::Output, ura::OutputTags, ura::OutputRenderState>(
       output
     )
@@ -248,7 +248,7 @@ int run_app(bool stop_immediately) {
     && app.has_plugin<ura::ScenePlugin>()
     && app.has_plugin<ura::XdgShellPlugin>()
     && app.has_plugin<ura::SeatPlugin>() && app.has_plugin<ura::IpcPlugin>()
-    && app.has_plugin<ura::LuaPlugin>();
+    && app.has_plugin<ura::ScriptPlugin>();
   if (!ok) {
     fprintf(stderr, "default plugin set is incomplete\n");
     return 1;

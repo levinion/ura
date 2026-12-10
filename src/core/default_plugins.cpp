@@ -40,7 +40,7 @@ hierro::PluginGroupBuilder DefaultPlugins::build() const {
     .add<FramePlugin>()
     .add<SeatPlugin>();
   WaylandProtocolsPluginGroup {}.append_to(builder);
-  builder.add<IpcPlugin>().add<LuaPlugin>();
+  builder.add<ScriptPlugin>().add<IpcPlugin>();
   return builder;
 }
 

@@ -5,7 +5,6 @@
 
 #include <hierro/core/world.hpp>
 
-#include "core/wlr_headers.hpp"
 #include "seat/keyboard.hpp"
 #include "seat/pointer.hpp"
 #include "seat/tablet.hpp"
@@ -19,11 +18,11 @@ namespace {
 
 bool test_identity() {
   hierro::World world;
-  auto toplevel_entity = ura::spawn_lua_entity(world);
+  auto toplevel_entity = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(toplevel_entity);
   auto toplevel_id = ura::to_id(toplevel_entity);
 
-  auto output_entity = ura::spawn_lua_entity(world);
+  auto output_entity = ura::spawn_entity(world);
   ura::Output output_component;
   output_component.name = "output-1";
   world.registry().emplace<ura::Output>(
@@ -32,11 +31,11 @@ bool test_identity() {
   );
   auto output_id = ura::to_id(output_entity);
 
-  auto layer_entity = ura::spawn_lua_entity(world);
+  auto layer_entity = ura::spawn_entity(world);
   world.registry().emplace<ura::LayerShell>(layer_entity);
-  auto popup_entity = ura::spawn_lua_entity(world);
+  auto popup_entity = ura::spawn_entity(world);
   world.registry().emplace<ura::Popup>(popup_entity);
-  auto lock_entity = ura::spawn_lua_entity(world);
+  auto lock_entity = ura::spawn_entity(world);
   world.registry().emplace<ura::SessionLockSurface>(lock_entity);
 
   return toplevel_entity != entt::null && output_entity != entt::null
@@ -54,7 +53,7 @@ bool test_identity() {
 
 bool test_stale_handle() {
   hierro::World world;
-  auto first_entity = ura::spawn_lua_entity(world);
+  auto first_entity = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(first_entity);
   auto first_id = ura::to_id(first_entity);
 
@@ -62,7 +61,7 @@ bool test_stale_handle() {
   auto invalidated = !world.registry().valid(first_entity)
     && !world.registry().valid(ura::from_id(first_id));
 
-  auto second_entity = ura::spawn_lua_entity(world);
+  auto second_entity = ura::spawn_entity(world);
   world.registry().emplace<ura::Toplevel>(second_entity);
   auto second_id = ura::to_id(second_entity);
 
@@ -71,30 +70,23 @@ bool test_stale_handle() {
 }
 
 bool test_userdata() {
-  sol::state lua;
-  lua.open_libraries(sol::lib::base);
-
   hierro::World world;
-  auto entity = ura::spawn_lua_entity(world);
+  auto entity = ura::spawn_entity(world);
   auto id = ura::to_id(entity);
 
-  auto table = lua.create_table();
-  table["border_width"] = 4u;
-  ura::set_lua_userdata(world, id, table);
+  ura::set_entity_userdata(world, id, glz::generic { { "border_width", 4u } });
 
   auto border_width =
-    ura::get_lua_userdata<unsigned int>(world, id, "border_width");
-  auto missing = ura::get_lua_userdata<unsigned int>(world, id, "missing");
-  auto stored = ura::lua_userdata(world, id);
+    ura::get_entity_userdata<unsigned int>(world, id, "border_width");
+  auto missing = ura::get_entity_userdata<unsigned int>(world, id, "missing");
+  auto stored = ura::entity_userdata(world, id);
 
-  if (
-    !border_width || *border_width != 4 || missing || !stored.is<sol::table>()
-  )
+  if (!border_width || *border_width != 4 || missing || !stored.is_object())
     return false;
 
   ura::destroy_entity(world, entity);
-  auto destroyed = ura::lua_userdata(world, id);
-  return !world.registry().valid(ura::from_id(id)) && !destroyed.valid();
+  auto destroyed = ura::entity_userdata(world, id);
+  return !world.registry().valid(ura::from_id(id)) && destroyed.is_null();
 }
 
 bool test_entity_userdata_bridge() {

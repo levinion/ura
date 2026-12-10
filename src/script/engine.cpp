@@ -254,6 +254,7 @@ struct ScriptEngine::Impl {
   }
 
   ~Impl() {
+    this->cancel_requested.store(true);
     {
       std::scoped_lock lock(this->mutex);
       this->stopping = true;
@@ -303,6 +304,8 @@ struct ScriptEngine::Impl {
 
   std::map<int64_t, Timer> timers;
   std::int64_t next_timer_id = 1;
+  mutable std::mutex subscription_mutex;
+  std::unordered_map<std::string, int> subscriptions;
 
   void enqueue(std::function<void()> task) {
     {
@@ -528,6 +531,8 @@ struct ScriptEngine::Impl {
     add("unregisterCommand", &Impl::raw_unregister_command, 1);
     add("replaceKeybinds", &Impl::raw_replace_keybinds, 1);
     add("replaceRules", &Impl::raw_replace_rules, 1);
+    add("subscribeEvent", &Impl::raw_subscribe_event, 1);
+    add("unsubscribeEvent", &Impl::raw_unsubscribe_event, 1);
     JS_SetPropertyStr(
       this->ctx,
       global_object.get(),
@@ -986,6 +991,40 @@ struct ScriptEngine::Impl {
     return JS_UNDEFINED;
   }
 
+  static JSValue raw_subscribe_event(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    auto* impl = self(ctx);
+    auto event = arg_string(ctx, argv[0]);
+    std::scoped_lock lock(impl->subscription_mutex);
+    impl->subscriptions[event]++;
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_unsubscribe_event(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    auto* impl = self(ctx);
+    auto event = arg_string(ctx, argv[0]);
+    std::scoped_lock lock(impl->subscription_mutex);
+    auto it = impl->subscriptions.find(event);
+    if (it == impl->subscriptions.end())
+      return JS_UNDEFINED;
+    if (--it->second <= 0)
+      impl->subscriptions.erase(it);
+    return JS_UNDEFINED;
+  }
+
   void clear_timers() {
     for (auto& [_, timer] : this->timers)
       JS_FreeValue(this->ctx, timer.callback);
@@ -1402,6 +1441,15 @@ void ScriptEngine::update_snapshot(
   this->impl_->snapshot.store(std::move(snapshot));
 }
 
+bool ScriptEngine::has_event_subscribers(std::string_view event) const {
+  std::scoped_lock lock(this->impl_->subscription_mutex);
+  auto it = this->impl_->subscriptions.find(std::string(event));
+  if (it != this->impl_->subscriptions.end() && it->second > 0)
+    return true;
+  auto wildcard = this->impl_->subscriptions.find("*");
+  return wildcard != this->impl_->subscriptions.end() && wildcard->second > 0;
+}
+
 void ScriptEngine::eval_async(
   std::string code,
   EvalCallback callback,
@@ -1524,8 +1572,18 @@ ScriptEngine::discover_extensions(const std::vector<std::string>& dirs) {
 }
 
 hierro::Status ScriptEngine::reload() {
+  (void)this->discover_extensions({});
   return this->impl_->run_sync_status([impl = this->impl_.get()] {
     return impl->reload_impl();
+  });
+}
+
+void ScriptEngine::reload_async(std::function<void(hierro::Status)> callback) {
+  this->impl_->enqueue([impl = this->impl_.get(),
+                        callback = std::move(callback)] {
+    auto status = impl->reload_impl();
+    if (callback)
+      callback(std::move(status));
   });
 }
 

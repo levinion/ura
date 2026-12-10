@@ -38,7 +38,7 @@ struct Fixture {
   entt::entity entity { entt::null };
 
   Fixture() {
-    this->entity = ura::spawn_lua_entity(this->world);
+    this->entity = ura::spawn_entity(this->world);
     (this->world).registry().emplace<ura::Toplevel>(this->entity);
     this->scene.attach_toplevel(
       this->entity,
