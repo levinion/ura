@@ -24,12 +24,16 @@ ura_add_test_executable(ura-cli-tests
   ${PROJECT_SOURCE_DIR}/src/core/ipc.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc_client.cpp
   ${PROJECT_SOURCE_DIR}/src/core/process.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/module_loader.cpp
 )
 add_test(NAME ura-cli-types COMMAND ura-cli-tests types)
 add_test(NAME ura-cli-eval-cmd COMMAND ura-cli-tests eval-cmd)
-add_test(NAME ura-cli-plugin-safety COMMAND ura-cli-tests plugin-safety)
+add_test(NAME ura-cli-plugin-source COMMAND ura-cli-tests plugin-source)
+add_test(NAME ura-cli-plugins-json COMMAND ura-cli-tests plugins-json)
+add_test(NAME ura-cli-plugin-install COMMAND ura-cli-tests plugin-install)
+add_test(NAME ura-cli-plugin-upgrade COMMAND ura-cli-tests plugin-upgrade)
+add_test(NAME ura-cli-help COMMAND ura-cli-tests help)
 add_test(NAME ura-cli-completions-init COMMAND ura-cli-tests completions-init)
-add_test(NAME ura-cli-jsconfig-packages COMMAND ura-cli-tests jsconfig-packages)
 add_test(NAME ura-cli-errors COMMAND ura-cli-tests errors)
 
 ura_add_test_executable(ura-script-tests
@@ -44,6 +48,11 @@ add_test(NAME ura-script-snapshot-command COMMAND ura-script-tests snapshot-comm
 add_test(NAME ura-script-extension COMMAND ura-script-tests extension)
 add_test(NAME ura-script-modules COMMAND ura-script-tests modules)
 add_test(NAME ura-script-module-errors COMMAND ura-script-tests module-errors)
+add_test(NAME ura-script-tag-api COMMAND ura-script-tests tag-api)
+add_test(NAME ura-script-tag-marks COMMAND ura-script-tests tag-marks)
+add_test(NAME ura-script-output-tags COMMAND ura-script-tests output-tags)
+add_test(NAME ura-script-animation-fields COMMAND ura-script-tests animation-fields)
+add_test(NAME ura-script-transition-hook COMMAND ura-script-tests transition-hook)
 add_test(NAME ura-script-easing-validation COMMAND ura-script-tests easing-validation)
 add_test(NAME ura-script-eval-isolation COMMAND ura-script-tests eval-isolation)
 add_test(NAME ura-script-spawn-commands COMMAND ura-script-tests spawn-commands)
@@ -52,8 +61,6 @@ add_test(NAME ura-script-keybind-chords COMMAND ura-script-tests keybind-chords)
 add_test(NAME ura-script-command-dispose COMMAND ura-script-tests command-dispose)
 add_test(NAME ura-script-use-scope COMMAND ura-script-tests use-scope)
 add_test(NAME ura-script-reload-from-disk COMMAND ura-script-tests reload-from-disk)
-add_test(NAME ura-script-builtin-animations COMMAND ura-script-tests builtin-animations)
-add_test(NAME ura-script-builtin-layouts COMMAND ura-script-tests builtin-layouts)
 add_test(NAME ura-script-init-command COMMAND ura-script-tests init-script)
 add_test(NAME ura-script-types COMMAND ura-script-tests types)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)

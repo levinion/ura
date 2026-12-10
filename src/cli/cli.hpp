@@ -49,7 +49,9 @@ struct CompletionsCmd {
   std::string shell;
 };
 
-struct HelpCmd {};
+struct HelpCmd {
+  std::string subcommand;
+};
 
 using Command = std::variant<
   EvalCmd,
@@ -69,11 +71,13 @@ struct Invocation {
   std::string socket;
   std::string error;
   std::string help_output;
+  std::string help_subcommand;
   bool help = false;
   bool version = false;
 };
 
 std::string help_text();
+std::string_view subcommand_help_text(std::string_view name);
 std::string_view zsh_completion_text();
 std::string_view bash_completion_text();
 std::string_view fish_completion_text();

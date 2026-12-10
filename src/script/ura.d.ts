@@ -5,13 +5,39 @@ declare module "ura" {
     | number[]
     | ((t: number) => number);
 
+  export interface Rect {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }
+
   export interface AnimationOptions {
     duration?: number;
     easing?: EasingSpec;
+    from?: Rect;
+    from_opacity?: number;
+    opacity?: number;
+    rotation?: number;
   }
 
   export interface Disposable {
     dispose(): void;
+  }
+
+  export interface TagInfo {
+    namespace: string;
+    index: number;
+    name: string;
+  }
+
+  export interface TagApi {
+    parse(value: string): TagInfo | null;
+    format(namespace: string, index: number): string;
+    all(): string[];
+    namespaces(): string[];
+    byNamespace(namespace: string): string[];
+    windows(tag: string): WindowHandle[];
   }
 
   export interface WindowData {
@@ -48,6 +74,9 @@ declare module "ura" {
     setOpacity(value: number, options?: AnimationOptions): void;
     setZIndex(z: number): void;
     setTags(tags: string[]): void;
+    addTag(tag: string): void;
+    removeTag(tag: string): void;
+    toggleTag(tag: string): void;
     setFloating(flag: boolean): void;
     setFullscreen(flag: boolean): void;
   }
@@ -70,6 +99,14 @@ declare module "ura" {
 
   export interface OutputHandle extends Readonly<OutputData> {
     select(tags: string[]): void;
+    toggleTag(tag: string): void;
+    selectPrevious(): void;
+    selectNamespace(namespace: string, index?: number): void;
+    nextIndex(step?: number): void;
+    prevIndex(step?: number): void;
+    nextNamespace(): void;
+    prevNamespace(): void;
+    windows(): WindowHandle[];
   }
 
   export interface WindowRule {
@@ -84,6 +121,12 @@ declare module "ura" {
   export interface CommandSpec {
     description?: string;
     handler: (args: unknown) => unknown;
+  }
+
+  export interface TransitionContext {
+    window: WindowHandle;
+    to: Rect;
+    kind: "geometry" | "move" | "resize";
   }
 
   export interface UraEventMap {
@@ -137,6 +180,7 @@ declare module "ura" {
       focused(): OutputHandle | null;
       get(id: number): OutputHandle | null;
     };
+    tag: TagApi;
     spawn(argv: string[] | string): void;
     notify(summary: string, body: string): void;
     quit(): void;
@@ -166,6 +210,9 @@ declare module "ura" {
       handler: (args: unknown) => unknown
     ): Disposable;
     registerRule(rule: WindowRule): Disposable;
+    registerTransition(
+      resolver: (ctx: TransitionContext) => AnimationOptions | null | undefined
+    ): Disposable;
     timer: {
       after(ms: number, fn: () => void): Disposable;
       every(ms: number, fn: () => void): Disposable;
@@ -177,6 +224,7 @@ declare module "ura" {
 
   export const window: UraApi["window"];
   export const output: UraApi["output"];
+  export const tag: UraApi["tag"];
   export const spawn: UraApi["spawn"];
   export const notify: UraApi["notify"];
   export const quit: UraApi["quit"];
@@ -187,88 +235,4 @@ declare module "ura" {
 
   const ura: UraApi;
   export default ura;
-}
-
-declare module "ura/animations" {
-  import type {
-    AnimationOptions,
-    Disposable,
-    EasingSpec,
-    ExtensionAPI,
-  } from "ura";
-
-  export type BezierEasing = [number, number, number, number];
-
-  export interface SpringOptions {
-    stiffness?: number;
-    damping?: number;
-  }
-
-  export interface Easings {
-    readonly linear: "linear";
-    readonly easeInQuad: BezierEasing;
-    readonly easeOutQuad: BezierEasing;
-    readonly easeInOutQuad: BezierEasing;
-    readonly easeInCubic: BezierEasing;
-    readonly easeOutCubic: BezierEasing;
-    readonly easeInOutCubic: BezierEasing;
-    readonly easeOutExpo: BezierEasing;
-    readonly easeInOutSine: BezierEasing;
-    cubicBezier(
-      x1: number,
-      y1: number,
-      x2: number,
-      y2: number
-    ): BezierEasing;
-    spring(options?: SpringOptions): (t: number) => number;
-  }
-
-  export const easings: Easings;
-
-  export interface AnimationsOptions extends AnimationOptions {
-    open?: boolean;
-    close?: boolean;
-    easing?: EasingSpec;
-  }
-
-  export default function animations(
-    ura: ExtensionAPI,
-    options?: AnimationsOptions
-  ): void | Disposable;
-}
-
-declare module "ura/layouts" {
-  import type {
-    AnimationOptions,
-    Disposable,
-    ExtensionAPI,
-  } from "ura";
-
-  export interface OuterEdges {
-    top?: number;
-    right?: number;
-    bottom?: number;
-    left?: number;
-  }
-
-  export interface TilingOptions {
-    inner?: number;
-    outer?: number | OuterEdges;
-    animation?: AnimationOptions;
-  }
-
-  export interface MonocleOptions {
-    animation?: AnimationOptions;
-  }
-
-  export function tiling(
-    ura: ExtensionAPI,
-    options?: TilingOptions
-  ): void | Disposable;
-  export function monocle(
-    ura: ExtensionAPI,
-    options?: MonocleOptions
-  ): void | Disposable;
-  export function floating(ura: ExtensionAPI): void | Disposable;
-  export default tiling;
 }

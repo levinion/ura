@@ -136,8 +136,6 @@ function(ura_apply_common_options target)
     "URA_QUAD_SPV_FILE=\"${PROJECT_SOURCE_DIR}/src/render/bridge/shaders/ura_quad.spv\""
     "URA_QUAD_BINDLESS_SPV_FILE=\"${PROJECT_SOURCE_DIR}/src/render/bridge/shaders/ura_quad.bindless.spv\""
     "URA_RUNTIME_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/runtime.js\""
-    "URA_ANIMATIONS_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/builtins/animations.js\""
-    "URA_LAYOUTS_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/builtins/layouts.js\""
     "URA_URA_DTS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/ura.d.ts\""
     "URA_ZSH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.zsh\""
     "URA_BASH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.bash\""

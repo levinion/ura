@@ -1,4 +1,7 @@
 #include "script/plugin.hpp"
+
+#include <algorithm>
+#include <cmath>
 #include "script/events.hpp"
 #include <algorithm>
 #include <chrono>
@@ -71,6 +74,35 @@ namespace {
       std::chrono::milliseconds(static_cast<int64_t>(duration));
     options.easing = easing_curve(easing);
     return options;
+  }
+
+  AnimationOptions visual_options(
+    double duration,
+    const EasingParam& easing,
+    const std::optional<double>& opacity,
+    const std::optional<double>& rotation
+  ) {
+    auto options = animation_options(duration, easing);
+    if (opacity && std::isfinite(*opacity)) {
+      options.animate_opacity = true;
+      options.opacity = static_cast<float>(std::clamp(*opacity, 0.0, 1.0));
+    }
+    if (rotation && std::isfinite(*rotation)) {
+      options.animate_rotation = true;
+      options.rotation = static_cast<float>(*rotation);
+    }
+    return options;
+  }
+
+  void snap_start_opacity(
+    Toplevel* toplevel,
+    const std::optional<double>& from_opacity
+  ) {
+    if (!from_opacity || !std::isfinite(*from_opacity))
+      return;
+    toplevel->set_opacity(
+      static_cast<float>(std::clamp(*from_opacity, 0.0, 1.0))
+    );
   }
 
   std::optional<uint64_t> event_id(const glz::generic& data) {
@@ -192,19 +224,55 @@ namespace {
       if (auto* toplevel = toplevel::from_id(world, focus->id))
         toplevel->focus();
     } else if (auto* move = std::get_if<WindowMove>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, move->id))
-        toplevel->move(
-          move->x,
-          move->y,
-          animation_options(move->duration, move->easing)
+      if (auto* toplevel = toplevel::from_id(world, move->id)) {
+        auto options = visual_options(
+          move->duration,
+          move->easing,
+          move->opacity,
+          move->rotation
         );
+        snap_start_opacity(toplevel, move->from_opacity);
+        if (move->from) {
+          auto target = toplevel->layout().target;
+          toplevel->set_geometry_from(
+            *move->from,
+            Rect<int> {
+              move->x,
+              move->y,
+              static_cast<int>(std::lround(target.width)),
+              static_cast<int>(std::lround(target.height)),
+            },
+            options
+          );
+        } else {
+          toplevel->move(move->x, move->y, options);
+        }
+      }
     } else if (auto* resize = std::get_if<WindowResize>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, resize->id))
-        toplevel->resize(
-          resize->width,
-          resize->height,
-          animation_options(resize->duration, resize->easing)
+      if (auto* toplevel = toplevel::from_id(world, resize->id)) {
+        auto options = visual_options(
+          resize->duration,
+          resize->easing,
+          resize->opacity,
+          resize->rotation
         );
+        snap_start_opacity(toplevel, resize->from_opacity);
+        if (resize->from) {
+          auto target = toplevel->layout().target;
+          toplevel->set_geometry_from(
+            *resize->from,
+            Rect<int> {
+              static_cast<int>(std::lround(target.x)),
+              static_cast<int>(std::lround(target.y)),
+              resize->width,
+              resize->height,
+            },
+            options
+          );
+        } else {
+          toplevel->resize(resize->width, resize->height, options);
+        }
+      }
     } else if (auto* opacity = std::get_if<WindowSetOpacity>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, opacity->id)) {
         if (opacity->duration > 0) {
@@ -218,9 +286,25 @@ namespace {
       }
     } else if (auto* geometry = std::get_if<WindowSetGeometry>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, geometry->id)) {
-        auto options = animation_options(geometry->duration, geometry->easing);
-        toplevel->move(geometry->x, geometry->y, options);
-        toplevel->resize(geometry->width, geometry->height, options);
+        auto options = visual_options(
+          geometry->duration,
+          geometry->easing,
+          geometry->opacity,
+          geometry->rotation
+        );
+        snap_start_opacity(toplevel, geometry->from_opacity);
+        Rect<int> to {
+          geometry->x,
+          geometry->y,
+          geometry->width,
+          geometry->height,
+        };
+        if (geometry->from) {
+          toplevel->set_geometry_from(*geometry->from, to, options);
+        } else {
+          toplevel->move(to.x, to.y, options);
+          toplevel->resize(to.width, to.height, options);
+        }
       }
     } else if (auto* z_index = std::get_if<WindowSetZIndex>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, z_index->id))
@@ -394,14 +478,17 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   ScriptOptions options;
-  if (auto config = config_path(); !config.empty())
+  if (auto config = config_path(); !config.empty()) {
+    options.config_dir = config;
     options.extension_dirs.push_back(std::move(config));
+  }
   if (auto data = data_path(); !data.empty()) {
-    options.extension_dirs.push_back(data);
-    options.package_dirs.push_back(data + "/packages");
+    options.packages_dir = data + "/packages";
+    options.extension_dirs.push_back(std::move(data));
   }
   options.extension_dirs.push_back("/usr/share/ura");
   options.package_dirs.push_back("/usr/share/ura/packages");
+  options.system_package_dirs.push_back("/usr/share/ura/packages");
 
   auto& state = world.ensure_resource<ScriptState>();
   state.world = &world;

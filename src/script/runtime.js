@@ -5,8 +5,11 @@ const commands = new Map();
 const keybinds = new Map();
 const rules = new Map();
 const timers = new Map();
+const transitions = [];
 const childScopes = new Map();
 const scopedDisposables = new Map();
+const previousTags = new Map();
+const lastIndexes = new Map();
 let nextListener = 1;
 let nextRule = 1;
 let nextKeybind = 1;
@@ -23,6 +26,22 @@ function windowFrom(data) {
 
 function outputFrom(data) {
   return new OutputHandle(data);
+}
+
+function finite_or_null(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function rect_payload(rect) {
+  if (!rect || typeof rect !== "object") return null;
+  const x = finite_or_null(rect.x);
+  const y = finite_or_null(rect.y);
+  const width = finite_or_null(rect.width);
+  const height = finite_or_null(rect.height);
+  if (x === null || y === null || width === null || height === null)
+    return null;
+  return { x, y, width, height };
 }
 
 function easingPayload(easing) {
@@ -45,6 +64,131 @@ function easingPayload(easing) {
 function easingJson(easing) {
   return JSON.stringify(easingPayload(easing));
 }
+
+function animation_extras(options) {
+  return JSON.stringify({
+    from: rect_payload(options.from),
+    from_opacity: finite_or_null(options.from_opacity),
+    opacity: finite_or_null(options.opacity),
+    rotation: finite_or_null(options.rotation),
+  });
+}
+
+function tag_parts(value) {
+  const text = String(value).trim();
+  if (!text) return null;
+  if (/^[0-9]+$/.test(text))
+    return { namespace: "", index: Number(text) };
+  const colon = text.lastIndexOf(":");
+  if (colon >= 0) {
+    const suffix = text.slice(colon + 1);
+    if (/^[0-9]+$/.test(suffix))
+      return { namespace: text.slice(0, colon), index: Number(suffix) };
+  }
+  return { namespace: text, index: 1 };
+}
+
+function format_tag(namespace, index) {
+  const ns = String(namespace ?? "");
+  const value = Number(index);
+  const clamped = Number.isFinite(value) ? Math.max(1, Math.trunc(value)) : 1;
+  return `${ns}:${clamped}`;
+}
+
+function canonical_tag(value) {
+  const parts = tag_parts(value);
+  if (!parts) return null;
+  return format_tag(parts.namespace, parts.index);
+}
+
+function canonical_tags(values) {
+  const result = [];
+  for (const value of values ?? []) {
+    const tag = canonical_tag(value);
+    if (tag && !result.includes(tag)) result.push(tag);
+  }
+  return result;
+}
+
+function compare_tags(lhs, rhs) {
+  const a = tag_parts(lhs);
+  const b = tag_parts(rhs);
+  if (!a || !b) return String(lhs).localeCompare(String(rhs));
+  if (a.namespace !== b.namespace)
+    return a.namespace === ""
+      ? -1
+      : b.namespace === ""
+        ? 1
+        : a.namespace.localeCompare(b.namespace);
+  return a.index - b.index;
+}
+
+function active_tags() {
+  const data = snapshot();
+  const tags = [];
+  for (const output of data.outputs)
+    for (const tag of output.tags) tags.push(tag);
+  for (const window of data.windows) {
+    if (!window.mapped) continue;
+    for (const tag of window.tags) tags.push(tag);
+  }
+  return tags;
+}
+
+function save_previous_tags(output, next) {
+  const current = [...(output?.tags ?? [])];
+  if (current.length > 0) previousTags.set(output.id, current);
+  const indexes = lastIndexes.get(output.id) ?? new Map();
+  for (const tag of next) {
+    const parts = tag_parts(tag);
+    if (parts) indexes.set(parts.namespace, parts.index);
+  }
+  lastIndexes.set(output.id, indexes);
+}
+
+const tag_api = {
+  parse(value) {
+    const parts = tag_parts(value);
+    if (!parts) return null;
+    return {
+      namespace: parts.namespace,
+      index: parts.index,
+      name: format_tag(parts.namespace, parts.index),
+    };
+  },
+  format(namespace, index) {
+    return format_tag(namespace, index);
+  },
+  all() {
+    return [...new Set(active_tags().map((tag) => canonical_tag(tag)))]
+      .filter(Boolean)
+      .sort(compare_tags);
+  },
+  namespaces() {
+    const namespaces = new Set();
+    for (const tag of tag_api.all()) {
+      const parts = tag_parts(tag);
+      if (parts) namespaces.add(parts.namespace);
+    }
+    return [...namespaces].sort((lhs, rhs) => {
+      if (lhs === rhs) return 0;
+      if (lhs === "") return -1;
+      if (rhs === "") return 1;
+      return lhs.localeCompare(rhs);
+    });
+  },
+  byNamespace(namespace) {
+    const ns = String(namespace ?? "");
+    return tag_api.all().filter((tag) => tag_parts(tag)?.namespace === ns);
+  },
+  windows(tag) {
+    const wanted = canonical_tag(tag);
+    if (!wanted) return [];
+    return snapshot()
+      .windows.filter((window) => window.mapped && window.tags.includes(wanted))
+      .map(windowFrom);
+  },
+};
 
 class WindowHandle {
   constructor(data) {
@@ -104,33 +248,66 @@ class WindowHandle {
   focus() {
     raw.windowFocus(this.id);
   }
-  move(x, y, opts = {}) {
+  move(x, y, options) {
+    const rect = {
+      x: Number(x),
+      y: Number(y),
+      width: this.width,
+      height: this.height,
+    };
+    const opts = options === undefined
+      ? resolve_transition({ window: this, to: rect, kind: "move" })
+      : options;
+    const value = opts ?? {};
     raw.windowMove(
       this.id,
-      Number(x),
-      Number(y),
-      Number(opts.duration ?? 0),
-      easingJson(opts.easing)
+      rect.x,
+      rect.y,
+      Number(value.duration ?? 0),
+      easingJson(value.easing),
+      animation_extras(value)
     );
   }
-  resize(width, height, opts = {}) {
+  resize(width, height, options) {
+    const rect = {
+      x: this.x,
+      y: this.y,
+      width: Number(width),
+      height: Number(height),
+    };
+    const opts = options === undefined
+      ? resolve_transition({ window: this, to: rect, kind: "resize" })
+      : options;
+    const value = opts ?? {};
     raw.windowResize(
       this.id,
-      Number(width),
-      Number(height),
-      Number(opts.duration ?? 0),
-      easingJson(opts.easing)
+      rect.width,
+      rect.height,
+      Number(value.duration ?? 0),
+      easingJson(value.easing),
+      animation_extras(value)
     );
   }
-  setGeometry(x, y, width, height, opts = {}) {
+  setGeometry(x, y, width, height, options) {
+    const rect = {
+      x: Number(x),
+      y: Number(y),
+      width: Number(width),
+      height: Number(height),
+    };
+    const opts = options === undefined
+      ? resolve_transition({ window: this, to: rect, kind: "geometry" })
+      : options;
+    const value = opts ?? {};
     raw.windowSetGeometry(
       this.id,
-      Number(x),
-      Number(y),
-      Number(width),
-      Number(height),
-      Number(opts.duration ?? 0),
-      easingJson(opts.easing)
+      rect.x,
+      rect.y,
+      rect.width,
+      rect.height,
+      Number(value.duration ?? 0),
+      easingJson(value.easing),
+      animation_extras(value)
     );
   }
   setOpacity(value, opts = {}) {
@@ -145,7 +322,30 @@ class WindowHandle {
     raw.windowSetZIndex(this.id, Number(z));
   }
   setTags(tags) {
-    raw.windowSetTags(this.id, JSON.stringify([...tags]));
+    raw.windowSetTags(this.id, canonical_tags(tags));
+  }
+  addTag(tag) {
+    const wanted = canonical_tag(tag);
+    if (!wanted) return;
+    const tags = this.tags;
+    if (tags.includes(wanted)) return;
+    raw.windowSetTags(this.id, [...tags, wanted]);
+  }
+  removeTag(tag) {
+    const wanted = canonical_tag(tag);
+    if (!wanted) return;
+    const tags = this.tags;
+    if (!tags.includes(wanted) || tags.length <= 1) return;
+    raw.windowSetTags(
+      this.id,
+      tags.filter((item) => item !== wanted)
+    );
+  }
+  toggleTag(tag) {
+    const wanted = canonical_tag(tag);
+    if (!wanted) return;
+    if (this.tags.includes(wanted)) this.removeTag(wanted);
+    else this.addTag(wanted);
   }
   setFloating(flag) {
     raw.windowSetFloating(this.id, Boolean(flag));
@@ -199,8 +399,92 @@ class OutputHandle {
   }
 
   select(tags) {
-    raw.outputSelectTags(this.id, JSON.stringify([...tags]));
+    const next = canonical_tags(tags);
+    save_previous_tags(this, next);
+    raw.outputSelectTags(this.id, next);
   }
+  toggleTag(tag) {
+    const wanted = canonical_tag(tag);
+    if (!wanted) return;
+    const tags = this.tags;
+    if (tags.includes(wanted)) {
+      if (tags.length <= 1) return;
+      this.select(tags.filter((item) => item !== wanted));
+      return;
+    }
+    this.select([...tags, wanted]);
+  }
+  selectPrevious() {
+    const previous = previousTags.get(this.id);
+    if (!previous || previous.length === 0) return;
+    this.select(previous);
+  }
+  selectNamespace(namespace, index) {
+    const ns = String(namespace ?? "");
+    const indexes = lastIndexes.get(this.id);
+    let target = Number(index);
+    if (!Number.isFinite(target)) {
+      const recorded = indexes?.get(ns);
+      if (Number.isFinite(recorded)) target = recorded;
+    }
+    if (!Number.isFinite(target)) {
+      const active = tag_api.byNamespace(ns);
+      const lowest = active.length > 0 ? tag_parts(active[0]).index : 1;
+      target = lowest;
+    }
+    this.select([format_tag(ns, target)]);
+  }
+  nextIndex(step = 1) {
+    this.step_index(Number(step));
+  }
+  prevIndex(step = 1) {
+    this.step_index(-Number(step));
+  }
+  step_index(step) {
+    const primary = canonical_tag(this.tags[0] ?? ":1");
+    if (!primary || !Number.isFinite(step) || step === 0) return;
+    const parts = tag_parts(primary);
+    this.select([format_tag(parts.namespace, parts.index + step)]);
+  }
+  nextNamespace() {
+    this.step_namespace(1);
+  }
+  prevNamespace() {
+    this.step_namespace(-1);
+  }
+  step_namespace(step) {
+    const namespaces = tag_api.namespaces();
+    if (namespaces.length === 0) return;
+    const primary = tag_parts(this.tags[0] ?? ":1");
+    const current = namespaces.indexOf(primary?.namespace ?? "");
+    const next = ((current < 0 ? 0 : current) + step + namespaces.length)
+      % namespaces.length;
+    this.selectNamespace(namespaces[next]);
+  }
+  windows() {
+    const tags = this.tags;
+    return snapshot()
+      .windows.filter(
+        (window) =>
+          window.mapped && window.tags.some((tag) => tags.includes(tag))
+      )
+      .map(windowFrom);
+  }
+}
+
+function resolve_transition(context) {
+  for (let i = transitions.length - 1; i >= 0; i--) {
+    const entry = transitions[i];
+    try {
+      const result = entry.resolver(context);
+      if (result !== undefined && result !== null) return result;
+    } catch (error) {
+      raw.log(
+        `transition resolver failed: ${error && error.stack ? error.stack : error}`
+      );
+    }
+  }
+  return undefined;
 }
 
 const ura = {
@@ -242,11 +526,9 @@ const ura = {
       return found ? outputFrom(found) : null;
     },
   },
+  tag: tag_api,
   spawn(argv) {
     const list = Array.isArray(argv) ? argv : [argv];
-    // `raw.spawn` JSON-encodes its argument itself and expects an array, so
-    // passing pre-stringified JSON here used to turn every spawn into a
-    // no-op (the native side parsed a JSON string, not an array).
     raw.spawn(list.map(String));
   },
   notify(summary, body) {
@@ -400,13 +682,29 @@ function removeKeybind(id, sync = true) {
 
 function registerRule(scope, rule) {
   const id = nextRule++;
-  rules.set(id, { scope, rule });
+  const normalized = { ...rule };
+  if (Array.isArray(normalized.tags))
+    normalized.tags = canonical_tags(normalized.tags);
+  rules.set(id, { scope, rule: normalized });
   syncRules();
   return { dispose: () => removeRule(id) };
 }
 
 function removeRule(id) {
   if (rules.delete(id)) syncRules();
+}
+
+function registerTransition(scope, resolver) {
+  if (typeof resolver !== "function")
+    throw new TypeError("transition resolver must be a function");
+  const token = Symbol("transition");
+  transitions.push({ scope, token, resolver });
+  return {
+    dispose() {
+      const index = transitions.findIndex((item) => item.token === token);
+      if (index >= 0) transitions.splice(index, 1);
+    },
+  };
 }
 
 function addTimer(scope, ms, fn, repeat) {
@@ -496,6 +794,9 @@ function disposeScope(scopeId) {
   for (const [id, entry] of [...timers]) {
     if (entry.scope === scope) cancelTimer(id);
   }
+  for (let i = transitions.length - 1; i >= 0; i--) {
+    if (transitions[i].scope === scope) transitions.splice(i, 1);
+  }
 }
 
 function usePlugin(parentScope, plugin, options) {
@@ -528,6 +829,7 @@ function createExtensionApi(scopeId) {
   return {
     window: ura.window,
     output: ura.output,
+    tag: ura.tag,
     spawn: ura.spawn,
     notify: ura.notify,
     quit: ura.quit,
@@ -548,6 +850,9 @@ function createExtensionApi(scopeId) {
     },
     registerRule(rule) {
       return registerRule(scope, rule);
+    },
+    registerTransition(resolver) {
+      return registerTransition(scope, resolver);
     },
     timer: {
       after(ms, fn) {
@@ -579,6 +884,7 @@ globalThis.__ura_run_command = invokeCommand;
 
 export const window = ura.window;
 export const output = ura.output;
+export const tag = ura.tag;
 export const spawn = ura.spawn;
 export const notify = ura.notify;
 export const quit = ura.quit;

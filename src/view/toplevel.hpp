@@ -72,6 +72,11 @@ public:
   bool move(int x, int y, const AnimationOptions& options);
   bool resize(int width, int height);
   bool resize(int width, int height, const AnimationOptions& options);
+  void set_geometry_from(
+    const Rect<int>& from,
+    const Rect<int>& to,
+    const AnimationOptions& options
+  );
   void animate_opacity(float opacity, const AnimationOptions& options);
   void animate_open(
     const AnimationOptions& options,

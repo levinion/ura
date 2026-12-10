@@ -15,6 +15,8 @@
 #include <glaze/json/generic.hpp>
 
 #include "core/ipc.hpp"
+#include "core/process.hpp"
+#include "script/module_loader.hpp"
 
 namespace {
 
@@ -117,18 +119,258 @@ bool test_eval_cmd() {
   return run(status) == 0;
 }
 
-bool test_plugin_safety() {
-  auto home = temp_dir("home");
-  setenv("HOME", home.c_str(), 1);
-  auto packages = std::filesystem::path(home) / ".local/share/ura/packages";
-  std::error_code ec;
-  std::filesystem::create_directories(packages / "demo", ec);
+bool test_plugin_source() {
+  using ura::parse_plugin_source;
+  using ura::plugin_repo_name;
 
-  Invocation list;
-  list.command = PluginCmd { "list", "" };
-  Invocation remove;
-  remove.command = PluginCmd { "remove", "../escape" };
-  return run(list) == 0 && run(remove) != 0;
+  auto plain = parse_plugin_source("https://github.com/levinion/ura");
+  auto fragment =
+    parse_plugin_source("https://github.com/levinion/ura#dev:plugins/ura-layouts");
+  auto subdir_only =
+    parse_plugin_source("https://github.com/levinion/ura#:plugins/ura-layouts");
+  auto tree = parse_plugin_source(
+    "https://github.com/levinion/ura/tree/dev/plugins/ura-layouts"
+  );
+  auto tree_ref =
+    parse_plugin_source("https://github.com/levinion/ura/tree/dev");
+
+  if (!plain || plain->base_url != "https://github.com/levinion/ura"
+      || !plain->ref.empty() || !plain->subdir.empty())
+    return false;
+  if (
+    !fragment || fragment->base_url != "https://github.com/levinion/ura"
+    || fragment->ref != "dev" || fragment->subdir != "plugins/ura-layouts"
+  )
+    return false;
+  if (
+    !subdir_only || subdir_only->base_url != "https://github.com/levinion/ura"
+    || !subdir_only->ref.empty() || subdir_only->subdir != "plugins/ura-layouts"
+  )
+    return false;
+  if (
+    !tree || tree->base_url != "https://github.com/levinion/ura"
+    || tree->ref != "dev" || tree->subdir != "plugins/ura-layouts"
+  )
+    return false;
+  if (!tree_ref || tree_ref->ref != "dev" || !tree_ref->subdir.empty())
+    return false;
+
+  return plugin_repo_name("https://github.com/levinion/ura.git") == "ura"
+    && !parse_plugin_source("--evil")
+    && !parse_plugin_source("https://github.com/levinion/ura#-ref")
+    && !parse_plugin_source("https://github.com/levinion/ura#dev:../etc")
+    && !parse_plugin_source("https://github.com/levinion/ura#dev:/etc");
+}
+
+void write_text_file(const std::filesystem::path& path, std::string_view text) {
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file << text;
+}
+
+std::filesystem::path
+make_plugin(std::filesystem::path dir, std::string_view name) {
+  write_text_file(
+    dir / "package.json",
+    std::string("{\"name\":\"") + std::string(name)
+      + "\",\"ura\":{\"extensions\":[\"index.js\"]}}"
+  );
+  write_text_file(dir / "index.js", "export default function () {}\n");
+  write_text_file(dir / "index.d.ts", "declare const value: number;\n");
+  return dir;
+}
+
+bool test_plugins_json() {
+  auto home = temp_dir("plugins-home");
+  auto data = temp_dir("plugins-data");
+  auto config = temp_dir("plugins-config");
+  setenv("HOME", home.c_str(), 1);
+  setenv("XDG_DATA_HOME", data.c_str(), 1);
+  setenv("XDG_CONFIG_HOME", config.c_str(), 1);
+
+  auto config_dir = std::filesystem::path(config) / "ura";
+  auto packages = std::filesystem::path(data) / "ura" / "packages";
+  auto repo = packages / "repos" / "ura";
+  make_plugin(repo / "plugins" / "ura-layouts", "ura/layouts");
+  make_plugin(repo / "plugins" / "ura-animations", "ura/animations");
+  make_plugin(repo / "plugins" / "ura-extra", "ura/extra");
+
+  std::vector<std::string> sources {
+    "https://github.com/levinion/ura#dev:plugins/ura-layouts",
+    "https://github.com/levinion/ura#dev:plugins/ura-animations",
+  };
+  if (!ura::write_plugin_sources(config_dir, sources))
+    return false;
+
+  Invocation install;
+  install.command = PluginCmd { "install", "" };
+  if (run(install) != 0)
+    return false;
+
+  auto declared = ura::load_declared_plugins(config_dir, packages);
+  if (declared.size() != 2)
+    return false;
+
+  const std::vector<std::string> system { "/usr/share/ura/packages" };
+  auto layouts = ura::resolve_package("ura/layouts", config_dir, packages, system);
+  if (layouts.find("/repos/ura/plugins/ura-layouts/") == std::string::npos)
+    return false;
+  auto extra = ura::resolve_package("ura/extra", config_dir, packages, system);
+  if (!extra.empty())
+    return false;
+
+  Invocation types;
+  types.command = TypesCmd {};
+  if (run(types) != 0)
+    return false;
+  auto jsconfig = read_text(config_dir / "jsconfig.json");
+  if (
+    jsconfig.find("\"ura/layouts\"") == std::string::npos
+    || jsconfig.find("\"ura/animations\"") == std::string::npos
+    || jsconfig.find("ura-extra") != std::string::npos
+  )
+    return false;
+
+  Invocation remove_layouts;
+  remove_layouts.command = PluginCmd { "remove", "ura/layouts" };
+  if (run(remove_layouts) != 0)
+    return false;
+  std::error_code ec;
+  if (ura::read_plugin_sources(config_dir).size() != 1)
+    return false;
+  if (!std::filesystem::is_directory(repo, ec))
+    return false;
+  if (!ura::resolve_package("ura/layouts", config_dir, packages, system).empty())
+    return false;
+
+  Invocation remove_animations;
+  remove_animations.command = PluginCmd { "remove", "ura/animations" };
+  if (run(remove_animations) != 0)
+    return false;
+  return ura::read_plugin_sources(config_dir).empty()
+    && !std::filesystem::exists(repo);
+}
+
+bool test_plugin_install_source() {
+  auto home = temp_dir("install-home");
+  auto data = temp_dir("install-data");
+  auto config = temp_dir("install-config");
+  setenv("HOME", home.c_str(), 1);
+  setenv("XDG_DATA_HOME", data.c_str(), 1);
+  setenv("XDG_CONFIG_HOME", config.c_str(), 1);
+
+  auto config_dir = std::filesystem::path(config) / "ura";
+  auto packages = std::filesystem::path(data) / "ura" / "packages";
+  auto repo = packages / "repos" / "ura";
+  make_plugin(repo / "plugins" / "ura-layouts", "ura/layouts");
+
+  auto source = "https://github.com/levinion/ura#dev:plugins/ura-layouts";
+  Invocation install;
+  install.command = PluginCmd { "install", source };
+  if (run(install) != 0)
+    return false;
+
+  auto sources = ura::read_plugin_sources(config_dir);
+  if (sources.size() != 1 || sources.front() != source)
+    return false;
+
+  // Installing the same source again must not duplicate the declaration.
+  if (run(install) != 0)
+    return false;
+  if (ura::read_plugin_sources(config_dir).size() != 1)
+    return false;
+
+  Invocation invalid;
+  invalid.command = PluginCmd { "install", "https://example.com/x#dev:../etc" };
+  return run(invalid) != 0;
+}
+
+bool test_plugin_upgrade() {
+  if (ura::spawn_process_sync({ "git", "--version" }) != 0)
+    return true; // git is unavailable in this environment
+
+  auto home = temp_dir("upgrade-home");
+  auto data = temp_dir("upgrade-data");
+  auto config = temp_dir("upgrade-config");
+  setenv("HOME", home.c_str(), 1);
+  setenv("XDG_DATA_HOME", data.c_str(), 1);
+  setenv("XDG_CONFIG_HOME", config.c_str(), 1);
+
+  auto config_dir = std::filesystem::path(config) / "ura";
+  auto packages = std::filesystem::path(data) / "ura" / "packages";
+  auto repo = packages / "repos" / "ura";
+  make_plugin(repo / "plugins" / "ura-layouts", "ura/layouts");
+  make_plugin(repo / "plugins" / "ura-animations", "ura/animations");
+
+  auto git = [&](std::initializer_list<std::string> args) {
+    std::vector<std::string> command { "git" };
+    command.insert(command.end(), args.begin(), args.end());
+    return ura::spawn_process_sync(command);
+  };
+  if (
+    git({ "init", "-q", "-b", "master", repo.string() }) != 0
+    || git({ "-C", repo.string(), "-c", "user.email=test@example.com",
+             "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m",
+             "init" }) != 0
+    || git({ "-C", repo.string(), "remote", "add", "origin", repo.string() })
+      != 0
+    || git({ "-C", repo.string(), "fetch", "-q", "origin" }) != 0
+    || git({ "-C", repo.string(), "branch", "-q",
+             "--set-upstream-to=origin/master", "master" }) != 0
+  )
+    return false;
+
+  std::vector<std::string> sources {
+    "https://github.com/levinion/ura#dev:plugins/ura-layouts",
+    "https://github.com/levinion/ura#dev:plugins/ura-animations",
+  };
+  if (!ura::write_plugin_sources(config_dir, sources))
+    return false;
+
+  Invocation upgrade;
+  upgrade.command = PluginCmd { "upgrade", "" };
+  if (run(upgrade) != 0)
+    return false;
+
+  Invocation unknown;
+  unknown.command = PluginCmd { "upgrade", "missing" };
+  return run(unknown) != 0;
+}
+
+bool test_help() {
+  Invocation help;
+  help.command = HelpCmd { "plugin" };
+  if (run(help) != 0)
+    return false;
+  Invocation unknown;
+  unknown.command = HelpCmd { "missing" };
+  if (run(unknown) == 0)
+    return false;
+
+  char a0[] = "ura";
+  char a1[] = "plugin";
+  char a2[] = "--help";
+  char* argv[] = { a0, a1, a2 };
+  auto invocation = parse(3, argv);
+  if (!invocation.help || invocation.help_subcommand != "plugin")
+    return false;
+  if (
+    subcommand_help_text("plugin").find("upgrade") == std::string_view::npos
+    || subcommand_help_text("cmd").find("--json") == std::string_view::npos
+  )
+    return false;
+
+  char b0[] = "ura";
+  char b1[] = "help";
+  char b2[] = "cmd";
+  char* help_argv[] = { b0, b1, b2 };
+  auto parsed_help = parse(3, help_argv);
+  if (!parsed_help.command)
+    return false;
+  auto* help_command = std::get_if<HelpCmd>(&*parsed_help.command);
+  return help_command && help_command->subcommand == "cmd"
+    && run(parsed_help) == 0;
 }
 
 bool test_completions_and_init() {
@@ -159,50 +401,11 @@ bool test_completions_and_init() {
   auto jsconfig = read_text(dir / "jsconfig.json");
   return std::filesystem::exists(dir / "init.js")
     && std::filesystem::exists(dir / "ura.d.ts")
-    && jsconfig.find("\"ura/layouts\"") != std::string::npos
-    && jsconfig.find("\"ura/animations\"") != std::string::npos;
-}
-
-bool test_jsconfig_packages() {
-  auto home = temp_dir("jsconfig-home");
-  auto data = temp_dir("jsconfig-data");
-  auto config = temp_dir("jsconfig-config");
-  setenv("HOME", home.c_str(), 1);
-  setenv("XDG_DATA_HOME", data.c_str(), 1);
-  setenv("XDG_CONFIG_HOME", config.c_str(), 1);
-
-  auto package = std::filesystem::path(data) / "ura" / "packages" / "demo";
-  std::error_code ec;
-  std::filesystem::create_directories(package, ec);
-  std::filesystem::create_directories(
-    std::filesystem::path(config) / "ura",
-    ec
-  );
-
-  Invocation types;
-  types.command = TypesCmd {};
-  if (run(types) != 0)
-    return false;
-
-  auto jsconfig_path = std::filesystem::path(config) / "ura" / "jsconfig.json";
-  auto jsconfig = read_text(jsconfig_path);
-  if (
-    jsconfig.find("\"ura\"") == std::string::npos
-    || jsconfig.find("\"ura/layouts\"") == std::string::npos
-    || jsconfig.find("\"ura/animations\"") == std::string::npos
-    || jsconfig.find("\"demo\"") == std::string::npos
-    || jsconfig.find(package.string()) == std::string::npos
-  )
-    return false;
-
-  Invocation remove;
-  remove.command = PluginCmd { "remove", "demo" };
-  if (run(remove) != 0)
-    return false;
-  jsconfig = read_text(jsconfig_path);
-  return jsconfig.find("\"demo\"") == std::string::npos
-    && jsconfig.find("\"ura/layouts\"") != std::string::npos
-    && jsconfig.find("\"ura/animations\"") != std::string::npos;
+    && jsconfig.find("\"ura\"") != std::string::npos
+    && jsconfig.find("ura/layouts") == std::string::npos
+    && zsh.find("upgrade") != std::string_view::npos
+    && bash.find("upgrade") != std::string_view::npos
+    && fish.find("upgrade") != std::string_view::npos;
 }
 
 bool test_errors() {
@@ -230,12 +433,18 @@ int main(int argc, char** argv) {
     passed = test_types();
   else if (name == "eval-cmd")
     passed = test_eval_cmd();
-  else if (name == "plugin-safety")
-    passed = test_plugin_safety();
+  else if (name == "plugin-source")
+    passed = test_plugin_source();
+  else if (name == "plugins-json")
+    passed = test_plugins_json();
+  else if (name == "plugin-install")
+    passed = test_plugin_install_source();
+  else if (name == "plugin-upgrade")
+    passed = test_plugin_upgrade();
+  else if (name == "help")
+    passed = test_help();
   else if (name == "completions-init")
     passed = test_completions_and_init();
-  else if (name == "jsconfig-packages")
-    passed = test_jsconfig_packages();
   else if (name == "errors")
     passed = test_errors();
   else {

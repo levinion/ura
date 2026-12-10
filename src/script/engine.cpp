@@ -53,6 +53,44 @@ namespace {
     return source.find("export ") != std::string_view::npos;
   }
 
+  void collect_package_extensions(
+    const std::filesystem::path& package_dir,
+    std::vector<std::string>& found
+  ) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(package_dir, ec))
+      return;
+    std::string source;
+    if (!read_file((package_dir / "package.json").string(), source))
+      return;
+    Json value;
+    if (glz::read_json(value, source) || !value.is_object())
+      return;
+    auto* object = value.get_if<Json::object_t>();
+    if (!object)
+      return;
+    auto ura = object->find("ura");
+    if (ura == object->end() || !ura->second.is_object())
+      return;
+    auto* ura_object = ura->second.get_if<Json::object_t>();
+    if (!ura_object)
+      return;
+    auto extensions = ura_object->find("extensions");
+    if (extensions == ura_object->end() || !extensions->second.is_array())
+      return;
+    auto root = normalize_path(package_dir);
+    for (auto& entry : extensions->second.get<Json::array_t>()) {
+      if (!entry.is_string())
+        continue;
+      std::filesystem::path path = package_dir / entry.get<std::string>();
+      auto normalized = normalize_path(path);
+      if (normalized != root && normalized.rfind(root + "/", 0) != 0)
+        continue;
+      if (std::filesystem::is_regular_file(path, ec))
+        found.push_back(std::move(normalized));
+    }
+  }
+
   std::filesystem::path default_package_dir(std::string_view suffix) {
     if (const auto* data = std::getenv("XDG_DATA_HOME"); data && *data)
       return std::filesystem::path(data) / "ura" / suffix;
@@ -594,6 +632,51 @@ struct ScriptEngine::Impl {
     return samples;
   }
 
+  static std::optional<Rect<int>> rect_arg(const Json& value) {
+    auto* object = value.get_if<Json::object_t>();
+    if (!object)
+      return std::nullopt;
+    auto number = [&](std::string_view key) -> std::optional<int> {
+      auto it = object->find(key);
+      if (it == object->end())
+        return std::nullopt;
+      auto number = finite_number(it->second);
+      if (!number)
+        return std::nullopt;
+      return static_cast<int>(std::lround(*number));
+    };
+    auto x = number("x");
+    auto y = number("y");
+    auto width = number("width");
+    auto height = number("height");
+    if (!x || !y || !width || !height)
+      return std::nullopt;
+    return Rect<int> { *x, *y, *width, *height };
+  }
+
+  template<typename T>
+  static void
+  animation_fields_arg(JSContext* ctx, JSValueConst value, T& command) {
+    Json parsed;
+    if (!JS_IsString(value) || glz::read_json(parsed, js_string(ctx, value)))
+      return;
+    auto* object = parsed.get_if<Json::object_t>();
+    if (!object)
+      return;
+    auto member = [&](std::string_view key) -> const Json* {
+      auto it = object->find(key);
+      return it == object->end() ? nullptr : &it->second;
+    };
+    if (auto* from = member("from"))
+      command.from = rect_arg(*from);
+    if (auto* from_opacity = member("from_opacity"))
+      command.from_opacity = finite_number(*from_opacity);
+    if (auto* opacity = member("opacity"))
+      command.opacity = finite_number(*opacity);
+    if (auto* rotation = member("rotation"))
+      command.rotation = finite_number(*rotation);
+  }
+
   static JSValue
   raw_window_close(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1)
@@ -620,6 +703,8 @@ struct ScriptEngine::Impl {
     command.y = static_cast<int>(arg_double(ctx, argv[2]));
     command.duration = arg_double(ctx, argv[3]);
     command.easing = easing_arg(ctx, argv[4]);
+    if (argc >= 6)
+      animation_fields_arg(ctx, argv[5], command);
     push_command(self(ctx), std::move(command));
     return JS_UNDEFINED;
   }
@@ -638,6 +723,8 @@ struct ScriptEngine::Impl {
     command.height = static_cast<int>(arg_double(ctx, argv[2]));
     command.duration = arg_double(ctx, argv[3]);
     command.easing = easing_arg(ctx, argv[4]);
+    if (argc >= 6)
+      animation_fields_arg(ctx, argv[5], command);
     push_command(self(ctx), std::move(command));
     return JS_UNDEFINED;
   }
@@ -675,6 +762,8 @@ struct ScriptEngine::Impl {
     command.height = static_cast<int>(arg_double(ctx, argv[4]));
     command.duration = arg_double(ctx, argv[5]);
     command.easing = easing_arg(ctx, argv[6]);
+    if (argc >= 8)
+      animation_fields_arg(ctx, argv[7], command);
     push_command(self(ctx), std::move(command));
     return JS_UNDEFINED;
   }
@@ -1377,7 +1466,7 @@ struct ScriptEngine::Impl {
   ) {
     auto* impl = static_cast<Impl*>(opaque);
     std::string name = module_name ? module_name : "";
-    if (name == "ura" || name == "ura/animations" || name == "ura/layouts")
+    if (name == "ura")
       return js_strdup(ctx, name.c_str());
 
     std::string resolved;
@@ -1392,7 +1481,12 @@ struct ScriptEngine::Impl {
         path += ".js";
       resolved = normalize_path(path);
     } else {
-      resolved = resolve_package(name, impl->options.package_dirs);
+      resolved = resolve_package(
+        name,
+        impl->options.config_dir,
+        impl->options.packages_dir,
+        impl->options.package_dirs
+      );
       if (resolved.empty()) {
         std::error_code ec;
         auto path = std::filesystem::path(name);
@@ -1416,12 +1510,6 @@ struct ScriptEngine::Impl {
     if (name == "ura") {
       source = std::string(script::builtin_runtime_js());
       filename = "ura";
-    } else if (name == "ura/animations") {
-      source = std::string(script::builtin_animations_js());
-      filename = "ura/animations";
-    } else if (name == "ura/layouts") {
-      source = std::string(script::builtin_layouts_js());
-      filename = "ura/layouts";
     } else if (!read_file(name, source)) {
       JS_ThrowReferenceError(ctx, "could not load module '%s'", name.c_str());
       return nullptr;
@@ -1522,49 +1610,32 @@ ScriptEngine::discover_extensions(const std::vector<std::string>& dirs) {
 
   for (const auto& root : roots) {
     std::error_code ec;
-    std::filesystem::path root_path(root);
-    auto extensions_dir = root_path / "extensions";
-    if (std::filesystem::is_directory(extensions_dir, ec)) {
-      for (const auto& entry :
-           std::filesystem::directory_iterator(extensions_dir, ec)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".js")
-          found.push_back(normalize_path(entry.path()));
-      }
-    }
-
-    auto packages_dir = root_path / "packages";
-    if (!std::filesystem::is_directory(packages_dir, ec))
+    auto extensions_dir = std::filesystem::path(root) / "extensions";
+    if (!std::filesystem::is_directory(extensions_dir, ec))
       continue;
-    for (const auto& package_entry :
-         std::filesystem::directory_iterator(packages_dir, ec)) {
-      if (!package_entry.is_directory())
-        continue;
-      auto package_json = package_entry.path() / "package.json";
-      std::string source;
-      if (!read_file(package_json.string(), source))
-        continue;
-      Json value;
-      if (glz::read_json(value, source) || !value.is_object())
-        continue;
-      auto* object = value.get_if<Json::object_t>();
-      if (!object)
-        continue;
-      auto ura = object->find("ura");
-      if (ura == object->end() || !ura->second.is_object())
-        continue;
-      auto* ura_object = ura->second.get_if<Json::object_t>();
-      if (!ura_object)
-        continue;
-      auto extensions = ura_object->find("extensions");
-      if (extensions == ura_object->end() || !extensions->second.is_array())
-        continue;
-      for (auto& entry : extensions->second.get<Json::array_t>()) {
-        if (!entry.is_string())
-          continue;
-        auto path = package_entry.path() / entry.get<std::string>();
-        if (std::filesystem::is_regular_file(path, ec))
-          found.push_back(normalize_path(path));
-      }
+    for (const auto& entry :
+         std::filesystem::directory_iterator(extensions_dir, ec)) {
+      if (entry.is_regular_file() && entry.path().extension() == ".js")
+        found.push_back(normalize_path(entry.path()));
+    }
+  }
+
+  // Declared plugins contribute auto-loaded extensions. Only the plugins
+  // listed in plugins.json are scanned: sibling subdirectories of the same
+  // repository stay private until they are declared.
+  for (const auto& plugin : load_declared_plugins(
+         this->impl_->options.config_dir,
+         this->impl_->options.packages_dir
+       ))
+    collect_package_extensions(plugin.target_dir, found);
+
+  for (const auto& root : this->impl_->options.system_package_dirs) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec))
+      continue;
+    for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+      if (entry.is_directory())
+        collect_package_extensions(entry.path(), found);
     }
   }
 

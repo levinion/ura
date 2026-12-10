@@ -27,7 +27,8 @@ _ura() {
       case "${words[1]}" in
         cmd) _values 'compositor command' ping methods windows focused close focus outputs quit ;;
         script) _values 'script action' status cancel reload ;;
-        plugin) _values 'plugin action' list install update remove ;;
+        plugin) _values 'plugin action' list install upgrade remove ;;
+        help) _values 'subcommand' eval cmd watch script reload types init status plugin completions help ;;
         completions) _values 'shell' zsh bash fish ;;
       esac
       ;;

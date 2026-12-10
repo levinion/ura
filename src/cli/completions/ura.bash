@@ -9,7 +9,8 @@ _ura_complete() {
   case "${COMP_WORDS[1]}" in
     cmd) COMPREPLY=($(compgen -W "ping methods windows focused close focus outputs quit --json" -- "$cur")) ;;
     script) COMPREPLY=($(compgen -W "status cancel reload" -- "$cur")) ;;
-    plugin) COMPREPLY=($(compgen -W "list install update remove" -- "$cur")) ;;
+    plugin) COMPREPLY=($(compgen -W "list install upgrade remove" -- "$cur")) ;;
+    help) COMPREPLY=($(compgen -W "eval cmd watch script reload types init status plugin completions help" -- "$cur")) ;;
     completions) COMPREPLY=($(compgen -W "zsh bash fish" -- "$cur")) ;;
   esac
 }

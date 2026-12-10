@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <filesystem>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -14,8 +15,11 @@
 namespace ura {
 
 struct ScriptOptions {
+  std::filesystem::path config_dir;
+  std::filesystem::path packages_dir;
   std::vector<std::string> package_dirs;
   std::vector<std::string> extension_dirs;
+  std::vector<std::string> system_package_dirs;
   std::chrono::milliseconds eval_timeout { 2000 };
   std::chrono::milliseconds event_timeout { 200 };
 };

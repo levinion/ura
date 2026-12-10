@@ -31,7 +31,9 @@ using ura::WindowClose;
 using ura::WindowFocus;
 using ura::WindowSetGeometry;
 using ura::WindowSetOpacity;
+using ura::WindowSetTags;
 using ura::WindowSetZIndex;
+using ura::OutputSelectTags;
 using ura::WindowSnapshot;
 using ura::WorldSnapshot;
 
@@ -709,252 +711,6 @@ bool test_module_errors() {
   return status.error().message.find("ext-boom") != std::string::npos;
 }
 
-bool test_builtin_animations() {
-  ScriptEngine engine;
-  auto snapshot = std::make_shared<WorldSnapshot>();
-  snapshot->windows = { WindowSnapshot {
-    .id = 7,
-    .app_id = "app",
-    .title = "animated",
-    .output = 1,
-    .width = 200,
-    .height = 100,
-    .mapped = true,
-    .opacity = 1.0,
-    .tags = { "1" },
-  } };
-  snapshot->focused_window_id = 7;
-  snapshot->focused_output_id = 1;
-  engine.update_snapshot(snapshot);
-
-  if (!expect(
-        engine,
-        R"JS(import ura from 'ura';
-import animations, { easings } from 'ura/animations';
-const spring = easings.spring();
-globalThis.__easing_check = [
-  easings.easeOutCubic.join(","),
-  spring(0).toFixed(6),
-  spring(1).toFixed(6),
-].join("|");
-globalThis.__animation_api = ura.use(animations, {
-  duration: 80,
-  easing: easings.easeOutCubic,
-});
-globalThis.__ura_eval_result = 'ok';)JS",
-        "ok"
-      ))
-    return false;
-  if (!expect(
-        engine,
-        "globalThis.__easing_check",
-        "0.33,1,0.68,1|0.000000|1.000000"
-      ))
-    return false;
-
-  engine.drain_commands();
-  engine.emit_event("window.map", glz::generic { { "id", 7 } });
-  if (!engine.wait_until_idle(1000ms))
-    return false;
-  auto commands = drain_commands(engine);
-  if (!commands || commands->size() != 2)
-    return false;
-  auto* hide = std::get_if<WindowSetOpacity>(&(*commands)[0]);
-  auto* show = std::get_if<WindowSetOpacity>(&(*commands)[1]);
-  if (
-    !hide || hide->id != 7 || hide->opacity != 0.0 || !show || show->id != 7
-    || show->opacity != 1.0 || show->duration != 80
-  )
-    return false;
-  auto* easing = std::get_if<std::array<float, 4>>(&show->easing);
-  if (!easing || (*easing)[0] != 0.33f || (*easing)[3] != 1.0f)
-    return false;
-
-  engine.drain_commands();
-  engine.emit_event("window.map", glz::generic { { "id", 7 } });
-  if (!engine.wait_until_idle(1000ms))
-    return false;
-  if (!engine.drain_commands().empty())
-    return false;
-
-  snapshot->windows[0].mapped = true;
-  snapshot->windows[0].opacity = 1.0;
-  engine.update_snapshot(snapshot);
-  engine.drain_commands();
-  engine.emit_event("window.pre_unmap", glz::generic { { "id", 7 } });
-  if (!engine.wait_until_idle(1000ms))
-    return false;
-  commands = drain_commands(engine);
-  if (!commands || commands->size() != 1)
-    return false;
-  hide = std::get_if<WindowSetOpacity>(&commands->front());
-  return hide && hide->id == 7 && hide->opacity == 0.0 && hide->duration == 80;
-}
-
-bool test_builtin_layouts() {
-  ScriptEngine engine;
-  auto snapshot = std::make_shared<WorldSnapshot>();
-  snapshot->outputs = { OutputSnapshot {
-    .id = 1,
-    .name = "test-output",
-    .width = 1000,
-    .height = 600,
-    .usable_width = 1000,
-    .usable_height = 600,
-    .scale = 1.0,
-    .focused = true,
-    .tags = { "1" },
-  } };
-  snapshot->windows = {
-    WindowSnapshot {
-      .id = 7,
-      .app_id = "left",
-      .title = "left",
-      .output = 1,
-      .x = 10,
-      .y = 10,
-      .width = 485,
-      .height = 580,
-      .mapped = true,
-      .tags = { "1" },
-    },
-    WindowSnapshot {
-      .id = 8,
-      .app_id = "right",
-      .title = "right",
-      .output = 1,
-      .x = 505,
-      .y = 10,
-      .width = 485,
-      .height = 580,
-      .mapped = true,
-      .tags = { "1" },
-    },
-  };
-  snapshot->focused_window_id = 7;
-  snapshot->focused_output_id = 1;
-  engine.update_snapshot(snapshot);
-
-  if (!expect(
-        engine,
-        R"JS(import ura from 'ura';
-import tiling, { monocle, floating } from 'ura/layouts';
-globalThis.__layout_exports = [
-  typeof tiling,
-  typeof monocle,
-  typeof floating,
-].join(",");
-globalThis.__layout_api = ura.use(tiling, {
-  inner: 10,
-  outer: 10,
-  animation: { duration: 0 },
-});
-globalThis.__ura_eval_result = 'ok';)JS",
-        "ok"
-      ))
-    return false;
-  if (!expect(
-        engine,
-        "globalThis.__layout_exports",
-        "function,function,function"
-      ))
-    return false;
-
-  auto commands = drain_commands(engine);
-  if (!commands || commands->size() != 2)
-    return false;
-  auto* left = std::get_if<WindowSetGeometry>(&(*commands)[0]);
-  auto* right = std::get_if<WindowSetGeometry>(&(*commands)[1]);
-  if (
-    !left || left->id != 7 || left->x != 10 || left->y != 10
-    || left->width != 485 || left->height != 580 || !right || right->id != 8
-    || right->x != 505 || right->y != 10 || right->width != 485
-    || right->height != 580
-  )
-    return false;
-
-  run_command(engine, "layout.expand", glz::generic { { "ratio", 0.1 } });
-  commands = drain_commands(engine);
-  if (!commands || commands->size() != 2)
-    return false;
-  left = std::get_if<WindowSetGeometry>(&(*commands)[0]);
-  right = std::get_if<WindowSetGeometry>(&(*commands)[1]);
-  if (
-    !left || left->width != 508 || !right || right->width != 462
-    || right->x != 528
-  )
-    return false;
-
-  run_command(engine, "layout.shrink", glz::generic { { "ratio", 0.1 } });
-  commands = drain_commands(engine);
-  if (!commands || commands->size() != 2)
-    return false;
-  left = std::get_if<WindowSetGeometry>(&(*commands)[0]);
-  right = std::get_if<WindowSetGeometry>(&(*commands)[1]);
-  if (!left || left->width != 485 || !right || right->width != 485)
-    return false;
-
-  run_command(engine, "layout.toggle-monocle");
-  commands = drain_commands(engine);
-  if (!commands || commands->size() != 2)
-    return false;
-  auto* raised = std::get_if<WindowSetZIndex>(&(*commands)[0]);
-  auto* full = std::get_if<WindowSetGeometry>(&(*commands)[1]);
-  if (
-    !raised || raised->id != 7 || raised->z_index != 1 || !full || full->id != 7
-    || full->x != 0 || full->y != 0 || full->width != 1000
-    || full->height != 600
-  )
-    return false;
-
-  run_command(engine, "layout.toggle-monocle");
-  commands = drain_commands(engine);
-  if (!commands || commands->size() != 3)
-    return false;
-  raised = std::get_if<WindowSetZIndex>(&(*commands)[0]);
-  left = std::get_if<WindowSetGeometry>(&(*commands)[1]);
-  right = std::get_if<WindowSetGeometry>(&(*commands)[2]);
-  if (
-    !raised || raised->z_index != 0 || !left || left->width != 485 || !right
-    || right->width != 485
-  )
-    return false;
-
-  if (!expect(
-        engine,
-        R"JS(import ura from 'ura';
-ura.runCommand("layout.focus-right");
-globalThis.__ura_eval_result = 'focused';)JS",
-        "focused"
-      ))
-    return false;
-  commands = drain_commands(engine);
-  if (!commands || commands->size() != 1)
-    return false;
-  auto* focus = std::get_if<WindowFocus>(&commands->front());
-  if (!focus || focus->id != 8)
-    return false;
-
-  if (!expect(
-        engine,
-        R"JS(import ura from 'ura';
-globalThis.__layout_api.dispose();
-globalThis.__ura_eval_result = 'disposed';)JS",
-        "disposed"
-      ))
-    return false;
-  auto status = engine.status();
-  for (const auto& name : status.commands)
-    if (name.starts_with("layout."))
-      return false;
-
-  engine.drain_commands();
-  engine.emit_event("window.map", glz::generic { { "id", 7 } });
-  if (!engine.wait_until_idle(1000ms))
-    return false;
-  return engine.drain_commands().empty();
-}
-
 bool test_init_script() {
   auto path = std::filesystem::temp_directory_path()
     / ("ura-init-script-" + std::to_string(getpid()) + ".js");
@@ -965,13 +721,7 @@ bool test_init_script() {
   if (!status)
     return false;
   auto info = engine.status();
-  return info.active_extensions == 1
-    && std::find(
-         info.commands.begin(),
-         info.commands.end(),
-         "layout.toggle-monocle"
-       )
-    != info.commands.end();
+  return info.active_extensions == 1 && info.last_error.empty();
 }
 
 bool test_types() {
@@ -985,12 +735,378 @@ bool test_types() {
     && types.find("setZIndex") != std::string_view::npos
     && types.find("reload(): void") != std::string_view::npos
     && types.find("use<Options = undefined>") != std::string_view::npos
-    && types.find("declare module \"ura/layouts\"") != std::string_view::npos
-    && types.find("declare module \"ura/animations\"")
-    != std::string_view::npos;
+    && types.find("interface TagApi") != std::string_view::npos
+    && types.find("registerTransition") != std::string_view::npos
+    && types.find("declare module \"ura/layouts\"") == std::string_view::npos;
 }
 
 } // namespace
+
+std::shared_ptr<WorldSnapshot> tag_snapshot() {
+  auto snapshot = std::make_shared<WorldSnapshot>();
+  snapshot->outputs = { OutputSnapshot {
+    .id = 1,
+    .name = "OUT-1",
+    .width = 1000,
+    .height = 600,
+    .usable_width = 1000,
+    .usable_height = 600,
+    .scale = 1.0,
+    .focused = true,
+    .tags = { ":1" },
+  } };
+  snapshot->windows = {
+    WindowSnapshot {
+      .id = 7,
+      .app_id = "one",
+      .title = "one",
+      .output = 1,
+      .width = 100,
+      .height = 100,
+      .mapped = true,
+      .tags = { ":1" },
+    },
+    WindowSnapshot {
+      .id = 9,
+      .app_id = "two",
+      .title = "two",
+      .output = 1,
+      .width = 100,
+      .height = 100,
+      .mapped = true,
+      .tags = { "web:1", "web:2" },
+    },
+  };
+  snapshot->focused_window_id = 7;
+  snapshot->focused_output_id = 1;
+  return snapshot;
+}
+
+bool test_tag_api() {
+  ScriptEngine engine;
+  engine.update_snapshot(tag_snapshot());
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const parsed = [ura.tag.parse("1"), ura.tag.parse("web"), ura.tag.parse("web:2")];
+globalThis.__ura_eval_result = JSON.stringify({
+  names: parsed.map((tag) => tag && tag.name),
+  namespaces: parsed.map((tag) => tag && tag.namespace),
+  empty: ura.tag.parse(""),
+  formatted: [ura.tag.format("", 1), ura.tag.format("web", 2), ura.tag.format("web", 0)],
+  all: ura.tag.all(),
+  spaces: ura.tag.namespaces(),
+  web: ura.tag.byNamespace("web"),
+  windows: ura.tag.windows("web:2").map((win) => win.id),
+});
+)JS",
+        R"({"names":[":1","web:1","web:2"],"namespaces":["","web","web"],"empty":null,"formatted":[":1","web:2","web:1"],"all":[":1","web:1","web:2"],"spaces":["","web"],"web":["web:1","web:2"],"windows":[9]})"
+      ))
+    return false;
+  return true;
+}
+
+bool test_tag_marks() {
+  ScriptEngine engine;
+  engine.update_snapshot(tag_snapshot());
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const win = ura.window.get(7);
+win.removeTag("1");
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  if (drain_commands(engine, 100))
+    return false;
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const win = ura.window.get(7);
+win.addTag("2");
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto added = drain_commands(engine);
+  if (!added || added->size() != 1)
+    return false;
+  auto* add = std::get_if<WindowSetTags>(&added->front());
+  if (!add || add->tags != std::vector<std::string> { ":1", ":2" })
+    return false;
+
+  auto toggled_snapshot = tag_snapshot();
+  toggled_snapshot->windows[0].tags = { ":1", ":2" };
+  engine.update_snapshot(toggled_snapshot);
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const win = ura.window.get(7);
+win.toggleTag("1");
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto removed = drain_commands(engine);
+  if (!removed || removed->empty())
+    return false;
+  auto* remove = std::get_if<WindowSetTags>(&removed->front());
+  return remove && remove->tags == std::vector<std::string> { ":2" };
+}
+
+std::shared_ptr<WorldSnapshot>
+tags_snapshot(std::vector<std::string> output_tags) {
+  auto snapshot = tag_snapshot();
+  snapshot->outputs[0].tags = std::move(output_tags);
+  return snapshot;
+}
+
+bool test_output_tags() {
+  ScriptEngine engine;
+
+  engine.update_snapshot(tags_snapshot({ ":1" }));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const output = ura.output.get(1);
+output.toggleTag("web:1");
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto toggled = drain_commands(engine);
+  if (!toggled || toggled->size() != 1)
+    return false;
+  auto* select = std::get_if<OutputSelectTags>(&toggled->front());
+  if (!select || select->tags != std::vector<std::string> { ":1", "web:1" })
+    return false;
+
+  engine.update_snapshot(tags_snapshot({ ":1", "web:1" }));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const output = ura.output.get(1);
+output.selectPrevious();
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto previous = drain_commands(engine);
+  if (!previous || previous->size() != 1)
+    return false;
+  auto* back = std::get_if<OutputSelectTags>(&previous->front());
+  if (!back || back->tags != std::vector<std::string> { ":1" })
+    return false;
+
+  engine.update_snapshot(tags_snapshot({ "web:1" }));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.output.get(1).nextIndex();
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto stepped = drain_commands(engine);
+  if (!stepped || stepped->size() != 1)
+    return false;
+  auto* next = std::get_if<OutputSelectTags>(&stepped->front());
+  if (!next || next->tags != std::vector<std::string> { "web:2" })
+    return false;
+
+  engine.update_snapshot(tags_snapshot({ "web:2" }));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.output.get(1).prevIndex();
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto reversed = drain_commands(engine);
+  if (!reversed || reversed->size() != 1)
+    return false;
+  auto* prev = std::get_if<OutputSelectTags>(&reversed->front());
+  if (!prev || prev->tags != std::vector<std::string> { "web:1" })
+    return false;
+
+  engine.update_snapshot(tags_snapshot({ "web:1" }));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.output.get(1).nextNamespace();
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto namespaces = drain_commands(engine);
+  if (!namespaces || namespaces->size() != 1)
+    return false;
+  auto* wrapped = std::get_if<OutputSelectTags>(&namespaces->front());
+  if (!wrapped || wrapped->tags != std::vector<std::string> { ":1" })
+    return false;
+
+  engine.update_snapshot(tags_snapshot({ ":1" }));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.output.get(1).prevNamespace();
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto wrapped_back = drain_commands(engine);
+  if (!wrapped_back || wrapped_back->size() != 1)
+    return false;
+  auto* previous_namespace =
+    std::get_if<OutputSelectTags>(&wrapped_back->front());
+  if (!previous_namespace
+      || previous_namespace->tags != std::vector<std::string> { "web:1" })
+    return false;
+
+  engine.update_snapshot(tags_snapshot({ ":1" }));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const output = ura.output.get(1);
+globalThis.__ura_eval_result = JSON.stringify({
+  windows: output.windows().map((win) => win.id),
+});
+)JS",
+        R"({"windows":[7]})"
+      ))
+    return false;
+  return true;
+}
+
+bool test_animation_fields() {
+  ScriptEngine engine;
+  engine.update_snapshot(tag_snapshot());
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const win = ura.window.get(7);
+win.setGeometry(10, 20, 300, 200, {
+  duration: 120,
+  from: { x: 1, y: 2, width: 30, height: 40 },
+  from_opacity: 0,
+  opacity: 1,
+  rotation: 0.5,
+});
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto commands = drain_commands(engine);
+  if (!commands || commands->size() != 1)
+    return false;
+  auto* geometry = std::get_if<WindowSetGeometry>(&commands->front());
+  if (
+    !geometry || !geometry->from || geometry->from->x != 1
+    || geometry->from->y != 2 || geometry->from->width != 30
+    || geometry->from->height != 40 || !geometry->from_opacity
+    || *geometry->from_opacity != 0.0 || !geometry->opacity
+    || *geometry->opacity != 1.0 || !geometry->rotation
+    || *geometry->rotation != 0.5
+  )
+    return false;
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const win = ura.window.get(7);
+win.setGeometry(10, 20, 300, 200, {
+  from: { x: NaN, y: 0, width: 10, height: 10 },
+  from_opacity: Infinity,
+  opacity: "nope",
+  rotation: NaN,
+});
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto invalid = drain_commands(engine);
+  if (!invalid || invalid->size() != 1)
+    return false;
+  auto* fallback = std::get_if<WindowSetGeometry>(&invalid->front());
+  return fallback && !fallback->from && !fallback->from_opacity
+    && !fallback->opacity && !fallback->rotation;
+}
+
+bool test_transition_hook() {
+  ScriptEngine engine;
+  engine.update_snapshot(tag_snapshot());
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__scope = ura.use((child) => {
+  child.registerTransition((context) => {
+    if (context.kind !== "geometry") return undefined;
+    return { duration: 42, from: { x: 1, y: 2, width: 3, height: 4 } };
+  });
+});
+ura.window.get(7).setGeometry(10, 20, 300, 200);
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto defaults = drain_commands(engine);
+  if (!defaults || defaults->size() != 1)
+    return false;
+  auto* resolved = std::get_if<WindowSetGeometry>(&defaults->front());
+  if (!resolved || resolved->duration != 42.0 || !resolved->from)
+    return false;
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.window.get(7).setGeometry(10, 20, 300, 200, { duration: 5 });
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto explicit_options = drain_commands(engine);
+  if (!explicit_options || explicit_options->size() != 1)
+    return false;
+  auto* value = std::get_if<WindowSetGeometry>(&explicit_options->front());
+  if (!value || value->duration != 5.0 || value->from)
+    return false;
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__scope.dispose();
+ura.window.get(7).setGeometry(10, 20, 300, 200);
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto disposed = drain_commands(engine);
+  if (!disposed || disposed->size() != 1)
+    return false;
+  auto* fallback = std::get_if<WindowSetGeometry>(&disposed->front());
+  return fallback && fallback->duration == 0.0 && !fallback->from;
+}
 
 int main(int argc, char** argv) {
   if (argc != 2) {
@@ -1010,6 +1126,16 @@ int main(int argc, char** argv) {
     passed = test_extension_lifecycle();
   else if (name == "modules")
     passed = test_module_loading();
+  else if (name == "tag-api")
+    passed = test_tag_api();
+  else if (name == "tag-marks")
+    passed = test_tag_marks();
+  else if (name == "output-tags")
+    passed = test_output_tags();
+  else if (name == "animation-fields")
+    passed = test_animation_fields();
+  else if (name == "transition-hook")
+    passed = test_transition_hook();
   else if (name == "module-errors")
     passed = test_module_errors();
   else if (name == "easing-validation")
@@ -1028,10 +1154,6 @@ int main(int argc, char** argv) {
     passed = test_use_scope();
   else if (name == "reload-from-disk")
     passed = test_reload_from_disk();
-  else if (name == "builtin-animations")
-    passed = test_builtin_animations();
-  else if (name == "builtin-layouts")
-    passed = test_builtin_layouts();
   else if (name == "init-script")
     passed = test_init_script();
   else if (name == "types")

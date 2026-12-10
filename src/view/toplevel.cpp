@@ -600,6 +600,52 @@ bool Toplevel::move(int x, int y, const AnimationOptions& options) {
   return true;
 }
 
+void Toplevel::set_geometry_from(
+  const Rect<int>& from,
+  const Rect<int>& to,
+  const AnimationOptions& options
+) {
+  if (!this->handle->base->initialized)
+    return;
+  if (to.width <= 0 || to.height <= 0)
+    return;
+
+  auto* scene = &this->scene_model();
+  auto target = this->layout().target;
+  target.x = static_cast<double>(to.x);
+  target.y = static_cast<double>(to.y);
+  target.width = static_cast<double>(to.width);
+  target.height = static_cast<double>(to.height);
+  scene->set_layout_target(this->entity, target);
+  wlr_xdg_toplevel_set_size(this->handle, to.width, to.height);
+
+  if (auto* animations = &this->world->resource<Animator>()) {
+    animations->settle(this->entity);
+    animations->animate_from(
+      this->entity,
+      Rect<double> {
+        static_cast<double>(from.x),
+        static_cast<double>(from.y),
+        static_cast<double>(from.width),
+        static_cast<double>(from.height),
+      },
+      target,
+      options
+    );
+  } else {
+    scene->sync_scene_node(this->entity);
+  }
+
+  emit_compositor_event(*this->world, "window.move", [this] {
+    return glz::generic { { "id", this->id() } };
+  });
+  emit_compositor_event(*this->world, "window.resize", [this] {
+    return glz::generic { { "id", this->id() } };
+  });
+
+  this->set_opacity(this->opacity().value);
+}
+
 bool Toplevel::resize(int width, int height) {
   return this->resize(width, height, AnimationOptions {});
 }

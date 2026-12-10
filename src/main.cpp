@@ -21,9 +21,7 @@ int main(int argc, char** argv) {
   }
 
   if (invocation.help)
-    std::print("{}", ura::cli::help_text());
-  if (invocation.help)
-    return 0;
+    return ura::cli::run(invocation);
 
   if (invocation.command)
     return ura::cli::run(invocation);

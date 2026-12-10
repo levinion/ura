@@ -8,6 +8,8 @@
 #include <vector>
 #include <glaze/json/generic.hpp>
 
+#include "util/rect.hpp"
+
 namespace ura {
 
 struct WindowClose {
@@ -27,6 +29,10 @@ struct WindowMove {
   int y = 0;
   double duration = 0.0;
   EasingParam easing;
+  std::optional<Rect<int>> from;
+  std::optional<double> from_opacity;
+  std::optional<double> opacity;
+  std::optional<double> rotation;
 };
 
 struct WindowResize {
@@ -35,6 +41,10 @@ struct WindowResize {
   int height = 0;
   double duration = 0.0;
   EasingParam easing;
+  std::optional<Rect<int>> from;
+  std::optional<double> from_opacity;
+  std::optional<double> opacity;
+  std::optional<double> rotation;
 };
 
 struct WindowSetOpacity {
@@ -52,6 +62,10 @@ struct WindowSetGeometry {
   int height = 0;
   double duration = 0.0;
   EasingParam easing;
+  std::optional<Rect<int>> from;
+  std::optional<double> from_opacity;
+  std::optional<double> opacity;
+  std::optional<double> rotation;
 };
 
 struct WindowSetZIndex {
