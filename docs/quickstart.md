@@ -112,7 +112,11 @@ The default configuration uses [foot](https://codeberg.org/dnkl/foot) as the ter
 | `alt+space` | Toggle floating |
 | `super+shift+r` | Reload configuration |
 | `super+shift+e` | Quit Ura |
-| `super+1` … `super+5` | Select tag 1 to 5 |
+| `super+1` | Select tag 1 |
+| `super+2` | Select tag 2 |
+| `super+3` | Select tag 3 |
+| `super+4` | Select tag 4 |
+| `super+5` | Select tag 5 |
 | `super+tab` | Select the previous tag |
 
 The default configuration does not include a layout plugin, so new windows keep the geometry requested by their clients. Install `ura/layouts`, then follow [`configuration.md`](configuration.md) to wire `layout.next` to `super+space`, `layout.toggle` to `super+m`, and directional focus to `super+h/j/k/l`.
