@@ -13,12 +13,15 @@ Scene::Scene(hierro::World& world) : world_(world) {
   this->destroy_connection = (world_)
                                .registry()
                                .on_destroy<entt::entity>()
-                               .connect<&Scene::on_entity_destroy>(this);
+                               .connect<&Scene::handle_entity_destroy>(this);
 }
 
 Scene::~Scene() = default;
 
-void Scene::on_entity_destroy(entt::registry& registry, entt::entity entity) {
+void Scene::handle_entity_destroy(
+  entt::registry& registry,
+  entt::entity entity
+) {
   (void)registry;
   (void)entity;
   this->invalidate();

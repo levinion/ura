@@ -6,6 +6,8 @@
 
 namespace ura {
 
+struct InputProtocolsState;
+
 struct Keyboard {
   hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
@@ -31,6 +33,7 @@ namespace keyboard {
     entt::entity entity,
     wlr_keyboard_key_event* event
   );
+  void install_protocols(hierro::World& world, InputProtocolsState& state);
 } // namespace keyboard
 
 } // namespace ura

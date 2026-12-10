@@ -309,7 +309,7 @@ namespace {
     }
   }
 
-  int on_command_event(int, uint32_t, void* data) {
+  int handle_command_event(int, uint32_t, void* data) {
     auto* state = static_cast<ScriptState*>(data);
     if (!state || !state->world)
       return 0;
@@ -333,7 +333,7 @@ namespace {
     state->engine.reset();
   }
 
-  void on_display_destroy(wl_listener* listener, void*) {
+  void handle_display_destroy(wl_listener* listener, void*) {
     ScriptState* state = nullptr;
     state = wl_container_of(listener, state, display_destroy);
     state->display_listener_installed = false;
@@ -396,7 +396,7 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
           loop,
           state->engine->command_event_fd(),
           WL_EVENT_READABLE,
-          on_command_event,
+          handle_command_event,
           state
         );
         if (!state->command_source)
@@ -404,7 +404,7 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
             "failed to register script command fd"
           );
 
-        state->display_destroy.notify = on_display_destroy;
+        state->display_destroy.notify = handle_display_destroy;
         wl_display_add_destroy_listener(
           wayland->display,
           &state->display_destroy

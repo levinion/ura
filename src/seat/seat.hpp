@@ -65,7 +65,7 @@ struct SeatState {
 private:
   void cancel_idle_timers();
   void restart_idle_timers();
-  void on_idle_stage(const std::string& name);
+  void handle_idle_stage(const std::string& name);
 };
 
 namespace seat {
@@ -80,6 +80,10 @@ namespace seat {
   void clear_idle_timeouts(hierro::World& world);
   bool is_idle(hierro::World& world);
   uint32_t get_modifiers(hierro::World& world);
+  void install_idle_inhibitor(
+    hierro::World& world,
+    wlr_idle_inhibit_manager_v1* manager
+  );
 } // namespace seat
 
 } // namespace ura

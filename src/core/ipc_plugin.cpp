@@ -348,7 +348,7 @@ namespace {
     }
   }
 
-  int on_ipc_client_event(int fd, uint32_t mask, void* data) {
+  int handle_ipc_client_event(int fd, uint32_t mask, void* data) {
     auto* server = static_cast<IpcServer*>(data);
     if (!server)
       return 0;
@@ -359,14 +359,14 @@ namespace {
     return 0;
   }
 
-  int on_ipc_listen_event(int, uint32_t, void* data) {
+  int handle_ipc_listen_event(int, uint32_t, void* data) {
     auto* server = static_cast<IpcServer*>(data);
     if (server)
       server->handle_listen_readable();
     return 0;
   }
 
-  void on_ipc_display_destroy(wl_listener* listener, void*) {
+  void handle_ipc_display_destroy(wl_listener* listener, void*) {
     IpcState* state = nullptr;
     state = wl_container_of(listener, state, display_destroy);
     state->display_listener_installed = false;
@@ -450,7 +450,7 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
             loop,
             fd,
             WL_EVENT_READABLE,
-            on_ipc_client_event,
+            handle_ipc_client_event,
             state->server.get()
           );
           if (source)
@@ -485,13 +485,13 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
           loop,
           state->server->fd(),
           WL_EVENT_READABLE,
-          on_ipc_listen_event,
+          handle_ipc_listen_event,
           raw_server
         );
         if (!state->listen_source)
           return hierro::ResourceExhausted("failed to register IPC listener");
 
-        state->display_destroy.notify = on_ipc_display_destroy;
+        state->display_destroy.notify = handle_ipc_display_destroy;
         wl_display_add_destroy_listener(display, &state->display_destroy);
         state->display_listener_installed = true;
 

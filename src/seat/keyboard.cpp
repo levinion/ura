@@ -13,14 +13,6 @@
 
 namespace ura {
 
-void on_keyboard_modifiers(hierro::World& world, entt::entity entity);
-void on_keyboard_key(
-  hierro::World& world,
-  entt::entity entity,
-  wlr_keyboard_key_event* event
-);
-void on_keyboard_destroy(hierro::World& world, entt::entity entity);
-
 void Keyboard::set_repeat(int rate, int delay) {
   wlr_keyboard_set_repeat_info(this->handle, rate, delay);
 }
@@ -43,19 +35,20 @@ void Keyboard::init(wlr_input_device* device) {
   wlr_keyboard_set_repeat_info(keyboard, 40, 300);
   // register callbacks
   auto entity = this->entity;
-  this->listeners.connect(
-    &keyboard->events.modifiers,
-    [entity, world = this->world] { on_keyboard_modifiers(*world, entity); }
-  );
+  this->listeners.connect(&keyboard->events.modifiers, [this] {
+    this->process_modifiers();
+  });
   this->listeners.connect<wlr_keyboard_key_event>(
     &keyboard->events.key,
-    [entity, world = this->world](wlr_keyboard_key_event* event) {
-      on_keyboard_key(*world, entity, event);
-    }
+    [this](wlr_keyboard_key_event* event) { this->process_key(event); }
   );
   this->listeners.connect(
     &device->events.destroy,
-    [entity, world = this->world] { on_keyboard_destroy(*world, entity); }
+    [this, entity, world = this->world] {
+      this->listeners = wlr::SignalGroup {};
+      destroy_entity(*world, entity);
+      world->resource<SeatState>().update_capability();
+    }
   );
   // attach this keyboard to seat
   wlr_seat_set_keyboard(this->world->resource<SeatState>().seat, keyboard);
@@ -231,54 +224,57 @@ namespace keyboard {
 
 namespace ura {
 
-void on_keyboard_modifiers(hierro::World& world, entt::entity entity) {
-  if (auto* keyboard = (world).registry().try_get<Keyboard>(entity))
-    keyboard->process_modifiers();
-}
+namespace {
 
-void on_keyboard_key(
-  hierro::World& world,
-  entt::entity entity,
-  wlr_keyboard_key_event* event
-) {
-  auto* keyboard = (world).registry().try_get<Keyboard>(entity);
-  if (keyboard)
-    keyboard->process_key(event);
-}
+  void handle_new_virtual_keyboard(
+    hierro::World& world,
+    wlr_virtual_keyboard_v1* virtual_keyboard
+  ) {
+    auto device = &virtual_keyboard->keyboard.base;
+    auto entity = spawn_entity(world);
+    auto& keyboard = (world).registry().emplace<Keyboard>(entity);
+    keyboard.entity = entity;
+    keyboard.virt = true;
+    keyboard.world = &world;
+    keyboard.init(device);
+  }
 
-void on_keyboard_destroy(hierro::World& world, entt::entity entity) {
-  if (auto* keyboard = (world).registry().try_get<Keyboard>(entity))
-    keyboard->listeners = wlr::SignalGroup {};
-  destroy_entity(world, entity);
-  world.resource<SeatState>().update_capability();
-}
+  void handle_new_keyboard_shortcuts_inhibitor(
+    hierro::World& world,
+    wlr_keyboard_shortcuts_inhibitor_v1* inhibitor
+  ) {
+    auto& signals =
+      world.resource<InputProtocolsState>().shortcuts_inhibitors[inhibitor];
+    signals.connect(&inhibitor->events.destroy, [&world, inhibitor] {
+      wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
+      world.resource<SeatState>().keyboard_shortcuts_inhibited = false;
+      world.resource<InputProtocolsState>().shortcuts_inhibitors.erase(
+        inhibitor
+      );
+    });
+    wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
+    world.resource<SeatState>().keyboard_shortcuts_inhibited = true;
+  }
 
-void on_new_virtual_keyboard(
-  hierro::World& world,
-  wlr_virtual_keyboard_v1* virtual_keyboard
-) {
-  auto device = &virtual_keyboard->keyboard.base;
-  auto entity = spawn_entity(world);
-  auto& keyboard = (world).registry().emplace<Keyboard>(entity);
-  keyboard.entity = entity;
-  keyboard.virt = true;
-  keyboard.world = &world;
-  keyboard.init(device);
-}
+} // namespace
 
-void on_new_keyboard_shortcuts_inhibitor(
-  hierro::World& world,
-  wlr_keyboard_shortcuts_inhibitor_v1* inhibitor
-) {
-  auto& signals =
-    world.resource<InputProtocolsState>().shortcuts_inhibitors[inhibitor];
-  signals.connect(&inhibitor->events.destroy, [&world, inhibitor] {
-    wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
-    world.resource<SeatState>().keyboard_shortcuts_inhibited = false;
-    world.resource<InputProtocolsState>().shortcuts_inhibitors.erase(inhibitor);
-  });
-  wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
-  world.resource<SeatState>().keyboard_shortcuts_inhibited = true;
-}
+namespace keyboard {
+
+  void install_protocols(hierro::World& world, InputProtocolsState& state) {
+    state.signals.connect<wlr_keyboard_shortcuts_inhibitor_v1>(
+      &state.keyboard_shortcuts_inhibit_manager->events.new_inhibitor,
+      [&world](wlr_keyboard_shortcuts_inhibitor_v1* inhibitor) {
+        handle_new_keyboard_shortcuts_inhibitor(world, inhibitor);
+      }
+    );
+    state.signals.connect<wlr_virtual_keyboard_v1>(
+      &state.virtual_keyboard_manager->events.new_virtual_keyboard,
+      [&world](wlr_virtual_keyboard_v1* keyboard) {
+        handle_new_virtual_keyboard(world, keyboard);
+      }
+    );
+  }
+
+} // namespace keyboard
 
 } // namespace ura

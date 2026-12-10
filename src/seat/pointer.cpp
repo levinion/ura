@@ -44,53 +44,76 @@ namespace pointer {
 
 namespace ura {
 
-void on_pointer_constraints_new_constraint(
-  hierro::World& world,
-  wlr_pointer_constraint_v1* constraint
-) {
-  auto* state = &world.resource<InputProtocolsState>();
-  auto activate = [&world, constraint] {
-    auto* state = world.try_resource<InputProtocolsState>();
-    auto* seat = world.try_resource<SeatState>();
-    if (
-      !state || !seat || !seat->seat || !constraint->surface
-      || constraint->surface != seat->seat->pointer_state.focused_surface
-    )
-      return;
-    if (state->active_constraint == constraint)
-      return;
-    if (state->active_constraint)
-      wlr_pointer_constraint_v1_send_deactivated(state->active_constraint);
-    state->active_constraint = constraint;
-    wlr_pointer_constraint_v1_send_activated(constraint);
-  };
+namespace {
 
-  auto& signals = state->constraints[constraint];
-  signals.connect(&constraint->events.set_region, activate);
-  signals.connect(&constraint->events.destroy, [&world, constraint] {
-    auto* state = world.try_resource<InputProtocolsState>();
-    if (!state)
-      return;
-    if (state->active_constraint == constraint)
-      state->active_constraint = nullptr;
-    state->constraints.erase(constraint);
-  });
-  activate();
-}
+  void handle_pointer_constraints_new_constraint(
+    hierro::World& world,
+    wlr_pointer_constraint_v1* constraint
+  ) {
+    auto* state = &world.resource<InputProtocolsState>();
+    auto activate = [&world, constraint] {
+      auto* state = world.try_resource<InputProtocolsState>();
+      auto* seat = world.try_resource<SeatState>();
+      if (
+        !state || !seat || !seat->seat || !constraint->surface
+        || constraint->surface != seat->seat->pointer_state.focused_surface
+      )
+        return;
+      if (state->active_constraint == constraint)
+        return;
+      if (state->active_constraint)
+        wlr_pointer_constraint_v1_send_deactivated(state->active_constraint);
+      state->active_constraint = constraint;
+      wlr_pointer_constraint_v1_send_activated(constraint);
+    };
 
-void on_new_virtual_pointer(
-  hierro::World& world,
-  wlr_virtual_pointer_v1_new_pointer_event* event
-) {
-  auto virtual_pointer = event->new_pointer;
-  auto device = &virtual_pointer->pointer.base;
-  auto entity = spawn_entity(world);
-  auto& pointer = (world).registry().emplace<Pointer>(entity);
-  pointer.entity = entity;
-  pointer.virt = true;
-  pointer.world = &world;
-  pointer.init(device);
-  world.resource<CursorState>().attach_device(device);
-}
+    auto& signals = state->constraints[constraint];
+    signals.connect(&constraint->events.set_region, activate);
+    signals.connect(&constraint->events.destroy, [&world, constraint] {
+      auto* state = world.try_resource<InputProtocolsState>();
+      if (!state)
+        return;
+      if (state->active_constraint == constraint)
+        state->active_constraint = nullptr;
+      state->constraints.erase(constraint);
+    });
+    activate();
+  }
+
+  void handle_new_virtual_pointer(
+    hierro::World& world,
+    wlr_virtual_pointer_v1_new_pointer_event* event
+  ) {
+    auto virtual_pointer = event->new_pointer;
+    auto device = &virtual_pointer->pointer.base;
+    auto entity = spawn_entity(world);
+    auto& pointer = (world).registry().emplace<Pointer>(entity);
+    pointer.entity = entity;
+    pointer.virt = true;
+    pointer.world = &world;
+    pointer.init(device);
+    world.resource<CursorState>().attach_device(device);
+  }
+
+} // namespace
+
+namespace pointer {
+
+  void install_protocols(hierro::World& world, InputProtocolsState& state) {
+    state.signals.connect<wlr_pointer_constraint_v1>(
+      &state.pointer_constraints->events.new_constraint,
+      [&world](wlr_pointer_constraint_v1* constraint) {
+        handle_pointer_constraints_new_constraint(world, constraint);
+      }
+    );
+    state.signals.connect<wlr_virtual_pointer_v1_new_pointer_event>(
+      &state.virtual_pointer_manager->events.new_virtual_pointer,
+      [&world](wlr_virtual_pointer_v1_new_pointer_event* event) {
+        handle_new_virtual_pointer(world, event);
+      }
+    );
+  }
+
+} // namespace pointer
 
 } // namespace ura

@@ -10,6 +10,8 @@ struct libinput_device;
 
 namespace ura {
 
+struct InputProtocolsState;
+
 struct Pointer {
   hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
@@ -26,6 +28,7 @@ namespace pointer {
   void
   init(hierro::World& world, entt::entity entity, wlr_input_device* device);
   std::optional<std::string> name(hierro::World& world, entt::entity entity);
+  void install_protocols(hierro::World& world, InputProtocolsState& state);
 } // namespace pointer
 
 } // namespace ura

@@ -16,35 +16,30 @@
 
 namespace ura {
 
-void on_cursor_motion(hierro::World& world, wlr_pointer_motion_event* event);
-void on_cursor_motion_absolute(
-  hierro::World& world,
-  wlr_pointer_motion_absolute_event* event
-);
-void on_cursor_button(hierro::World& world, wlr_pointer_button_event* event);
-void on_cursor_axis(hierro::World& world, wlr_pointer_axis_event* event);
-void on_cursor_frame(hierro::World& world);
-void on_seat_request_cursor(
-  hierro::World& world,
-  wlr_seat_pointer_request_set_cursor_event* event
-);
-void on_seat_request_set_selection(
-  hierro::World& world,
-  wlr_seat_request_set_selection_event* event
-);
-void on_cursor_request_set_shape(
-  hierro::World& world,
-  wlr_cursor_shape_manager_v1_request_set_shape_event* event
-);
-void on_seat_request_set_primary_selection(
-  hierro::World& world,
-  wlr_seat_request_set_primary_selection_event* event
-);
-void on_seat_request_start_drag(
-  hierro::World& world,
-  wlr_seat_request_start_drag_event* event
-);
-void on_seat_start_drag(hierro::World& world);
+namespace {
+
+  void handle_seat_request_cursor(
+    hierro::World& world,
+    wlr_seat_pointer_request_set_cursor_event* event
+  );
+  void handle_seat_request_set_selection(
+    hierro::World& world,
+    wlr_seat_request_set_selection_event* event
+  );
+  void handle_seat_request_set_primary_selection(
+    hierro::World& world,
+    wlr_seat_request_set_primary_selection_event* event
+  );
+  void handle_seat_request_start_drag(
+    hierro::World& world,
+    wlr_seat_request_start_drag_event* event
+  );
+  void handle_cursor_request_set_shape(
+    hierro::World& world,
+    wlr_cursor_shape_manager_v1_request_set_shape_event* event
+  );
+
+} // namespace
 
 void CursorState::init() {
   auto cursor = wlr_cursor_create();
@@ -59,31 +54,51 @@ void CursorState::init() {
   auto& signals = this->signals;
   signals.connect<wlr_pointer_motion_event>(
     &this->cursor->events.motion,
-    [world = this->world](wlr_pointer_motion_event* event) {
-      on_cursor_motion(*world, event);
-    }
+    [this](wlr_pointer_motion_event* event) { this->relative_move(event); }
   );
   signals.connect<wlr_pointer_motion_absolute_event>(
     &this->cursor->events.motion_absolute,
-    [world = this->world](wlr_pointer_motion_absolute_event* event) {
-      on_cursor_motion_absolute(*world, event);
+    [this](wlr_pointer_motion_absolute_event* event) {
+      this->absolute_move(event);
     }
   );
   signals.connect<wlr_pointer_button_event>(
     &this->cursor->events.button,
-    [world = this->world](wlr_pointer_button_event* event) {
-      on_cursor_button(*world, event);
-    }
+    [this](wlr_pointer_button_event* event) { this->process_button(event); }
   );
   signals.connect<wlr_pointer_axis_event>(
     &this->cursor->events.axis,
-    [world = this->world](wlr_pointer_axis_event* event) {
-      on_cursor_axis(*world, event);
+    [this](wlr_pointer_axis_event* event) { this->process_axis(event); }
+  );
+  signals.connect(&this->cursor->events.frame, [this] {
+    wlr_seat_pointer_notify_frame(this->world->resource<SeatState>().seat);
+  });
+  auto* seat = &this->world->resource<SeatState>();
+  signals.connect<wlr_seat_pointer_request_set_cursor_event>(
+    &seat->seat->events.request_set_cursor,
+    [&world = *this->world](wlr_seat_pointer_request_set_cursor_event* event) {
+      handle_seat_request_cursor(world, event);
     }
   );
-  signals.connect(&this->cursor->events.frame, [world = this->world] {
-    on_cursor_frame(*world);
-  });
+  signals.connect<wlr_seat_request_set_selection_event>(
+    &seat->seat->events.request_set_selection,
+    [&world = *this->world](wlr_seat_request_set_selection_event* event) {
+      handle_seat_request_set_selection(world, event);
+    }
+  );
+  signals.connect<wlr_seat_request_set_primary_selection_event>(
+    &seat->seat->events.request_set_primary_selection,
+    [&world =
+       *this->world](wlr_seat_request_set_primary_selection_event* event) {
+      handle_seat_request_set_primary_selection(world, event);
+    }
+  );
+  signals.connect<wlr_seat_request_start_drag_event>(
+    &seat->seat->events.request_start_drag,
+    [&world = *this->world](wlr_seat_request_start_drag_event* event) {
+      handle_seat_request_start_drag(world, event);
+    }
+  );
   this->world->resource<InputProtocolsState>().cursor_shape_manager =
     wlr_cursor_shape_manager_v1_create(
       this->world->resource<WaylandState>().display,
@@ -94,7 +109,7 @@ void CursorState::init() {
        .cursor_shape_manager->events.request_set_shape,
     [world = this->world](
       wlr_cursor_shape_manager_v1_request_set_shape_event* event
-    ) { on_cursor_request_set_shape(*world, event); }
+    ) { handle_cursor_request_set_shape(*world, event); }
   );
 }
 
@@ -457,102 +472,77 @@ namespace cursor {
 
 namespace ura {
 
-// callback when cursor moves
-void on_cursor_motion(hierro::World& world, wlr_pointer_motion_event* event) {
-  world.resource<CursorState>().relative_move(event);
-}
+namespace {
 
-// callback on cursor moves absolutely
-void on_cursor_motion_absolute(
-  hierro::World& world,
-  wlr_pointer_motion_absolute_event* event
-) {
-  world.resource<CursorState>().absolute_move(event);
-}
-
-// this sends the click/press event
-void on_cursor_button(hierro::World& world, wlr_pointer_button_event* event) {
-  world.resource<CursorState>().process_button(event);
-}
-
-// cursor scroll event
-void on_cursor_axis(hierro::World& world, wlr_pointer_axis_event* event) {
-  world.resource<CursorState>().process_axis(event);
-}
-
-void on_cursor_frame(hierro::World& world) {
-  wlr_seat_pointer_notify_frame(world.resource<SeatState>().seat);
-}
-
-// prefer using cursor_shape_v1 to set cursor, this only used to hide or show the cursor
-void on_seat_request_cursor(
-  hierro::World& world,
-  wlr_seat_pointer_request_set_cursor_event* event
-) {
-  auto focused_client =
-    world.resource<SeatState>().seat->pointer_state.focused_client;
-  if (focused_client == event->seat_client) {
-    if (event->surface)
-      world.resource<CursorState>().set_xcursor("left_ptr");
-    else
-      world.resource<CursorState>().set_visible(false);
+  // prefer using cursor_shape_v1 to set cursor, this only used to hide or show the cursor
+  void handle_seat_request_cursor(
+    hierro::World& world,
+    wlr_seat_pointer_request_set_cursor_event* event
+  ) {
+    auto focused_client =
+      world.resource<SeatState>().seat->pointer_state.focused_client;
+    if (focused_client == event->seat_client) {
+      if (event->surface)
+        world.resource<CursorState>().set_xcursor("left_ptr");
+      else
+        world.resource<CursorState>().set_visible(false);
+    }
   }
-}
 
-void on_seat_request_set_selection(
-  hierro::World& world,
-  wlr_seat_request_set_selection_event* event
-) {
-  wlr_seat_set_selection(
-    world.resource<SeatState>().seat,
-    event->source,
-    event->serial
-  );
-}
-
-void on_seat_request_set_primary_selection(
-  hierro::World& world,
-  wlr_seat_request_set_primary_selection_event* event
-) {
-  wlr_seat_set_primary_selection(
-    world.resource<SeatState>().seat,
-    event->source,
-    event->serial
-  );
-}
-
-void on_seat_request_start_drag(
-  hierro::World& world,
-  wlr_seat_request_start_drag_event* event
-) {
-  if (
-    wlr_seat_validate_pointer_grab_serial(
+  void handle_seat_request_set_selection(
+    hierro::World& world,
+    wlr_seat_request_set_selection_event* event
+  ) {
+    wlr_seat_set_selection(
       world.resource<SeatState>().seat,
-      event->origin,
-      event->serial
-    )
-  )
-    wlr_seat_start_pointer_drag(
-      world.resource<SeatState>().seat,
-      event->drag,
+      event->source,
       event->serial
     );
-  else
-    wlr_data_source_destroy(event->drag->source);
-}
-
-void on_seat_start_drag(hierro::World& world) {}
-
-void on_cursor_request_set_shape(
-  hierro::World& world,
-  wlr_cursor_shape_manager_v1_request_set_shape_event* event
-) {
-  auto focused_client =
-    world.resource<SeatState>().seat->pointer_state.focused_client;
-  if (focused_client == event->seat_client) {
-    auto cursor_shape_name = wlr_cursor_shape_v1_name(event->shape);
-    world.resource<CursorState>().set_xcursor(cursor_shape_name);
   }
-}
+
+  void handle_seat_request_set_primary_selection(
+    hierro::World& world,
+    wlr_seat_request_set_primary_selection_event* event
+  ) {
+    wlr_seat_set_primary_selection(
+      world.resource<SeatState>().seat,
+      event->source,
+      event->serial
+    );
+  }
+
+  void handle_seat_request_start_drag(
+    hierro::World& world,
+    wlr_seat_request_start_drag_event* event
+  ) {
+    if (
+      wlr_seat_validate_pointer_grab_serial(
+        world.resource<SeatState>().seat,
+        event->origin,
+        event->serial
+      )
+    )
+      wlr_seat_start_pointer_drag(
+        world.resource<SeatState>().seat,
+        event->drag,
+        event->serial
+      );
+    else
+      wlr_data_source_destroy(event->drag->source);
+  }
+
+  void handle_cursor_request_set_shape(
+    hierro::World& world,
+    wlr_cursor_shape_manager_v1_request_set_shape_event* event
+  ) {
+    auto focused_client =
+      world.resource<SeatState>().seat->pointer_state.focused_client;
+    if (focused_client == event->seat_client) {
+      auto cursor_shape_name = wlr_cursor_shape_v1_name(event->shape);
+      world.resource<CursorState>().set_xcursor(cursor_shape_name);
+    }
+  }
+
+} // namespace
 
 } // namespace ura

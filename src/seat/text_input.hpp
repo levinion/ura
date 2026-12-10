@@ -11,6 +11,8 @@
 
 namespace ura {
 
+struct InputProtocolsState;
+
 struct InputMethodPopup {
   hierro::World* world = nullptr;
   wlr::SignalGroup signals;
@@ -42,6 +44,7 @@ namespace text_input {
   wlr_text_input_v3* active(hierro::World& world);
   void unfocus_active(hierro::World& world);
   void send_state(hierro::World& world, wlr_text_input_v3* text_input);
+  void install_protocols(hierro::World& world, InputProtocolsState& state);
 } // namespace text_input
 
 } // namespace ura

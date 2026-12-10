@@ -21,28 +21,15 @@
 
 namespace ura {
 
-void on_new_input(hierro::World& world, wlr_input_device* device);
-void on_new_idle_inhibitor(
-  hierro::World& world,
-  wlr_idle_inhibitor_v1* inhibitor
-);
-void on_seat_request_cursor(
-  hierro::World& world,
-  wlr_seat_pointer_request_set_cursor_event* event
-);
-void on_seat_request_set_selection(
-  hierro::World& world,
-  wlr_seat_request_set_selection_event* event
-);
-void on_seat_request_set_primary_selection(
-  hierro::World& world,
-  wlr_seat_request_set_primary_selection_event* event
-);
-void on_seat_request_start_drag(
-  hierro::World& world,
-  wlr_seat_request_start_drag_event* event
-);
-void on_seat_start_drag(hierro::World& world);
+namespace {
+
+  void handle_new_input(hierro::World& world, wlr_input_device* device);
+  void handle_new_idle_inhibitor(
+    hierro::World& world,
+    wlr_idle_inhibitor_v1* inhibitor
+  );
+
+} // namespace
 
 void SeatState::init() {
   this->seat =
@@ -50,36 +37,9 @@ void SeatState::init() {
   this->signals.connect<wlr_input_device>(
     &this->world->resource<WaylandState>().backend->events.new_input,
     [world = this->world](wlr_input_device* device) {
-      on_new_input(*world, device);
+      handle_new_input(*world, device);
     }
   );
-  this->signals.connect<wlr_seat_pointer_request_set_cursor_event>(
-    &this->seat->events.request_set_cursor,
-    [world = this->world](wlr_seat_pointer_request_set_cursor_event* event) {
-      on_seat_request_cursor(*world, event);
-    }
-  );
-  this->signals.connect<wlr_seat_request_set_selection_event>(
-    &this->seat->events.request_set_selection,
-    [world = this->world](wlr_seat_request_set_selection_event* event) {
-      on_seat_request_set_selection(*world, event);
-    }
-  );
-  this->signals.connect<wlr_seat_request_set_primary_selection_event>(
-    &this->seat->events.request_set_primary_selection,
-    [world = this->world](wlr_seat_request_set_primary_selection_event* event) {
-      on_seat_request_set_primary_selection(*world, event);
-    }
-  );
-  this->signals.connect<wlr_seat_request_start_drag_event>(
-    &this->seat->events.request_start_drag,
-    [world = this->world](wlr_seat_request_start_drag_event* event) {
-      on_seat_request_start_drag(*world, event);
-    }
-  );
-  this->signals.connect(&this->seat->events.start_drag, [world = this->world] {
-    on_seat_start_drag(*world);
-  });
   this->world->resource<CursorState>().init();
 }
 
@@ -297,13 +257,13 @@ void SeatState::restart_idle_timers() {
       continue;
     auto name = stage.name;
     stage.timer = this->world->resource<RuntimeState>().dispatcher->set_timeout(
-      [this, name]() { this->on_idle_stage(name); },
+      [this, name]() { this->handle_idle_stage(name); },
       stage.timeout
     );
   }
 }
 
-void SeatState::on_idle_stage(const std::string& name) {
+void SeatState::handle_idle_stage(const std::string& name) {
   auto it = std::ranges::find_if(this->idle_timeouts, [&name](auto& value) {
     return value.name == name;
   });
@@ -441,22 +401,38 @@ namespace seat {
   uint32_t get_modifiers(hierro::World& world) {
     return world.resource<SeatState>().get_modifiers();
   }
+
+  void install_idle_inhibitor(
+    hierro::World& world,
+    wlr_idle_inhibit_manager_v1* manager
+  ) {
+    world.resource<SeatState>().signals.connect<wlr_idle_inhibitor_v1>(
+      &manager->events.new_inhibitor,
+      [&world](wlr_idle_inhibitor_v1* inhibitor) {
+        handle_new_idle_inhibitor(world, inhibitor);
+      }
+    );
+  }
 } // namespace seat
 
-void on_new_input(hierro::World& world, wlr_input_device* device) {
-  world.resource<SeatState>().attach_new_input(device);
-}
+namespace {
 
-void on_new_idle_inhibitor(
-  hierro::World& world,
-  wlr_idle_inhibitor_v1* inhibitor
-) {
-  auto& signals = world.resource<SeatState>().idle_inhibitors[inhibitor];
-  signals.connect(&inhibitor->events.destroy, [&world, inhibitor] {
-    world.resource<SeatState>().set_idle_inhibitor(false);
-    world.resource<SeatState>().idle_inhibitors.erase(inhibitor);
-  });
-  world.resource<SeatState>().set_idle_inhibitor(true);
-}
+  void handle_new_input(hierro::World& world, wlr_input_device* device) {
+    world.resource<SeatState>().attach_new_input(device);
+  }
+
+  void handle_new_idle_inhibitor(
+    hierro::World& world,
+    wlr_idle_inhibitor_v1* inhibitor
+  ) {
+    auto& signals = world.resource<SeatState>().idle_inhibitors[inhibitor];
+    signals.connect(&inhibitor->events.destroy, [&world, inhibitor] {
+      world.resource<SeatState>().set_idle_inhibitor(false);
+      world.resource<SeatState>().idle_inhibitors.erase(inhibitor);
+    });
+    world.resource<SeatState>().set_idle_inhibitor(true);
+  }
+
+} // namespace
 
 } // namespace ura

@@ -93,7 +93,7 @@ private:
   mutable bool order_dirty = true;
   entt::connection destroy_connection;
 
-  void on_entity_destroy(entt::registry& registry, entt::entity entity);
+  void handle_entity_destroy(entt::registry& registry, entt::entity entity);
   void touch(entt::entity entity, DirtyFlag flag, bool notify = true);
   void notify_dirty();
   void notify_visual_dirty(
