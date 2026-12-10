@@ -16,6 +16,7 @@
 namespace ura {
 
 struct LayerShell {
+  hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
   wlr_layer_surface_v1* surface = nullptr;
   std::string output_name;

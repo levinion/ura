@@ -64,11 +64,12 @@ SurfaceExtensionsPlugin::requires_plugins() const {
 }
 
 hierro::Status SurfaceExtensionsPlugin::build(hierro::App& app) {
-  auto* wayland = app.world().try_resource<WaylandState>();
+  auto& world = app.world();
+  auto* wayland = world.try_resource<WaylandState>();
   if (!wayland || !wayland->display)
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
-  app.world().ensure_resource<SurfaceExtensionsState>(app.world());
+  world.ensure_resource<SurfaceExtensionsState>(world);
   auto* display = wayland->display;
   wlr_data_device_manager_create(display);
   wlr_primary_selection_v1_device_manager_create(display);
@@ -82,7 +83,7 @@ hierro::Status SurfaceExtensionsPlugin::build(hierro::App& app) {
   wlr_ext_image_copy_capture_manager_v1_create(display, 1);
   wlr_ext_output_image_capture_source_manager_v1_create(display, 1);
 
-  wayland->ext_workspace = ExtWorkspace::create(display);
+  wayland->ext_workspace = ExtWorkspace::create(world, display);
 
   app
     .add_system(

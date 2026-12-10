@@ -26,7 +26,10 @@ namespace {
 
     auto* buffer = surface->buffer->source ? surface->buffer->source
                                            : &surface->buffer->base;
-    auto* texture = wlr_texture_from_buffer(render_state().renderer, buffer);
+    auto* texture = wlr_texture_from_buffer(
+      context->store->world->resource<RenderState>().renderer,
+      buffer
+    );
     if (!texture)
       return;
 

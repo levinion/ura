@@ -24,6 +24,7 @@ SurfaceType get_surface_type(wlr_surface* surface);
 
 class Client {
 public:
+  hierro::World* world = nullptr;
   SurfaceType type = SurfaceType::Null;
   wlr_surface* surface = nullptr;
   entt::entity entity = entt::null;
@@ -32,8 +33,8 @@ public:
 
   Toplevel* toplevel() const;
 
-  static Client from(wlr_surface* surface);
-  static Client from(entt::entity entity);
+  static Client from(hierro::World& world, wlr_surface* surface);
+  static Client from(hierro::World& world, entt::entity entity);
   static std::optional<Client> foreground(hierro::World& world);
   static std::optional<Client> at(hierro::World& world, double lx, double ly);
 

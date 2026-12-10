@@ -9,7 +9,7 @@
 
 namespace ura {
 
-void on_new_session_lock(wlr_session_lock_v1* lock);
+void on_new_session_lock(hierro::World& world, wlr_session_lock_v1* lock);
 void on_new_idle_inhibitor(
   hierro::World& world,
   wlr_idle_inhibitor_v1* inhibitor
@@ -32,11 +32,14 @@ hierro::Status SessionLockPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = app.world().ensure_resource<SessionLockProtocolState>();
+  state.world = &app.world();
   state.session_lock_manager =
     wlr_session_lock_manager_v1_create(wayland->display);
   state.signals.connect<wlr_session_lock_v1>(
     &state.session_lock_manager->events.new_lock,
-    [](wlr_session_lock_v1* lock) { on_new_session_lock(lock); }
+    [&world = app.world()](wlr_session_lock_v1* lock) {
+      on_new_session_lock(world, lock);
+    }
   );
 
   state.idle_notifier = wlr_idle_notifier_v1_create(wayland->display);

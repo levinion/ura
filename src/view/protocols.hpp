@@ -15,12 +15,14 @@
 namespace ura {
 
 struct OutputProtocolState {
+  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   wlr_output_manager_v1* output_manager = nullptr;
   wlr_output_power_manager_v1* output_power_manager = nullptr;
 };
 
 struct XdgShellProtocolState {
+  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   std::unordered_map<wlr_xdg_toplevel_decoration_v1*, wlr::SignalGroup>
     decorations;
@@ -35,11 +37,13 @@ struct XdgShellProtocolState {
 };
 
 struct LayerShellProtocolState {
+  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   wlr_layer_shell_v1* layer_shell = nullptr;
 };
 
 struct SessionLockProtocolState {
+  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   wlr_session_lock_manager_v1* session_lock_manager = nullptr;
   wlr_idle_notifier_v1* idle_notifier = nullptr;
@@ -47,6 +51,7 @@ struct SessionLockProtocolState {
 };
 
 struct InputProtocolsState {
+  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   std::unordered_map<wlr_keyboard_shortcuts_inhibitor_v1*, wlr::SignalGroup>
     shortcuts_inhibitors;
@@ -62,26 +67,6 @@ struct InputProtocolsState {
   wlr_tablet_manager_v2* tablet_manager = nullptr;
   wlr_virtual_pointer_manager_v1* virtual_pointer_manager = nullptr;
 };
-
-inline OutputProtocolState& output_protocol_state() {
-  return application_world().resource<OutputProtocolState>();
-}
-
-inline XdgShellProtocolState& xdg_shell_protocol_state() {
-  return application_world().resource<XdgShellProtocolState>();
-}
-
-inline LayerShellProtocolState& layer_shell_protocol_state() {
-  return application_world().resource<LayerShellProtocolState>();
-}
-
-inline SessionLockProtocolState& session_lock_protocol_state() {
-  return application_world().resource<SessionLockProtocolState>();
-}
-
-inline InputProtocolsState& input_protocols_state() {
-  return application_world().resource<InputProtocolsState>();
-}
 
 class OutputProtocolPlugin final: public hierro::Plugin {
 public:

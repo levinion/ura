@@ -54,7 +54,8 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
 
   auto& scene = world.ensure_resource<Scene>(world);
   world.ensure_resource<AnimationSystem>(scene);
-  world.ensure_resource<FrozenSurfaceStore>();
+  auto& frozen_store = world.ensure_resource<FrozenSurfaceStore>();
+  frozen_store.world = &world;
   world.ensure_resource<SavedOutputConfigs>();
 
   world.observe<SceneDirtyEvent>([](hierro::World& w, const SceneDirtyEvent&) {

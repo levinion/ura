@@ -26,7 +26,9 @@ namespace ura {
 // for window visibility; this class only publishes them as workspaces.
 class ExtWorkspace {
 public:
-  static std::unique_ptr<ExtWorkspace> create(wl_display* display);
+  hierro::World* world = nullptr;
+  static std::unique_ptr<ExtWorkspace>
+  create(hierro::World& world, wl_display* display);
   ~ExtWorkspace();
 
   void add_output(hierro::World& world, entt::entity output);

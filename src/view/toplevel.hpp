@@ -41,6 +41,7 @@ struct PendingCloseAnimation {
 };
 
 struct Toplevel {
+  hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
 
 public:
@@ -59,8 +60,8 @@ public:
   const WindowTags& tags();
   const Opacity& opacity();
 
-  static Toplevel* from(wlr_surface* surface);
-  static Toplevel* from(uint64_t id);
+  static Toplevel* from(hierro::World& world, wlr_surface* surface);
+  static Toplevel* from(hierro::World& world, uint64_t id);
 
   void init(wlr_xdg_toplevel* xdg_toplevel);
   void destroy();
@@ -162,7 +163,7 @@ private:
 
   template<typename T>
   std::optional<T> get_userdata(std::string_view name) const {
-    return get_lua_userdata<T>(application_world(), this->id(), name);
+    return get_lua_userdata<T>(*this->world, this->id(), name);
   }
 };
 

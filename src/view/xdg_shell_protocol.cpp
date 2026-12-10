@@ -15,10 +15,13 @@
 namespace ura {
 namespace {
 
-  void apply_server_decoration(wlr_xdg_toplevel_decoration_v1* decoration) {
+  void apply_server_decoration(
+    hierro::World& world,
+    wlr_xdg_toplevel_decoration_v1* decoration
+  ) {
     if (!decoration || !decoration->toplevel)
       return;
-    auto* toplevel = Toplevel::from(decoration->toplevel->base->surface);
+    auto* toplevel = Toplevel::from(world, decoration->toplevel->base->surface);
     if (toplevel && toplevel->handle->base->initialized)
       wlr_xdg_toplevel_decoration_v1_set_mode(
         decoration,
@@ -32,7 +35,7 @@ namespace {
   ) {
     if (!decoration || !decoration->toplevel)
       return;
-    auto* toplevel = Toplevel::from(decoration->toplevel->base->surface);
+    auto* toplevel = Toplevel::from(world, decoration->toplevel->base->surface);
     if (!toplevel)
       return;
     toplevel->decoration = decoration;
@@ -40,15 +43,15 @@ namespace {
     if (!state)
       return;
     auto& signals = state->decorations[decoration];
-    signals.connect(&decoration->events.request_mode, [decoration] {
-      apply_server_decoration(decoration);
+    signals.connect(&decoration->events.request_mode, [&world, decoration] {
+      apply_server_decoration(world, decoration);
     });
     signals.connect(&decoration->events.destroy, [&world, decoration] {
       auto* state = world.try_resource<XdgShellProtocolState>();
       if (state)
         state->decorations.erase(decoration);
     });
-    apply_server_decoration(decoration);
+    apply_server_decoration(world, decoration);
   }
 
   void attach_server_decoration(
@@ -87,6 +90,7 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
 
   auto& world = app.world();
   auto& state = world.ensure_resource<XdgShellProtocolState>();
+  state.world = &world;
 
   state.xdg_shell = wlr_xdg_shell_create(wayland->display, 6);
   state.signals.connect<wlr_xdg_toplevel>(
@@ -109,10 +113,10 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
     );
     state.signals.connect<wlr_xdg_toplevel_icon_manager_v1_set_icon_event>(
       &state.toplevel_icon_manager->events.set_icon,
-      [](wlr_xdg_toplevel_icon_manager_v1_set_icon_event* event) {
+      [&world](wlr_xdg_toplevel_icon_manager_v1_set_icon_event* event) {
         if (!event || !event->toplevel)
           return;
-        auto* toplevel = Toplevel::from(event->toplevel->base->surface);
+        auto* toplevel = Toplevel::from(world, event->toplevel->base->surface);
         if (toplevel)
           toplevel->set_icon(event->icon);
       }
@@ -143,8 +147,8 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
   state.activation = wlr_xdg_activation_v1_create(wayland->display);
   state.signals.connect<wlr_xdg_activation_v1_request_activate_event>(
     &state.activation->events.request_activate,
-    [](wlr_xdg_activation_v1_request_activate_event* event) {
-      auto client = Client::from(event->surface);
+    [&world](wlr_xdg_activation_v1_request_activate_event* event) {
+      auto client = Client::from(world, event->surface);
       if (client.type == SurfaceType::Toplevel) {
         if (auto* toplevel = client.toplevel())
           toplevel->activate();
@@ -176,7 +180,7 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
         }
       }
       if (needs_refocus)
-        seat_state().focus_lru();
+        world.resource<SeatState>().focus_lru();
     }
   );
 

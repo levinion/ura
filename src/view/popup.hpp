@@ -12,6 +12,7 @@
 namespace ura {
 
 struct Popup {
+  hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
   wlr_xdg_popup* xdg_popup = nullptr;
   entt::entity parent = entt::null;

@@ -44,14 +44,19 @@
 
 namespace ura {
 
-void on_output_frame(entt::entity entity);
+void on_output_frame(hierro::World& world, entt::entity entity);
 void on_output_request_state(
+  hierro::World& world,
   entt::entity entity,
   wlr_output_event_request_state* event
 );
-void on_output_damage(entt::entity entity, wlr_output_event_damage* event);
-void on_output_needs_frame(entt::entity entity);
-void on_output_destroy(entt::entity entity);
+void on_output_damage(
+  hierro::World& world,
+  entt::entity entity,
+  wlr_output_event_damage* event
+);
+void on_output_needs_frame(hierro::World& world, entt::entity entity);
+void on_output_destroy(hierro::World& world, entt::entity entity);
 
 namespace {
 
@@ -195,14 +200,14 @@ namespace output {
     Output component;
     component.handle = handle;
     component.name = handle->name;
-    registry.emplace<Output>(entity, std::move(component));
+    registry.emplace<Output>(entity, std::move(component)).world = &world;
     registry.emplace_or_replace<OutputTags>(entity);
     registry.emplace_or_replace<OutputRenderState>(entity);
 
     handle->data = entity_to_userdata(entity);
 
     auto default_tags =
-      lua_state()
+      world.resource<LuaState>()
         .lua->get_option<std::vector<std::string>>("default_output_tags")
         .value_or(std::vector<std::string> { ":1" });
     auto& tags = registry.get<OutputTags>(entity).values;
@@ -220,16 +225,17 @@ namespace output {
 
     wlr_output_init_render(
       handle,
-      render_state().allocator,
-      render_state().renderer
+      world.resource<RenderState>().allocator,
+      world.resource<RenderState>().renderer
     );
 
     auto& render = registry.get<OutputRenderState>(entity);
     if (
       wlr_backend_is_drm(handle->backend) && handle->backend->features.timeline
-      && render_state().renderer->features.timeline
+      && world.resource<RenderState>().renderer->features.timeline
     ) {
-      int drm_fd = wlr_renderer_get_drm_fd(render_state().renderer);
+      int drm_fd =
+        wlr_renderer_get_drm_fd(world.resource<RenderState>().renderer);
       if (drm_fd >= 0)
         render.render_timeline = wlr_drm_syncobj_timeline_create(drm_fd);
     }
@@ -241,37 +247,40 @@ namespace output {
     out.last_notified_scale = scale(world, entity);
 
     auto& signals = registry.get<Output>(entity).listeners;
-    signals.connect(&handle->events.frame, [entity] {
-      on_output_frame(entity);
+    signals.connect(&handle->events.frame, [&world, entity] {
+      on_output_frame(world, entity);
     });
     signals.connect<wlr_output_event_damage>(
       &handle->events.damage,
-      [entity](wlr_output_event_damage* event) {
-        on_output_damage(entity, event);
+      [&world, entity](wlr_output_event_damage* event) {
+        on_output_damage(world, entity, event);
       }
     );
-    signals.connect(&handle->events.needs_frame, [entity] {
-      on_output_needs_frame(entity);
+    signals.connect(&handle->events.needs_frame, [&world, entity] {
+      on_output_needs_frame(world, entity);
     });
     signals.connect<wlr_output_event_request_state>(
       &handle->events.request_state,
-      [entity](wlr_output_event_request_state* event) {
-        on_output_request_state(entity, event);
+      [&world, entity](wlr_output_event_request_state* event) {
+        on_output_request_state(world, entity, event);
       }
     );
-    signals.connect(&handle->events.destroy, [entity] {
-      on_output_destroy(entity);
+    signals.connect(&handle->events.destroy, [&world, entity] {
+      on_output_destroy(world, entity);
     });
 
     if (resume && restored_geometry.width > 0 && restored_geometry.height > 0) {
       wlr_output_layout_add(
-        wayland_state().output_layout,
+        world.resource<WaylandState>().output_layout,
         handle,
         restored_geometry.x,
         restored_geometry.y
       );
     } else {
-      wlr_output_layout_add_auto(wayland_state().output_layout, handle);
+      wlr_output_layout_add_auto(
+        world.resource<WaylandState>().output_layout,
+        handle
+      );
     }
 
     auto& current = registry.get<Output>(entity);
@@ -295,21 +304,21 @@ namespace output {
         );
     }
     wlr_output_manager_v1_set_configuration(
-      output_protocol_state().output_manager,
+      world.resource<OutputProtocolState>().output_manager,
       configuration
     );
 
-    if (wayland_state().ext_workspace) {
-      wayland_state().ext_workspace->add_output(world, entity);
-      wayland_state().ext_workspace->refresh();
+    if (world.resource<WaylandState>().ext_workspace) {
+      world.resource<WaylandState>().ext_workspace->add_output(world, entity);
+      world.resource<WaylandState>().ext_workspace->refresh();
     }
 
     auto args = flexible::create_table();
     args.set("id", id(world, entity));
     if (resume)
-      lua_state().lua->emit_hook("output-resume", args);
+      world.resource<LuaState>().lua->emit_hook("output-resume", args);
     else
-      lua_state().lua->emit_hook("output-new", args);
+      world.resource<LuaState>().lua->emit_hook("output-new", args);
 
     return entity;
   }
@@ -351,7 +360,7 @@ namespace output {
     if (!seat || !seat->seat || !wayland || !wayland->output_layout)
       return entt::null;
 
-    auto [px, py] = cursor_state().position();
+    auto [px, py] = world.resource<CursorState>().position();
     auto* handle = wlr_output_layout_output_at(wayland->output_layout, px, py);
     if (!handle) {
       double x, y;
@@ -395,7 +404,7 @@ namespace output {
       if (enabled_geometry && scale_changed) {
         auto& shell = world.registry().get<LayerShell>(shell_entity);
         if (shell.surface && shell.surface->surface)
-          surface_extensions().notify_scale(
+          world.resource<SurfaceExtensionsState>().notify_scale(
             shell.surface->surface,
             scale(world, entity)
           );
@@ -451,9 +460,16 @@ namespace output {
     if (!out || !out->handle)
       return {};
     wlr_box box {};
-    if (!wlr_output_layout_get(wayland_state().output_layout, out->handle))
+    if (!wlr_output_layout_get(
+          world.resource<WaylandState>().output_layout,
+          out->handle
+        ))
       return {};
-    wlr_output_layout_get_box(wayland_state().output_layout, out->handle, &box);
+    wlr_output_layout_get_box(
+      world.resource<WaylandState>().output_layout,
+      out->handle,
+      &box
+    );
     return { box.x, box.y, box.width, box.height };
   }
 
@@ -496,7 +512,10 @@ namespace output {
       out->usable_area = {};
       auto args = flexible::create_table();
       args.set("id", id(world, entity));
-      lua_state().lua->emit_hook("output-usable-geometry-change", args);
+      world.resource<LuaState>().lua->emit_hook(
+        "output-usable-geometry-change",
+        args
+      );
       return;
     }
 
@@ -528,7 +547,10 @@ namespace output {
       out->usable_area = Rect<int>::from(usable_area);
       auto args = flexible::create_table();
       args.set("id", id(world, entity));
-      lua_state().lua->emit_hook("output-usable-geometry-change", args);
+      world.resource<LuaState>().lua->emit_hook(
+        "output-usable-geometry-change",
+        args
+      );
     }
   }
 
@@ -557,7 +579,7 @@ namespace output {
     finish_frame_plan(world, entity, *frame_state, *state, plan);
     auto after_merge = FrameProfiler::Clock::now();
 
-    auto* profiler = &frame_profiler();
+    auto* profiler = &world.resource<FrameProfiler>();
     profiler->record_frame(
       after_merge - after_merge,
       after_plan - start,
@@ -594,7 +616,7 @@ namespace output {
     }
 
     auto render_start = FrameProfiler::Clock::now();
-    bool rendered = render_frame(render_state().renderer, plan);
+    bool rendered = render_frame(world.resource<RenderState>().renderer, plan);
     profiler->record_render(
       FrameProfiler::Clock::now() - render_start,
       plan.surfaces.size(),
@@ -642,8 +664,11 @@ namespace output {
     out->listeners = wlr::SignalGroup {};
     if (out->handle)
       out->handle->data = nullptr;
-    if (wayland_state().ext_workspace)
-      wayland_state().ext_workspace->remove_output(world, entity);
+    if (world.resource<WaylandState>().ext_workspace)
+      world.resource<WaylandState>().ext_workspace->remove_output(
+        world,
+        entity
+      );
     for (auto* toplevel : ToplevelView::all(world))
       toplevel->output_destroyed(entity);
     for (auto shell_entity : layer_shells_for_output(world, entity)) {
@@ -666,8 +691,8 @@ namespace output {
     if (auto* state = world.registry().try_get<OutputRenderState>(entity))
       state->cleanup();
     remove_output_compositor(world, entity);
-    if (wayland_state().ext_workspace)
-      wayland_state().ext_workspace->refresh();
+    if (world.resource<WaylandState>().ext_workspace)
+      world.resource<WaylandState>().ext_workspace->refresh();
     destroy_entity(world, entity);
   }
 
@@ -687,20 +712,26 @@ namespace output {
       wlr_output_configuration_v1_destroy(config);
       return;
     }
-    if (wlr_backend_commit(wayland_state().backend, states, states_len)) {
+    if (
+      wlr_backend_commit(
+        world.resource<WaylandState>().backend,
+        states,
+        states_len
+      )
+    ) {
       wlr::for_each<wlr_output_configuration_head_v1>(
         &config->heads,
         &wlr_output_configuration_head_v1::link,
         [&](wlr_output_configuration_head_v1& head) {
           if (!head.state.enabled) {
             wlr_output_layout_remove(
-              wayland_state().output_layout,
+              world.resource<WaylandState>().output_layout,
               head.state.output
             );
             return;
           }
           wlr_output_layout_add(
-            wayland_state().output_layout,
+            world.resource<WaylandState>().output_layout,
             head.state.output,
             head.state.x,
             head.state.y
@@ -709,7 +740,7 @@ namespace output {
       );
       wlr_output_configuration_v1_send_succeeded(config);
       wlr_output_manager_v1_set_configuration(
-        output_protocol_state().output_manager,
+        world.resource<OutputProtocolState>().output_manager,
         config
       );
     } else {
@@ -728,8 +759,8 @@ namespace output {
     auto next_tags = std::move(tags);
     std::ranges::sort(next_tags, TagLess {});
     world.registry().get<OutputTags>(entity).values = std::move(next_tags);
-    if (wayland_state().ext_workspace)
-      wayland_state().ext_workspace->refresh();
+    if (world.resource<WaylandState>().ext_workspace)
+      world.resource<WaylandState>().ext_workspace->refresh();
     for (auto* toplevel :
          ToplevelView::all(world) | std::views::filter([entity](auto* value) {
            return value->output_entity() == entity;
@@ -739,7 +770,7 @@ namespace output {
       else
         toplevel->unmap();
     }
-    seat_state().focus_lru();
+    world.resource<SeatState>().focus_lru();
 
     auto args = flexible::create_table();
     args.set("id", id(world, entity));
@@ -754,7 +785,7 @@ namespace output {
       "to",
       sol::as_table(tag_names(world.registry().get<OutputTags>(entity).values))
     );
-    lua_state().lua->emit_hook("output-tags-change", args);
+    world.resource<LuaState>().lua->emit_hook("output-tags-change", args);
   }
 
   uint64_t id(hierro::World& world, entt::entity entity) {
@@ -775,7 +806,8 @@ namespace output {
     context.tags = world.registry().get<OutputTags>(entity).values;
     context.logical_geometry = out->last_logical_geometry;
     context.scale = scale(world, entity);
-    saved_output_configs().contexts[out->name] = std::move(context);
+    world.resource<SavedOutputConfigs>().contexts[out->name] =
+      std::move(context);
   }
 
   std::optional<OutputContext>
@@ -783,8 +815,8 @@ namespace output {
     auto* out = output_component(world, entity);
     if (!out)
       return {};
-    auto it = saved_output_configs().contexts.find(out->name);
-    if (it == saved_output_configs().contexts.end())
+    auto it = world.resource<SavedOutputConfigs>().contexts.find(out->name);
+    if (it == world.resource<SavedOutputConfigs>().contexts.end())
       return {};
     world.registry().get<OutputTags>(entity).values = it->second.tags;
     if (out->handle)
@@ -815,75 +847,80 @@ namespace output {
 
 namespace ura {
 
-void on_new_output(wlr_output* output) {
-  output::spawn(application_world(), output);
+void on_new_output(hierro::World& world, wlr_output* output) {
+  output::spawn(world, output);
 }
 
-void on_output_frame(entt::entity entity) {
-  if (
-    auto* state =
-      (application_world()).registry().try_get<OutputCompositorState>(entity)
-  ) {
+void on_output_frame(hierro::World& world, entt::entity entity) {
+  if (auto* state = (world).registry().try_get<OutputCompositorState>(entity)) {
     state->needs_render = true;
     state->damage_dirty = true;
   }
 }
 
 void on_output_request_state(
+  hierro::World& world,
   entt::entity entity,
   wlr_output_event_request_state* event
 ) {
-  auto* out = (application_world()).registry().try_get<Output>(entity);
+  auto* out = (world).registry().try_get<Output>(entity);
   if (out && out->handle)
     wlr_output_commit_state(out->handle, event->state);
 }
 
-void on_output_damage(entt::entity entity, wlr_output_event_damage* event) {
-  auto& registry = (application_world()).registry();
+void on_output_damage(
+  hierro::World& world,
+  entt::entity entity,
+  wlr_output_event_damage* event
+) {
+  auto& registry = (world).registry();
   auto* out = registry.try_get<Output>(entity);
   auto* state = registry.try_get<OutputRenderState>(entity);
   if (!out || !out->handle || !out->handle->enabled || !event->damage || !state)
     return;
   if (auto* ring = state->damage_ring.get())
     wlr_damage_ring_add(ring, event->damage);
-  request_output_frame(application_world(), entity);
+  request_output_frame(world, entity);
   if (auto* compositor = registry.try_get<OutputCompositorState>(entity)) {
     compositor->needs_render = true;
     compositor->damage_dirty = true;
   }
 }
 
-void on_output_needs_frame(entt::entity entity) {
-  request_output_frame(application_world(), entity);
+void on_output_needs_frame(hierro::World& world, entt::entity entity) {
+  request_output_frame(world, entity);
 }
 
-void on_output_destroy(entt::entity entity) {
-  output::destroy(application_world(), entity);
+void on_output_destroy(hierro::World& world, entt::entity entity) {
+  output::destroy(world, entity);
 }
 
-void on_output_manager_apply(wlr_output_configuration_v1* config) {
-  auto view = (application_world()).registry().view<Output>();
+void on_output_manager_apply(
+  hierro::World& world,
+  wlr_output_configuration_v1* config
+) {
+  auto view = (world).registry().view<Output>();
   if (!view.empty()) {
-    output::apply(application_world(), *view.begin(), config);
+    output::apply(world, *view.begin(), config);
     return;
   }
   wlr_output_configuration_v1_send_failed(config);
   wlr_output_configuration_v1_destroy(config);
 }
 
-void on_output_layout_change() {
-  auto view = (application_world()).registry().view<Output>();
-  for (auto entity : view)
-    output::refresh_geometry(application_world(), entity);
-  application_world().send_event(OutputLayoutChangedEvent {});
+void on_output_layout_change(hierro::World& world) {
+  auto view = (world).registry().view<Output>();
+  for (auto entity : view) output::refresh_geometry(world, entity);
+  world.send_event(OutputLayoutChangedEvent {});
 }
 
 void on_output_power_manager_set_mode(
+  hierro::World& world,
   wlr_output_power_v1_set_mode_event* event
 ) {
-  auto entity = output::find_by_wlr(application_world(), event->output);
+  auto entity = output::find_by_wlr(world, event->output);
   if (entity != entt::null)
-    output::set_dpms_mode(application_world(), entity, event->mode);
+    output::set_dpms_mode(world, entity, event->mode);
 }
 
 } // namespace ura

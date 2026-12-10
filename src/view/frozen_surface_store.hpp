@@ -32,6 +32,7 @@ struct RenderTargetResource {
 // texture handle before removing the ECS node.
 class FrozenSurfaceStore {
 public:
+  hierro::World* world = nullptr;
   uint64_t
   capture_surface(wlr_surface* surface, int window_x = 0, int window_y = 0);
   const RenderTargetResource* render_target(uint64_t handle) const;
@@ -45,9 +46,5 @@ private:
   uint64_t next_render_target = 1;
   uint64_t next_content_id = 1;
 };
-
-inline FrozenSurfaceStore& frozen_surface_store() {
-  return application_world().resource<FrozenSurfaceStore>();
-}
 
 } // namespace ura

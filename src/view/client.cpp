@@ -31,7 +31,7 @@ SurfaceType get_surface_type(wlr_surface* surface) {
 Toplevel* Client::toplevel() const {
   if (this->entity == entt::null)
     return nullptr;
-  return (application_world()).registry().try_get<Toplevel>(this->entity);
+  return this->world->registry().try_get<Toplevel>(this->entity);
 }
 
 void Client::focus() {
@@ -41,20 +41,21 @@ void Client::focus() {
         toplevel->focus();
       break;
     case SurfaceType::LayerShell:
-      layer_shell::focus(application_world(), this->entity);
+      layer_shell::focus(*this->world, this->entity);
       break;
     case SurfaceType::SessionLock:
-      session_lock::focus(application_world(), this->entity);
+      session_lock::focus(*this->world, this->entity);
       break;
     default:
       break;
   }
 }
 
-Client Client::from(entt::entity entity) {
+Client Client::from(hierro::World& world, entt::entity entity) {
   Client client;
+  client.world = &world;
   client.entity = entity;
-  auto& registry = (application_world()).registry();
+  auto& registry = (world).registry();
   if (auto* toplevel = registry.try_get<Toplevel>(entity)) {
     client.type = SurfaceType::Toplevel;
     client.surface = toplevel->handle->base->surface;
@@ -79,25 +80,26 @@ Client Client::from(entt::entity entity) {
   return client;
 }
 
-Client Client::from(wlr_surface* surface) {
+Client Client::from(hierro::World& world, wlr_surface* surface) {
   Client client;
+  client.world = &world;
   client.type = get_surface_type(surface);
   client.surface = surface;
   if (!surface)
     return client;
   switch (client.type) {
     case SurfaceType::Toplevel:
-      if (auto* toplevel = Toplevel::from(surface))
+      if (auto* toplevel = Toplevel::from(world, surface))
         client.entity = toplevel->entity;
       break;
     case SurfaceType::LayerShell:
-      client.entity = layer_shell::from_surface(application_world(), surface);
+      client.entity = layer_shell::from_surface(world, surface);
       break;
     case SurfaceType::Popup:
-      client.entity = popup::from_surface(application_world(), surface);
+      client.entity = popup::from_surface(world, surface);
       break;
     case SurfaceType::SessionLock:
-      client.entity = session_lock::from_surface(application_world(), surface);
+      client.entity = session_lock::from_surface(world, surface);
       break;
     default:
       break;
@@ -106,7 +108,7 @@ Client Client::from(wlr_surface* surface) {
 }
 
 std::optional<Client> Client::foreground(hierro::World& world) {
-  auto [x, y] = cursor_state().position();
+  auto [x, y] = world.resource<CursorState>().position();
   return Client::at(world, x, y);
 }
 
@@ -115,11 +117,11 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
   if (!scene)
     return {};
 
-  auto make_client =
-    [](wlr_surface* surface, double sx, double sy) -> std::optional<Client> {
+  auto make_client = [&world](wlr_surface* surface, double sx, double sy)
+    -> std::optional<Client> {
     if (!surface)
       return {};
-    auto client = Client::from(surface);
+    auto client = Client::from(world, surface);
     client.sx = sx;
     client.sy = sy;
     return client;
@@ -133,7 +135,7 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
 
     auto role = scene->role_of(*entity);
     auto is_lock = role == SceneRole::SessionLock;
-    if (seat_state().locked != is_lock)
+    if (world.resource<SeatState>().locked != is_lock)
       continue;
 
     auto* node = scene->try_get<SceneNode>(*entity);
@@ -162,7 +164,7 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
       auto local_y = (ly - bounds.y) / scale_y;
 
       // Input method popups sit above the regular xdg surface tree.
-      auto& text_input = text_input_state();
+      auto& text_input = world.resource<TextInputState>();
       for (auto popup = text_input.popups.rbegin();
            popup != text_input.popups.rend();
            ++popup) {

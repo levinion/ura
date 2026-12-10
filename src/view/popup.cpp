@@ -19,8 +19,8 @@
 
 namespace ura {
 
-void on_popup_commit(entt::entity entity);
-void on_popup_destroy(entt::entity entity);
+void on_popup_commit(hierro::World& world, entt::entity entity);
+void on_popup_destroy(hierro::World& world, entt::entity entity);
 
 namespace {
 
@@ -82,21 +82,22 @@ namespace popup {
     auto entity = world.spawn();
     world.registry().emplace<LuaUserdata>(entity);
     auto parent = parent_entity(world, xdg_popup->parent);
-    world.registry().emplace<Popup>(
+    auto& popup = world.registry().emplace<Popup>(
       entity,
       Popup { .xdg_popup = xdg_popup, .parent = parent }
     );
+    popup.world = &world;
     auto data = entity_to_userdata(entity);
     xdg_popup->base->data = data;
     if (xdg_popup->base->surface)
       xdg_popup->base->surface->data = data;
 
     auto& signals = world.registry().get<Popup>(entity).listeners;
-    signals.connect(&xdg_popup->base->surface->events.commit, [entity] {
-      on_popup_commit(entity);
+    signals.connect(&xdg_popup->base->surface->events.commit, [&world, entity] {
+      on_popup_commit(world, entity);
     });
-    signals.connect(&xdg_popup->events.destroy, [entity] {
-      on_popup_destroy(entity);
+    signals.connect(&xdg_popup->events.destroy, [&world, entity] {
+      on_popup_destroy(world, entity);
     });
     return entity;
   }
@@ -221,16 +222,16 @@ namespace popup {
 
 namespace ura {
 
-void on_new_popup(wlr_xdg_popup* popup) {
-  popup::spawn(application_world(), popup);
+void on_new_popup(hierro::World& world, wlr_xdg_popup* popup) {
+  popup::spawn(world, popup);
 }
 
-void on_popup_commit(entt::entity entity) {
-  popup::commit(application_world(), entity);
+void on_popup_commit(hierro::World& world, entt::entity entity) {
+  popup::commit(world, entity);
 }
 
-void on_popup_destroy(entt::entity entity) {
-  popup::destroy(application_world(), entity);
+void on_popup_destroy(hierro::World& world, entt::entity entity) {
+  popup::destroy(world, entity);
 }
 
 } // namespace ura

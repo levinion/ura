@@ -104,10 +104,11 @@ std::optional<Client> SeatState::focused_client() {
   // seat can temporarily have no keyboard (headless, device removal, session
   // lock) while a toplevel is still the active logical window.
   if (this->logical_focused != entt::null)
-    return Client::from(this->logical_focused);
+    return Client::from(*this->world, this->logical_focused);
   if (!this->seat->keyboard_state.focused_surface)
     return {};
-  auto client = Client::from(this->seat->keyboard_state.focused_surface);
+  auto client =
+    Client::from(*this->world, this->seat->keyboard_state.focused_surface);
   return client;
 }
 
@@ -159,14 +160,14 @@ void SeatState::focus(Client client) {
 }
 
 void SeatState::focus_toplevel(entt::entity toplevel) {
-  this->focus(Client::from(toplevel));
+  this->focus(Client::from(*this->world, toplevel));
 }
 
 void SeatState::focus_layer_shell(entt::entity layer_shell) {
   auto* shell = (*this->world).registry().try_get<LayerShell>(layer_shell);
   if (!shell || !shell->surface)
     return;
-  this->focus(Client::from(shell->surface->surface));
+  this->focus(Client::from(*this->world, shell->surface->surface));
 }
 
 void SeatState::focus_lru() {

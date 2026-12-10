@@ -35,6 +35,7 @@ struct OutputContext {
 };
 
 struct Output {
+  hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
   wlr_output* handle = nullptr;
   std::string name;
@@ -72,10 +73,6 @@ public:
 struct SavedOutputConfigs {
   std::unordered_map<std::string, OutputContext> contexts;
 };
-
-inline SavedOutputConfigs& saved_output_configs() {
-  return application_world().resource<SavedOutputConfigs>();
-}
 
 namespace output {
 

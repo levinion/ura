@@ -12,6 +12,7 @@
 namespace ura {
 
 struct SessionLockSurface {
+  hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
   wlr_session_lock_surface_v1* surface = nullptr;
   entt::entity output = entt::null;

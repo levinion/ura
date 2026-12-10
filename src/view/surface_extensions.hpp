@@ -33,8 +33,4 @@ private:
     surface_listeners;
 };
 
-inline SurfaceExtensionsState& surface_extensions() {
-  return application_world().resource<SurfaceExtensionsState>();
-}
-
 } // namespace ura
