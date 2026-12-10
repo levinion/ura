@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <climits>
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
@@ -55,6 +56,17 @@ namespace {
 
   static std::string arg_string(JSContext* ctx, JSValueConst value) {
     return js_string(ctx, value);
+  }
+
+  // Finite-checked, range-clamped integer argument. NaN/Infinity and
+  // out-of-range doubles must never reach a narrowing cast (UB).
+  static int arg_int(JSContext* ctx, JSValueConst value) {
+    double number = arg_double(ctx, value);
+    if (!std::isfinite(number))
+      return 0;
+    return static_cast<int>(
+      std::clamp(number, static_cast<double>(INT_MIN), static_cast<double>(INT_MAX))
+    );
   }
 
   static void push_command(RawBridge* bridge, CompositorCommand command) {
@@ -201,7 +213,10 @@ namespace {
       auto number = finite_number(it->second);
       if (!number)
         return std::nullopt;
-      return static_cast<int>(std::lround(*number));
+      double clamped = std::clamp(
+        *number, static_cast<double>(INT_MIN), static_cast<double>(INT_MAX)
+      );
+      return static_cast<int>(std::lround(clamped));
     };
     auto x = number("x");
     auto y = number("y");
@@ -209,7 +224,7 @@ namespace {
     auto height = number("height");
     if (!x || !y || !width || !height)
       return std::nullopt;
-    return Rect<int> { *x, *y, *width, *height };
+    return Rect<int> { *x, *y, std::max(0, *width), std::max(0, *height) };
   }
 
   template<typename T>
@@ -257,8 +272,8 @@ namespace {
       return JS_UNDEFINED;
     WindowMove command;
     command.id = arg_u64(ctx, argv[0]);
-    command.x = static_cast<int>(arg_double(ctx, argv[1]));
-    command.y = static_cast<int>(arg_double(ctx, argv[2]));
+    command.x = arg_int(ctx, argv[1]);
+    command.y = arg_int(ctx, argv[2]);
     command.duration = arg_double(ctx, argv[3]);
     command.easing = easing_arg(ctx, argv[4]);
     if (argc >= 6)
@@ -277,8 +292,8 @@ namespace {
       return JS_UNDEFINED;
     WindowResize command;
     command.id = arg_u64(ctx, argv[0]);
-    command.width = static_cast<int>(arg_double(ctx, argv[1]));
-    command.height = static_cast<int>(arg_double(ctx, argv[2]));
+    command.width = arg_int(ctx, argv[1]);
+    command.height = arg_int(ctx, argv[2]);
     command.duration = arg_double(ctx, argv[3]);
     command.easing = easing_arg(ctx, argv[4]);
     if (argc >= 6)
@@ -314,10 +329,10 @@ namespace {
       return JS_UNDEFINED;
     WindowSetGeometry command;
     command.id = arg_u64(ctx, argv[0]);
-    command.x = static_cast<int>(arg_double(ctx, argv[1]));
-    command.y = static_cast<int>(arg_double(ctx, argv[2]));
-    command.width = static_cast<int>(arg_double(ctx, argv[3]));
-    command.height = static_cast<int>(arg_double(ctx, argv[4]));
+    command.x = arg_int(ctx, argv[1]);
+    command.y = arg_int(ctx, argv[2]);
+    command.width = arg_int(ctx, argv[3]);
+    command.height = arg_int(ctx, argv[4]);
     command.duration = arg_double(ctx, argv[5]);
     command.easing = easing_arg(ctx, argv[6]);
     if (argc >= 8)
@@ -336,7 +351,7 @@ namespace {
       return JS_UNDEFINED;
     WindowSetZIndex command;
     command.id = arg_u64(ctx, argv[0]);
-    command.z_index = static_cast<int>(arg_double(ctx, argv[1]));
+    command.z_index = arg_int(ctx, argv[1]);
     push_command(self(ctx), std::move(command));
     return JS_UNDEFINED;
   }

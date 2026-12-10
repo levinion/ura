@@ -7,6 +7,7 @@
 #include "script/runtime.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -491,8 +492,33 @@ globalThis.__ura_eval_result = "ok";
   if (!invalid || invalid->size() != 1)
     return false;
   auto* fallback = std::get_if<WindowSetGeometry>(&invalid->front());
-  return fallback && !fallback->from && !fallback->from_opacity
-    && !fallback->opacity && !fallback->rotation;
+  if (
+    !fallback || fallback->from || fallback->from_opacity
+    || fallback->opacity || fallback->rotation
+  )
+    return false;
+
+  // Negative from-size clamps to zero; huge coordinates clamp to the int
+  // range instead of overflowing the narrowing cast.
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const win = ura.window.get(7);
+win.setGeometry(10, 20, 300, 200, {
+  from: { x: 1e30, y: -1e30, width: -100, height: -100 },
+});
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto clamped = drain_commands(engine);
+  if (!clamped || clamped->size() != 1)
+    return false;
+  auto* clamped_geom = std::get_if<WindowSetGeometry>(&clamped->front());
+  return clamped_geom && clamped_geom->from
+    && clamped_geom->from->width == 0 && clamped_geom->from->height == 0
+    && clamped_geom->from->x == INT_MAX && clamped_geom->from->y == INT_MIN;
 }
 bool test_transition_hook() {
   ScriptEngine engine;

@@ -56,8 +56,10 @@ namespace {
   AnimationOptions
   animation_options(double duration, const EasingParam& easing) {
     AnimationOptions options;
+    double millis = std::isfinite(duration) && duration > 0 ? duration : 0.0;
+    millis = std::min(millis, 9.0e18);
     options.duration =
-      std::chrono::milliseconds(static_cast<int64_t>(duration));
+      std::chrono::milliseconds(static_cast<int64_t>(millis));
     options.easing = easing_curve(easing);
     return options;
   }

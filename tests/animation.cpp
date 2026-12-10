@@ -174,6 +174,45 @@ bool test_flip_interpolation_and_finish() {
     && !fixture.animations.running(fixture.entity);
 }
 
+bool test_settle_snaps_to_target() {
+  Fixture fixture;
+  auto start = ura::AnimationClock::now();
+  // A sample curve whose endpoint is nowhere near 1, plus a negative-size
+  // `from` rect: neither may leak into settled SceneNode bounds.
+  auto options = ura::AnimationOptions {
+    .duration = std::chrono::milliseconds(100),
+    .easing = ura::EasingCurve::from_samples(std::array<float, 2> { 0.f, 1e9f }),
+  };
+  fixture.animations.animate_from(
+    fixture.entity,
+    ura::Rect<double> { .x = 0, .y = 0, .width = -100, .height = -100 },
+    ura::Rect<double> { .x = 50, .y = 60, .width = 200, .height = 120 },
+    options,
+    start
+  );
+
+  auto initial = fixture.scene.node_bounds(fixture.entity);
+  if (initial.width < 0 || initial.height < 0)
+    return false;
+
+  fixture.animations.tick(start + std::chrono::milliseconds(50));
+  auto halfway = fixture.scene.node_bounds(fixture.entity);
+  if (halfway.width < 0 || halfway.height < 0)
+    return false;
+
+  fixture.animations.tick(start + std::chrono::milliseconds(100));
+  auto finished = fixture.scene.node_bounds(fixture.entity);
+  if (!near(finished, { 50, 60, 200, 120 }) || fixture.animations.running(fixture.entity))
+    return false;
+
+  // Layout targets clamp negative sizes to zero at the scene boundary.
+  fixture.scene.set_layout_target(
+    fixture.entity, ura::Rect<double> { .x = 0, .y = 0, .width = -5, .height = -5 }
+  );
+  auto& layout = fixture.world.get<ura::WindowLayout>(fixture.entity);
+  return layout.target.width == 0 && layout.target.height == 0;
+}
+
 bool test_retarget_from_current_visual() {
   Fixture fixture;
   auto start = ura::AnimationClock::now();
@@ -401,6 +440,8 @@ int main(int argc, char** argv) {
     return test_flip_interpolation_and_finish() ? 0 : 1;
   if (test == "retarget")
     return test_retarget_from_current_visual() ? 0 : 1;
+  if (test == "settle-snap")
+    return test_settle_snaps_to_target() ? 0 : 1;
   if (test == "timeout")
     return test_resize_timeout_uses_committed_size() ? 0 : 1;
   if (test == "opacity")

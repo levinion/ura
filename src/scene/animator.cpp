@@ -18,7 +18,14 @@ Rect<double> Animator::layout_target(entt::entity entity) const {
 }
 
 void Animator::apply_bounds(entt::entity entity, const Rect<double>& bounds) {
-  this->scene.set_node_bounds(entity, bounds);
+  // Interpolating toward a negative-size `from` rect (or with an overshooting
+  // easing) can otherwise leave SceneNode with negative dimensions.
+  Rect<double> clamped = bounds;
+  if (!(clamped.width >= 0))
+    clamped.width = 0;
+  if (!(clamped.height >= 0))
+    clamped.height = 0;
+  this->scene.set_node_bounds(entity, clamped);
 }
 
 void Animator::finish_transition(entt::entity entity) {
@@ -150,19 +157,29 @@ void Animator::settle(entt::entity entity, AnimationTimePoint now) {
     );
   }
 
-  auto eased = static_cast<double>(animation->options.easing.sample(progress));
-  this->apply_bounds(entity, lerp(animation->from, animation->to, eased));
-  if (animation->options.animate_opacity) {
-    auto opacity = animation->from_opacity
-      + (animation->to_opacity - animation->from_opacity)
-        * static_cast<float>(eased);
-    this->scene.set_opacity(entity, opacity);
-  }
-  if (animation->options.animate_rotation) {
-    auto rotation = animation->from_rotation
-      + (animation->to_rotation - animation->from_rotation)
-        * static_cast<float>(eased);
-    this->scene.set_node_rotation(entity, rotation);
+  if (progress >= 1.0) {
+    // Snap to the exact targets: sample curves do not necessarily end at
+    // 1.0, so lerping at eased(1) could strand bounds at an arbitrary value.
+    this->apply_bounds(entity, animation->to);
+    if (animation->options.animate_opacity)
+      this->scene.set_opacity(entity, animation->to_opacity);
+    if (animation->options.animate_rotation)
+      this->scene.set_node_rotation(entity, animation->to_rotation);
+  } else {
+    auto eased = static_cast<double>(animation->options.easing.sample(progress));
+    this->apply_bounds(entity, lerp(animation->from, animation->to, eased));
+    if (animation->options.animate_opacity) {
+      auto opacity = animation->from_opacity
+        + (animation->to_opacity - animation->from_opacity)
+          * static_cast<float>(eased);
+      this->scene.set_opacity(entity, opacity);
+    }
+    if (animation->options.animate_rotation) {
+      auto rotation = animation->from_rotation
+        + (animation->to_rotation - animation->from_rotation)
+          * static_cast<float>(eased);
+      this->scene.set_node_rotation(entity, rotation);
+    }
   }
 
   animation->carry_opacity = animation->options.animate_opacity;
@@ -222,6 +239,8 @@ Animator::sample(entt::entity entity, AnimationTimePoint now) const {
       1.0
     );
   }
+  if (progress >= 1.0)
+    return animation->to;
   auto eased = static_cast<double>(animation->options.easing.sample(progress));
   return lerp(animation->from, animation->to, eased);
 }
@@ -293,19 +312,29 @@ bool Animator::tick(AnimationTimePoint now) {
       );
     }
 
-    auto eased = static_cast<double>(animation.options.easing.sample(progress));
-    this->apply_bounds(entity, lerp(animation.from, animation.to, eased));
-    if (animation.options.animate_opacity) {
-      auto opacity = animation.from_opacity
-        + (animation.to_opacity - animation.from_opacity)
-          * static_cast<float>(eased);
-      this->scene.set_opacity(entity, opacity);
-    }
-    if (animation.options.animate_rotation) {
-      auto rotation = animation.from_rotation
-        + (animation.to_rotation - animation.from_rotation)
-          * static_cast<float>(eased);
-      this->scene.set_node_rotation(entity, rotation);
+    if (progress >= 1.0) {
+      this->apply_bounds(entity, animation.to);
+      if (animation.options.animate_opacity)
+        this->scene.set_opacity(entity, animation.to_opacity);
+      if (animation.options.animate_rotation)
+        this->scene.set_node_rotation(entity, animation.to_rotation);
+    } else {
+      auto eased = static_cast<double>(
+        animation.options.easing.sample(progress)
+      );
+      this->apply_bounds(entity, lerp(animation.from, animation.to, eased));
+      if (animation.options.animate_opacity) {
+        auto opacity = animation.from_opacity
+          + (animation.to_opacity - animation.from_opacity)
+            * static_cast<float>(eased);
+        this->scene.set_opacity(entity, opacity);
+      }
+      if (animation.options.animate_rotation) {
+        auto rotation = animation.from_rotation
+          + (animation.to_rotation - animation.from_rotation)
+            * static_cast<float>(eased);
+        this->scene.set_node_rotation(entity, rotation);
+      }
     }
     changed = true;
 

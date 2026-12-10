@@ -138,9 +138,16 @@ void Scene::attach_session_lock(entt::entity entity, Rect<double> bounds) {
 
 void Scene::set_layout_target(entt::entity entity, const Rect<double>& target) {
   auto* current = this->try_get<WindowLayout>(entity);
-  if (!current || current->target == target)
+  if (!current)
     return;
-  current->target = target;
+  Rect<double> clamped = target;
+  if (!(clamped.width >= 0))
+    clamped.width = 0;
+  if (!(clamped.height >= 0))
+    clamped.height = 0;
+  if (current->target == clamped)
+    return;
+  current->target = clamped;
   this->touch(entity, DirtyFlag::Layout);
 }
 
