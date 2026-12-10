@@ -16,7 +16,10 @@ namespace ura {
 
 namespace {
 
-  void handle_new_text_input(hierro::World& world);
+  void handle_new_text_input(
+    hierro::World& world,
+    wlr_text_input_v3* text_input
+  );
   void handle_new_input_method(
     hierro::World& world,
     wlr_input_method_v2* input_method
@@ -107,19 +110,12 @@ namespace ura {
 
 namespace {
 
-  void handle_new_text_input(hierro::World& world) {
-    if (
-      wl_list_empty(
-        &world.resource<InputProtocolsState>().text_input_manager->text_inputs
-      )
-    )
+  void handle_new_text_input(
+    hierro::World& world,
+    wlr_text_input_v3* text_input
+  ) {
+    if (!text_input)
       return;
-    auto* text_input = URA_WL_CONTAINER_OF(
-      world.resource<InputProtocolsState>()
-        .text_input_manager->text_inputs.next,
-      wlr_text_input_v3,
-      link
-    );
 
     auto& state = world.resource<TextInputState>();
     state.text_inputs.push_back(text_input);
@@ -167,21 +163,27 @@ namespace {
       if (!active_text_input)
         return;
       auto& current = input_method->current;
-      wlr_text_input_v3_send_preedit_string(
-        active_text_input,
-        current.preedit.text,
-        current.preedit.cursor_begin,
-        current.preedit.cursor_end
-      );
-      wlr_text_input_v3_send_commit_string(
-        active_text_input,
-        current.commit_text
-      );
-      wlr_text_input_v3_send_delete_surrounding_text(
-        active_text_input,
-        current.delete_.before_length,
-        current.delete_.after_length
-      );
+      if (current.preedit.text) {
+        wlr_text_input_v3_send_preedit_string(
+          active_text_input,
+          current.preedit.text,
+          current.preedit.cursor_begin,
+          current.preedit.cursor_end
+        );
+      }
+      if (current.commit_text) {
+        wlr_text_input_v3_send_commit_string(
+          active_text_input,
+          current.commit_text
+        );
+      }
+      if (current.delete_.before_length || current.delete_.after_length) {
+        wlr_text_input_v3_send_delete_surrounding_text(
+          active_text_input,
+          current.delete_.before_length,
+          current.delete_.after_length
+        );
+      }
       wlr_text_input_v3_send_done(active_text_input);
     });
     signals.connect(&input_method->events.destroy, [&world, input_method] {
@@ -225,7 +227,19 @@ namespace {
         popup->popup_surface = popup_surface;
         popup->popup_surface->data = popup.get();
 
-        auto focused = Client::foreground(world);
+        // IME popups belong to the keyboard-focused window, not whatever is
+        // under the cursor.
+        auto focused = world.resource<SeatState>().focused_client();
+        if (!focused || !focused->surface) {
+          auto* active_text_input =
+            world.resource<TextInputState>().get_active_text_input();
+          if (active_text_input && active_text_input->focused_surface) {
+            auto from_text_input =
+              Client::from(world, active_text_input->focused_surface);
+            if (from_text_input.surface)
+              focused = from_text_input;
+          }
+        }
         if (!focused || focused->type != SurfaceType::Toplevel) {
           popup_surface->data = nullptr;
           return;
@@ -324,9 +338,11 @@ void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
 namespace text_input {
 
   void install_protocols(hierro::World& world, InputProtocolsState& state) {
-    state.signals.connect(
+    state.signals.connect<wlr_text_input_v3>(
       &state.text_input_manager->events.new_text_input,
-      [&world] { handle_new_text_input(world); }
+      [&world](wlr_text_input_v3* text_input) {
+        handle_new_text_input(world, text_input);
+      }
     );
     state.signals.connect<wlr_input_method_v2>(
       &state.input_method_manager->events.new_input_method,

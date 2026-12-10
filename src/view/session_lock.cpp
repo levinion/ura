@@ -207,6 +207,12 @@ namespace {
     hierro::World& world,
     wlr_session_lock_v1* session_lock
   ) {
+    // One lock at a time: a second locker must not stack lock surfaces or
+    // fight over the seat restore path.
+    if (!world.resource<SessionLockProtocolState>().locks.empty()) {
+      wlr_session_lock_v1_destroy(session_lock);
+      return;
+    }
     auto lock = std::make_unique<SessionLock>();
     lock->lock = session_lock;
     auto* raw = lock.get();

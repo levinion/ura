@@ -497,8 +497,11 @@ namespace output {
     }
 
     wlr_output_state state {};
+    wlr_output_state_init(&state);
     wlr_output_state_set_enabled(&state, flag);
-    if (!wlr_output_commit_state(out->handle, &state)) {
+    bool committed = wlr_output_commit_state(out->handle, &state);
+    wlr_output_state_finish(&state);
+    if (!committed) {
       log::error("Failed to set DPMS {} for output {}", flag, out->name);
       return;
     }

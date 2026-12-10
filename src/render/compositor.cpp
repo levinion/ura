@@ -233,8 +233,6 @@ namespace {
         return false;
       if (has_software_cursor(this->output))
         return false;
-      if (getenv("URA_RAYLIB_EFFECT_TINT"))
-        return false;
 
       auto* buffer = surface->buffer->source ? surface->buffer->source
                                              : &surface->buffer->base;
