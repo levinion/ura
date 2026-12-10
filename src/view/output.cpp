@@ -134,6 +134,32 @@ namespace {
     return world.try_get_mut<Output>(entity);
   }
 
+  // Publishes the compositor's current output state to the output manager
+  // clients. The configuration is rebuilt from the Output components, so it
+  // never carries a stale or empty client request (for example wlr-randr's
+  // `--on` with an empty mode).
+  void publish_output_manager_config(hierro::World& world) {
+    auto* state = world.try_resource<OutputProtocolState>();
+    if (!state || !state->output_manager)
+      return;
+    auto* configuration = wlr_output_configuration_v1_create();
+    if (!configuration)
+      return;
+    for (auto output_entity : world.view<Output>()) {
+      auto* candidate = output_component(world, output_entity);
+      if (candidate && candidate->handle)
+        wlr_output_configuration_head_v1_create(
+          configuration,
+          candidate->handle
+        );
+    }
+    // Takes ownership of the configuration.
+    wlr_output_manager_v1_set_configuration(
+      state->output_manager,
+      configuration
+    );
+  }
+
 } // namespace
 
 OutputRenderState::OutputRenderState() = default;
@@ -292,19 +318,7 @@ namespace output {
 
     refresh_geometry(world, entity);
 
-    auto configuration = wlr_output_configuration_v1_create();
-    for (auto output_entity : world.view<Output>()) {
-      auto* candidate = output_component(world, output_entity);
-      if (candidate && candidate->handle)
-        wlr_output_configuration_head_v1_create(
-          configuration,
-          candidate->handle
-        );
-    }
-    wlr_output_manager_v1_set_configuration(
-      world.resource<OutputProtocolState>().output_manager,
-      configuration
-    );
+    publish_output_manager_config(world);
 
     if (world.resource<WaylandState>().ext_workspace) {
       world.resource<WaylandState>().ext_workspace->add_output(world, entity);
@@ -741,12 +755,6 @@ namespace output {
     // wlr-randr send `--on` with an empty custom mode, which fails wlroots'
     // "enable an output with a zero mode" state test. Fall back to the
     // preferred mode whenever the requested state has no usable resolution.
-    struct AppliedHead {
-      struct wlr_output* output = nullptr;
-      struct wlr_output_mode* mode = nullptr;
-      float scale = 1.f;
-    };
-    std::vector<AppliedHead> applied;
     for (size_t i = 0; i < states.len; i++) {
       auto& state = states.states[i].base;
       if (!(state.committed & WLR_OUTPUT_STATE_ENABLED) || !state.enabled)
@@ -777,16 +785,6 @@ namespace output {
         if (auto* mode = wlr_output_preferred_mode(output))
           wlr_output_state_set_mode(&state, mode);
       }
-      AppliedHead entry;
-      entry.output = output;
-      entry.scale = (state.committed & WLR_OUTPUT_STATE_SCALE)
-        ? state.scale
-        : output->scale;
-      if ((state.committed & WLR_OUTPUT_STATE_MODE)
-          && state.mode_type == WLR_OUTPUT_STATE_MODE_FIXED)
-        entry.mode = state.mode;
-      applied.push_back(entry);
-
       // wlr_backend_commit() does not attach a buffer for us, but the DRM
       // backend needs a primary frame buffer to light a connector back up.
       // Acquire one from the output swapchain; the compositor repaints into it
@@ -855,45 +853,11 @@ namespace output {
           request_output_frame(world, output_entity);
         }
       );
-      // Publish what was actually applied: the client configuration may
-      // carry a zero-sized mode (see above) and the output manager would
-      // assert when it tries to send that to the other clients.
-      //
-      // TODO(output): rebuild the manager configuration from the current
-      // Output state (wlr_output_configuration_v1_create +
-      // wlr_output_configuration_head_v1_create per output) instead of
-      // patching the client's request like sway/river do. That removes this
-      // fixup and cannot miss fields as the published state grows.
-      wlr::for_each<wlr_output_configuration_head_v1>(
-        &config->heads,
-        &wlr_output_configuration_head_v1::link,
-        [&](wlr_output_configuration_head_v1& head) {
-          auto it = std::ranges::find_if(applied, [&](const AppliedHead& item) {
-            return item.output == head.state.output;
-          });
-          if (it == applied.end())
-            return;
-          head.state.scale = it->scale;
-          if (!head.state.enabled)
-            return;
-          if (it->mode) {
-            head.state.mode = it->mode;
-            head.state.custom_mode = { 0, 0, 0 };
-            return;
-          }
-          if (head.state.mode) {
-            head.state.custom_mode.width = head.state.mode->width;
-            head.state.custom_mode.height = head.state.mode->height;
-            head.state.custom_mode.refresh = head.state.mode->refresh;
-            head.state.mode = nullptr;
-          }
-        }
-      );
       wlr_output_configuration_v1_send_succeeded(config);
-      wlr_output_manager_v1_set_configuration(
-        world.resource<OutputProtocolState>().output_manager,
-        config
-      );
+      // The client configuration only describes the request; publish the
+      // state the compositor actually applied instead.
+      wlr_output_configuration_v1_destroy(config);
+      publish_output_manager_config(world);
     } else {
       wlr_output_configuration_v1_send_failed(config);
       wlr_output_configuration_v1_destroy(config);
