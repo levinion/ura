@@ -5,10 +5,12 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 #include <unistd.h>
+#include "core/wlr.hpp"
 #include "core/wlr_headers.hpp"
 
 namespace {
@@ -86,6 +88,29 @@ ura::Status propagate_status(bool fail) {
   return ura::Ok();
 }
 
+bool test_signal_group_self_destroy() {
+  wl_signal signal;
+  wl_signal_init(&signal);
+
+  auto state = std::make_shared<int>(0);
+  std::weak_ptr<int> weak = state;
+  bool alive_during_call = false;
+
+  auto group = std::make_unique<ura::wlr::SignalGroup>();
+  group->connect(&signal, [&, state] {
+    // The keyboard destroy listener clears its group (and destroys the owner)
+    // from inside the callback. The callable and its captures must survive
+    // until the callback returns.
+    group.reset();
+    alive_during_call = !weak.expired();
+  });
+  state.reset();
+
+  wl_signal_emit_mutable(&signal, nullptr);
+  const bool unlinked = wl_list_empty(&signal.listener_list);
+  return alive_during_call && unlinked;
+}
+
 bool test_status_helpers() {
   const auto success = add_one(false);
   const auto failure = add_one(true);
@@ -114,6 +139,8 @@ int main(int argc, char** argv) {
     passed = test_rgb_parser();
   else if (name == "keybinding")
     passed = test_keybinding_parser();
+  else if (name == "signal-group")
+    passed = test_signal_group_self_destroy();
   else if (name == "status")
     passed = test_status_helpers();
   else {

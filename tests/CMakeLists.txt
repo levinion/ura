@@ -122,6 +122,7 @@ ura_add_test_executable(ura-util-tests
 add_test(NAME ura-util-strings COMMAND ura-util-tests strings)
 add_test(NAME ura-util-rgb COMMAND ura-util-tests rgb)
 add_test(NAME ura-util-keybinding COMMAND ura-util-tests keybinding)
+add_test(NAME ura-util-signal-group COMMAND ura-util-tests signal-group)
 add_test(NAME ura-core-status COMMAND ura-util-tests status)
 ura_add_test_executable(ura-hierro-renderer-tests
   ${URA_TEST_SOURCE_DIR}/hierro_renderer.cpp

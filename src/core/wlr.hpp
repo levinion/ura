@@ -92,12 +92,12 @@ public:
     requires std::invocable<Fn>
   void connect(wl_display* display, Fn&& fn) {
     auto node = std::make_unique<Node>();
-    node->callback = [fn = std::forward<Fn>(fn)](wl_listener*, void*) mutable {
-      fn();
-    };
+    node->callback = std::make_shared<Callback>(
+      [fn = std::forward<Fn>(fn)](wl_listener*, void*) mutable { fn(); }
+    );
     node->listener.notify = [](wl_listener* listener, void* payload) {
       auto* node = container_of(listener, &Node::listener);
-      node->callback(listener, payload);
+      invoke(*node, listener, payload);
     };
     wl_display_add_destroy_listener(display, &node->listener);
     this->nodes_.push_back(std::move(node));
@@ -109,18 +109,30 @@ public:
   }
 
 private:
+  using Callback = hierro::MoveOnlyFunction<void(wl_listener*, void*)>;
+
   struct Node {
     wl_listener listener {};
-    hierro::MoveOnlyFunction<void(wl_listener*, void*)> callback;
+    std::shared_ptr<Callback> callback;
   };
+
+  // A callback may clear its own group (or destroy the object owning it) while
+  // it runs; the destroy listeners do exactly that. Keep a reference to the
+  // callable for the duration of the call so its captures stay valid even when
+  // the node is freed from inside the callback.
+  static void invoke(Node& node, wl_listener* listener, void* payload) {
+    auto callback = node.callback;
+    if (callback)
+      (*callback)(listener, payload);
+  }
 
   template<typename Fn>
   void add(wl_signal* signal, Fn&& fn) {
     auto node = std::make_unique<Node>();
-    node->callback = std::forward<Fn>(fn);
+    node->callback = std::make_shared<Callback>(std::forward<Fn>(fn));
     node->listener.notify = [](wl_listener* listener, void* payload) {
       auto* node = container_of(listener, &Node::listener);
-      node->callback(listener, payload);
+      invoke(*node, listener, payload);
     };
     wl_signal_add(signal, &node->listener);
     this->nodes_.push_back(std::move(node));
