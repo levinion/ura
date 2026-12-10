@@ -43,6 +43,10 @@ namespace keyboard {
     entt::entity entity,
     wlr_keyboard_key_event* event
   );
+  void handle_new_virtual_keyboard(
+    hierro::World& world,
+    wlr_virtual_keyboard_v1* virtual_keyboard
+  );
   void install_protocols(hierro::World& world, InputProtocolsState& state);
 } // namespace keyboard
 

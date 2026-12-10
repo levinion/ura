@@ -3,6 +3,7 @@
 #include "seat/seat.hpp"
 #include "core/wlr.hpp"
 #include "seat/text_input.hpp"
+#include "view/toplevel.hpp"
 #include "script/events.hpp"
 #include "script/plugin.hpp"
 #include "util/keybinding.hpp"
@@ -118,6 +119,29 @@ void Keyboard::init(wlr_input_device* device) {
   );
   // attach this keyboard to seat
   wlr_seat_set_keyboard(this->world->resource<SeatState>().seat, keyboard);
+
+  // A window may have been logically focused before any keyboard existed
+  // (e.g. it mapped while only a virtual keyboard would later connect).
+  // Deliver the missing keyboard enter now so input reaches it at once.
+  auto& seat = this->world->resource<SeatState>();
+  if (
+    !seat.locked && seat.logical_focused != entt::null
+    && !seat.seat->keyboard_state.focused_surface
+  ) {
+    if (
+      auto* toplevel = this->world->try_get_mut<Toplevel>(seat.logical_focused);
+      toplevel && toplevel->mapped() && toplevel->handle
+      && toplevel->handle->base && toplevel->handle->base->surface
+    ) {
+      wlr_seat_keyboard_notify_enter(
+        seat.seat,
+        toplevel->handle->base->surface,
+        keyboard->keycodes,
+        keyboard->num_keycodes,
+        &keyboard->modifiers
+      );
+    }
+  }
 }
 
 void Keyboard::process_modifiers() {
@@ -350,20 +374,6 @@ namespace ura {
 
 namespace {
 
-  void handle_new_virtual_keyboard(
-    hierro::World& world,
-    wlr_virtual_keyboard_v1* virtual_keyboard
-  ) {
-    auto device = &virtual_keyboard->keyboard.base;
-    auto entity = spawn_entity(world);
-    auto& keyboard = (world).emplace<Keyboard>(entity);
-    keyboard.entity = entity;
-    keyboard.virt = true;
-    keyboard.world = &world;
-    keyboard.init(device);
-    world.resource<SeatState>().update_capability();
-  }
-
   void handle_new_keyboard_shortcuts_inhibitor(
     hierro::World& world,
     wlr_keyboard_shortcuts_inhibitor_v1* inhibitor
@@ -384,6 +394,20 @@ namespace {
 } // namespace
 
 namespace keyboard {
+
+  void handle_new_virtual_keyboard(
+    hierro::World& world,
+    wlr_virtual_keyboard_v1* virtual_keyboard
+  ) {
+    auto device = &virtual_keyboard->keyboard.base;
+    auto entity = spawn_entity(world);
+    auto& keyboard = (world).emplace<Keyboard>(entity);
+    keyboard.entity = entity;
+    keyboard.virt = true;
+    keyboard.world = &world;
+    keyboard.init(device);
+    world.resource<SeatState>().update_capability();
+  }
 
   void install_protocols(hierro::World& world, InputProtocolsState& state) {
     state.signals.connect<wlr_keyboard_shortcuts_inhibitor_v1>(

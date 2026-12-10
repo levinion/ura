@@ -79,6 +79,7 @@ void SeatState::unfocus() {
   this->logical_focused = entt::null;
   if (this->seat->keyboard_state.focused_surface)
     wlr_seat_keyboard_notify_clear_focus(seat);
+  mark_script_snapshot_dirty(*this->world);
 }
 
 void SeatState::focus(Client client) {
@@ -109,6 +110,7 @@ void SeatState::focus(Client client) {
     this->logical_focused = client.entity;
   else
     this->logical_focused = entt::null;
+  mark_script_snapshot_dirty(*this->world);
 }
 
 void SeatState::focus_toplevel(entt::entity toplevel) {

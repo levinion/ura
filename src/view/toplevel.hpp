@@ -158,6 +158,8 @@ private:
   int client_pid = 0;
   wlr_xdg_toplevel_icon_v1* icon = nullptr;
   bool prepared = false;
+  bool committed_fullscreen = false;
+  bool committed_maximized = false;
   bool initial_map = true;
   wlr::Timer transition_timer;
   uint64_t pending_close_target = 0;

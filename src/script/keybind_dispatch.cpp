@@ -26,6 +26,8 @@ bool dispatch_script_keybinding(
     return false;
   if (locked_only && !binding.locked)
     return false;
+  if (state->snapshot_dirty && state->flush_snapshot)
+    state->flush_snapshot(world);
   engine->run_command_async(binding.command, glz::generic {}, {});
   return true;
 }

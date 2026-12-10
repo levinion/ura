@@ -205,7 +205,7 @@ namespace {
           return hierro::StatusOr<IpcJson>(
             hierro::NotFound("window not found")
           );
-        toplevel->focus();
+        seat::focus_toplevel(world, toplevel->entity);
         return IpcJson { { "focused", *id } };
       }
     );

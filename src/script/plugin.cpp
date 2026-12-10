@@ -172,6 +172,14 @@ namespace {
     return snapshot;
   }
 
+  void flush_script_snapshot(hierro::World& world) {
+    auto* state = world.try_resource<ScriptState>();
+    if (!state || !state->engine || !state->snapshot_dirty)
+      return;
+    state->engine->update_snapshot(build_snapshot(world));
+    state->snapshot_dirty = false;
+  }
+
   void apply_window_rules(hierro::World& world, uint64_t id) {
     auto* state = world.try_resource<ScriptState>();
     if (!state || state->rules.empty())
@@ -221,7 +229,7 @@ namespace {
         toplevel->close();
     } else if (auto* focus = std::get_if<WindowFocus>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, focus->id))
-        toplevel->focus();
+        seat::focus_toplevel(world, toplevel->entity);
     } else if (auto* move = std::get_if<WindowMove>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, move->id)) {
         auto options = visual_options(
@@ -568,6 +576,18 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
   state.engine = std::make_unique<ScriptEngine>(std::move(options));
   if (!state.engine)
     return hierro::ResourceExhausted("failed to create script engine");
+  state.flush_snapshot = &flush_script_snapshot;
+
+  // Client commits and scene/bounds changes must schedule a fresh JS
+  // snapshot; otherwise handlers read one-step-behind state.
+  world.observe<VisualBoundsChangedEvent>(
+    [](hierro::World& w, const VisualBoundsChangedEvent&) {
+      mark_script_snapshot_dirty(w);
+    }
+  );
+  world.observe<SceneDirtyEvent>([](hierro::World& w, const SceneDirtyEvent&) {
+    mark_script_snapshot_dirty(w);
+  });
 
   app.configure_set<StartupSet::StartScript>(hierro::Stage::Startup)
     .after<StartupSet::StartBackend>()
@@ -685,11 +705,7 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::Update,
       [](hierro::World& world) -> hierro::Status {
-        auto* state = world.try_resource<ScriptState>();
-        if (!state || !state->engine || !state->snapshot_dirty)
-          return hierro::Ok();
-        state->engine->update_snapshot(build_snapshot(world));
-        state->snapshot_dirty = false;
+        flush_script_snapshot(world);
         return hierro::Ok();
       }
     )
@@ -710,6 +726,11 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     .before_system("wayland_destroy_display");
 
   return hierro::Ok();
+}
+
+void mark_script_snapshot_dirty(hierro::World& world) {
+  if (auto* state = world.try_resource<ScriptState>())
+    state->snapshot_dirty = true;
 }
 
 bool has_event_interest(

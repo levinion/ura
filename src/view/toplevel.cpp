@@ -349,6 +349,17 @@ void Toplevel::commit() {
   auto previous_content = this->content();
   this->update_surface_content_from_surface();
   auto content_changed = previous_content != this->content();
+  // The client just committed new fullscreen/maximized/geometry state;
+  // the JS snapshot must not stay one commit behind.
+  if (
+    content_changed
+    || this->handle->current.fullscreen != this->committed_fullscreen
+    || this->handle->current.maximized != this->committed_maximized
+  ) {
+    mark_script_snapshot_dirty(*this->world);
+    this->committed_fullscreen = this->handle->current.fullscreen;
+    this->committed_maximized = this->handle->current.maximized;
+  }
   // first commit
   if (this->handle->base->initial_commit) {
     if (this->decoration)
@@ -939,6 +950,12 @@ void Toplevel::map() {
     this->pending_close_options = {};
     this->pending_close_bounds = {};
   }
+
+  // Newly mapped windows take logical + keyboard focus immediately;
+  // without this they stay unfocused until pointer motion or a script
+  // focus call, dropping typed input on the floor.
+  if (!this->world->resource<SeatState>().locked)
+    this->world->resource<SeatState>().focus_toplevel(this->entity);
 
   emit_compositor_event(*this->world, "window.map", std::move(args));
 

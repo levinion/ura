@@ -39,6 +39,10 @@ void emit_compositor_event(
   );
 }
 
+// Flag the JS snapshot as stale so the next publish (or keybind dispatch)
+// rebuilds it from current world state.
+void mark_script_snapshot_dirty(hierro::World& world);
+
 bool dispatch_script_keybinding(hierro::World& world, uint64_t id);
 bool dispatch_script_keybinding(
   hierro::World& world,

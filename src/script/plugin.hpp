@@ -38,6 +38,9 @@ struct ScriptState {
   std::unordered_set<uint64_t> floating_windows;
   std::optional<glz::generic> pending_cursor_move;
   bool snapshot_dirty = true;
+  // Rebuilds the JS snapshot when dirty. Set by ScriptPlugin in the
+  // compositor; null in unit tests that link only the dispatch helpers.
+  void (*flush_snapshot)(hierro::World& world) = nullptr;
   std::vector<std::string> default_output_tags { ":1" };
   bool focus_follow_mouse = true;
   bool unfocus_on_leave = false;

@@ -7,6 +7,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <sys/socket.h>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -632,6 +633,169 @@ bool test_input_partial_config() {
 
 } // namespace
 
+bool test_virtual_keyboard_enter() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& seat = world.resource<ura::SeatState>();
+
+  // Baseline: the fixture's hand-built keyboard never refreshed capabilities.
+  if (seat.seat->capabilities & WL_SEAT_CAPABILITY_KEYBOARD)
+    return false;
+  if (seat.seat->keyboard_state.focused_surface != nullptr)
+    return false;
+
+  // A mapped toplevel that is logically focused before any keyboard exists
+  // (the first-window-after-empty-desktop case).
+  auto fake_toplevel = static_cast<wlr_xdg_toplevel*>(
+    std::calloc(1, sizeof(wlr_xdg_toplevel)));
+  auto fake_surface = static_cast<wlr_surface*>(
+    std::calloc(1, sizeof(wlr_surface)));
+  auto fake_role = static_cast<wlr_xdg_surface*>(
+    std::calloc(1, sizeof(wlr_xdg_surface)));
+  if (!fake_toplevel || !fake_surface || !fake_role)
+    return false;
+  fake_surface->mapped = true;
+  fake_role->surface = fake_surface;
+  fake_role->role = WLR_XDG_SURFACE_ROLE_TOPLEVEL;
+  fake_role->initialized = true;
+  fake_toplevel->base = fake_role;
+  // notify_enter links a destroy listener into the surface signal lists;
+  // a calloc'd wlr_surface has zeroed (invalid) lists.
+  wl_signal_init(&fake_surface->events.destroy);
+  wl_signal_init(&fake_surface->events.commit);
+  wl_signal_init(&fake_surface->events.map);
+  wl_signal_init(&fake_surface->events.unmap);
+  wl_signal_init(&fake_surface->events.new_subsurface);
+
+  // notify_enter resolves the surface's client through its wl_resource;
+  // give the fake surface a real one (leaked with the test process).
+  int fds[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
+    return false;
+  auto* client = wl_client_create(fx.display, fds[0]);
+  if (!client)
+    return false;
+  fake_surface->resource = wl_resource_create(client, &wl_surface_interface, 4, 0);
+  if (!fake_surface->resource)
+    return false;
+  wl_resource_set_user_data(fake_surface->resource, fake_surface);
+
+  auto entity = ura::spawn_entity(world);
+  auto& toplevel = world.emplace<ura::Toplevel>(entity);
+  toplevel.entity = entity;
+  toplevel.world = &world;
+  toplevel.handle = fake_toplevel;
+  world.emplace<ura::SceneNode>(entity);
+  world.emplace<ura::SurfaceContent>(entity);
+  world.emplace<ura::Visibility>(entity, ura::Visibility { .visible = true });
+  world.emplace<ura::Opacity>(entity);
+  world.emplace<ura::ZOrder>(
+    entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 });
+  world.emplace<ura::WindowTags>(entity);
+  world.emplace<ura::ToplevelBorder>(entity);
+  world.emplace<ura::ToplevelFullscreen>(entity);
+  auto& scene = world.resource<ura::Scene>();
+  scene.attach_toplevel(
+    entity,
+    ura::Rect<double> { .x = 10, .y = 10, .width = 400, .height = 300 },
+    ura::WindowTags {},
+    ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
+  );
+  scene.set_visible(entity, true);
+  seat.logical_focused = entity;
+
+  // Fabricate a virtual keyboard and run the real connect handler. The
+  // object is intentionally leaked: Keyboard::init wired listeners into its
+  // signals and the process exits right after the assertions.
+  auto* vkbd = static_cast<wlr_virtual_keyboard_v1*>(
+    std::calloc(1, sizeof(wlr_virtual_keyboard_v1)));
+  if (!vkbd)
+    return false;
+  vkbd->keyboard.base.type = WLR_INPUT_DEVICE_KEYBOARD;
+  wl_signal_init(&vkbd->keyboard.events.key);
+  wl_signal_init(&vkbd->keyboard.events.modifiers);
+  wl_signal_init(&vkbd->keyboard.events.keymap);
+  wl_signal_init(&vkbd->keyboard.events.repeat_info);
+  wl_signal_init(&vkbd->keyboard.base.events.destroy);
+
+  ura::keyboard::handle_new_virtual_keyboard(world, vkbd);
+
+  bool capability = (seat.seat->capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+  bool entered = seat.seat->keyboard_state.focused_surface == fake_surface;
+  return capability && entered;
+}
+
+bool g_flush_called = false;
+
+void record_flush(hierro::World& world) {
+  g_flush_called = true;
+  if (auto* state = world.try_resource<ura::ScriptState>())
+    state->snapshot_dirty = false;
+}
+
+bool test_keybind_dispatch_flush() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& state = world.resource<ura::ScriptState>();
+
+  auto eval_sync = [&](const char* code) {
+    auto result = std::make_shared<std::pair<bool, std::string>>(false, "");
+    auto mutex = std::make_shared<std::mutex>();
+    auto cv = std::make_shared<std::condition_variable>();
+    fx.engine_ptr->eval_async(
+      code,
+      [result, mutex, cv](hierro::StatusOr<std::string> value) {
+        {
+          std::scoped_lock lock(*mutex);
+          result->first = value.has_value();
+          result->second = value ? *value : value.error().message;
+        }
+        cv->notify_one();
+      },
+      std::chrono::milliseconds(2000)
+    );
+    std::unique_lock lock(*mutex);
+    cv->wait_for(lock, std::chrono::seconds(5), [&] { return result->first; });
+    return result->second;
+  };
+
+  auto bound = eval_sync(
+    "import { createExtensionApi } from 'ura';"
+    "const api = createExtensionApi('flush-test');"
+    "globalThis.__flush_hits = [];"
+    "api.registerCommand('hit.flush', { handler: () => { globalThis.__flush_hits.push('hit'); } });"
+    "globalThis.__ura_eval_result = 'bound';"
+  );
+  if (bound != "bound")
+    return false;
+
+  auto id = ura::util::get_keybinding_id("super+g");
+  if (!id)
+    return false;
+  state.keybinds[*id] = ura::ScriptState::KeybindBinding {
+    .command = "hit.flush",
+    .repeat = false,
+    .locked = false,
+    .release = false,
+  };
+  state.flush_snapshot = &record_flush;
+  state.snapshot_dirty = true;
+  g_flush_called = false;
+
+  if (!ura::dispatch_script_keybinding(world, *id))
+    return false;
+  if (!g_flush_called || state.snapshot_dirty)
+    return false;
+  if (!fx.engine_ptr->wait_until_idle(1000ms))
+    return false;
+  return eval_sync("globalThis.__ura_eval_result = (globalThis.__flush_hits || []).join(',');")
+    == "hit";
+}
+
 int main(int argc, char** argv) {
   if (argc != 2) {
     std::cerr << "Expected one test case name\n";
@@ -648,6 +812,10 @@ int main(int argc, char** argv) {
     passed = test_cursor_drag_and_theme();
   else if (name == "input-partial-config")
     passed = test_input_partial_config();
+  else if (name == "virtual-keyboard-enter")
+    passed = test_virtual_keyboard_enter();
+  else if (name == "keybind-flush")
+    passed = test_keybind_dispatch_flush();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;
