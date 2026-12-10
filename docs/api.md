@@ -73,7 +73,7 @@ Disposing a scope performs these steps in order:
 | 8 | Remove transition resolvers registered in the scope |
 | 9 | Remove the scope from its parent |
 
-`ura.reload()` and `ura reload` also destroy the whole QuickJS realm: every scope is disposed, the realm is rebuilt from disk, and `init.js` plus discovered extensions are evaluated again. Anything held outside the API (files, sockets, child processes) must be released in the plugin's own `dispose()`.
+`ura.reload()` and `ura reload` compile every extension and resolve its imports in a throwaway realm first. Only when the whole set is loadable is the live QuickJS realm destroyed: every scope is disposed, the realm is rebuilt from disk, and `init.js` plus discovered extensions are evaluated again. Validation failures leave the running realm untouched, so commands and keybindings keep working while `last_error` reports the cause. Anything held outside the API (files, sockets, child processes) must be released in the plugin's own `dispose()`.
 
 ## Tags
 

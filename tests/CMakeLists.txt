@@ -67,6 +67,9 @@ add_test(NAME ura-script-command-dispose COMMAND ura-script-tests command-dispos
 add_test(NAME ura-script-use-scope COMMAND ura-script-tests use-scope)
 add_test(NAME ura-script-reload-from-disk COMMAND ura-script-tests reload-from-disk)
 add_test(NAME ura-script-init-command COMMAND ura-script-tests init-script)
+add_test(NAME ura-script-init-lookup COMMAND ura-script-tests init-lookup)
+add_test(NAME ura-script-init-errors COMMAND ura-script-tests init-errors)
+add_test(NAME ura-script-reload-validation COMMAND ura-script-tests reload-validation)
 add_test(NAME ura-script-types COMMAND ura-script-tests types)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 

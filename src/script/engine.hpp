@@ -57,6 +57,7 @@ public:
 
   hierro::Status load_extension_file(std::string path);
   hierro::Status discover_extensions(const std::vector<std::string>& dirs = {});
+  bool has_extensions() const;
   hierro::Status reload();
   void reload_async(std::function<void(hierro::Status)> callback);
 

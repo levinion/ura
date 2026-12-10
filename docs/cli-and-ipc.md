@@ -127,7 +127,7 @@ ura script reload
 
 ### `ura reload`
 
-Reloads extensions and re-evaluates `init.js` from disk. Prints `{"ok":true}`.
+Pre-validates every extension and its imports, then reloads extensions and re-evaluates `init.js` from disk. Prints `{"ok":true}`. On a validation failure it prints the error and keeps the running extensions and keybindings; `ura script status` reports the cause in `last_error`.
 
 ```sh
 ura reload

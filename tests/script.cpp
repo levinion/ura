@@ -1,4 +1,5 @@
 #include "script/engine.hpp"
+#include "script/init.hpp"
 #include "cli/init.hpp"
 #include "script/runtime.hpp"
 
@@ -357,15 +358,17 @@ bool test_extension_lifecycle() {
   if (!notify || notify->summary != "opened" || notify->body != "11")
     return false;
 
+  // Deleting every extension makes the reload refuse rather than tear down to
+  // a realm with zero keybindings. The previous extension keeps working.
   std::filesystem::remove(path);
-  if (auto reload = engine.reload(); !reload)
+  if (auto reload = engine.reload(); reload)
     return false;
   status = engine.status();
-  if (status.active_extensions != 0)
+  if (status.last_error.empty() || status.active_extensions != 1)
     return false;
   if (
     std::find(status.commands.begin(), status.commands.end(), "greet")
-    != status.commands.end()
+    == status.commands.end()
   )
     return false;
 
@@ -373,7 +376,9 @@ bool test_extension_lifecycle() {
   engine.emit_event("window.open", glz::generic { { "id", 12 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  return engine.drain_commands().empty();
+  auto remaining = engine.drain_commands();
+  return remaining.size() == 1
+    && std::holds_alternative<ura::Notify>(remaining.front());
 }
 
 void write_text(const std::filesystem::path& path, std::string_view text) {
@@ -723,6 +728,122 @@ bool test_init_script() {
     return false;
   auto info = engine.status();
   return info.active_extensions == 1 && info.last_error.empty();
+}
+
+bool test_init_lookup() {
+  auto root = std::filesystem::temp_directory_path()
+    / ("ura-init-lookup-" + std::to_string(getpid()));
+  auto config = root / "config";
+  auto system = root / "etc" / "init.js";
+  std::filesystem::create_directories(config);
+
+  auto missing = ura::find_init_script(config, system);
+  if (
+    missing
+    || missing.error().message.find("ura init") == std::string::npos
+  )
+    return false;
+
+  auto user = config / "init.js";
+  write_text(user, "export default function () {}\n");
+  auto found = ura::find_init_script(config, system);
+  if (!found || *found != user)
+    return false;
+
+  std::filesystem::remove(user);
+  write_text(system, "export default function () {}\n");
+  auto fallback = ura::find_init_script(config, system);
+  bool ok = fallback && *fallback == system;
+  std::filesystem::remove_all(root);
+  return ok;
+}
+
+bool test_init_errors() {
+  auto root = std::filesystem::temp_directory_path()
+    / ("ura-init-errors-" + std::to_string(getpid()));
+  auto missing_import = root / "missing-import.js";
+  auto top_level_throw = root / "top-level-throw.js";
+  write_text(
+    missing_import,
+    "import nothing from './does-not-exist.js';\n"
+    "export default function () {}\n"
+  );
+  write_text(top_level_throw, "throw new Error('init exploded');\n");
+
+  ScriptEngine engine;
+  auto first = engine.load_extension_file(missing_import.string());
+  auto second = engine.load_extension_file(top_level_throw.string());
+  auto info = engine.status();
+  std::filesystem::remove_all(root);
+  if (first || second || info.last_error.empty())
+    return false;
+  return first.error().message.find("does-not-exist") != std::string::npos
+    && second.error().message.find("init exploded") != std::string::npos;
+}
+
+bool test_reload_validation() {
+  auto root = std::filesystem::temp_directory_path()
+    / ("ura-reload-validation-" + std::to_string(getpid()));
+  auto init = root / "init.js";
+  write_text(
+    init,
+    "export default function (ura) {\n"
+    "  ura.registerCommand('probe', { handler: () => 'ok' });\n"
+    "  ura.registerKeybind('super+shift+r', () => {});\n"
+    "}\n"
+  );
+
+  ScriptEngine engine;
+  if (auto status = engine.load_extension_file(init.string()); !status) {
+    std::filesystem::remove_all(root);
+    return false;
+  }
+  if (run_command(engine, "probe") != "ok") {
+    std::filesystem::remove_all(root);
+    return false;
+  }
+
+  // Missing import: the reload must fail without touching the live realm.
+  write_text(
+    init,
+    "import broken from './missing-module.js';\n"
+    "export default function () {}\n"
+  );
+  auto missing = engine.reload();
+  auto after_missing = engine.status();
+  auto missing_command = run_command(engine, "probe");
+  if (
+    missing || after_missing.last_error.empty()
+    || after_missing.active_extensions != 1 || missing_command != "ok"
+  ) {
+    std::filesystem::remove_all(root);
+    return false;
+  }
+
+  // Syntax error: the same guarantee.
+  write_text(init, "export default function ( {\n");
+  auto syntax = engine.reload();
+  auto after_syntax = engine.status();
+  auto syntax_command = run_command(engine, "probe");
+  if (
+    syntax || after_syntax.last_error.empty()
+    || after_syntax.active_extensions != 1 || syntax_command != "ok"
+  ) {
+    std::filesystem::remove_all(root);
+    return false;
+  }
+
+  // A valid edit still reloads normally.
+  write_text(
+    init,
+    "export default function (ura) {\n"
+    "  ura.registerCommand('probe', { handler: () => 'updated' });\n"
+    "}\n"
+  );
+  auto reloaded = engine.reload();
+  auto value = run_command(engine, "probe");
+  std::filesystem::remove_all(root);
+  return reloaded && value == "updated";
 }
 
 bool test_types() {
@@ -1556,6 +1677,12 @@ int main(int argc, char** argv) {
     passed = test_reload_from_disk();
   else if (name == "init-script")
     passed = test_init_script();
+  else if (name == "init-lookup")
+    passed = test_init_lookup();
+  else if (name == "init-errors")
+    passed = test_init_errors();
+  else if (name == "reload-validation")
+    passed = test_reload_validation();
   else if (name == "types")
     passed = test_types();
   else {

@@ -45,7 +45,9 @@ export default function (ura) {
 }
 ```
 
-The function runs once when the session starts and again after a reload. `ura.reload()` and `ura reload` tear down the QuickJS realm, reload discovered extensions, and evaluate `init.js` from disk. Errors thrown at module scope abort the reload and are reported with the message and stack, including the `init.js` line and column.
+The function runs once when the session starts and again after a reload. Startup is strict: a missing `init.js` or a module that fails to load stops the process with status 1 instead of presenting a session without keybindings.
+
+`ura.reload()` and `ura reload` pre-validate every extension and its import graph in a throwaway realm. Only a fully loadable set tears down the live realm and evaluates `init.js` from disk. When validation fails, the running keybindings, commands, and scopes stay intact and the error is reported with the message and stack, including the `init.js` line and column.
 
 ## Autostart and spawning processes
 

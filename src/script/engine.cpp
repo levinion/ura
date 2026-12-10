@@ -1405,9 +1405,79 @@ struct ScriptEngine::Impl {
       this->append_error(exception_text(this->ctx));
   }
 
-  hierro::Status reload_impl() {
-    for (auto scope : this->active_scopes) this->dispose_scope(scope);
+  // Compile every extension and resolve its imports in a throwaway realm.
+  // JS_EVAL_FLAG_COMPILE_ONLY and JS_ResolveModule have no side effects, so a
+  // broken edit is rejected before the live realm and its keybindings are
+  // touched. Package resolution reads plugins.json from disk on each call, so
+  // newly declared plugins are visible even if the live realm predates them.
+  hierro::Status validate_extensions(const std::vector<std::string>& paths) {
+    if (paths.empty()) {
+      auto message =
+        std::string("no configuration found; run 'ura init' to create one");
+      this->append_error(message);
+      return hierro::NotFound(std::move(message));
+    }
 
+    JSRuntime* runtime = JS_NewRuntime();
+    if (!runtime)
+      return hierro::ResourceExhausted(
+        "failed to create reload validation runtime"
+      );
+    JS_SetMemoryLimit(runtime, 64 * 1024 * 1024);
+    JS_SetMaxStackSize(runtime, 1024 * 1024);
+    JS_SetModuleLoaderFunc(
+      runtime,
+      &Impl::normalize_module,
+      &Impl::load_module,
+      this
+    );
+    JSContext* ctx = JS_NewContext(runtime);
+    if (!ctx) {
+      JS_FreeRuntime(runtime);
+      return hierro::ResourceExhausted(
+        "failed to create reload validation context"
+      );
+    }
+
+    hierro::Status status = hierro::Ok();
+    for (const auto& path : paths) {
+      std::string source;
+      if (!read_file(path, source)) {
+        status = hierro::IoError("cannot read extension: " + path);
+        break;
+      }
+      auto compiled = JS_Eval(
+        ctx,
+        source.data(),
+        source.size(),
+        path.c_str(),
+        JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY
+      );
+      if (JS_IsException(compiled)) {
+        status = hierro::Internal(
+          "failed to load extension: " + path + ": " + exception_text(ctx)
+        );
+        break;
+      }
+      if (JS_ResolveModule(ctx, compiled) < 0) {
+        // Failed unresolved modules are freed by JS_ResolveModule itself, so
+        // the compiled value must not be released again.
+        status = hierro::Internal(
+          "failed to load extension: " + path + ": " + exception_text(ctx)
+        );
+        break;
+      }
+      JS_FreeValue(ctx, compiled);
+    }
+
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(runtime);
+    if (!status)
+      this->append_error(status.error().message);
+    return status;
+  }
+
+  hierro::Status reload_impl() {
     std::vector<std::string> paths;
     {
       std::scoped_lock lock(this->mutex);
@@ -1418,6 +1488,13 @@ struct ScriptEngine::Impl {
       std::error_code ec;
       return !std::filesystem::is_regular_file(path, ec);
     });
+
+    // Refuse a reload that cannot fully load. The live realm, its scopes,
+    // keybindings, and commands stay as they are.
+    if (auto status = this->validate_extensions(paths); !status)
+      return status;
+
+    for (auto scope : this->active_scopes) this->dispose_scope(scope);
 
     {
       std::scoped_lock lock(this->mutex);
@@ -1434,8 +1511,10 @@ struct ScriptEngine::Impl {
     for (const auto& path : paths) {
       hierro::Status status = hierro::Ok();
       this->create_extension(path, status);
-      if (!status)
+      if (!status) {
         last = status;
+        this->append_error(status.error().message);
+      }
     }
     return last;
   }
@@ -1654,6 +1733,11 @@ ScriptEngine::discover_extensions(const std::vector<std::string>& dirs) {
     }
   }
   return hierro::Ok();
+}
+
+bool ScriptEngine::has_extensions() const {
+  std::scoped_lock lock(this->impl_->mutex);
+  return !this->impl_->extension_paths.empty();
 }
 
 hierro::Status ScriptEngine::reload() {

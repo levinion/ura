@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include "script/events.hpp"
+#include "script/init.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -530,28 +531,33 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
         );
         state->display_listener_installed = true;
 
+        // A session without a configuration would run with zero keybindings
+        // and no way out. Refuse to start instead of blanking the display.
+        auto init = find_init_script(config_path());
+        if (!init) {
+          log::error("script init failed: {}", init.error().message);
+          return std::unexpected(init.error());
+        }
+
         if (auto status = state->engine->discover_extensions(); !status)
           log::warn(
             "script extension discovery failed: {}",
             status.error().message
           );
-        if (auto status = state->engine->reload(); !status)
-          log::warn(
-            "script extension reload failed: {}",
-            status.error().message
-          );
-        auto init = config_path();
-        if (!init.empty())
-          init += "/init.js";
-        std::error_code ec;
-        if (!init.empty() && !std::filesystem::is_regular_file(init, ec)) {
-          init = "/etc/ura/init.js";
-          if (!std::filesystem::is_regular_file(init, ec))
-            init.clear();
+        // A reload without any extension is rejected, so only reload when
+        // there is something to load.
+        if (state->engine->has_extensions()) {
+          if (auto status = state->engine->reload(); !status)
+            log::warn(
+              "script extension reload failed: {}",
+              status.error().message
+            );
         }
-        if (!init.empty()) {
-          if (auto status = state->engine->load_extension_file(init); !status)
-            log::warn("script init failed: {}", status.error().message);
+
+        auto status = state->engine->load_extension_file(init->string());
+        if (!status) {
+          log::error("script init failed: {}", status.error().message);
+          return status;
         }
         state->snapshot_dirty = true;
         return hierro::Ok();
