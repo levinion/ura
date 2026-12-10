@@ -4,7 +4,6 @@
 #include <optional>
 #include <string>
 #include <vector>
-#include <glaze/json/generic.hpp>
 
 namespace ura {
 
@@ -25,7 +24,6 @@ struct WindowSnapshot {
   double opacity = 1.0;
   int z_index = 0;
   std::vector<std::string> tags;
-  glz::generic userdata;
 };
 
 struct OutputSnapshot {

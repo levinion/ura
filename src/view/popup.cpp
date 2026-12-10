@@ -78,7 +78,6 @@ namespace popup {
     if (!xdg_popup)
       return entt::null;
     auto entity = world.spawn();
-    world.emplace<EntityUserdata>(entity);
     auto parent = parent_entity(world, xdg_popup->parent);
     world.emplace<Popup>(
       entity,

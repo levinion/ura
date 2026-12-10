@@ -39,13 +39,25 @@ namespace {
     return (std::filesystem::path(home) / suffix).string();
   }
 
+  EasingCurve easing_curve(const EasingParam& easing) {
+    if (auto* bezier = std::get_if<std::array<float, 4>>(&easing))
+      return EasingCurve::cubic_bezier(
+        (*bezier)[0],
+        (*bezier)[1],
+        (*bezier)[2],
+        (*bezier)[3]
+      );
+    if (auto* samples = std::get_if<std::vector<float>>(&easing))
+      return EasingCurve::from_samples(*samples);
+    return EasingCurve::linear();
+  }
+
   AnimationOptions
-  animation_options(double duration, const std::string& easing) {
+  animation_options(double duration, const EasingParam& easing) {
     AnimationOptions options;
     options.duration =
       std::chrono::milliseconds(static_cast<int64_t>(duration));
-    if (!easing.empty())
-      options.easing = easing_from_name(easing);
+    options.easing = easing_curve(easing);
     return options;
   }
 
@@ -94,8 +106,6 @@ namespace {
       item.z_index = toplevel->z_order().layer;
       for (const auto& tag : toplevel->tags().values)
         item.tags.push_back(tag.name());
-      if (auto* userdata = world.try_get_mut<EntityUserdata>(toplevel->entity))
-        item.userdata = userdata->value;
       snapshot->windows.push_back(std::move(item));
     }
 
@@ -194,6 +204,15 @@ namespace {
           toplevel->set_opacity(static_cast<float>(opacity->opacity));
         }
       }
+    } else if (auto* geometry = std::get_if<WindowSetGeometry>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, geometry->id)) {
+        auto options = animation_options(geometry->duration, geometry->easing);
+        toplevel->move(geometry->x, geometry->y, options);
+        toplevel->resize(geometry->width, geometry->height, options);
+      }
+    } else if (auto* z_index = std::get_if<WindowSetZIndex>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, z_index->id))
+        toplevel->set_z_index(z_index->z_index);
     } else if (auto* tags = std::get_if<WindowSetTags>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, tags->id)) {
         std::vector<Tag> parsed;
@@ -236,6 +255,11 @@ namespace {
     } else if (std::get_if<CompositorQuit>(&command)) {
       if (auto* runtime = world.try_resource<RuntimeState>())
         runtime->terminate();
+    } else if (std::get_if<CompositorReload>(&command)) {
+      if (
+        auto* state = world.try_resource<ScriptState>(); state && state->engine
+      )
+        (void)state->engine->reload();
     } else if (auto* table = std::get_if<RegisterKeybindTable>(&command)) {
       if (auto* state = world.try_resource<ScriptState>()) {
         state->keybinds.clear();
@@ -262,6 +286,7 @@ namespace {
           if constexpr (
             std::is_same_v<T, WindowMove> || std::is_same_v<T, WindowResize>
             || std::is_same_v<T, WindowSetOpacity>
+            || std::is_same_v<T, WindowSetGeometry>
           )
             return value.id;
           return {};
@@ -280,6 +305,7 @@ namespace {
               if constexpr (
                 std::is_same_v<T, WindowMove> || std::is_same_v<T, WindowResize>
                 || std::is_same_v<T, WindowSetOpacity>
+                || std::is_same_v<T, WindowSetGeometry>
               )
                 return candidate.index() == command.index() && value.id == *id;
               return false;

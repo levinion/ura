@@ -7,18 +7,15 @@
  * @param {import("ura").ExtensionAPI} ura
  */
 export default function (ura) {
-  ura.registerKeybind("super", "Return", () => {
+  ura.registerKeybind("super+Return", () => {
     ura.spawn(["foot"]);
   });
 
-  ura.registerKeybind("super", "q", () => {
+  ura.registerKeybind("super+q", () => {
     ura.window.focused()?.close();
   });
 
-  ura.registerKeybind("super", "r", () => {
-    ura.log("reloading compositor configuration");
-    ura.notify("Ura", "Configuration reload requested");
-  });
+  ura.registerKeybind("super+r", () => ura.reload());
 
   // Declarative window rules are matched in C++ before JS handlers run.
   ura.registerRule({

@@ -4,9 +4,10 @@
 
 **Ura** is a brand-new Wayland compositor built on **wlroots**, written in **C++**, and uses an isolated **QuickJS-NG (JavaScript)** runtime as its configuration system.
 
-The strength of Ura lies in its high customizability. Through a **hook mechanism**, it exposes part of the window manager’s functionality, allowing you to inject code into specific workflows.
+The strength of Ura lies in its high customizability. A scoped event and command
+API exposes the window manager’s workflows to JavaScript extensions.
 
-Lua is a general-purpose language supported by many editors and LSPs (like `lua_ls`). This enables features such as error checking, syntax highlighting, and auto-completion for configuration files, allowing you to configure the compositor as if you're writing actual code.
+JavaScript and TypeScript are supported by most editors and language servers. `ura init` writes `ura.d.ts` and `jsconfig.json` next to `init.js`, enabling completion, type checking, and inline documentation for the full configuration API.
 
 <img src="assets/show.png" style="width:100%">
 
@@ -109,10 +110,6 @@ The renderer integration and frame planner tests can be run directly:
 ctest --test-dir build -R 'ura-(hierro|frame)-renderer' --output-on-failure
 ```
 
-To profile the frame stages, run with `URA_FRAME_PROFILE=1`. Ura logs a summary
-every five seconds with plan/merge/render timings, full-redraw counts, damage
-boxes and per-frame task/surface counts.
-
 Direct scanout is enabled for eligible fullscreen, full-output layer and lock
 surfaces. If a frame does not satisfy the scanout constraints, it falls back to
 GPU composition automatically.
@@ -129,68 +126,102 @@ Compositor control and inspection are built into the `ura` binary: `ura status`,
 through `ura completions <zsh|bash|fish>`. IPC uses a Unix-domain socket with
 newline-delimited JSON and is configured through `--socket` or `URA_SOCKET`.
 
-The default terminal is [foot](https://codeberg.org/dnkl/foot), which can be launched using the `super+t` shortcut. However, make sure that `foot` is installed before starting Ura, or change it to another terminal of your choice.
+The default terminal is [foot](https://codeberg.org/dnkl/foot), which can be launched using the `super+Return` shortcut. However, make sure that `foot` is installed before starting Ura, or change it to another terminal of your choice.
 
 ### Keybindings
 
-Define keybindings using the following format: one or more modifier keys (or none) followed by a single key, connected by `"+"`:
+Pass a single chord or an array of chords. Modifiers and the key are joined by
+`+`; the last token is the key and all preceding tokens are modifiers:
 
-```lua
-ura.keymap.set({ "super+t" }, function()
-  ura.api.spawn("foot")
-end)
-
-ura.keymap.set({ "super+q" }, function()
-  ura.class.UraWindow:current():close()
-end)
-
-ura.keymap.set({ "alt+space" }, function()
-  ura.class.UraWindow:current():toggle_layout("floating")
-end)
+```js
+export default function (ura) {
+  ura.registerKeybind("super+Return", () => ura.spawn(["foot"]));
+  ura.registerKeybind(["super+q", "super+shift+q"], () => {
+    ura.window.focused()?.close();
+  });
+  ura.registerKeybind("super+r", () => ura.reload());
+}
 ```
 
-### Hooks
+Every registration returns a `Disposable`:
 
-Hooks are Ura’s most powerful feature. They allow arbitrary operations to be performed using public APIs during the compositor’s runtime, enabling features that other compositors typically can’t support. Hooks also offer a cleaner way to implement advanced features such as window rules.
+```js
+const keybind = ura.registerKeybind("super+space", () => {
+  const window = ura.window.focused();
+  if (window) window.setFloating(!window.floating);
+});
 
-Here are some examples:
-
-The `prepare` hook runs after the Lua module is initialized, but before compositor resources are created. You can use this hook to set global environment variables:
-
-```lua
-ura.hook.add("prepare", function(_)
-  ura.api.set_env("WLR_RENDER_DRM_DEVICE", "/dev/dri/renderD128")
-  ura.api.set_env("WLR_NO_HARDWARE_CURSORS", "0")
-  ura.api.set_env("LIBVA_DRIVER_NAME", "nvidia")
-  ura.api.set_env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
-end)
+keybind.dispose();
 ```
 
-Use the `ready` hook to start applications after the compositor backend is running:
+### Window rules and commands
 
-```lua
-ura.hook.add("ready", function(_)
-  ura.api.set_env("DISPLAY", ":0")
-  ura.api.spawn("xwayland-satellite")
-end)
+Rules are matched before JavaScript event handlers run:
+
+```js
+ura.registerRule({ app_id: "mpv", floating: true });
+ura.registerRule({ app_id: "pavucontrol", tags: ["scratch"] });
+
+ura.registerCommand("window.close-focused", {
+  description: "Close the focused window",
+  handler: () => ura.window.focused()?.close(),
+});
 ```
 
-The `window-new` hook runs when a new top-level window is prepared, before its first map. You can use it to apply window-specific styling:
+Run commands from a shell with `ura cmd window.close-focused`.
 
-```lua
-ura.hook.add("window-new", function(e)
-	local win = ura.class.UraWindow:new(e.id)
-	local app_id = win:app_id()
-	assert(app_id)
-	if app_id == "fzfmenu" then
-		win:set_layout("floating")
-		win:resize(1000, 600)
-		win:center()
-	end
-end)
+### Events
+
+Subscribe to compositor events with `on` or `once`. Both return a `Disposable`:
+
+```js
+const subscription = ura.on("window.open", (event) => {
+  ura.log(`window opened: ${event.id}`);
+});
+
+subscription.dispose();
 ```
 
-For the complete Lua-side API, see the [Lua API reference](docs/lua-api.md), including the [hook names and event payloads](docs/lua-api/hooks.md).
+Event names and payloads are documented in `ura.d.ts`, including
+`window.open`, `window.focus`, `window.tags`, `output.add`, `seat.key`,
+`session.lock`, `idle.timeout`, and `cursor.move`.
+
+### Window animation
+
+`move`, `resize`, `setGeometry`, and `setOpacity` accept an optional duration
+and easing. Easing can be `"linear"`, a cubic Bézier tuple, a sampled array, or
+a function sampled to 65 points:
+
+```js
+const window = ura.window.focused();
+window?.setGeometry(100, 80, 1200, 800, {
+  duration: 220,
+  easing: (t) => t * t * (3 - 2 * t),
+});
+window?.setZIndex(10);
+```
+
+### Scoped extensions
+
+`ura.use` attaches a child scope to the current extension and returns a
+`Disposable`. Disposing the handle removes its listeners, commands,
+keybindings, rules, timers, nested scopes, and any `Disposable` returned by the
+plugin:
+
+```js
+const scratchpad = ura.use((child) => {
+  child.registerKeybind("super+s", () => {
+    child.spawn(["foot", "--app-id=scratch"]);
+  });
+  child.registerRule({
+    app_id: "scratch",
+    floating: true,
+    tags: ["scratch"],
+  });
+});
+
+scratchpad.dispose();
+```
 
 More configuration examples are available at: [my dotfiles](https://github.com/levinion/dotfiles/tree/main/linux/user/ura/.config/ura)
 

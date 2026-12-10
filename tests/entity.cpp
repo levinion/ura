@@ -69,27 +69,7 @@ bool test_stale_handle() {
     && world.registry().all_of<ura::Toplevel>(ura::from_id(second_id));
 }
 
-bool test_userdata() {
-  hierro::World world;
-  auto entity = ura::spawn_entity(world);
-  auto id = ura::to_id(entity);
-
-  ura::set_entity_userdata(world, id, glz::generic { { "border_width", 4u } });
-
-  auto border_width =
-    ura::get_entity_userdata<unsigned int>(world, id, "border_width");
-  auto missing = ura::get_entity_userdata<unsigned int>(world, id, "missing");
-  auto stored = ura::entity_userdata(world, id);
-
-  if (!border_width || *border_width != 4 || missing || !stored.is_object())
-    return false;
-
-  ura::destroy_entity(world, entity);
-  auto destroyed = ura::entity_userdata(world, id);
-  return !world.registry().valid(ura::from_id(id)) && destroyed.is_null();
-}
-
-bool test_entity_userdata_bridge() {
+bool test_entity_pointer_bridge() {
   auto zero = static_cast<entt::entity>(0);
   auto one = static_cast<entt::entity>(1);
   auto large = static_cast<entt::entity>(0x123456u);
@@ -144,10 +124,8 @@ int main(int argc, char** argv) {
     passed = test_identity();
   else if (name == "stale-handle")
     passed = test_stale_handle();
-  else if (name == "userdata")
-    passed = test_userdata();
-  else if (name == "userdata-bridge")
-    passed = test_entity_userdata_bridge();
+  else if (name == "pointer-bridge")
+    passed = test_entity_pointer_bridge();
   else if (name == "role-components")
     passed = test_role_components();
   else {

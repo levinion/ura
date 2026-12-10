@@ -187,7 +187,6 @@ namespace output {
 
     auto entity = world.spawn();
     auto& registry = world;
-    registry.emplace<EntityUserdata>(entity);
     Output component;
     component.handle = handle;
     component.name = handle->name;

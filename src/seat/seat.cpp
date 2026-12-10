@@ -302,7 +302,6 @@ void SeatState::attach_new_input(wlr_input_device* device) {
   switch (device->type) {
     case WLR_INPUT_DEVICE_KEYBOARD: {
       auto entity = this->world->spawn();
-      (*this->world).emplace<EntityUserdata>(entity);
       auto& keyboard = (*this->world).emplace<Keyboard>(entity);
       keyboard.entity = entity;
       keyboard.world = this->world;
@@ -312,7 +311,6 @@ void SeatState::attach_new_input(wlr_input_device* device) {
     case WLR_INPUT_DEVICE_POINTER: {
       this->world->resource<CursorState>().attach_device(device);
       auto entity = this->world->spawn();
-      (*this->world).emplace<EntityUserdata>(entity);
       auto& pointer = (*this->world).emplace<Pointer>(entity);
       pointer.entity = entity;
       pointer.world = this->world;
@@ -322,7 +320,6 @@ void SeatState::attach_new_input(wlr_input_device* device) {
     case WLR_INPUT_DEVICE_TABLET: {
       this->world->resource<CursorState>().attach_device(device);
       auto entity = this->world->spawn();
-      (*this->world).emplace<EntityUserdata>(entity);
       auto& tablet = (*this->world).emplace<Tablet>(entity);
       tablet.entity = entity;
       tablet.world = this->world;

@@ -508,7 +508,6 @@ namespace toplevel {
       return entt::null;
     auto entity = world.spawn();
     auto& registry = world;
-    registry.emplace<EntityUserdata>(entity);
     auto& toplevel = registry.emplace<Toplevel>(entity);
     toplevel.world = &world;
     toplevel.entity = entity;
@@ -1386,7 +1385,7 @@ void Toplevel::set_opacity(float opacity) {
 }
 
 unsigned int Toplevel::border_width() const {
-  return this->get_userdata<unsigned int>("border_width").value_or(1);
+  return (*this->world).get<ToplevelBorder>(this->entity).width;
 }
 
 void Toplevel::set_border_color(std::string_view color) {

@@ -42,6 +42,10 @@ add_test(NAME ura-script-interrupt COMMAND ura-script-tests interrupt)
 add_test(NAME ura-script-snapshot-command COMMAND ura-script-tests snapshot-command)
 add_test(NAME ura-script-extension COMMAND ura-script-tests extension)
 add_test(NAME ura-script-modules COMMAND ura-script-tests modules)
+add_test(NAME ura-script-window-commands COMMAND ura-script-tests window-commands)
+add_test(NAME ura-script-keybind-chords COMMAND ura-script-tests keybind-chords)
+add_test(NAME ura-script-command-dispose COMMAND ura-script-tests command-dispose)
+add_test(NAME ura-script-use-scope COMMAND ura-script-tests use-scope)
 add_test(NAME ura-script-types COMMAND ura-script-tests types)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 
@@ -64,8 +68,7 @@ ura_add_test_executable(ura-entity-tests
 )
 add_test(NAME ura-core-entity-identity COMMAND ura-entity-tests identity)
 add_test(NAME ura-core-entity-stale-handle COMMAND ura-entity-tests stale-handle)
-add_test(NAME ura-core-entity-userdata COMMAND ura-entity-tests userdata)
-add_test(NAME ura-core-entity-userdata-bridge COMMAND ura-entity-tests userdata-bridge)
+add_test(NAME ura-core-entity-pointer-bridge COMMAND ura-entity-tests pointer-bridge)
 add_test(NAME ura-core-entity-role-components COMMAND ura-entity-tests role-components)
 
 ura_add_test_executable(ura-scene-tests

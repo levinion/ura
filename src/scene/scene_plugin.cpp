@@ -43,7 +43,6 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   world.register_required<Toplevel, ToplevelMeta>();
   world.register_required<Toplevel, ToplevelBorder>();
   world.register_required<Toplevel, ToplevelFullscreen>();
-  world.register_required<Toplevel, EntityUserdata>();
 
   app.add_event<SceneDirtyEvent>();
   app.add_event<VisualBoundsChangedEvent>();

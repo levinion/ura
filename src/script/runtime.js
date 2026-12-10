@@ -5,10 +5,13 @@ const commands = new Map();
 const keybinds = new Map();
 const rules = new Map();
 const timers = new Map();
+const childScopes = new Map();
+const scopedDisposables = new Map();
 let nextListener = 1;
 let nextRule = 1;
 let nextKeybind = 1;
 let nextTimer = 1;
+let nextScope = 1;
 
 function snapshot() {
   return JSON.parse(raw.snapshot());
@@ -20,6 +23,19 @@ function windowFrom(data) {
 
 function outputFrom(data) {
   return new OutputHandle(data);
+}
+
+function easingPayload(easing) {
+  if (easing == null || easing === "linear") return null;
+  if (typeof easing === "function") {
+    return Array.from({ length: 65 }, (_, i) => Number(easing(i / 64)));
+  }
+  if (Array.isArray(easing)) return easing.map(Number);
+  throw new TypeError(`unsupported easing: ${easing}`);
+}
+
+function easingJson(easing) {
+  return JSON.stringify(easingPayload(easing));
 }
 
 class WindowHandle {
@@ -73,9 +89,6 @@ class WindowHandle {
   get tags() {
     return [...this._data.tags];
   }
-  get userdata() {
-    return this._data.userdata;
-  }
 
   close() {
     raw.windowClose(this.id);
@@ -89,7 +102,7 @@ class WindowHandle {
       Number(x),
       Number(y),
       Number(opts.duration ?? 0),
-      String(opts.easing ?? "linear")
+      easingJson(opts.easing)
     );
   }
   resize(width, height, opts = {}) {
@@ -98,7 +111,18 @@ class WindowHandle {
       Number(width),
       Number(height),
       Number(opts.duration ?? 0),
-      String(opts.easing ?? "linear")
+      easingJson(opts.easing)
+    );
+  }
+  setGeometry(x, y, width, height, opts = {}) {
+    raw.windowSetGeometry(
+      this.id,
+      Number(x),
+      Number(y),
+      Number(width),
+      Number(height),
+      Number(opts.duration ?? 0),
+      easingJson(opts.easing)
     );
   }
   setOpacity(value, opts = {}) {
@@ -106,8 +130,11 @@ class WindowHandle {
       this.id,
       Number(value),
       Number(opts.duration ?? 0),
-      String(opts.easing ?? "linear")
+      easingJson(opts.easing)
     );
+  }
+  setZIndex(z) {
+    raw.windowSetZIndex(this.id, Number(z));
   }
   setTags(tags) {
     raw.windowSetTags(this.id, JSON.stringify([...tags]));
@@ -217,8 +244,14 @@ const ura = {
   quit() {
     raw.quit();
   },
+  reload() {
+    raw.reload();
+  },
   log(...args) {
     raw.log(args.map((value) => String(value)).join(" "));
+  },
+  use(plugin, options) {
+    return usePlugin("global", plugin, options);
   },
 };
 
@@ -243,7 +276,7 @@ function addListener(scope, event, handler, once) {
   const name = String(event);
   listeners.set(id, { scope, event: name, handler, once });
   raw.subscribeEvent(name);
-  return id;
+  return { dispose: () => removeListener(id) };
 }
 
 function removeListener(id) {
@@ -274,45 +307,88 @@ function registerCommand(scope, name, spec = {}) {
   if (typeof handler !== "function") {
     throw new TypeError(`command ${command} requires a handler`);
   }
+  const token = Symbol(command);
   commands.set(command, {
     scope,
+    token,
     description: spec.description ?? "",
     handler,
   });
   raw.registerCommand(command);
-  return command;
+  return { dispose: () => unregisterCommand(scope, command, token) };
 }
 
-function unregisterCommand(scope, name) {
+function unregisterCommand(scope, name, token) {
   const command = String(name);
   const entry = commands.get(command);
   if (!entry || entry.scope !== scope) return;
+  if (token !== undefined && entry.token !== token) return;
   commands.delete(command);
   raw.unregisterCommand(command);
 }
 
-function registerKeybind(scope, mods, key, handler) {
-  const id = nextKeybind++;
-  const command = `__ura_keybind_${scope}_${id}`;
-  registerCommand(scope, command, { handler });
-  keybinds.set(id, { scope, mods: String(mods), key: String(key), command });
-  syncKeybinds();
-  return { id, dispose: () => removeKeybind(id) };
+function parseChord(chord) {
+  const value = String(chord).trim();
+  if (!value) throw new TypeError("keybind chord must not be empty");
+  const tokens = value.split("+");
+  const key = tokens.pop();
+  if (!key) throw new TypeError(`invalid keybind chord: ${chord}`);
+  return { mods: tokens.join("+"), key };
 }
 
-function removeKeybind(id) {
+function registerKeybind(scope, combo, handler) {
+  if (typeof handler !== "function")
+    throw new TypeError("keybind requires a handler");
+  const chords = Array.isArray(combo) ? combo : [combo];
+  if (chords.length === 0)
+    throw new TypeError("keybind requires at least one chord");
+  const parsed_chords = chords.map(parseChord);
+  const id = nextKeybind++;
+  const command = `__ura_keybind_${scope}_${id}`;
+  const token = Symbol(command);
+  commands.set(command, {
+    scope,
+    token,
+    description: "",
+    handler,
+  });
+  raw.registerCommand(command);
+  const ids = [];
+  for (const parsed of parsed_chords) {
+    const keybindId = nextKeybind++;
+    keybinds.set(keybindId, {
+      scope,
+      mods: parsed.mods,
+      key: parsed.key,
+      command,
+    });
+    ids.push(keybindId);
+  }
+  syncKeybinds();
+  return {
+    dispose() {
+      for (const keybindId of ids) removeKeybind(keybindId, false);
+      syncKeybinds();
+      if (![...keybinds.values()].some((entry) => entry.command === command))
+        unregisterCommand(scope, command, token);
+    },
+  };
+}
+
+function removeKeybind(id, sync = true) {
   const entry = keybinds.get(id);
   if (!entry) return;
-  unregisterCommand(entry.scope, entry.command);
   keybinds.delete(id);
-  syncKeybinds();
+  if (![...keybinds.values()].some((item) => item.command === entry.command))
+    unregisterCommand(entry.scope, entry.command);
+  if (sync) syncKeybinds();
 }
 
 function registerRule(scope, rule) {
   const id = nextRule++;
   rules.set(id, { scope, rule });
   syncRules();
-  return { id, dispose: () => removeRule(id) };
+  return { dispose: () => removeRule(id) };
 }
 
 function removeRule(id) {
@@ -335,12 +411,7 @@ function addTimer(scope, ms, fn, repeat) {
     ? globalThis.setInterval(callback, Math.max(0, Number(ms)))
     : globalThis.setTimeout(callback, Math.max(0, Number(ms)));
   timers.set(id, { scope, nativeId, repeat });
-  return {
-    id,
-    cancel() {
-      cancelTimer(id);
-    },
-  };
+  return { dispose: () => cancelTimer(id) };
 }
 
 function cancelTimer(id) {
@@ -351,23 +422,91 @@ function cancelTimer(id) {
   timers.delete(id);
 }
 
+function addChildScope(parent, child) {
+  let children = childScopes.get(parent);
+  if (!children) {
+    children = new Set();
+    childScopes.set(parent, children);
+  }
+  children.add(child);
+}
+
+function removeChildScope(parent, child) {
+  const children = childScopes.get(parent);
+  if (!children) return;
+  children.delete(child);
+  if (children.size === 0) childScopes.delete(parent);
+}
+
+function addScopedDisposable(scope, disposable) {
+  let entries = scopedDisposables.get(scope);
+  if (!entries) {
+    entries = new Set();
+    scopedDisposables.set(scope, entries);
+  }
+  entries.add(disposable);
+}
+
 function disposeScope(scopeId) {
   const scope = String(scopeId);
+  for (const child of [...(childScopes.get(scope) ?? [])]) {
+    disposeScope(child);
+    removeChildScope(scope, child);
+  }
+  for (const disposable of [...(scopedDisposables.get(scope) ?? [])]) {
+    try {
+      disposable.dispose();
+    } catch (error) {
+      raw.log(`dispose failed: ${error && error.stack ? error.stack : error}`);
+    }
+  }
+  scopedDisposables.delete(scope);
   for (const [id, entry] of [...listeners]) {
     if (entry.scope === scope) removeListener(id);
   }
   for (const [name, entry] of [...commands]) {
-    if (entry.scope === scope) unregisterCommand(scope, name);
+    if (entry.scope === scope)
+      unregisterCommand(scope, name, entry.token);
   }
+  let keybinds_changed = false;
   for (const [id, entry] of [...keybinds]) {
-    if (entry.scope === scope) removeKeybind(id);
+    if (entry.scope === scope) {
+      removeKeybind(id, false);
+      keybinds_changed = true;
+    }
   }
+  if (keybinds_changed) syncKeybinds();
   for (const [id, entry] of [...rules]) {
     if (entry.scope === scope) removeRule(id);
   }
   for (const [id, entry] of [...timers]) {
     if (entry.scope === scope) cancelTimer(id);
   }
+}
+
+function usePlugin(parentScope, plugin, options) {
+  if (typeof plugin !== "function")
+    throw new TypeError("use() requires a function");
+  const parent = String(parentScope);
+  const scope = `${parent}/use:${nextScope++}`;
+  addChildScope(parent, scope);
+  const api = createExtensionApi(scope);
+  let result;
+  try {
+    result = plugin(api, options);
+  } catch (error) {
+    disposeScope(scope);
+    removeChildScope(parent, scope);
+    throw error;
+  }
+  if (result && typeof result.dispose === "function")
+    addScopedDisposable(scope, result);
+  return {
+    dispose() {
+      disposeScope(scope);
+      removeChildScope(parent, scope);
+    },
+  };
 }
 
 function createExtensionApi(scopeId) {
@@ -378,6 +517,7 @@ function createExtensionApi(scopeId) {
     spawn: ura.spawn,
     notify: ura.notify,
     quit: ura.quit,
+    reload: ura.reload,
     log: ura.log,
     on(event, handler) {
       return addListener(scope, event, handler, false);
@@ -385,14 +525,11 @@ function createExtensionApi(scopeId) {
     once(event, handler) {
       return addListener(scope, event, handler, true);
     },
-    off(id) {
-      return removeListener(id);
-    },
     registerCommand(name, spec) {
       return registerCommand(scope, name, spec);
     },
-    registerKeybind(mods, key, handler) {
-      return registerKeybind(scope, mods, key, handler);
+    registerKeybind(combo, handler) {
+      return registerKeybind(scope, combo, handler);
     },
     registerRule(rule) {
       return registerRule(scope, rule);
@@ -404,6 +541,9 @@ function createExtensionApi(scopeId) {
       every(ms, fn) {
         return addTimer(scope, ms, fn, true);
       },
+    },
+    use(plugin, options) {
+      return usePlugin(scope, plugin, options);
     },
     dispose() {
       disposeScope(scope);
@@ -427,6 +567,8 @@ export const output = ura.output;
 export const spawn = ura.spawn;
 export const notify = ura.notify;
 export const quit = ura.quit;
+export const reload = ura.reload;
 export const log = ura.log;
+export const use = ura.use;
 export { createExtensionApi };
 export default ura;

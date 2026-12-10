@@ -2,6 +2,7 @@
 #include "script/runtime.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <poll.h>
 #include <string>
 #include <string_view>
@@ -19,8 +21,12 @@ namespace {
 
 using namespace std::chrono_literals;
 using ura::CompositorCommand;
+using ura::CompositorReload;
+using ura::RegisterKeybindTable;
 using ura::ScriptEngine;
 using ura::WindowClose;
+using ura::WindowSetGeometry;
+using ura::WindowSetZIndex;
 using ura::WindowSnapshot;
 using ura::WorldSnapshot;
 
@@ -64,6 +70,37 @@ bool expect(ScriptEngine& engine, std::string code, std::string_view expected) {
   return evaluate(engine, std::move(code)) == expected;
 }
 
+std::optional<std::vector<CompositorCommand>>
+drain_commands(ScriptEngine& engine, int timeout_ms = 1000) {
+  pollfd pfd { engine.command_event_fd(), POLLIN, 0 };
+  if (poll(&pfd, 1, timeout_ms) <= 0)
+    return {};
+  return engine.drain_commands();
+}
+
+std::string run_command(ScriptEngine& engine, std::string name) {
+  auto result = std::make_shared<EvalResult>();
+  engine.run_command_async(
+    std::move(name),
+    glz::generic {},
+    [result](hierro::StatusOr<std::string> value) {
+      {
+        std::scoped_lock lock(result->mutex);
+        result->done = true;
+        result->ok = value.has_value();
+        if (value)
+          result->value = *value;
+        else
+          result->error = value.error().message;
+      }
+      result->cv.notify_one();
+    }
+  );
+  std::unique_lock lock(result->mutex);
+  result->cv.wait(lock, [&] { return result->done; });
+  return result->ok ? result->value : result->error;
+}
+
 bool test_eval() {
   ScriptEngine engine;
   return expect(engine, "1 + 2", "3") && expect(engine, "6 * 7", "42");
@@ -97,7 +134,6 @@ bool test_snapshot_command() {
     .focused = true,
     .mapped = true,
     .tags = {},
-    .userdata = nullptr,
   };
   WindowSnapshot second {
     .id = 9,
@@ -106,7 +142,6 @@ bool test_snapshot_command() {
     .output = 1,
     .mapped = true,
     .tags = {},
-    .userdata = nullptr,
   };
   snapshot->windows = { first, second };
   snapshot->focused_window_id = 7;
@@ -151,6 +186,7 @@ export default function (ura) {
     description: "test command",
     handler: (args) => "hello " + args.name,
   });
+  ura.registerKeybind("super+g", () => "greet");
 }
 )JS";
   return path.string();
@@ -274,11 +310,241 @@ bool test_module_loading() {
   return relative && package;
 }
 
+bool test_window_commands() {
+  ScriptEngine engine;
+  auto snapshot = std::make_shared<WorldSnapshot>();
+  snapshot->windows = { WindowSnapshot {
+    .id = 7,
+    .app_id = "app",
+    .title = "focused",
+    .output = 1,
+    .width = 100,
+    .height = 50,
+    .focused = true,
+    .mapped = true,
+    .tags = {},
+  } };
+  snapshot->focused_window_id = 7;
+  snapshot->focused_output_id = 1;
+  engine.update_snapshot(snapshot);
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.window.get(7).setGeometry(10, 20, 300, 400, {
+  duration: 120,
+  easing: (t) => t * t,
+});
+ura.window.get(7).setZIndex(42);
+ura.reload();
+globalThis.__ura_eval_result = 'ok';)JS",
+        "ok"
+      ))
+    return false;
+
+  auto commands = drain_commands(engine);
+  if (!commands || commands->size() != 3)
+    return false;
+  auto* geometry = std::get_if<WindowSetGeometry>(&(*commands)[0]);
+  if (
+    !geometry || geometry->id != 7 || geometry->x != 10 || geometry->y != 20
+    || geometry->width != 300 || geometry->height != 400
+    || geometry->duration != 120
+  )
+    return false;
+  auto* samples = std::get_if<std::vector<float>>(&geometry->easing);
+  if (
+    !samples || samples->size() != 65 || (*samples)[0] != 0.0f
+    || (*samples)[32] != 0.25f || (*samples)[64] != 1.0f
+  )
+    return false;
+  auto* z_index = std::get_if<WindowSetZIndex>(&(*commands)[1]);
+  if (!z_index || z_index->id != 7 || z_index->z_index != 42)
+    return false;
+  if (!std::get_if<CompositorReload>(&(*commands)[2]))
+    return false;
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.window.get(7).move(1, 2, {
+  easing: [0.25, 0.1, 0.25, 1],
+});
+globalThis.__ura_eval_result = 'ok';)JS",
+        "ok"
+      ))
+    return false;
+  commands = drain_commands(engine);
+  if (!commands || commands->size() != 1)
+    return false;
+  auto* move = std::get_if<ura::WindowMove>(&commands->front());
+  if (!move)
+    return false;
+  auto* bezier = std::get_if<std::array<float, 4>>(&move->easing);
+  return bezier && (*bezier)[0] == 0.25f && (*bezier)[3] == 1.0f;
+}
+
+bool test_keybind_chords() {
+  ScriptEngine engine;
+  if (!expect(
+        engine,
+        R"JS(import ura, { createExtensionApi } from 'ura';
+globalThis.__api = createExtensionApi('test-keybind');
+globalThis.__keybind = globalThis.__api.registerKeybind(
+  ["super+Return", "super+shift+r", "ctrl+left"],
+  () => {}
+);
+globalThis.__ura_eval_result = 'registered';)JS",
+        "registered"
+      ))
+    return false;
+
+  auto commands = drain_commands(engine);
+  if (!commands || commands->size() != 1)
+    return false;
+  auto* table = std::get_if<RegisterKeybindTable>(&commands->front());
+  if (!table || table->keybinds.size() != 3)
+    return false;
+  const auto& first = table->keybinds[0];
+  const auto& second = table->keybinds[1];
+  const auto& third = table->keybinds[2];
+  if (
+    first.mods != "super" || first.key != "Return"
+    || second.mods != "super+shift" || second.key != "r" || third.mods != "ctrl"
+    || third.key != "left"
+  )
+    return false;
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__keybind.dispose();
+globalThis.__api.dispose();
+globalThis.__ura_eval_result = 'disposed';)JS",
+        "disposed"
+      ))
+    return false;
+  commands = drain_commands(engine);
+  if (!commands || commands->size() != 1)
+    return false;
+  table = std::get_if<RegisterKeybindTable>(&commands->front());
+  return table && table->keybinds.empty();
+}
+
+bool test_command_dispose() {
+  ScriptEngine engine;
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+globalThis.__command_api = createExtensionApi('command-dispose');
+globalThis.__command = globalThis.__command_api.registerCommand('temporary', {
+  handler: () => "temporary",
+});
+globalThis.__ura_eval_result = 'registered';)JS",
+        "registered"
+      ))
+    return false;
+
+  auto status = engine.status();
+  if (
+    std::find(status.commands.begin(), status.commands.end(), "temporary")
+    == status.commands.end()
+  )
+    return false;
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__command.dispose();
+globalThis.__command_api.dispose();
+globalThis.__ura_eval_result = 'disposed';)JS",
+        "disposed"
+      ))
+    return false;
+
+  status = engine.status();
+  return std::find(status.commands.begin(), status.commands.end(), "temporary")
+    == status.commands.end();
+}
+
+bool test_use_scope() {
+  ScriptEngine engine;
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__dispose_count = 0;
+globalThis.__child_dispose_count = 0;
+globalThis.__use_option = 0;
+globalThis.__outer = ura.use((u, options) => {
+  globalThis.__use_option = options.value;
+  u.registerCommand("scoped-outer", { handler: () => "outer" });
+  u.on("window.open", () => u.notify("scoped", "outer"));
+  u.registerRule({ app_id: "scoped" });
+  u.use((child) => {
+    child.registerCommand("scoped-nested", { handler: () => "nested" });
+    child.registerKeybind("super+n", () => {});
+    child.use(() => ({
+      dispose() { globalThis.__child_dispose_count++; },
+    }));
+  });
+  return {
+    dispose() { globalThis.__dispose_count++; },
+  };
+}, { value: 7 });
+globalThis.__ura_eval_result = 'used';)JS",
+        "used"
+      ))
+    return false;
+
+  if (run_command(engine, "scoped-outer") != "outer")
+    return false;
+  if (run_command(engine, "scoped-nested") != "nested")
+    return false;
+
+  engine.drain_commands();
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__outer.dispose();
+globalThis.__ura_eval_result = 'disposed';)JS",
+        "disposed"
+      ))
+    return false;
+  if (
+    run_command(engine, "scoped-outer").find("unknown command")
+    == std::string::npos
+  )
+    return false;
+  if (
+    run_command(engine, "scoped-nested").find("unknown command")
+    == std::string::npos
+  )
+    return false;
+  if (
+    !expect(engine, "globalThis.__dispose_count", "1")
+    || !expect(engine, "globalThis.__child_dispose_count", "1")
+    || !expect(engine, "globalThis.__use_option", "7")
+  )
+    return false;
+
+  engine.drain_commands();
+  engine.emit_event("window.open", glz::generic { { "id", 11 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  return engine.drain_commands().empty();
+}
+
 bool test_types() {
   auto types = ura::script::builtin_ura_dts();
   return !types.empty()
     && types.find("declare module \"ura\"") != std::string_view::npos
-    && types.find("interface ExtensionAPI") != std::string_view::npos;
+    && types.find("interface ExtensionAPI extends UraApi")
+    != std::string_view::npos
+    && types.find("interface Disposable") != std::string_view::npos
+    && types.find("setGeometry") != std::string_view::npos
+    && types.find("setZIndex") != std::string_view::npos
+    && types.find("reload(): void") != std::string_view::npos
+    && types.find("use<Options = undefined>") != std::string_view::npos;
 }
 
 } // namespace
@@ -301,6 +567,14 @@ int main(int argc, char** argv) {
     passed = test_extension_lifecycle();
   else if (name == "modules")
     passed = test_module_loading();
+  else if (name == "window-commands")
+    passed = test_window_commands();
+  else if (name == "keybind-chords")
+    passed = test_keybind_chords();
+  else if (name == "command-dispose")
+    passed = test_command_dispose();
+  else if (name == "use-scope")
+    passed = test_use_scope();
   else if (name == "types")
     passed = test_types();
   else {

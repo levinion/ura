@@ -354,6 +354,8 @@ struct ScriptEngine::Impl {
     add("windowMove", &Impl::raw_window_move, 5);
     add("windowResize", &Impl::raw_window_resize, 5);
     add("windowSetOpacity", &Impl::raw_window_opacity, 4);
+    add("windowSetGeometry", &Impl::raw_window_geometry, 7);
+    add("windowSetZIndex", &Impl::raw_window_zindex, 2);
     add("windowSetTags", &Impl::raw_window_tags, 2);
     add("windowSetFloating", &Impl::raw_window_floating, 2);
     add("windowSetFullscreen", &Impl::raw_window_fullscreen, 2);
@@ -361,6 +363,7 @@ struct ScriptEngine::Impl {
     add("spawn", &Impl::raw_spawn, 1);
     add("notify", &Impl::raw_notify, 2);
     add("quit", &Impl::raw_quit, 0);
+    add("reload", &Impl::raw_reload, 0);
     add("log", &Impl::raw_log, 1);
     add("registerCommand", &Impl::raw_register_command, 1);
     add("unregisterCommand", &Impl::raw_unregister_command, 1);
@@ -472,7 +475,6 @@ struct ScriptEngine::Impl {
       Json::array_t tags;
       for (const auto& tag : window.tags) tags.emplace_back(tag);
       item["tags"] = Json(std::move(tags));
-      item["userdata"] = window.userdata;
       windows.push_back(std::move(item));
     }
     root["windows"] = Json(std::move(windows));
@@ -505,6 +507,36 @@ struct ScriptEngine::Impl {
     return JS_NewStringLen(ctx, text.data(), text.size());
   }
 
+  static EasingParam easing_arg(JSContext* ctx, JSValueConst value) {
+    Json parsed;
+    if (JS_IsString(value)) {
+      if (glz::read_json(parsed, js_string(ctx, value)))
+        return std::monostate {};
+    } else {
+      auto json =
+        JsValue(ctx, JS_JSONStringify(ctx, value, JS_UNDEFINED, JS_UNDEFINED));
+      if (json.is_exception())
+        return std::monostate {};
+      if (glz::read_json(parsed, js_string(ctx, json.get())))
+        return std::monostate {};
+    }
+    if (parsed.is_array()) {
+      auto values = parsed.get<Json::array_t>();
+      if (values.size() == 4) {
+        std::array<float, 4> bezier {};
+        for (std::size_t i = 0; i < 4; ++i)
+          bezier[i] = static_cast<float>(values[i].as<double>());
+        return bezier;
+      }
+      std::vector<float> samples;
+      samples.reserve(values.size());
+      for (auto& item : values)
+        samples.push_back(static_cast<float>(item.as<double>()));
+      return samples;
+    }
+    return std::monostate {};
+  }
+
   static JSValue
   raw_window_close(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1)
@@ -530,7 +562,7 @@ struct ScriptEngine::Impl {
     command.x = static_cast<int>(arg_double(ctx, argv[1]));
     command.y = static_cast<int>(arg_double(ctx, argv[2]));
     command.duration = arg_double(ctx, argv[3]);
-    command.easing = arg_string(ctx, argv[4]);
+    command.easing = easing_arg(ctx, argv[4]);
     push_command(self(ctx), std::move(command));
     return JS_UNDEFINED;
   }
@@ -548,7 +580,7 @@ struct ScriptEngine::Impl {
     command.width = static_cast<int>(arg_double(ctx, argv[1]));
     command.height = static_cast<int>(arg_double(ctx, argv[2]));
     command.duration = arg_double(ctx, argv[3]);
-    command.easing = arg_string(ctx, argv[4]);
+    command.easing = easing_arg(ctx, argv[4]);
     push_command(self(ctx), std::move(command));
     return JS_UNDEFINED;
   }
@@ -565,8 +597,48 @@ struct ScriptEngine::Impl {
     command.id = arg_u64(ctx, argv[0]);
     command.opacity = arg_double(ctx, argv[1]);
     command.duration = arg_double(ctx, argv[2]);
-    command.easing = arg_string(ctx, argv[3]);
+    command.easing = easing_arg(ctx, argv[3]);
     push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_window_geometry(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 7)
+      return JS_UNDEFINED;
+    WindowSetGeometry command;
+    command.id = arg_u64(ctx, argv[0]);
+    command.x = static_cast<int>(arg_double(ctx, argv[1]));
+    command.y = static_cast<int>(arg_double(ctx, argv[2]));
+    command.width = static_cast<int>(arg_double(ctx, argv[3]));
+    command.height = static_cast<int>(arg_double(ctx, argv[4]));
+    command.duration = arg_double(ctx, argv[5]);
+    command.easing = easing_arg(ctx, argv[6]);
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_window_zindex(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 2)
+      return JS_UNDEFINED;
+    WindowSetZIndex command;
+    command.id = arg_u64(ctx, argv[0]);
+    command.z_index = static_cast<int>(arg_double(ctx, argv[1]));
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_reload(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    push_command(self(ctx), CompositorReload {});
     return JS_UNDEFINED;
   }
 

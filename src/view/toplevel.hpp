@@ -22,6 +22,7 @@ struct ToplevelMeta {
 
 struct ToplevelBorder {
   std::string color = "#00000000";
+  unsigned int width = 1;
 };
 
 struct ToplevelFullscreen {
@@ -159,11 +160,6 @@ private:
   Rect<double> pending_close_bounds;
   float pending_close_scale = 1.f;
   float pending_close_opacity = 0.f;
-
-  template<typename T>
-  std::optional<T> get_userdata(std::string_view name) const {
-    return get_entity_userdata<T>(*this->world, this->id(), name);
-  }
 };
 
 namespace toplevel {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -17,12 +18,15 @@ struct WindowFocus {
   uint64_t id = 0;
 };
 
+using EasingParam =
+  std::variant<std::monostate, std::array<float, 4>, std::vector<float>>;
+
 struct WindowMove {
   uint64_t id = 0;
   int x = 0;
   int y = 0;
   double duration = 0.0;
-  std::string easing;
+  EasingParam easing;
 };
 
 struct WindowResize {
@@ -30,14 +34,29 @@ struct WindowResize {
   int width = 0;
   int height = 0;
   double duration = 0.0;
-  std::string easing;
+  EasingParam easing;
 };
 
 struct WindowSetOpacity {
   uint64_t id = 0;
   double opacity = 1.0;
   double duration = 0.0;
-  std::string easing;
+  EasingParam easing;
+};
+
+struct WindowSetGeometry {
+  uint64_t id = 0;
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = 0;
+  double duration = 0.0;
+  EasingParam easing;
+};
+
+struct WindowSetZIndex {
+  uint64_t id = 0;
+  int z_index = 0;
 };
 
 struct WindowSetTags {
@@ -71,6 +90,8 @@ struct Notify {
 
 struct CompositorQuit {};
 
+struct CompositorReload {};
+
 struct KeybindSpec {
   std::string mods;
   std::string key;
@@ -100,6 +121,8 @@ using CompositorCommand = std::variant<
   WindowMove,
   WindowResize,
   WindowSetOpacity,
+  WindowSetGeometry,
+  WindowSetZIndex,
   WindowSetTags,
   WindowSetFloating,
   WindowSetFullscreen,
@@ -107,6 +130,7 @@ using CompositorCommand = std::variant<
   SpawnProcess,
   Notify,
   CompositorQuit,
+  CompositorReload,
   RegisterKeybindTable,
   RegisterRuleTable>;
 

@@ -1,7 +1,17 @@
 declare module "ura" {
+  export type EasingSpec =
+    | "linear"
+    | [number, number, number, number]
+    | number[]
+    | ((t: number) => number);
+
   export interface AnimationOptions {
     duration?: number;
-    easing?: string;
+    easing?: EasingSpec;
+  }
+
+  export interface Disposable {
+    dispose(): void;
   }
 
   export interface WindowData {
@@ -21,7 +31,6 @@ declare module "ura" {
     opacity: number;
     z_index: number;
     tags: string[];
-    userdata: unknown;
   }
 
   export interface WindowHandle extends Readonly<WindowData> {
@@ -29,7 +38,15 @@ declare module "ura" {
     focus(): void;
     move(x: number, y: number, options?: AnimationOptions): void;
     resize(width: number, height: number, options?: AnimationOptions): void;
+    setGeometry(
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      options?: AnimationOptions
+    ): void;
     setOpacity(value: number, options?: AnimationOptions): void;
+    setZIndex(z: number): void;
     setTags(tags: string[]): void;
     setFloating(flag: boolean): void;
     setFullscreen(flag: boolean): void;
@@ -67,21 +84,6 @@ declare module "ura" {
   export interface CommandSpec {
     description?: string;
     handler: (args: unknown) => unknown;
-  }
-
-  export interface KeybindHandle {
-    id: number;
-    dispose(): void;
-  }
-
-  export interface RuleHandle {
-    id: number;
-    dispose(): void;
-  }
-
-  export interface TimerHandle {
-    id: number;
-    cancel(): void;
   }
 
   export interface UraEventMap {
@@ -124,32 +126,6 @@ declare module "ura" {
     "compositor.notify": { summary: string; body: string };
   }
 
-  export interface ExtensionAPI {
-    on<K extends keyof UraEventMap>(
-      event: K,
-      handler: (data: UraEventMap[K]) => void
-    ): number;
-    on(event: string, handler: (data: unknown) => void): number;
-    once<K extends keyof UraEventMap>(
-      event: K,
-      handler: (data: UraEventMap[K]) => void
-    ): number;
-    once(event: string, handler: (data: unknown) => void): number;
-    off(id: number): boolean;
-    registerCommand(name: string, spec: CommandSpec): string;
-    registerKeybind(
-      mods: string,
-      key: string,
-      handler: (args: unknown) => unknown
-    ): KeybindHandle;
-    registerRule(rule: WindowRule): RuleHandle;
-    timer: {
-      after(ms: number, fn: () => void): TimerHandle;
-      every(ms: number, fn: () => void): TimerHandle;
-    };
-    dispose(): void;
-  }
-
   export interface UraApi {
     window: {
       all(): WindowHandle[];
@@ -164,7 +140,36 @@ declare module "ura" {
     spawn(argv: string[] | string): void;
     notify(summary: string, body: string): void;
     quit(): void;
+    reload(): void;
     log(...args: unknown[]): void;
+    use<Options = undefined>(
+      plugin: (ura: ExtensionAPI, options: Options) => void | Disposable,
+      options?: Options
+    ): Disposable;
+  }
+
+  export interface ExtensionAPI extends UraApi {
+    on<K extends keyof UraEventMap>(
+      event: K,
+      handler: (data: UraEventMap[K]) => void
+    ): Disposable;
+    on(event: string, handler: (data: unknown) => void): Disposable;
+    once<K extends keyof UraEventMap>(
+      event: K,
+      handler: (data: UraEventMap[K]) => void
+    ): Disposable;
+    once(event: string, handler: (data: unknown) => void): Disposable;
+    registerCommand(name: string, spec: CommandSpec): Disposable;
+    registerKeybind(
+      combo: string | string[],
+      handler: (args: unknown) => unknown
+    ): Disposable;
+    registerRule(rule: WindowRule): Disposable;
+    timer: {
+      after(ms: number, fn: () => void): Disposable;
+      every(ms: number, fn: () => void): Disposable;
+    };
+    dispose(): void;
   }
 
   export function createExtensionApi(scopeId: string | number): ExtensionAPI;
@@ -174,7 +179,9 @@ declare module "ura" {
   export const spawn: UraApi["spawn"];
   export const notify: UraApi["notify"];
   export const quit: UraApi["quit"];
+  export const reload: UraApi["reload"];
   export const log: UraApi["log"];
+  export const use: UraApi["use"];
 
   const ura: UraApi;
   export default ura;

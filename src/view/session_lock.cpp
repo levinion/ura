@@ -38,7 +38,6 @@ namespace session_lock {
     if (!surface)
       return entt::null;
     auto entity = world.spawn();
-    world.emplace<EntityUserdata>(entity);
     auto output_entity = output::find_by_wlr(world, surface->output);
     world.emplace<SessionLockSurface>(
       entity,

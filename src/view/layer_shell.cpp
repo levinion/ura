@@ -70,7 +70,6 @@ namespace layer_shell {
       return entt::null;
     auto entity = world.spawn();
     auto& registry = world;
-    registry.emplace<EntityUserdata>(entity);
 
     auto output_entity = output::find_by_wlr(world, layer_surface->output);
     if (output_entity == entt::null)

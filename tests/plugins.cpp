@@ -117,8 +117,7 @@ bool test_required_components(hierro::World& world) {
       ura::WindowTags,
       ura::ToplevelMeta,
       ura::ToplevelBorder,
-      ura::ToplevelFullscreen,
-      ura::EntityUserdata>(toplevel)
+      ura::ToplevelFullscreen>(toplevel)
     && registry.all_of<ura::Output, ura::OutputTags, ura::OutputRenderState>(
       output
     )
