@@ -594,7 +594,14 @@ namespace output {
       reset_output_compositor(world, entity);
       return;
     }
-    if (!plan.full_redraw && plan.damage.empty()) {
+    // Cursor movement and other output-level damage are collected in the
+    // damage ring by handle_output_damage(). Those frames still need to be
+    // rendered, but only for the damaged region, so an idle desktop keeps
+    // skipping work while a moving cursor repaints just its own box.
+    const auto* ring = render->damage_ring.get();
+    const bool ring_dirty =
+      ring && pixman_region32_not_empty(&ring->current);
+    if (!plan.full_redraw && plan.damage.empty() && !ring_dirty) {
       commit_frame_state(*state, *frame_state);
       state->spare_plan = std::move(plan);
       return;

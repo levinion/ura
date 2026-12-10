@@ -122,10 +122,14 @@ FramePlan build_frame_plan(
   )
     return plan;
 
+  // A visible software cursor no longer forces a full redraw on every frame:
+  // wlroots reports cursor movement through output->events.damage, so the
+  // cursor is repainted from the damage ring like any other surface. Switching
+  // between hardware and software cursors still repaints once.
   auto full_redraw = !state.initialized
     || !same_box(state.logical_box, plan.logical_box)
     || state.scale != output.scale || state.transform != output.transform
-    || output.software_cursor || state.software_cursor != output.software_cursor
+    || state.software_cursor != output.software_cursor
     || output.attach_render_locks > 0 || state.force_full_redraw;
   if (full_redraw) {
     plan.full_redraw = true;

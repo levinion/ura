@@ -262,6 +262,51 @@ bool test_z_order_damage() {
     && damage_covers(raised.damage, wlr_box { 40, 40, 80, 60 });
 }
 
+bool test_software_cursor_damage() {
+  auto output = fake_output(0x1D000);
+  ura::OutputCompositorState state;
+
+  ura::OutputFrameState output_state {
+    .output = output,
+    .enabled = true,
+    .name = "OUT-1",
+    .logical_box = { 0, 0, 100, 100 },
+  };
+
+  ura::FrameScene world;
+  world.surfaces.push_back(surface_at(0x1E000, 10, 10, 40, 40, 1));
+  world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
+
+  auto first = ura::build_frame_plan(output_state, state, world);
+  if (!first.full_redraw)
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // Switching to a software cursor repaints the output once.
+  output_state.software_cursor = true;
+  auto switched = ura::build_frame_plan(output_state, state, world);
+  if (!switched.full_redraw)
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // A steady software cursor must not force a full redraw: cursor motion is
+  // delivered through the damage ring instead.
+  auto steady = ura::build_frame_plan(output_state, state, world);
+  if (steady.full_redraw || !steady.damage.empty())
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // Switching back to a hardware cursor repaints once again.
+  output_state.software_cursor = false;
+  auto restored = ura::build_frame_plan(output_state, state, world);
+  if (!restored.full_redraw)
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  auto idle = ura::build_frame_plan(output_state, state, world);
+  return !idle.full_redraw && idle.damage.empty();
+}
+
 bool test_abort_frame_retry() {
   auto output = fake_output(0x9000);
   ura::OutputCompositorState state;
@@ -333,6 +378,10 @@ int main() {
   }
   if (!test_z_order_damage()) {
     std::cerr << "z-order damage test failed\n";
+    return 1;
+  }
+  if (!test_software_cursor_damage()) {
+    std::cerr << "software cursor damage test failed\n";
     return 1;
   }
   if (!test_abort_frame_retry()) {
