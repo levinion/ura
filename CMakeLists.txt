@@ -44,7 +44,6 @@ find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner REQUIRED)
 pkg_check_modules(WLROOTS REQUIRED IMPORTED_TARGET wlroots-0.20)
 pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
-pkg_check_modules(LUAJIT REQUIRED IMPORTED_TARGET luajit)
 pkg_check_modules(LIBNOTIFY REQUIRED IMPORTED_TARGET libnotify)
 pkg_check_modules(LIBINPUT REQUIRED IMPORTED_TARGET libinput)
 pkg_check_modules(CXXOPTS REQUIRED IMPORTED_TARGET cxxopts)
@@ -66,7 +65,7 @@ endif()
 CPMAddPackage(
   NAME quickjs
   GITHUB_REPOSITORY quickjs-ng/quickjs
-  GIT_TAG v0.16.2
+  GIT_TAG v0.18.0
   GIT_SHALLOW TRUE
   EXCLUDE_FROM_ALL YES
   OPTIONS
@@ -75,31 +74,6 @@ CPMAddPackage(
     "QJS_ENABLE_INSTALL OFF"
     "QJS_BUILD_LIBC OFF"
 )
-
-find_package(sol2 CONFIG QUIET)
-if(TARGET sol2::sol2)
-  set(URA_SOL2_TARGET sol2::sol2)
-else()
-  pkg_check_modules(SOL2 QUIET IMPORTED_TARGET sol2)
-  if(TARGET PkgConfig::SOL2)
-    set(URA_SOL2_TARGET PkgConfig::SOL2)
-  else()
-    CPMFindPackage(
-      NAME sol2
-      GITHUB_REPOSITORY ThePhD/sol2
-      GIT_TAG c1f95a773c6f8f4fde8ca3efe872e7286afe4444
-      GIT_SHALLOW TRUE
-      EXCLUDE_FROM_ALL YES
-      OPTIONS
-        "SOL2_TESTS OFF"
-        "SOL2_EXAMPLES OFF"
-        "SOL2_INTEROP_EXAMPLES OFF"
-        "SOL2_DOCS OFF"
-        "SOL2_ENABLE_INSTALL OFF"
-    )
-    set(URA_SOL2_TARGET sol2::sol2)
-  endif()
-endif()
 
 pkg_check_modules(HIERRO_NATIVE QUIET IMPORTED_TARGET hierro-native)
 if(HIERRO_NATIVE_FOUND)
@@ -126,7 +100,6 @@ set(URA_LINK_LIBRARIES
   PkgConfig::WLROOTS
   PkgConfig::WAYLAND_SERVER
   PkgConfig::XKBCOMMON
-  PkgConfig::LUAJIT
   PkgConfig::LIBNOTIFY
   PkgConfig::LIBINPUT
   PkgConfig::CXXOPTS
@@ -138,7 +111,6 @@ set(URA_LINK_LIBRARIES
   Vulkan::Vulkan
   Threads::Threads
   ${URA_GLAZE_TARGET}
-  ${URA_SOL2_TARGET}
   qjs
 )
 
@@ -150,11 +122,9 @@ function(ura_apply_common_options target)
   )
   target_compile_definitions(${target} PRIVATE
     "URA_PROJECT_VERSION=\"${PROJECT_VERSION}\""
-    "URA_RUNTIME_LUA_DIR=\"${PROJECT_SOURCE_DIR}/ura/runtime/lua\""
     "WLR_USE_UNSTABLE"
     "HIERRO_NO_SHORT_MACROS"
     "CXXOPTS_NO_EXCEPTIONS"
-    "SOL_NO_LUA_HPP=1"
     "URA_QUAD_SPV_FILE=\"${PROJECT_BINARY_DIR}/ura_quad.spv\""
     "URA_QUAD_BINDLESS_SPV_FILE=\"${PROJECT_BINARY_DIR}/ura_quad.bindless.spv\""
     "URA_RUNTIME_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/runtime.js\""
@@ -269,8 +239,11 @@ install(TARGETS ura RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ura
   DESTINATION ${CMAKE_INSTALL_DATADIR}
 )
-install(FILES assets/init.lua
+install(FILES assets/init.js
   DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/ura
+)
+install(FILES src/script/ura.d.ts
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/ura
 )
 install(FILES assets/ura.desktop
   DESTINATION ${CMAKE_INSTALL_DATADIR}/wayland-sessions

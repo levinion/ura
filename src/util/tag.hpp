@@ -15,7 +15,7 @@ struct Tag {
   std::string name() const;
 
   static std::optional<Tag> parse(std::string_view value);
-  // Lua-facing compatibility: tags without a numeric suffix get ":1".
+  // Script-facing compatibility: tags without a numeric suffix get ":1".
   static std::optional<Tag> parse_or_default(std::string_view value);
 
   bool operator==(const Tag&) const = default;

@@ -46,5 +46,3 @@ namespace text_input {
 } // namespace text_input
 
 } // namespace ura
-
-#include "core/legacy_state.hpp"

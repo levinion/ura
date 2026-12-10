@@ -445,12 +445,16 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
             "script extension reload failed: {}",
             status.error().message
           );
-        if (auto init = home_path(".config/ura/init.js"); !init.empty()) {
-          std::error_code ec;
-          if (std::filesystem::is_regular_file(init, ec)) {
-            if (auto status = state->engine->load_extension_file(init); !status)
-              log::warn("script init failed: {}", status.error().message);
-          }
+        auto init = home_path(".config/ura/init.js");
+        std::error_code ec;
+        if (!init.empty() && !std::filesystem::is_regular_file(init, ec)) {
+          init = "/etc/ura/init.js";
+          if (!std::filesystem::is_regular_file(init, ec))
+            init.clear();
+        }
+        if (!init.empty()) {
+          if (auto status = state->engine->load_extension_file(init); !status)
+            log::warn("script init failed: {}", status.error().message);
         }
         state->snapshot_dirty = true;
         return hierro::Ok();

@@ -33,10 +33,10 @@ public:
 
   Toplevel* toplevel() const;
 
-  static Client from(hierro::World& world, wlr_surface* surface);
-  static Client from(hierro::World& world, entt::entity entity);
-  static std::optional<Client> foreground(hierro::World& world);
-  static std::optional<Client> at(hierro::World& world, double lx, double ly);
+  static Client from(Context& world, wlr_surface* surface);
+  static Client from(Context& world, entt::entity entity);
+  static std::optional<Client> foreground(Context& world);
+  static std::optional<Client> at(Context& world, double lx, double ly);
 
   static Client null() {
     return Client {};

@@ -22,7 +22,7 @@ int main(int argc, char** argv) {
 
   auto options = cxxopts::Options(
     "ura",
-    "A highly customizable Wayland compositor driven by Lua"
+    "A highly customizable Wayland compositor driven by JavaScript"
   );
 
   options.add_options()(

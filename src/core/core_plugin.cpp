@@ -23,11 +23,6 @@ namespace {
 
 } // namespace
 
-CorePlugin::~CorePlugin() {
-  if (this->world_bound)
-    unbind_world(application_world());
-}
-
 std::string_view CorePlugin::name() const {
   return "ura_core";
 }
@@ -45,11 +40,6 @@ hierro::Status CorePlugin::build(hierro::App& app) {
     return std::unexpected(dispatcher.error());
   state.dispatcher = std::move(*dispatcher);
   HIERRO_RETURN_IF_ERROR((state.dispatcher->init_wakeup()));
-
-  // Keep the C-callback world binding alive for the full App lifetime. The
-  // scope is released with the plugin, after every Shutdown system has run.
-  bind_world(app.world());
-  this->world_bound = true;
 
   app
     .add_system(

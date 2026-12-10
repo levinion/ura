@@ -59,5 +59,3 @@ namespace cursor {
 } // namespace cursor
 
 } // namespace ura
-
-#include "core/legacy_state.hpp"

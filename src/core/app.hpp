@@ -67,18 +67,10 @@ struct FrameRender {};
 
 struct WaylandFlush {};
 
-inline RuntimeState& runtime_state() {
-  return application_world().resource<RuntimeState>();
-}
-
-inline WaylandState& wayland_state() {
-  return application_world().resource<WaylandState>();
-}
-
-// Startup systems run in this order: Lua prepare hook, Wayland/backend start,
-// then the Lua ready hook.
+// Startup systems run in this order: script preparation, Wayland/backend start,
+// then the script-ready hook.
 struct StartupSet {
-  struct PrepareLua {};
+  struct PrepareScript {};
 
   struct StartBackend {};
 
@@ -86,17 +78,15 @@ struct StartupSet {
 
   struct StartIpc {};
 
-  struct ReadyLua {};
+  struct ReadyScript {};
 };
 
 class CorePlugin final: public hierro::Plugin {
 public:
-  ~CorePlugin() override;
   std::string_view name() const override;
   hierro::Status build(hierro::App& app) override;
 
 private:
-  bool world_bound = false;
 };
 
 class WaylandPlugin final: public hierro::Plugin {

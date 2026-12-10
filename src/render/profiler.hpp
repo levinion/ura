@@ -69,5 +69,3 @@ private:
 };
 
 } // namespace ura
-
-#include "core/legacy_state.hpp"

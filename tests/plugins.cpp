@@ -56,7 +56,7 @@ public:
           return hierro::Ok();
         }
       )
-      .after<ura::StartupSet::ReadyLua>();
+      .after<ura::StartupSet::ReadyScript>();
     return hierro::Ok();
   }
 };
@@ -222,11 +222,6 @@ int run_app(bool stop_immediately) {
     }
   }
 
-  if (!ura::world_bound()) {
-    fprintf(stderr, "application world is not bound while App is alive\n");
-    return 1;
-  }
-
   if (!has_default_resources(app.world())) {
     fprintf(stderr, "default plugin resources are incomplete\n");
     return 1;
@@ -269,9 +264,9 @@ int main() {
   std::string config_dir = config_home + "/ura";
   (void)mkdir(config_home.c_str(), 0700);
   (void)mkdir(config_dir.c_str(), 0700);
-  auto config_file = config_dir + "/init.lua";
+  auto config_file = config_dir + "/init.js";
   if (FILE* file = fopen(config_file.c_str(), "w")) {
-    fputs("return\n", file);
+    fputs("export default function () {}\n", file);
     fclose(file);
   }
   setenv("XDG_CONFIG_HOME", config_home.c_str(), 1);
@@ -285,18 +280,9 @@ int main() {
       return first;
   }
 
-  if (ura::world_bound()) {
-    fprintf(stderr, "application world leaked after App destruction\n");
-    return 1;
-  }
-
   auto second = run_app(false);
   if (second != 0)
     return second;
 
-  if (ura::world_bound()) {
-    fprintf(stderr, "application world leaked after second App destruction\n");
-    return 1;
-  }
   return 0;
 }

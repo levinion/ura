@@ -14,14 +14,8 @@
 
 namespace ura {
 
-// App-scoped binding for the remaining implicit resource lookups. The World
-// itself is owned by App; this pointer is only a lookup bridge while a plugin
-// callback is executing.
-hierro::World*& active_world_slot();
-void bind_world(hierro::World& world);
-void unbind_world(const hierro::World& world);
-bool world_bound();
-hierro::World& application_world();
+// Short spelling used by static factory declarations.
+using Context = hierro::World;
 
 struct EntityUserdata {
   glz::generic value;

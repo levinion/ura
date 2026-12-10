@@ -37,15 +37,15 @@ class PopupView: public EntityView {
 public:
   using EntityView::EntityView;
 
-  static PopupView spawn(hierro::World& world, wlr_xdg_popup* popup) {
+  static PopupView spawn(Context& world, wlr_xdg_popup* popup) {
     return PopupView(world, popup::spawn(world, popup));
   }
 
-  static PopupView from_surface(hierro::World& world, wlr_surface* surface) {
+  static PopupView from_surface(Context& world, wlr_surface* surface) {
     return PopupView(world, popup::from_surface(world, surface));
   }
 
-  static PopupView from_id(hierro::World& world, uint64_t id) {
+  static PopupView from_id(Context& world, uint64_t id) {
     return PopupView(world, popup::from_id(world, id));
   }
 

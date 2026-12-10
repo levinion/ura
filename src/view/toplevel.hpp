@@ -60,8 +60,8 @@ public:
   const WindowTags& tags();
   const Opacity& opacity();
 
-  static Toplevel* from(hierro::World& world, wlr_surface* surface);
-  static Toplevel* from(hierro::World& world, uint64_t id);
+  static Toplevel* from(Context& world, wlr_surface* surface);
+  static Toplevel* from(Context& world, uint64_t id);
 
   void init(wlr_xdg_toplevel* xdg_toplevel);
   void destroy();
@@ -276,18 +276,18 @@ class ToplevelView: public EntityView {
 public:
   using EntityView::EntityView;
 
-  static std::vector<Toplevel*> all(hierro::World& world) {
+  static std::vector<Toplevel*> all(Context& world) {
     std::vector<Toplevel*> result;
     auto view = world.registry().view<Toplevel>();
     for (auto entity : view) result.push_back(&view.get<Toplevel>(entity));
     return result;
   }
 
-  static ToplevelView spawn(hierro::World& world, wlr_xdg_toplevel* handle) {
+  static ToplevelView spawn(Context& world, wlr_xdg_toplevel* handle) {
     return ToplevelView(world, toplevel::spawn(world, handle));
   }
 
-  static ToplevelView from_id(hierro::World& world, uint64_t id) {
+  static ToplevelView from_id(Context& world, uint64_t id) {
     auto* result = toplevel::from_id(world, id);
     return result ? ToplevelView(world, result->entity) : ToplevelView {};
   }

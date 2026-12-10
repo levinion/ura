@@ -60,7 +60,7 @@ class LayerShellView: public EntityView {
 public:
   using EntityView::EntityView;
 
-  static std::vector<entt::entity> all(hierro::World& world) {
+  static std::vector<entt::entity> all(Context& world) {
     std::vector<entt::entity> result;
     for (auto entity : world.registry().view<LayerShell>())
       result.push_back(entity);
@@ -91,7 +91,7 @@ public:
     return LayerShellView(world, layer_shell::from_surface(world, surface));
   }
 
-  static LayerShellView from_id(hierro::World& world, uint64_t id) {
+  static LayerShellView from_id(Context& world, uint64_t id) {
     return LayerShellView(world, layer_shell::from_id(world, id));
   }
 

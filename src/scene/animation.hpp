@@ -14,7 +14,7 @@ using AnimationClock = std::chrono::steady_clock;
 using AnimationTimePoint = AnimationClock::time_point;
 using AnimationDuration = AnimationClock::duration;
 
-// A 256-entry lookup table keeps easing evaluation out of the Lua call path.
+// A 256-entry lookup table keeps easing evaluation out of the script call path.
 // The curve is generated once when an animation is requested.
 class EasingCurve {
 public:

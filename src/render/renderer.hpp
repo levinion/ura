@@ -23,5 +23,3 @@ struct RenderState {
 };
 
 } // namespace ura
-
-#include "core/legacy_state.hpp"

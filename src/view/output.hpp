@@ -112,23 +112,23 @@ class OutputView: public EntityView {
 public:
   using EntityView::EntityView;
 
-  static OutputView spawn(hierro::World& world, wlr_output* output) {
+  static OutputView spawn(Context& world, wlr_output* output) {
     return OutputView(world, output::spawn(world, output));
   }
 
-  static OutputView from_wlr(hierro::World& world, wlr_output* output) {
+  static OutputView from_wlr(Context& world, wlr_output* output) {
     return OutputView(world, output::find_by_wlr(world, output));
   }
 
-  static OutputView from_name(hierro::World& world, std::string_view name) {
+  static OutputView from_name(Context& world, std::string_view name) {
     return OutputView(world, output::find_by_name(world, name));
   }
 
-  static OutputView from_id(hierro::World& world, uint64_t id) {
+  static OutputView from_id(Context& world, uint64_t id) {
     return OutputView(world, output::find_by_id(world, id));
   }
 
-  static OutputView current(hierro::World& world) {
+  static OutputView current(Context& world) {
     return OutputView(world, output::current(world));
   }
 

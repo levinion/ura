@@ -401,7 +401,7 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
 
   app.configure_set<StartupSet::StartIpc>(hierro::Stage::Startup)
     .after<StartupSet::StartScript>()
-    .before<StartupSet::ReadyLua>();
+    .before<StartupSet::ReadyScript>();
 
   app
     .add_system(

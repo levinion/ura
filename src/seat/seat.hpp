@@ -85,5 +85,3 @@ namespace seat {
 } // namespace seat
 
 } // namespace ura
-
-#include "core/legacy_state.hpp"

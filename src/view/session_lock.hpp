@@ -54,7 +54,7 @@ public:
     return SessionLockView(world, session_lock::from_surface(world, surface));
   }
 
-  static SessionLockView from_id(hierro::World& world, uint64_t id) {
+  static SessionLockView from_id(Context& world, uint64_t id) {
     return SessionLockView(world, session_lock::from_id(world, id));
   }
 

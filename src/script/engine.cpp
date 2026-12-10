@@ -356,7 +356,7 @@ struct ScriptEngine::Impl {
     return 0;
   }
 
-  static int interrupt_callback(JSRuntime*, void* opaque) {
+  static int interrupt_callback(JSContext*, void* opaque) {
     return static_cast<Impl*>(opaque)->interrupt_handler();
   }
 
