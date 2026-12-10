@@ -23,6 +23,7 @@
 #include "core/process.hpp"
 #include "core/wlr_headers.hpp"
 #include "scene/animation.hpp"
+#include "util/paths.hpp"
 #include "scene/components.hpp"
 #include "seat/seat.hpp"
 #include "util/keybinding.hpp"
@@ -35,25 +36,6 @@ extern char** environ;
 namespace ura {
 
 namespace {
-
-  std::string home_path(std::string_view suffix) {
-    const auto* home = std::getenv("HOME");
-    if (!home || !*home)
-      return {};
-    return (std::filesystem::path(home) / suffix).string();
-  }
-
-  std::string config_path() {
-    if (const auto* path = std::getenv("XDG_CONFIG_HOME"); path && *path)
-      return (std::filesystem::path(path) / "ura").string();
-    return home_path(".config/ura");
-  }
-
-  std::string data_path() {
-    if (const auto* path = std::getenv("XDG_DATA_HOME"); path && *path)
-      return (std::filesystem::path(path) / "ura").string();
-    return home_path(".local/share/ura");
-  }
 
   EasingCurve easing_curve(const EasingParam& easing) {
     if (auto* bezier = std::get_if<std::array<float, 4>>(&easing))
@@ -479,12 +461,12 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   ScriptOptions options;
-  if (auto config = config_path(); !config.empty()) {
+  if (auto config = util::config_dir(); !config.empty()) {
     options.config_dir = config;
     options.extension_dirs.push_back(std::move(config));
   }
-  if (auto data = data_path(); !data.empty()) {
-    options.packages_dir = data + "/packages";
+  if (auto data = util::data_dir(); !data.empty()) {
+    options.packages_dir = util::packages_dir();
     options.extension_dirs.push_back(std::move(data));
   }
   options.extension_dirs.push_back("/usr/share/ura");
@@ -500,6 +482,9 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
   app.configure_set<StartupSet::StartScript>(hierro::Stage::Startup)
     .after<StartupSet::StartBackend>()
     .before<StartupSet::StartIpc>();
+
+  app.configure_set<StartupSet::ReadyScript>(hierro::Stage::Startup)
+    .after<StartupSet::StartIpc>();
 
   app
     .add_system(
@@ -533,7 +518,7 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
 
         // A session without a configuration would run with zero keybindings
         // and no way out. Refuse to start instead of blanking the display.
-        auto init = find_init_script(config_path());
+        auto init = find_init_script(util::config_dir());
         if (!init) {
           log::error("script init failed: {}", init.error().message);
           return std::unexpected(init.error());
@@ -565,6 +550,22 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     )
     .in_set<StartupSet::StartScript>()
     .named("start_script_engine");
+
+  app
+    .add_system(
+      hierro::Stage::Startup,
+      [](hierro::World& world) -> hierro::Status {
+        // StartIpc has completed, so WAYLAND_DISPLAY and URA_SOCKET are live
+        // for processes spawned from a compositor.ready handler. The ready
+        // event fires once per process; reloads do not run startup systems.
+        auto* state = world.try_resource<ScriptState>();
+        if (state && state->engine)
+          state->engine->emit_event("compositor.ready", glz::generic {});
+        return hierro::Ok();
+      }
+    )
+    .in_set<StartupSet::ReadyScript>()
+    .named("emit_compositor_ready");
 
   app
     .add_system(
@@ -602,6 +603,8 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status {
+        if (auto* state = world.try_resource<ScriptState>(); state && state->engine)
+          state->engine->emit_event("compositor.shutdown", glz::generic {});
         shutdown_script(world);
         return hierro::Ok();
       }

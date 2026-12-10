@@ -30,8 +30,8 @@ The `"ura"` module exposes a `UraApi`. The default export of `init.js`, and of e
 
 | Interface | Provides |
 | --- | --- |
-| `UraApi` | `window`, `output`, `tag`, `spawn`, `notify`, `quit`, `reload`, `runCommand`, `log`, `use` |
-| `ExtensionAPI` | Everything in `UraApi`, plus `on`, `once`, `registerCommand`, `registerKeybind`, `registerRule`, `registerTransition`, `timer`, and `dispose` |
+| `UraApi` | `window`, `output`, `tag`, `spawn`, `notify`, `emit`, `quit`, `reload`, `runCommand`, `log`, `use` |
+| `ExtensionAPI` | Everything in `UraApi`, plus `on`, `registerCommand`, `registerKeybind`, `registerRule`, `registerTransition`, `timer`, and `dispose` |
 
 Subscriptions, commands, keybindings, rules, and timers registered through an `ExtensionAPI` belong to that scope. The root `UraApi` has no scope of its own, so `ura.use()` is the way to create one.
 
@@ -282,7 +282,7 @@ Disposing the returned handle, or disposing the scope that registered it, remove
 
 ## Events
 
-`ura.on(event, handler)` subscribes and returns a `Disposable`. `ura.once(event, handler)` removes the subscription before the handler runs. Event names accept an exact name or `"*"` to receive every event.
+`ura.on(event, handler, options?)` subscribes and returns a `Disposable`. With `{ once: true }` the subscription is removed before the handler runs. Event names accept an exact name or `"*"` to receive every event.
 
 | Event | Payload | Fires when |
 | --- | --- | --- |
@@ -318,6 +318,8 @@ Disposing the returned handle, or disposing the scope that registered it, remove
 | `idle.resume` | `{ idle }` | Idle state ends |
 | `cursor.move` | `{ x, y, dx, dy }` | The cursor moved |
 | `compositor.notify` | `{ summary, body }` | `ura.notify()` was called |
+| `compositor.ready` | `null` | Startup is complete: backend, script engine, and IPC socket are live |
+| `compositor.shutdown` | `null` | The compositor is shutting down, before the script engine is destroyed |
 
 Handler exceptions are caught and logged; they do not interrupt the compositor or the remaining handlers.
 
@@ -326,12 +328,30 @@ const subscription = ura.on("window.map", (event) => {
   ura.log(`mapped ${event.id}`);
 });
 
-ura.once("output.add", (event) => {
+ura.on("compositor.ready", () => {
   ura.spawn(["kanshi"]);
 });
 
+ura.on("output.add", (event) => {
+  ura.log(`output ${event.id} added`);
+}, { once: true });
+
 subscription.dispose();
 ```
+
+### Custom events
+
+`ura.emit(event, data?)` dispatches an event to the listeners of the current realm. The payload is passed through unchanged; an omitted payload arrives as `null`. Exact-name and `"*"` listeners both receive it, and handler exceptions are caught and logged exactly like compositor events.
+
+```js
+ura.emit("scratchpad.toggled", { visible: true });
+
+ura.on("scratchpad.toggled", ({ visible }) => {
+  ura.log(`scratchpad ${visible ? "shown" : "hidden"}`);
+});
+```
+
+Custom events stay inside the JavaScript realm: they are not sent over IPC and do not appear in `ura watch`.
 
 ## Timers
 

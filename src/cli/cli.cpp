@@ -21,12 +21,15 @@
 #include <lyra/lyra.hpp>
 
 #include "cli/completions.hpp"
+#include "cli/config_sync.hpp"
 #include "cli/init.hpp"
+#include "cli/plugin_cmd.hpp"
 #include "core/ipc.hpp"
 #include "core/ipc_client.hpp"
 #include "core/process.hpp"
 #include "script/module_loader.hpp"
 #include "script/runtime.hpp"
+#include "util/paths.hpp"
 
 namespace ura::cli {
 
@@ -47,32 +50,6 @@ namespace {
       std::println("{}", text);
   }
 
-  std::string home_path(std::string_view suffix) {
-    const auto* home = std::getenv("HOME");
-    if (!home || !*home)
-      return {};
-    return (std::filesystem::path(home) / suffix).string();
-  }
-
-  std::string data_home() {
-    if (const auto* path = std::getenv("XDG_DATA_HOME"); path && *path)
-      return path;
-    return home_path(".local/share");
-  }
-
-  std::string config_path() {
-    if (const auto* path = std::getenv("XDG_CONFIG_HOME"); path && *path)
-      return (std::filesystem::path(path) / "ura").string();
-    return home_path(".config/ura");
-  }
-
-  std::string packages_path() {
-    auto data = data_home();
-    if (data.empty())
-      return {};
-    return (std::filesystem::path(data) / "ura" / "packages").string();
-  }
-
   std::optional<uint64_t> parse_id(const std::string& value) {
     if (value.empty())
       return {};
@@ -87,71 +64,6 @@ namespace {
     if (invocation.socket.empty())
       return IpcClient::connect();
     return IpcClient::connect(invocation.socket);
-  }
-
-  void write_jsconfig(const std::filesystem::path& path) {
-    if (path.empty())
-      return;
-
-    Json paths = Json::object_t {};
-    paths["ura"] = Json::array_t { "./ura.d.ts" };
-
-    auto config = config_path();
-    auto packages = packages_path();
-    std::error_code ec;
-    if (!config.empty() && !packages.empty()) {
-      for (const auto& plugin : load_declared_plugins(config, packages)) {
-        if (plugin.name.empty() || plugin.name == "ura")
-          continue;
-        if (!std::filesystem::is_directory(plugin.target_dir, ec))
-          continue;
-        auto declaration = plugin.target_dir / "index.d.ts";
-        if (!std::filesystem::is_regular_file(declaration, ec))
-          declaration = plugin.target_dir / read_package_entry(plugin.target_dir);
-        auto absolute = std::filesystem::absolute(declaration, ec);
-        if (ec) {
-          ec.clear();
-          absolute = declaration;
-        }
-        paths[plugin.name] = Json::array_t {
-          absolute.lexically_normal().string()
-        };
-      }
-    }
-
-    Json compiler = Json::object_t {
-      { "allowJs", true },           { "checkJs", true },
-      { "module", "ESNext" },        { "target", "ES2022" },
-      { "paths", std::move(paths) },
-    };
-    Json config_file = Json::object_t {
-      { "compilerOptions", std::move(compiler) },
-      { "include", Json::array_t { "**/*.js", "**/*.ts", "ura.d.ts" } },
-    };
-    auto text = json_text(config_file);
-    if (text.empty())
-      return;
-
-    if (path.has_parent_path())
-      std::filesystem::create_directories(path.parent_path(), ec);
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    if (!file)
-      return;
-    file << text << '\n';
-  }
-
-  void sync_jsconfig_if_configured() {
-    auto dir = config_path();
-    if (dir.empty())
-      return;
-    std::error_code ec;
-    std::filesystem::path root(dir);
-    if (
-      !std::filesystem::exists(root / "jsconfig.json", ec)
-      && !std::filesystem::exists(root / "init.js", ec)
-    )
-      return;
-    write_jsconfig(root / "jsconfig.json");
   }
 
   bool write_types(const std::filesystem::path& path) {
@@ -489,7 +401,7 @@ namespace {
   int run_types(const TypesCmd& command) {
     auto output = command.path;
     if (output.empty()) {
-      auto dir = config_path();
+      auto dir = util::config_dir();
       if (!dir.empty())
         output = (std::filesystem::path(dir) / "ura.d.ts").string();
     }
@@ -505,7 +417,7 @@ namespace {
   }
 
   int run_init(const InitCmd& command) {
-    auto dir = command.dir.empty() ? config_path() : command.dir;
+    auto dir = command.dir.empty() ? util::config_dir() : command.dir;
     if (dir.empty()) {
       std::println(stderr, "ura init: cannot determine HOME");
       return 1;
@@ -585,251 +497,6 @@ namespace {
     return 0;
   }
 
-  std::filesystem::path packages_dir() {
-    return std::filesystem::path(packages_path());
-  }
-
-  bool plugin_target_inside(
-    const std::filesystem::path& repo,
-    const std::filesystem::path& target
-  ) {
-    auto base = normalize_path(repo);
-    auto value = normalize_path(target);
-    return value == base
-      || (value.size() > base.size() && value.rfind(base + "/", 0) == 0);
-  }
-
-  int clone_plugin_repo(
-    const PluginSource& parsed,
-    const std::string& repo_name,
-    std::filesystem::path& repo_dir
-  ) {
-    auto repos = packages_dir() / "repos";
-    std::error_code ec;
-    std::filesystem::create_directories(repos, ec);
-    repo_dir = repos / repo_name;
-    if (std::filesystem::is_directory(repo_dir, ec))
-      return 0;
-
-    std::vector<std::string> args { "git", "clone" };
-    if (!parsed.ref.empty()) {
-      args.push_back("--branch");
-      args.push_back(parsed.ref);
-    }
-    args.push_back("--");
-    args.push_back(parsed.base_url);
-    args.push_back(repo_dir.string());
-    auto status = spawn_process_sync(args);
-    if (status != 0)
-      std::println(
-        stderr,
-        "ura plugin: git clone failed for {}",
-        parsed.base_url
-      );
-    return status;
-  }
-
-  std::string
-  source_repo_name(std::string_view source) {
-    auto parsed = parse_plugin_source(source);
-    if (!parsed)
-      return {};
-    return plugin_repo_name(parsed->base_url);
-  }
-
-  int plugin_list() {
-    auto config = config_path();
-    auto packages = packages_path();
-    std::error_code ec;
-    for (const auto& plugin : load_declared_plugins(config, packages)) {
-      auto present = std::filesystem::is_directory(plugin.target_dir, ec);
-      std::println(
-        "{}\t{}\t{}",
-        plugin.name,
-        plugin.source,
-        present ? "present" : "missing"
-      );
-    }
-    const std::filesystem::path system = "/usr/share/ura/packages";
-    if (std::filesystem::is_directory(system, ec)) {
-      for (const auto& entry : std::filesystem::directory_iterator(system, ec))
-        if (entry.is_directory())
-          std::println("{}\tsystem\tpresent", entry.path().filename().string());
-    }
-    return 0;
-  }
-
-  int plugin_install(const std::string& source) {
-    auto config = config_path();
-    if (config.empty()) {
-      std::println(stderr, "ura plugin install: HOME is not set");
-      return 1;
-    }
-
-    if (source.empty()) {
-      std::vector<std::string> cloned;
-      for (const auto& declared : read_plugin_sources(config)) {
-        auto parsed = parse_plugin_source(declared);
-        if (!parsed) {
-          std::println(stderr, "ura plugin install: invalid source: {}", declared);
-          continue;
-        }
-        auto repo_name = plugin_repo_name(parsed->base_url);
-        if (repo_name.empty())
-          continue;
-        if (std::find(cloned.begin(), cloned.end(), repo_name) != cloned.end())
-          continue;
-        cloned.push_back(repo_name);
-        std::filesystem::path repo_dir;
-        if (auto status = clone_plugin_repo(*parsed, repo_name, repo_dir); status != 0)
-          return status;
-      }
-      sync_jsconfig_if_configured();
-      return 0;
-    }
-
-    auto parsed = parse_plugin_source(source);
-    if (!parsed) {
-      std::println(stderr, "ura plugin install: invalid source: {}", source);
-      return 1;
-    }
-    auto repo_name = plugin_repo_name(parsed->base_url);
-    if (repo_name.empty()) {
-      std::println(stderr, "ura plugin install: invalid repository name");
-      return 1;
-    }
-
-    std::filesystem::path repo_dir;
-    if (auto status = clone_plugin_repo(*parsed, repo_name, repo_dir); status != 0)
-      return status;
-
-    auto target = parsed->subdir.empty()
-      ? repo_dir
-      : repo_dir / parsed->subdir;
-    std::error_code ec;
-    if (
-      !std::filesystem::is_directory(target, ec)
-      || !plugin_target_inside(repo_dir, target)
-    ) {
-      std::println(
-        stderr,
-        "ura plugin install: plugin directory not found: {}",
-        target.string()
-      );
-      return 1;
-    }
-
-    auto sources = read_plugin_sources(config);
-    if (std::find(sources.begin(), sources.end(), source) == sources.end()) {
-      sources.push_back(source);
-      if (!write_plugin_sources(config, sources)) {
-        std::println(stderr, "ura plugin install: cannot write plugins.json");
-        return 1;
-      }
-    }
-    sync_jsconfig_if_configured();
-    return 0;
-  }
-
-  int plugin_upgrade(const std::string& name) {
-    auto config = config_path();
-    auto packages = packages_path();
-    std::vector<std::string> repos;
-    std::vector<std::filesystem::path> targets;
-    for (const auto& plugin : load_declared_plugins(config, packages)) {
-      if (
-        !name.empty() && plugin.name != name && plugin.repo_name != name
-      )
-        continue;
-      if (std::find(repos.begin(), repos.end(), plugin.repo_name) != repos.end())
-        continue;
-      repos.push_back(plugin.repo_name);
-      targets.push_back(plugin.repo_dir);
-    }
-
-    if (targets.empty()) {
-      if (!name.empty()) {
-        std::println(stderr, "ura plugin upgrade: unknown plugin: {}", name);
-        return 1;
-      }
-      return 0;
-    }
-
-    for (const auto& target : targets) {
-      auto status = spawn_process_sync(
-        { "git", "-C", target.string(), "pull", "--ff-only" }
-      );
-      if (status != 0)
-        return status;
-    }
-    sync_jsconfig_if_configured();
-    return 0;
-  }
-
-  int plugin_remove(const std::string& name) {
-    if (name.empty()) {
-      std::println(stderr, "ura plugin remove: missing package name");
-      return 1;
-    }
-    auto config = config_path();
-    auto packages = packages_path();
-    auto sources = read_plugin_sources(config);
-
-    std::string removed_source;
-    std::string removed_repo;
-    for (const auto& plugin : load_declared_plugins(config, packages)) {
-      if (plugin.name == name || plugin.source == name) {
-        removed_source = plugin.source;
-        removed_repo = plugin.repo_name;
-        break;
-      }
-    }
-    if (removed_source.empty()) {
-      std::println(stderr, "ura plugin remove: unknown plugin: {}", name);
-      return 1;
-    }
-
-    sources.erase(
-      std::remove(sources.begin(), sources.end(), removed_source),
-      sources.end()
-    );
-    if (!write_plugin_sources(config, sources)) {
-      std::println(stderr, "ura plugin remove: cannot write plugins.json");
-      return 1;
-    }
-
-    bool referenced = false;
-    for (const auto& source : sources) {
-      if (source_repo_name(source) == removed_repo) {
-        referenced = true;
-        break;
-      }
-    }
-    if (!referenced && !removed_repo.empty()) {
-      std::error_code ec;
-      std::filesystem::remove_all(
-        std::filesystem::path(packages) / "repos" / removed_repo,
-        ec
-      );
-    }
-
-    sync_jsconfig_if_configured();
-    return 0;
-  }
-
-  int run_plugin(const PluginCmd& command) {
-    if (command.action == "list")
-      return plugin_list();
-    if (command.action == "install")
-      return plugin_install(command.arg);
-    if (command.action == "upgrade")
-      return plugin_upgrade(command.arg);
-    if (command.action == "remove")
-      return plugin_remove(command.arg);
-    std::println(stderr, "ura plugin: unknown action: {}", command.action);
-    return 1;
-  }
-
   int run_completions(const CompletionsCmd& command) {
     if (command.shell == "zsh")
       std::print("{}", zsh_completion_text());
@@ -859,160 +526,6 @@ std::string_view bash_completion_text() {
 
 std::string_view fish_completion_text() {
   return fish_completion();
-}
-
-std::string help_text() {
-  return R"TEXT(Usage: ura [--socket <path>] <command> [args...]
-
-Commands:
-  eval [-c <code> | <file>]     Evaluate JavaScript
-  cmd [--json] <command> [args] Query or control the compositor
-  watch [events...]             Stream compositor events
-  script <status|cancel|reload> Manage the script engine
-  reload                        Reload scripts
-  types [output_path]           Write ura.d.ts and jsconfig.json
-  init [config_dir] [--force]   Write init.js, ura.d.ts, and jsconfig.json
-  status                        Show compositor and script status
-  plugin <list|install|upgrade|remove> [source|name]
-                                Manage plugin packages
-  completions <zsh|bash|fish>   Write shell completion script
-  help [subcommand]             Show help
-
-Global options:
-  --socket <path>               Override the IPC socket path
-  -h, --help                    Show this help
-  -v, --version                 Show version information
-)TEXT";
-}
-
-std::string_view subcommand_help_text(std::string_view name) {
-  if (name == "init")
-    return R"TEXT(Usage: ura init [config_dir] [--force]
-
-Write init.js, ura.d.ts, and jsconfig.json to the configuration directory,
-or to config_dir when given. An existing init.js is kept unless --force is
-passed.
-
-Options:
-  --force    Overwrite an existing init.js
-
-Examples:
-  ura init
-  ura init --force
-  ura init ~/scratch/ura)TEXT";
-  if (name == "types")
-    return R"TEXT(Usage: ura types [output_path]
-
-Write ura.d.ts and jsconfig.json. The default output is ura.d.ts in the
-configuration directory.
-
-Examples:
-  ura types
-  ura types ./ura.d.ts)TEXT";
-  if (name == "status")
-    return R"TEXT(Usage: ura status
-
-Print the socket path, compositor version, script state, extension count,
-registered command count, and script memory usage.
-
-Examples:
-  ura status)TEXT";
-  if (name == "cmd")
-    return R"TEXT(Usage: ura cmd [--json] <command> [args...]
-
-Query or control a running compositor. Built-in commands: ping, methods,
-windows, outputs, focused, close [id], focus <id>, quit. Any other name is
-dispatched as a registered script command.
-
-Options:
-  --json    Print the raw JSON result
-
-Examples:
-  ura cmd windows
-  ura cmd --json outputs
-  ura cmd close 12
-  ura cmd layout.toggle_monocle)TEXT";
-  if (name == "eval")
-    return R"TEXT(Usage: ura eval [-c|--code <code> | <file>]
-
-Evaluate JavaScript in the running script engine and print the result. The
-snippet is read from stdin when neither -c nor a file is given. Non-module
-snippets run in a lexical block; module errors report the message and stack.
-
-Options:
-  -c, --code <code>    Inline snippet
-
-Examples:
-  ura eval -c "1 + 1"
-  ura eval ./probe.js
-  printf 'ura.tag.all()' | ura eval)TEXT";
-  if (name == "watch")
-    return R"TEXT(Usage: ura watch [events...]
-
-Subscribe to compositor events and print one JSON object per line. With no
-arguments every event is streamed. Each line is {"event":...,"data":...}.
-
-Examples:
-  ura watch window.map window.close
-  ura watch '*')TEXT";
-  if (name == "script")
-    return R"TEXT(Usage: ura script <status|cancel|reload>
-
-Talk to the script engine directly and print the raw JSON result.
-
-Actions:
-  status    Engine state, commands, last error, memory usage
-  cancel    Interrupt the running snippet
-  reload    Reload extensions and re-evaluate init.js
-
-Examples:
-  ura script status
-  ura script cancel)TEXT";
-  if (name == "reload")
-    return R"TEXT(Usage: ura reload
-
-Reload extensions and re-evaluate init.js from disk. Prints {"ok":true}.
-
-Examples:
-  ura reload)TEXT";
-  if (name == "plugin")
-    return R"TEXT(Usage: ura plugin <list|install|upgrade|remove> [source|name]
-
-Manage plugins declared in plugins.json and the repository cache under
-$XDG_DATA_HOME/ura/packages/repos.
-
-Actions:
-  list               List declared plugins and their repository state
-  install [source]   Clone and declare a plugin, or sync every entry when
-                     source is omitted
-  upgrade [name]     git pull --ff-only once per repository
-  remove <name>      Remove the declaration and prune the unused repository
-
-Sources accept https://github.com/<owner>/<repo>/tree/<ref>[/<subdir>] and
-<url>#<ref>[:<subdir>] forms; ref and subdir are optional.
-
-Examples:
-  ura plugin install https://github.com/levinion/ura#dev:plugins/ura-layouts
-  ura plugin install
-  ura plugin upgrade
-  ura plugin remove ura-layouts)TEXT";
-  if (name == "completions")
-    return R"TEXT(Usage: ura completions <zsh|bash|fish>
-
-Write a shell completion script to stdout.
-
-Examples:
-  ura completions zsh > ~/.zfunc/_ura
-  ura completions fish > ~/.config/fish/completions/ura.fish)TEXT";
-  if (name == "help")
-    return R"TEXT(Usage: ura help [subcommand]
-
-Print the top-level synopsis, or the help block for one subcommand.
-
-Examples:
-  ura help
-  ura help plugin)TEXT";
-  return {};
 }
 
 Invocation parse(int argc, char** argv) {

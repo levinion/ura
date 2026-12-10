@@ -69,11 +69,9 @@ struct FrameRender {};
 
 struct WaylandFlush {};
 
-// Startup systems run in this order: script preparation, Wayland/backend start,
-// then the script-ready hook.
+// Startup systems run in this order: backend start, script preparation, IPC,
+// then the ready hook.
 struct StartupSet {
-  struct PrepareScript {};
-
   struct StartBackend {};
 
   struct StartScript {};

@@ -43,3 +43,13 @@ export default function layouts(
   ura: ExtensionAPI,
   options?: LayoutsOptions
 ): Disposable;
+
+declare module "ura" {
+  interface UraEventMap {
+    "layout.change": {
+      layout: LayoutName;
+      previous: LayoutName;
+      scope: string;
+    };
+  }
+}

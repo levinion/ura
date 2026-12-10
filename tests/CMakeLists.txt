@@ -21,6 +21,9 @@ add_test(NAME ura-json-invalid-input COMMAND ura-json-tests invalid-json)
 ura_add_test_executable(ura-cli-tests
   ${URA_TEST_SOURCE_DIR}/cli.cpp
   ${PROJECT_SOURCE_DIR}/src/cli/cli.cpp
+  ${PROJECT_SOURCE_DIR}/src/cli/config_sync.cpp
+  ${PROJECT_SOURCE_DIR}/src/cli/help.cpp
+  ${PROJECT_SOURCE_DIR}/src/cli/plugin_cmd.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc_client.cpp
   ${PROJECT_SOURCE_DIR}/src/core/process.cpp
@@ -39,6 +42,8 @@ add_test(NAME ura-cli-errors COMMAND ura-cli-tests errors)
 ura_add_test_executable(ura-script-tests
   ${URA_TEST_SOURCE_DIR}/script.cpp
   ${PROJECT_SOURCE_DIR}/src/script/engine.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/engine_bindings.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/engine_modules.cpp
   ${PROJECT_SOURCE_DIR}/src/script/js_value.cpp
   ${PROJECT_SOURCE_DIR}/src/script/module_loader.cpp
 )
@@ -70,6 +75,9 @@ add_test(NAME ura-script-init-command COMMAND ura-script-tests init-script)
 add_test(NAME ura-script-init-lookup COMMAND ura-script-tests init-lookup)
 add_test(NAME ura-script-init-errors COMMAND ura-script-tests init-errors)
 add_test(NAME ura-script-reload-validation COMMAND ura-script-tests reload-validation)
+add_test(NAME ura-script-listener-options COMMAND ura-script-tests listener-options)
+add_test(NAME ura-script-lifecycle-events COMMAND ura-script-tests lifecycle-events)
+add_test(NAME ura-script-layout-change-event COMMAND ura-script-tests layout-change-event)
 add_test(NAME ura-script-types COMMAND ura-script-tests types)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 

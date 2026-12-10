@@ -65,10 +65,10 @@ Arguments are converted to strings. The child inherits the compositor's environm
 
 When a user systemd manager is reachable (`$XDG_RUNTIME_DIR/systemd/private` accepts connections), Ura runs the command through `systemd-run --user --scope` so it lands in the user's session. Otherwise it falls back to a direct detached spawn. If `systemd-run` exits early with a failure, Ura logs a warning and retries the direct spawn.
 
-Start session services once, after the first output exists:
+Start session services when the compositor is ready. `compositor.ready` fires once per process, after the backend, script engine, and IPC socket exist, and never again on reload, so `WAYLAND_DISPLAY` and `URA_SOCKET` are live for anything spawned from the handler:
 
 ```js
-ura.once("output.add", () => {
+ura.on("compositor.ready", () => {
   ura.spawn(["kanshi"]);
   ura.spawn(["wl-paste", "--watch", "cliphist", "store"]);
   ura.spawn(["dms", "run"]);
@@ -290,6 +290,16 @@ Commands:
 
 `layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Retiling runs on window map, unmap, close, tag changes, output tag changes, usable-geometry changes, output add, and output resume.
 
+When the active layout actually changes, the plugin emits `layout.change` through `ura.emit()`:
+
+```js
+ura.on("layout.change", ({ layout, previous, scope }) => {
+  ura.log(`${scope}: ${previous} -> ${layout}`);
+});
+```
+
+`scope` is the tracking key (`tag:<output>:<tag>` or `output:<id>`), and `previous` is the layout that was active before the switch.
+
 Directional focus is also exported standalone, for configurations that do not use the manager:
 
 ```js
@@ -440,7 +450,7 @@ export default function (ura) {
     window_close: { style: "slide", direction: "bottom", distance: 32 },
   });
 
-  ura.once("output.add", () => {
+  ura.on("compositor.ready", () => {
     ura.spawn(["kanshi"]);
     ura.spawn(["wl-paste", "--watch", "cliphist", "store"]);
     ura.spawn(["dms", "run"]);

@@ -52,7 +52,6 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
   state.output_layout = wlr_output_layout_create(state.display);
 
   app.configure_set<StartupSet::StartBackend>(hierro::Stage::Startup)
-    .after<StartupSet::PrepareScript>()
     .before<StartupSet::ReadyScript>();
 
   app

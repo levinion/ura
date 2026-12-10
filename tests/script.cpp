@@ -846,6 +846,66 @@ bool test_reload_validation() {
   return reloaded && value == "updated";
 }
 
+bool test_listener_options() {
+  ScriptEngine engine;
+  return expect(
+    engine,
+    R"JS(import ura, { createExtensionApi } from 'ura';
+globalThis.__once_api = createExtensionApi('listener-once');
+globalThis.__count = 0;
+globalThis.__once_api.on(
+  "custom.ping",
+  () => { globalThis.__count += 1; },
+  { once: true }
+);
+globalThis.__emit_api = createExtensionApi('listener-emit');
+globalThis.__hits = [];
+globalThis.__emit_api.on("custom.ping", (data) => {
+  globalThis.__hits.push("exact:" + data.value);
+});
+globalThis.__emit_api.on("*", (data) => {
+  globalThis.__hits.push("all:" + data.value);
+});
+globalThis.__once_type = typeof globalThis.__once_api.once;
+ura.emit("custom.ping", { value: 7 });
+ura.emit("custom.ping", { value: 8 });
+globalThis.__ura_eval_result = [
+  globalThis.__count,
+  globalThis.__once_type,
+  globalThis.__hits.join(","),
+].join("|");
+)JS",
+    "1|undefined|exact:7,all:7,exact:8,all:8"
+  );
+}
+
+bool test_lifecycle_events() {
+  ScriptEngine engine;
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+globalThis.__lifecycle = [];
+const api = createExtensionApi('lifecycle');
+api.on("compositor.ready", (data) => {
+  globalThis.__lifecycle.push("ready:" + (data === null));
+});
+api.on("compositor.shutdown", (data) => {
+  globalThis.__lifecycle.push("shutdown:" + (data === null));
+});
+globalThis.__ura_eval_result = "listening";
+)JS",
+        "listening"
+      ))
+    return false;
+
+  engine.emit_event("compositor.ready", glz::generic {});
+  engine.emit_event("compositor.shutdown", glz::generic {});
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  return evaluate(engine, "globalThis.__lifecycle.join(',')")
+    == "ready:true,shutdown:true";
+}
+
 bool test_types() {
   auto types = ura::script::builtin_ura_dts();
   return !types.empty()
@@ -1289,6 +1349,38 @@ std::vector<WindowSetGeometry> geometries_for(
   return result;
 }
 
+bool test_layout_change_event() {
+  ScriptEngine engine;
+  engine.update_snapshot(layout_snapshot({ 7 }));
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/index.js";
+  if (auto status = engine.load_extension_file(plugin); !status)
+    return false;
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+globalThis.__layout_api = createExtensionApi('layout-change-test');
+globalThis.__layout_changes = [];
+globalThis.__layout_api.on("layout.change", (event) => {
+  globalThis.__layout_changes.push(
+    event.previous + ">" + event.layout + "@" + event.scope
+  );
+});
+globalThis.__ura_eval_result = "listening";
+)JS",
+        "listening"
+      ))
+    return false;
+  (void)run_command(engine, "layout.set", glz::generic { { "name", "master_stack" } });
+  (void)run_command(engine, "layout.next");
+  (void)run_command(engine, "layout.toggle", glz::generic { { "name", "monocle" } });
+  (void)run_command(engine, "layout.prev");
+  return evaluate(engine, "globalThis.__layout_changes.join('|')")
+    == "tiling>master_stack@tag:1::1|"
+       "master_stack>monocle@tag:1::1|"
+       "monocle>master_stack@tag:1::1|"
+       "master_stack>tiling@tag:1::1";
+}
+
 bool test_official_layouts() {
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7, 8 }));
@@ -1683,6 +1775,12 @@ int main(int argc, char** argv) {
     passed = test_init_errors();
   else if (name == "reload-validation")
     passed = test_reload_validation();
+  else if (name == "listener-options")
+    passed = test_listener_options();
+  else if (name == "lifecycle-events")
+    passed = test_lifecycle_events();
+  else if (name == "layout-change-event")
+    passed = test_layout_change_event();
   else if (name == "types")
     passed = test_types();
   else {

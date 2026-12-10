@@ -167,6 +167,12 @@ declare module "ura" {
     "idle.resume": { idle: number };
     "cursor.move": { x: number; y: number; dx: number; dy: number };
     "compositor.notify": { summary: string; body: string };
+    "compositor.ready": null;
+    "compositor.shutdown": null;
+  }
+
+  export interface ListenerOptions {
+    once?: boolean;
   }
 
   export interface UraApi {
@@ -183,6 +189,7 @@ declare module "ura" {
     tag: TagApi;
     spawn(argv: string[] | string): void;
     notify(summary: string, body: string): void;
+    emit(event: string, data?: unknown): void;
     quit(): void;
     reload(): void;
     runCommand(name: string, args?: unknown): unknown;
@@ -196,14 +203,14 @@ declare module "ura" {
   export interface ExtensionAPI extends UraApi {
     on<K extends keyof UraEventMap>(
       event: K,
-      handler: (data: UraEventMap[K]) => void
+      handler: (data: UraEventMap[K]) => void,
+      options?: ListenerOptions
     ): Disposable;
-    on(event: string, handler: (data: unknown) => void): Disposable;
-    once<K extends keyof UraEventMap>(
-      event: K,
-      handler: (data: UraEventMap[K]) => void
+    on(
+      event: string,
+      handler: (data: unknown) => void,
+      options?: ListenerOptions
     ): Disposable;
-    once(event: string, handler: (data: unknown) => void): Disposable;
     registerCommand(name: string, spec: CommandSpec): Disposable;
     registerKeybind(
       combo: string | string[],
@@ -229,6 +236,7 @@ declare module "ura" {
   export const notify: UraApi["notify"];
   export const quit: UraApi["quit"];
   export const reload: UraApi["reload"];
+  export const emit: UraApi["emit"];
   export const runCommand: UraApi["runCommand"];
   export const log: UraApi["log"];
   export const use: UraApi["use"];

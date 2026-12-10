@@ -135,7 +135,7 @@ export default function (ura) {
 }
 ```
 
-Use `ura.once("output.add", ...)` when a tool needs an output to exist before it starts. Commands spawned from the configuration run inside the compositor's session, so `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, and `URA_SOCKET` are already set.
+Use `ura.on("compositor.ready", ...)` for tools that should start with the session; the event fires once, after the backend, script engine, and IPC socket are up. Commands spawned from the configuration run inside the compositor's session, so `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, and `URA_SOCKET` are already set.
 
 ## Choose how to customize
 

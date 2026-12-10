@@ -301,6 +301,12 @@ export default function layouts(ura, options = {}) {
     const current = layout_for(output);
     if (remember && current !== name) previous.set(key, current);
     active.set(key, name);
+    if (current !== name)
+      ura.emit("layout.change", {
+        layout: name,
+        previous: current,
+        scope: key,
+      });
     retile(output);
   }
 

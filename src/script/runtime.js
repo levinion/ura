@@ -540,6 +540,9 @@ const ura = {
   reload() {
     raw.reload();
   },
+  emit(event, data) {
+    deliverEvent(String(event), data === undefined ? null : data);
+  },
   runCommand(name, args = {}) {
     return invokeCommand(String(name), JSON.stringify(args ?? {}));
   },
@@ -583,9 +586,7 @@ function removeListener(id) {
   return true;
 }
 
-function dispatchEvent(event, dataJson) {
-  const data = JSON.parse(dataJson);
-  const name = String(event);
+function deliverEvent(name, data) {
   for (const [id, entry] of [...listeners]) {
     if (entry.event !== name && entry.event !== "*") continue;
     if (entry.once) removeListener(id);
@@ -595,6 +596,10 @@ function dispatchEvent(event, dataJson) {
       raw.log(`event handler failed: ${error && error.stack ? error.stack : error}`);
     }
   }
+}
+
+function dispatchEvent(event, dataJson) {
+  deliverEvent(String(event), JSON.parse(dataJson));
 }
 
 function registerCommand(scope, name, spec = {}) {
@@ -832,15 +837,18 @@ function createExtensionApi(scopeId) {
     tag: ura.tag,
     spawn: ura.spawn,
     notify: ura.notify,
+    emit: ura.emit,
     quit: ura.quit,
     reload: ura.reload,
     runCommand: ura.runCommand,
     log: ura.log,
-    on(event, handler) {
-      return addListener(scope, event, handler, false);
-    },
-    once(event, handler) {
-      return addListener(scope, event, handler, true);
+    on(event, handler, options) {
+      return addListener(
+        scope,
+        event,
+        handler,
+        !!(options && options.once)
+      );
     },
     registerCommand(name, spec) {
       return registerCommand(scope, name, spec);
@@ -889,6 +897,7 @@ export const spawn = ura.spawn;
 export const notify = ura.notify;
 export const quit = ura.quit;
 export const reload = ura.reload;
+export const emit = ura.emit;
 export const runCommand = ura.runCommand;
 export const log = ura.log;
 export const use = ura.use;
