@@ -18,6 +18,8 @@
 
 namespace {
 
+using namespace ura::cli;
+
 class Driver {
 public:
   explicit Driver(ura::IpcServer& server) :
@@ -47,9 +49,10 @@ std::string temp_dir(std::string_view suffix) {
 }
 
 bool test_types() {
-  auto dir = temp_dir("types");
-  auto output = std::filesystem::path(dir) / "ura.d.ts";
-  if (ura::cli::run("types", { output.string() }) != 0)
+  auto output = std::filesystem::path(temp_dir("types")) / "ura.d.ts";
+  Invocation invocation;
+  invocation.command = TypesCmd { output.string() };
+  if (run(invocation) != 0)
     return false;
   std::ifstream file(output);
   std::string text { std::istreambuf_iterator<char>(file),
@@ -64,7 +67,10 @@ bool test_eval_cmd() {
   if (!server.listen(path))
     return false;
   server.register_method("ping", [](const ura::IpcJson&) {
-    return ura::IpcJson { { "pong", true } };
+    return ura::IpcJson {
+      { "pong", true },
+      { "version", "test" },
+    };
   });
   server.register_method("script.eval", [](const ura::IpcJson& params) {
     std::string output;
@@ -74,32 +80,33 @@ bool test_eval_cmd() {
     }
     return ura::IpcJson { { "output", output } };
   });
+  server.register_method("script.status", [](const ura::IpcJson&) {
+    return ura::IpcJson {
+      { "running", true },
+      { "active_extensions", 0 },
+      { "commands", ura::IpcJson::array_t {} },
+      { "last_error", "" },
+      { "memory_usage", 0 },
+    };
+  });
   Driver driver(server);
-  setenv("URA_SOCKET", path.c_str(), 1);
 
-  bool ping = ura::cli::run("cmd", { "ping" }) == 0;
-  bool eval = ura::cli::run("eval", { "-c", "1 + 2" }) == 0;
-  unsetenv("URA_SOCKET");
-  return ping && eval;
-}
-
-bool test_completions_and_errors() {
-  auto completion = ura::cli::zsh_completion_text();
-  bool completion_ok = completion.find("#compdef ura") != std::string_view::npos
-    && completion.find("completions") != std::string_view::npos
-    && completion.find("eval") != std::string_view::npos;
-  if (!completion_ok)
-    return false;
-  if (ura::cli::run("completions", { "fish" }) == 0)
-    return false;
-  if (ura::cli::run("not-a-command", {}) == 0)
+  Invocation ping;
+  ping.socket = path;
+  ping.command = CmdCmd { "ping", {}, false };
+  if (run(ping) != 0)
     return false;
 
-  char arg0[] = "ura";
-  char arg1[] = "--bogus";
-  char* argv[] = { arg0, arg1 };
-  auto parsed = ura::cli::parse(2, argv);
-  return !parsed.error.empty();
+  Invocation eval;
+  eval.socket = path;
+  eval.command = EvalCmd { "1 + 2", {} };
+  if (run(eval) != 0)
+    return false;
+
+  Invocation status;
+  status.socket = path;
+  status.command = StatusCmd {};
+  return run(status) == 0;
 }
 
 bool test_plugin_safety() {
@@ -109,9 +116,52 @@ bool test_plugin_safety() {
   std::error_code ec;
   std::filesystem::create_directories(packages / "demo", ec);
 
-  bool listed = ura::cli::run("plugin", { "list" }) == 0;
-  bool traversal = ura::cli::run("plugin", { "remove", "../escape" }) != 0;
-  return listed && traversal;
+  Invocation list;
+  list.command = PluginCmd { "list", "" };
+  Invocation remove;
+  remove.command = PluginCmd { "remove", "../escape" };
+  return run(list) == 0 && run(remove) != 0;
+}
+
+bool test_completions_and_init() {
+  auto zsh = zsh_completion_text();
+  auto bash = bash_completion_text();
+  auto fish = fish_completion_text();
+  if (
+    zsh.find("#compdef ura") == std::string_view::npos
+    || zsh.find("init") == std::string_view::npos
+    || zsh.find("status") == std::string_view::npos
+    || bash.find("_ura_complete") == std::string_view::npos
+    || fish.find("complete -c ura") == std::string_view::npos
+  )
+    return false;
+
+  for (const auto* shell : { "zsh", "bash", "fish" }) {
+    Invocation completion;
+    completion.command = CompletionsCmd { shell };
+    if (run(completion) != 0)
+      return false;
+  }
+
+  auto dir = std::filesystem::path(temp_dir("init"));
+  Invocation init;
+  init.command = InitCmd { dir.string(), false };
+  if (run(init) != 0)
+    return false;
+  return std::filesystem::exists(dir / "init.js")
+    && std::filesystem::exists(dir / "ura.d.ts")
+    && std::filesystem::exists(dir / "jsconfig.json");
+}
+
+bool test_errors() {
+  Invocation missing;
+  if (run(missing) == 0)
+    return false;
+  char arg0[] = "ura";
+  char arg1[] = "--bogus";
+  char* argv[] = { arg0, arg1 };
+  auto parsed = parse(2, argv);
+  return !parsed.error.empty();
 }
 
 } // namespace
@@ -130,8 +180,10 @@ int main(int argc, char** argv) {
     passed = test_eval_cmd();
   else if (name == "plugin-safety")
     passed = test_plugin_safety();
-  else if (name == "completions-errors")
-    passed = test_completions_and_errors();
+  else if (name == "completions-init")
+    passed = test_completions_and_init();
+  else if (name == "errors")
+    passed = test_errors();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;

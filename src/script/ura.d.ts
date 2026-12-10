@@ -121,6 +121,7 @@ declare module "ura" {
     "idle.timeout": { name: string; timeout: number };
     "idle.resume": { idle: number };
     "cursor.move": { x: number; y: number; dx: number; dy: number };
+    "compositor.notify": { summary: string; body: string };
   }
 
   export interface ExtensionAPI {

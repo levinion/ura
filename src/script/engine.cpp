@@ -26,6 +26,8 @@
 #include <glaze/json/generic.hpp>
 #include <quickjs.h>
 #include "script/commands.hpp"
+#include "script/js_value.hpp"
+#include "script/module_loader.hpp"
 #include "script/runtime.hpp"
 #include "script/snapshot.hpp"
 
@@ -43,176 +45,11 @@ namespace {
       .count();
   }
 
-  std::string js_string(JSContext* ctx, JSValueConst value) {
-    std::size_t length = 0;
-    const char* text = JS_ToCStringLen(ctx, &length, value);
-    if (!text)
-      return {};
-    std::string result(text, length);
-    JS_FreeCString(ctx, text);
-    return result;
-  }
-
-  class JsValue {
-  public:
-    JsValue() = default;
-
-    JsValue(JSContext* ctx, JSValue value) : ctx_(ctx), value_(value) {}
-
-    JsValue(const JsValue&) = delete;
-    JsValue& operator=(const JsValue&) = delete;
-
-    JsValue(JsValue&& other) noexcept : ctx_(other.ctx_), value_(other.value_) {
-      other.ctx_ = nullptr;
-      other.value_ = JS_UNDEFINED;
-    }
-
-    JsValue& operator=(JsValue&& other) noexcept {
-      if (this != &other) {
-        this->reset();
-        this->ctx_ = other.ctx_;
-        this->value_ = other.value_;
-        other.ctx_ = nullptr;
-        other.value_ = JS_UNDEFINED;
-      }
-      return *this;
-    }
-
-    ~JsValue() {
-      this->reset();
-    }
-
-    JSValue get() const {
-      return this->value_;
-    }
-
-    JSValue release() {
-      auto value = this->value_;
-      this->value_ = JS_UNDEFINED;
-      return value;
-    }
-
-    bool is_exception() const {
-      return this->ctx_ && JS_IsException(this->value_);
-    }
-
-    bool is_undefined() const {
-      return JS_IsUndefined(this->value_);
-    }
-
-    void reset() {
-      if (this->ctx_) {
-        JS_FreeValue(this->ctx_, this->value_);
-        this->ctx_ = nullptr;
-        this->value_ = JS_UNDEFINED;
-      }
-    }
-
-  private:
-    JSContext* ctx_ = nullptr;
-    JSValue value_ = JS_UNDEFINED;
-  };
-
-  std::string exception_text(JSContext* ctx) {
-    auto exception = JsValue(ctx, JS_GetException(ctx));
-    if (JS_IsError(exception.get())) {
-      auto message =
-        JsValue(ctx, JS_GetPropertyStr(ctx, exception.get(), "message"));
-      if (!JS_IsException(message.get())) {
-        auto text = js_string(ctx, message.get());
-        if (!text.empty())
-          return text;
-      }
-    }
-    auto text = js_string(ctx, exception.get());
-    return text.empty() ? "JavaScript exception" : text;
-  }
-
   bool looks_like_module(std::string_view source) {
     auto pos = source.find("import ");
     if (pos != std::string_view::npos)
       return true;
     return source.find("export ") != std::string_view::npos;
-  }
-
-  bool read_file(const std::string& path, std::string& out) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file)
-      return false;
-    out.assign(
-      std::istreambuf_iterator<char>(file),
-      std::istreambuf_iterator<char>()
-    );
-    return true;
-  }
-
-  std::string normalize_path(const std::filesystem::path& path) {
-    std::error_code ec;
-    auto absolute = std::filesystem::weakly_canonical(path, ec);
-    if (ec)
-      return path.lexically_normal().string();
-    return absolute.string();
-  }
-
-  std::string read_package_entry(const std::filesystem::path& package_dir) {
-    auto package_json = package_dir / "package.json";
-    std::string source;
-    if (!read_file(package_json.string(), source))
-      return "index.js";
-
-    Json value;
-    if (glz::read_json(value, source) || !value.is_object())
-      return "index.js";
-
-    auto* object = value.get_if<Json::object_t>();
-    if (!object)
-      return "index.js";
-    if (auto it = object->find("ura"); it != object->end()) {
-      if (it->second.is_string())
-        return it->second.get<std::string>();
-      if (it->second.is_object()) {
-        auto* ura = it->second.get_if<Json::object_t>();
-        if (ura) {
-          if (
-            auto main = ura->find("main");
-            main != ura->end() && main->second.is_string()
-          )
-            return main->second.get<std::string>();
-        }
-      }
-    }
-    if (
-      auto it = object->find("main");
-      it != object->end() && it->second.is_string()
-    )
-      return it->second.get<std::string>();
-    return "index.js";
-  }
-
-  std::string resolve_package(
-    const std::string& specifier,
-    const std::vector<std::string>& package_dirs
-  ) {
-    auto slash = specifier.find('/');
-    auto package =
-      slash == std::string::npos ? specifier : specifier.substr(0, slash);
-    auto subpath =
-      slash == std::string::npos ? std::string {} : specifier.substr(slash + 1);
-
-    for (const auto& root : package_dirs) {
-      std::filesystem::path package_dir = std::filesystem::path(root) / package;
-      std::error_code ec;
-      if (!std::filesystem::is_directory(package_dir, ec))
-        continue;
-      std::filesystem::path entry = subpath.empty()
-        ? package_dir / read_package_entry(package_dir)
-        : package_dir / subpath;
-      if (entry.extension().empty())
-        entry += ".js";
-      if (std::filesystem::exists(entry, ec))
-        return normalize_path(entry);
-    }
-    return {};
   }
 
   std::filesystem::path default_package_dir(std::string_view suffix) {

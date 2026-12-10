@@ -1,0 +1,16 @@
+_ura_complete() {
+  local cur prev
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  prev="${COMP_WORDS[COMP_CWORD-1]}"
+  if [[ $COMP_CWORD -eq 1 ]]; then
+    COMPREPLY=($(compgen -W "eval cmd watch script reload types init status plugin completions help" -- "$cur"))
+    return
+  fi
+  case "${COMP_WORDS[1]}" in
+    cmd) COMPREPLY=($(compgen -W "ping methods windows focused close focus outputs quit --json" -- "$cur")) ;;
+    script) COMPREPLY=($(compgen -W "status cancel reload" -- "$cur")) ;;
+    plugin) COMPREPLY=($(compgen -W "list install update remove" -- "$cur")) ;;
+    completions) COMPREPLY=($(compgen -W "zsh bash fish" -- "$cur")) ;;
+  esac
+}
+complete -F _ura_complete ura

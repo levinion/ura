@@ -33,8 +33,6 @@
               libdrm
               mesa
               pixman
-              gdk-pixbuf
-              libnotify
               vulkan-headers
               vulkan-loader
               glaze

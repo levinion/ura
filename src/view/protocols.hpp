@@ -62,6 +62,7 @@ struct InputProtocolsState {
     keyboard_shortcuts_inhibit_manager = nullptr;
   wlr_relative_pointer_manager_v1* relative_pointer_manager = nullptr;
   wlr_pointer_constraints_v1* pointer_constraints = nullptr;
+  wlr_pointer_constraint_v1* active_constraint = nullptr;
   wlr_tablet_manager_v2* tablet_manager = nullptr;
   wlr_virtual_pointer_manager_v1* virtual_pointer_manager = nullptr;
 };

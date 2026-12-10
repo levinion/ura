@@ -23,15 +23,19 @@ ura_add_test_executable(ura-cli-tests
   ${PROJECT_SOURCE_DIR}/src/cli/cli.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc_client.cpp
+  ${PROJECT_SOURCE_DIR}/src/core/process.cpp
 )
 add_test(NAME ura-cli-types COMMAND ura-cli-tests types)
 add_test(NAME ura-cli-eval-cmd COMMAND ura-cli-tests eval-cmd)
 add_test(NAME ura-cli-plugin-safety COMMAND ura-cli-tests plugin-safety)
-add_test(NAME ura-cli-completions-errors COMMAND ura-cli-tests completions-errors)
+add_test(NAME ura-cli-completions-init COMMAND ura-cli-tests completions-init)
+add_test(NAME ura-cli-errors COMMAND ura-cli-tests errors)
 
 ura_add_test_executable(ura-script-tests
   ${URA_TEST_SOURCE_DIR}/script.cpp
   ${PROJECT_SOURCE_DIR}/src/script/engine.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/js_value.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/module_loader.cpp
 )
 add_test(NAME ura-script-eval COMMAND ura-script-tests eval)
 add_test(NAME ura-script-interrupt COMMAND ura-script-tests interrupt)

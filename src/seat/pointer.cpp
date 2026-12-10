@@ -44,16 +44,38 @@ namespace pointer {
 
 namespace ura {
 
-// TODO: impl pointer constraints protocol
 void on_pointer_constraints_new_constraint(
   hierro::World& world,
   wlr_pointer_constraint_v1* constraint
 ) {
-  auto& signals = world.resource<InputProtocolsState>().constraints[constraint];
-  signals.connect(&constraint->events.set_region, [] {});
+  auto* state = &world.resource<InputProtocolsState>();
+  auto activate = [&world, constraint] {
+    auto* state = world.try_resource<InputProtocolsState>();
+    auto* seat = world.try_resource<SeatState>();
+    if (
+      !state || !seat || !seat->seat || !constraint->surface
+      || constraint->surface != seat->seat->pointer_state.focused_surface
+    )
+      return;
+    if (state->active_constraint == constraint)
+      return;
+    if (state->active_constraint)
+      wlr_pointer_constraint_v1_send_deactivated(state->active_constraint);
+    state->active_constraint = constraint;
+    wlr_pointer_constraint_v1_send_activated(constraint);
+  };
+
+  auto& signals = state->constraints[constraint];
+  signals.connect(&constraint->events.set_region, activate);
   signals.connect(&constraint->events.destroy, [&world, constraint] {
-    world.resource<InputProtocolsState>().constraints.erase(constraint);
+    auto* state = world.try_resource<InputProtocolsState>();
+    if (!state)
+      return;
+    if (state->active_constraint == constraint)
+      state->active_constraint = nullptr;
+    state->constraints.erase(constraint);
   });
+  activate();
 }
 
 void on_new_virtual_pointer(

@@ -89,7 +89,6 @@ inline std::optional<uint64_t> get_keybinding_id(std::string_view pattern) {
 
   if (sym == XKB_KEY_NoSymbol) {
     auto key = keys.back();
-    // TODO: add more key event
     if (key == "mouseleft")
       sym = KeybindingDeviceType::Mouse | BTN_LEFT;
     else if (key == "mouseright")

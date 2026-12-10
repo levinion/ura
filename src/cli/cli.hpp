@@ -1,14 +1,72 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace ura::cli {
 
-struct Invocation {
-  std::string command;
+struct EvalCmd {
+  std::string code;
+  std::string file;
+};
+
+struct CmdCmd {
+  std::string name;
   std::vector<std::string> args;
+  bool json = false;
+};
+
+struct WatchCmd {
+  std::vector<std::string> events;
+};
+
+struct ScriptCmd {
+  std::string action;
+};
+
+struct ReloadCmd {};
+
+struct TypesCmd {
+  std::string path;
+};
+
+struct InitCmd {
+  std::string dir;
+  bool force = false;
+};
+
+struct StatusCmd {};
+
+struct PluginCmd {
+  std::string action;
+  std::string arg;
+};
+
+struct CompletionsCmd {
+  std::string shell;
+};
+
+struct HelpCmd {};
+
+using Command = std::variant<
+  EvalCmd,
+  CmdCmd,
+  WatchCmd,
+  ScriptCmd,
+  ReloadCmd,
+  TypesCmd,
+  InitCmd,
+  StatusCmd,
+  PluginCmd,
+  CompletionsCmd,
+  HelpCmd>;
+
+struct Invocation {
+  std::optional<Command> command;
+  std::string socket;
   std::string error;
   std::string help_output;
   bool help = false;
@@ -17,7 +75,9 @@ struct Invocation {
 
 std::string help_text();
 std::string_view zsh_completion_text();
+std::string_view bash_completion_text();
+std::string_view fish_completion_text();
 Invocation parse(int argc, char** argv);
-int run(std::string_view command, const std::vector<std::string>& args);
+int run(const Invocation& invocation);
 
 } // namespace ura::cli

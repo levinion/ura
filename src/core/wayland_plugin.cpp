@@ -1,6 +1,7 @@
 #include "core/app.hpp"
 #include <cstdlib>
 #include "core/log.hpp"
+#include "core/process.hpp"
 #include "core/wlr_headers.hpp"
 
 namespace ura {
@@ -62,6 +63,11 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
 
         wayland->socket_name = socket;
         setenv("WAYLAND_DISPLAY", socket, true);
+        if (
+          const auto* ura_socket = std::getenv("URA_SOCKET");
+          ura_socket && *ura_socket
+        )
+          sync_systemd_environment(socket, ura_socket);
         log::info("Running Wayland compositor on WAYLAND_DISPLAY={}", socket);
 
         auto* loop = wl_display_get_event_loop(wayland->display);
@@ -156,6 +162,12 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       [](hierro::World& world) -> hierro::Status {
         auto* wayland = world.try_resource<WaylandState>();
         if (wayland && wayland->display) {
+          const auto* ura_socket = std::getenv("URA_SOCKET");
+          sync_systemd_environment(
+            wayland->socket_name,
+            ura_socket ? ura_socket : "",
+            true
+          );
           wl_display_destroy(wayland->display);
           wayland->display = nullptr;
         }

@@ -21,13 +21,13 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  if (invocation.help || invocation.command == "help") {
-    std::print("{}", invocation.help_output);
+  if (invocation.help)
+    std::print("{}", ura::cli::help_text());
+  if (invocation.help)
     return 0;
-  }
 
-  if (!invocation.command.empty())
-    return ura::cli::run(invocation.command, invocation.args);
+  if (invocation.command)
+    return ura::cli::run(invocation);
 
   hierro::App app;
   app.add_plugins(ura::DefaultPlugins {});

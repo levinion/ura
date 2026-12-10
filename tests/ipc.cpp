@@ -56,7 +56,9 @@ int raw_connect(std::string_view path) {
   address.sun_family = AF_UNIX;
   std::memcpy(address.sun_path, path.data(), path.size());
   address.sun_path[path.size()] = '\0';
-  if (connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == -1) {
+  if (
+    connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == -1
+  ) {
     close(fd);
     return -1;
   }
@@ -90,8 +92,7 @@ void register_base_methods(IpcServer& server) {
   });
   server.register_method("methods", [&server](const IpcJson&) {
     IpcJson::array_t names;
-    for (auto& name : server.methods())
-      names.emplace_back(std::move(name));
+    for (auto& name : server.methods()) names.emplace_back(std::move(name));
     return IpcJson(std::move(names));
   });
 }
@@ -229,11 +230,9 @@ bool test_events() {
       );
     server.subscribe(server.current_client_id(), events);
     IpcJson::array_t subscribed;
-    for (auto& event : events)
-      subscribed.emplace_back(std::move(event));
-    return hierro::StatusOr<IpcJson>(
-      IpcJson { { "subscribed", IpcJson(std::move(subscribed)) } }
-    );
+    for (auto& event : events) subscribed.emplace_back(std::move(event));
+    return hierro::StatusOr<IpcJson>(IpcJson {
+      { "subscribed", IpcJson(std::move(subscribed)) } });
   });
   Driver driver(server);
 
@@ -249,10 +248,8 @@ bool test_events() {
   );
   if (!result)
     return false;
-  result = wildcard->call(
-    "subscribe",
-    IpcJson { { "events", IpcJson { "*" } } }
-  );
+  result =
+    wildcard->call("subscribe", IpcJson { { "events", IpcJson { "*" } } });
   if (!result)
     return false;
 
@@ -272,7 +269,6 @@ bool test_events() {
   return !plain->read_event();
 }
 
-
 bool test_socket_path() {
   const char* old_socket = std::getenv("URA_SOCKET");
   const char* old_runtime = std::getenv("XDG_RUNTIME_DIR");
@@ -284,13 +280,12 @@ bool test_socket_path() {
     ura::resolve_ipc_socket_path("wayland-9") == "/tmp/explicit-ura.sock";
   unsetenv("URA_SOCKET");
   setenv("XDG_RUNTIME_DIR", "/tmp/ura-runtime", 1);
-  bool runtime_ok =
-    ura::resolve_ipc_socket_path("wayland-9")
+  bool runtime_ok = ura::resolve_ipc_socket_path("wayland-9")
     == "/tmp/ura-runtime/ura-wayland-9.sock";
   unsetenv("XDG_RUNTIME_DIR");
   auto fallback = ura::resolve_ipc_socket_path("wayland-9");
-  bool fallback_ok = fallback.starts_with("/tmp/ura-")
-    && fallback.ends_with("-wayland-9.sock");
+  bool fallback_ok =
+    fallback.starts_with("/tmp/ura-") && fallback.ends_with("-wayland-9.sock");
 
   if (saved_socket.empty())
     unsetenv("URA_SOCKET");

@@ -44,12 +44,10 @@ find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner REQUIRED)
 pkg_check_modules(WLROOTS REQUIRED IMPORTED_TARGET wlroots-0.20)
 pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
-pkg_check_modules(LIBNOTIFY REQUIRED IMPORTED_TARGET libnotify)
 pkg_check_modules(LIBINPUT REQUIRED IMPORTED_TARGET libinput)
 pkg_check_modules(GBM REQUIRED IMPORTED_TARGET gbm)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 pkg_check_modules(PIXMAN REQUIRED IMPORTED_TARGET pixman-1)
-pkg_check_modules(GDK_PIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
 
 find_package(glaze CONFIG QUIET)
 find_path(GLAZE_INCLUDE_DIR glaze/glaze.hpp REQUIRED)
@@ -107,12 +105,10 @@ set(URA_LINK_LIBRARIES
   PkgConfig::WLROOTS
   PkgConfig::WAYLAND_SERVER
   PkgConfig::XKBCOMMON
-  PkgConfig::LIBNOTIFY
   PkgConfig::LIBINPUT
   PkgConfig::GBM
   PkgConfig::LIBDRM
   PkgConfig::PIXMAN
-  PkgConfig::GDK_PIXBUF
   ${URA_HIERRO_TARGETS}
   Vulkan::Vulkan
   Threads::Threads
@@ -136,6 +132,9 @@ function(ura_apply_common_options target)
     "URA_RUNTIME_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/runtime.js\""
     "URA_URA_DTS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/ura.d.ts\""
     "URA_ZSH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.zsh\""
+    "URA_BASH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.bash\""
+    "URA_FISH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.fish\""
+    "URA_INIT_JS_FILE=\"${PROJECT_SOURCE_DIR}/assets/init.js\""
     "VULKAN_HPP_NO_EXCEPTIONS"
   )
   target_compile_options(${target} PRIVATE

@@ -8,8 +8,9 @@ _ura() {
     'watch:Stream compositor events'
     'script:Manage the script engine'
     'reload:Reload scripts'
-    'repl:Interactive JavaScript REPL'
     'types:Write ura.d.ts and jsconfig.json'
+    'init:Write init.js, ura.d.ts, and jsconfig.json'
+    'status:Show compositor and script status'
     'plugin:Manage extension packages'
     'completions:Write shell completion script'
     'help:Show help'
@@ -17,6 +18,7 @@ _ura() {
   _arguments -s \
     {-v,--version}'[Show version information]' \
     {-h,--help}'[Print help message]' \
+    '--socket[Override IPC socket path]:path:_files' \
     '1:command:->command' \
     '*::args:->args'
   case "$state" in
@@ -26,6 +28,7 @@ _ura() {
         cmd) _values 'compositor command' ping methods windows focused close focus outputs quit ;;
         script) _values 'script action' status cancel reload ;;
         plugin) _values 'plugin action' list install update remove ;;
+        completions) _values 'shell' zsh bash fish ;;
       esac
       ;;
   esac

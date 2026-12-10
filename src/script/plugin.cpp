@@ -16,6 +16,7 @@
 #include "core/entity.hpp"
 #include "core/ipc.hpp"
 #include "core/log.hpp"
+#include "core/process.hpp"
 #include "core/wlr_headers.hpp"
 #include "scene/animation.hpp"
 #include "scene/components.hpp"
@@ -223,41 +224,18 @@ namespace {
       }
       output::set_tags(world, from_id(output_tags->id), std::move(parsed));
     } else if (auto* spawn = std::get_if<SpawnProcess>(&command)) {
-      if (spawn->argv.empty())
-        return;
-      auto storage = spawn->argv;
-      std::vector<char*> argv;
-      argv.reserve(storage.size() + 1);
-      for (auto& value : storage) argv.push_back(value.data());
-      argv.push_back(nullptr);
-      posix_spawn_file_actions_t actions;
-      posix_spawn_file_actions_init(&actions);
-      posix_spawn_file_actions_addopen(
-        &actions,
-        STDIN_FILENO,
-        "/dev/null",
-        O_RDONLY,
-        0
-      );
-      posix_spawn_file_actions_addopen(
-        &actions,
-        STDOUT_FILENO,
-        "/dev/null",
-        O_WRONLY,
-        0
-      );
-      posix_spawn_file_actions_addopen(
-        &actions,
-        STDERR_FILENO,
-        "/dev/null",
-        O_WRONLY,
-        0
-      );
-      pid_t pid = 0;
-      posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), environ);
-      posix_spawn_file_actions_destroy(&actions);
+      if (!spawn->argv.empty())
+        spawn_detached(spawn->argv);
     } else if (auto* notify = std::get_if<Notify>(&command)) {
-      log::notify(notify->summary, notify->body);
+      log::info("[notify] {}: {}", notify->summary, notify->body);
+      emit_compositor_event(
+        world,
+        "compositor.notify",
+        glz::generic {
+          { "summary", notify->summary },
+          { "body", notify->body },
+        }
+      );
     } else if (std::get_if<CompositorQuit>(&command)) {
       if (auto* runtime = world.try_resource<RuntimeState>())
         runtime->terminate();

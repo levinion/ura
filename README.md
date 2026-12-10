@@ -2,7 +2,7 @@
 
 <img src="assets/icon.png" style="width:30%">
 
-**Ura** is a brand-new Wayland compositor built on **wlroots**, written in **C++**, and uses **Lua (LuaJIT)** as its configuration system.
+**Ura** is a brand-new Wayland compositor built on **wlroots**, written in **C++**, and uses an isolated **QuickJS-NG (JavaScript)** runtime as its configuration system.
 
 The strength of Ura lies in its high customizability. Through a **hook mechanism**, it exposes part of the window manager’s functionality, allowing you to inject code into specific workflows.
 
@@ -19,14 +19,12 @@ Lua is a general-purpose language supported by many editors and LSPs (like `lua_
 Runtime dependencies include:
 
 - wlroots 0.20
-- [LuaJIT](http://luajit.org/)
-- [libnotify](https://gitlab.gnome.org/GNOME/libnotify)
 - libinput, GBM, libdrm and pixman
-- gdk-pixbuf
 - [Vulkan](https://www.vulkan.org/)
 - [EnTT](https://github.com/skypjack/entt)
 - [Glaze](https://github.com/stephenberry/glaze)
-- [cxxopts](https://github.com/jarro2783/cxxopts)
+- [Lyra](https://github.com/bfgroup/Lyra)
+- [QuickJS-NG](https://github.com/quickjs-ng/quickjs)
 
 Build dependencies include:
 

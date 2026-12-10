@@ -8,6 +8,7 @@
 #include <glaze/json/generic.hpp>
 #include "core/ipc.hpp"
 #include "core/log.hpp"
+#include "core/process.hpp"
 #include "core/wlr_headers.hpp"
 #include "script/plugin.hpp"
 #include "scene/components.hpp"
@@ -369,8 +370,15 @@ namespace {
     IpcState* state = nullptr;
     state = wl_container_of(listener, state, display_destroy);
     state->display_listener_installed = false;
-    if (state->world)
+    if (state->world) {
+      auto* wayland = state->world->try_resource<WaylandState>();
+      sync_systemd_environment(
+        wayland ? wayland->socket_name : "",
+        state->server ? state->server->path() : "",
+        true
+      );
       shutdown_ipc(*state->world, false);
+    }
   }
 
 } // namespace
@@ -427,6 +435,7 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
         state->server = std::move(server);
         state->world = &world;
         setenv("URA_SOCKET", path.c_str(), 1);
+        sync_systemd_environment(wayland->socket_name, path);
 
         auto* display = wayland->display;
         auto* loop = wl_display_get_event_loop(display);
@@ -497,6 +506,16 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status {
+        if (
+          auto* state = world.try_resource<IpcState>(); state && state->server
+        ) {
+          auto* wayland = world.try_resource<WaylandState>();
+          sync_systemd_environment(
+            wayland ? wayland->socket_name : "",
+            state->server->path(),
+            true
+          );
+        }
         shutdown_ipc(world);
         return hierro::Ok();
       }
