@@ -51,6 +51,14 @@ namespace {
 } // namespace
 
 bool read_file(const std::string& path, std::string& out) {
+  // Only plain files: a FIFO or device node (e.g. a symlinked package.json
+  // pointing at /dev/zero) would block forever or grow without bound.
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path, ec))
+    return false;
+  const auto size = std::filesystem::file_size(path, ec);
+  if (ec || size > 32 * 1024 * 1024)
+    return false;
   std::ifstream file(path, std::ios::binary);
   if (!file)
     return false;

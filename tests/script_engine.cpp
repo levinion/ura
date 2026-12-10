@@ -19,6 +19,7 @@
 #include <mutex>
 #include <optional>
 #include <poll.h>
+#include <sys/stat.h>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1052,13 +1053,25 @@ bool test_init_errors() {
     "}\n"
   );
 
+  // A FIFO in place of a module must fail fast instead of blocking the
+  // worker thread in read_file forever.
+  auto fifo_path = root / "fifo.js";
+  std::filesystem::create_directories(root);
+  if (::mkfifo(fifo_path.c_str(), 0600) != 0) {
+    std::filesystem::remove_all(root);
+    return false;
+  }
+
   ScriptEngine engine;
   auto first = engine.load_extension_file(missing_import.string());
   auto second = engine.load_extension_file(top_level_throw.string());
   auto third = engine.load_extension_file(async_throw.string());
+  auto fourth = engine.load_extension_file(fifo_path.string());
   auto info = engine.status();
   std::filesystem::remove_all(root);
-  if (first || second || third || info.last_error.empty())
+  if (first || second || third || fourth || info.last_error.empty())
+    return false;
+  if (fourth.error().message.find("fifo.js") == std::string::npos)
     return false;
   return first.error().message.find("does-not-exist") != std::string::npos
     && second.error().message.find("init exploded") != std::string::npos
