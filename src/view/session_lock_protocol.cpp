@@ -25,7 +25,6 @@ hierro::Status SessionLockPlugin::build(hierro::App& app) {
     return hierro::FailedPrecondition("Wayland plugin must be built first");
 
   auto& state = world.ensure_resource<SessionLockProtocolState>();
-  state.world = &world;
   state.session_lock_manager =
     wlr_session_lock_manager_v1_create(wayland->display);
   session_lock::install_protocols(world, state);

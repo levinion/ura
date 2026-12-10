@@ -28,7 +28,6 @@ hierro::Status OutputProtocolPlugin::build(hierro::App& app) {
 
   auto& world = app.world();
   auto& state = world.ensure_resource<OutputProtocolState>();
-  state.world = &world;
   wlr_xdg_output_manager_v1_create(wayland->display, wayland->output_layout);
   state.output_manager = wlr_output_manager_v1_create(wayland->display);
   state.output_power_manager =

@@ -97,7 +97,7 @@ namespace {
 
   IpcJson window_list(hierro::World& world) {
     IpcJson::array_t windows;
-    auto toplevels = ToplevelView::all(world);
+    auto toplevels = toplevel::all(world);
     windows.reserve(toplevels.size());
     for (auto* toplevel : toplevels) {
       if (toplevel)
@@ -107,7 +107,7 @@ namespace {
   }
 
   Toplevel* focused_toplevel(hierro::World& world) {
-    for (auto* toplevel : ToplevelView::all(world)) {
+    for (auto* toplevel : toplevel::all(world)) {
       if (toplevel && toplevel->is_focused())
         return toplevel;
     }

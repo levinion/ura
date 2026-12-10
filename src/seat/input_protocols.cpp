@@ -24,7 +24,6 @@ hierro::Status InputProtocolsPlugin::build(hierro::App& app) {
 
   auto& world = app.world();
   auto& state = world.ensure_resource<InputProtocolsState>();
-  state.world = &world;
   state.keyboard_shortcuts_inhibit_manager =
     wlr_keyboard_shortcuts_inhibit_v1_create(wayland->display);
   state.relative_pointer_manager =

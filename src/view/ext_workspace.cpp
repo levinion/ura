@@ -66,8 +66,8 @@ ExtWorkspace::find_group(wlr_ext_workspace_group_handle_v1* handle) {
 }
 
 void ExtWorkspace::create_workspace(Group& group, const Tag& tag) {
-  auto& registry = this->world->registry();
-  auto* out = registry.try_get<Output>(group.output);
+  auto& registry = *this->world;
+  auto* out = registry.try_get_mut<Output>(group.output);
   if (!out)
     return;
   auto id = out->name + ":" + tag.name();
@@ -94,7 +94,7 @@ void ExtWorkspace::update_coordinates(Group& group) {
 }
 
 void ExtWorkspace::sync_group(hierro::World& world, Group& group) {
-  auto* tags = world.registry().try_get<OutputTags>(group.output);
+  auto* tags = world.try_get_mut<OutputTags>(group.output);
   if (!tags)
     return;
   for (auto& [tag, workspace] : group.workspaces) {
@@ -104,7 +104,7 @@ void ExtWorkspace::sync_group(hierro::World& world, Group& group) {
 }
 
 void ExtWorkspace::add_output(hierro::World& world, entt::entity output) {
-  auto* out = world.registry().try_get<Output>(output);
+  auto* out = world.try_get_mut<Output>(output);
   if (!this->manager || !out || !out->handle || this->find_group(output))
     return;
 
@@ -137,13 +137,13 @@ void ExtWorkspace::remove_output(hierro::World& world, entt::entity output) {
 
 void ExtWorkspace::refresh() {
   std::set<Tag, TagLess> current;
-  auto& registry = this->world->registry();
+  auto& registry = *this->world;
   auto outputs = registry.view<OutputTags>();
   for (auto entity : outputs) {
     auto& tags = outputs.get<OutputTags>(entity).values;
     current.insert(tags.begin(), tags.end());
   }
-  for (auto* toplevel : ToplevelView::all(*this->world)) {
+  for (auto* toplevel : toplevel::all(*this->world)) {
     if (!toplevel)
       continue;
     auto& tags = toplevel->tags().values;
@@ -236,7 +236,7 @@ void ExtWorkspace::handle_commit(
         next.tags.insert(tag_it->second);
       } else {
         if (!next.has_activate && !next.initialized) {
-          if (auto* tags = world.registry().try_get<OutputTags>(group->output))
+          if (auto* tags = world.try_get_mut<OutputTags>(group->output))
             next.tags.insert(tags->values.begin(), tags->values.end());
         }
         next.tags.erase(tag_it->second);

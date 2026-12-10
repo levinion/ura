@@ -123,7 +123,7 @@ void SeatState::focus_layer_shell(entt::entity layer_shell) {
 }
 
 void SeatState::focus_lru() {
-  auto mapped_toplevels = ToplevelView::all(*this->world)
+  auto mapped_toplevels = toplevel::all(*this->world)
     | std::views::filter([](auto v) { return v->mapped(); })
     | std::ranges::to<std::vector<Toplevel*>>();
   auto toplevel = std::max_element(

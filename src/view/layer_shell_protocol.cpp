@@ -21,7 +21,6 @@ hierro::Status LayerShellPlugin::build(hierro::App& app) {
 
   auto& world = app.world();
   auto& state = world.ensure_resource<LayerShellProtocolState>();
-  state.world = &world;
   state.layer_shell = wlr_layer_shell_v1_create(wayland->display, 4);
   layer_shell::install_protocols(world, state);
 

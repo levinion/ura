@@ -43,23 +43,23 @@ namespace {
   }
 
   entt::entity output_for_parent(hierro::World& world, entt::entity parent) {
-    auto& registry = world.registry();
+    auto& registry = world;
     if (parent == entt::null || !registry.valid(parent))
       return entt::null;
-    if (auto* toplevel = world.registry().try_get<Toplevel>(parent))
+    if (auto* toplevel = world.try_get_mut<Toplevel>(parent))
       return toplevel->output_entity();
-    if (auto* shell = registry.try_get<LayerShell>(parent)) {
-      if (shell->output != entt::null && registry.all_of<Output>(shell->output))
+    if (auto* shell = registry.try_get_mut<LayerShell>(parent)) {
+      if (shell->output != entt::null && registry.has<Output>(shell->output))
         return shell->output;
       return output::find_by_name(world, shell->output_name);
     }
-    if (auto* popup = registry.try_get<Popup>(parent))
+    if (auto* popup = registry.try_get_mut<Popup>(parent))
       return output_for_parent(world, popup->parent);
     return entt::null;
   }
 
   void dismiss_popups(hierro::World& world, entt::entity entity) {
-    auto* popup = world.registry().try_get<Popup>(entity);
+    auto* popup = world.try_get_mut<Popup>(entity);
     if (!popup || !popup->xdg_popup)
       return;
     wlr::for_each_safe<wlr_xdg_popup>(
@@ -78,19 +78,18 @@ namespace popup {
     if (!xdg_popup)
       return entt::null;
     auto entity = world.spawn();
-    world.registry().emplace<EntityUserdata>(entity);
+    world.emplace<EntityUserdata>(entity);
     auto parent = parent_entity(world, xdg_popup->parent);
-    auto& popup = world.registry().emplace<Popup>(
+    world.emplace<Popup>(
       entity,
       Popup { .xdg_popup = xdg_popup, .parent = parent }
     );
-    popup.world = &world;
     auto data = entity_to_userdata(entity);
     xdg_popup->base->data = data;
     if (xdg_popup->base->surface)
       xdg_popup->base->surface->data = data;
 
-    auto& signals = world.registry().get<Popup>(entity).listeners;
+    auto& signals = world.get_mut<Popup>(entity).listeners;
     signals.connect(&xdg_popup->base->surface->events.commit, [&world, entity] {
       handle_popup_commit(world, entity);
     });
@@ -104,35 +103,32 @@ namespace popup {
     if (!surface)
       return entt::null;
     auto entity = entity_from_userdata(surface->data);
-    return entity != entt::null && world.registry().all_of<Popup>(entity)
-      ? entity
-      : entt::null;
+    return entity != entt::null && world.has<Popup>(entity) ? entity
+                                                            : entt::null;
   }
 
   entt::entity from_id(hierro::World& world, uint64_t id) {
     auto entity = ura::from_id(id);
-    return world.registry().valid(entity)
-        && world.registry().all_of<Popup>(entity)
-      ? entity
-      : entt::null;
+    return world.valid(entity) && world.has<Popup>(entity) ? entity
+                                                           : entt::null;
   }
 
   entt::entity from_xdg_popup(hierro::World& world, wlr_xdg_popup* xdg_popup) {
     if (!xdg_popup)
       return entt::null;
     auto entity = entity_from_userdata(xdg_popup->base->data);
-    if (entity != entt::null && world.registry().all_of<Popup>(entity))
+    if (entity != entt::null && world.has<Popup>(entity))
       return entity;
     return from_surface(world, xdg_popup->base->surface);
   }
 
   void unconstrain(hierro::World& world, entt::entity entity) {
-    auto* popup = world.registry().try_get<Popup>(entity);
+    auto* popup = world.try_get_mut<Popup>(entity);
     if (!popup || !popup->xdg_popup)
       return;
     auto target_output = output_entity(world, entity);
     auto* out = target_output != entt::null
-      ? world.registry().try_get<Output>(target_output)
+      ? world.try_get_mut<Output>(target_output)
       : nullptr;
     if (!out)
       return;
@@ -140,22 +136,22 @@ namespace popup {
 
     auto current = popup->parent;
     while (current != entt::null) {
-      auto& registry = world.registry();
-      if (auto* toplevel = world.registry().try_get<Toplevel>(current)) {
+      auto& registry = world;
+      if (auto* toplevel = world.try_get_mut<Toplevel>(current)) {
         auto bounds = toplevel->node().bounds;
         box.x -= static_cast<int>(std::lround(bounds.x));
         box.y -= static_cast<int>(std::lround(bounds.y));
         break;
       }
-      if (auto* shell = registry.try_get<LayerShell>(current)) {
-        if (auto* node = registry.try_get<SceneNode>(current)) {
+      if (auto* shell = registry.try_get_mut<LayerShell>(current)) {
+        if (auto* node = registry.try_get_mut<SceneNode>(current)) {
           box.x -= static_cast<int>(std::lround(node->bounds.x));
           box.y -= static_cast<int>(std::lround(node->bounds.y));
         }
         (void)shell;
         break;
       }
-      auto* parent_popup = registry.try_get<Popup>(current);
+      auto* parent_popup = registry.try_get_mut<Popup>(current);
       if (!parent_popup)
         break;
       current = parent_popup->parent;
@@ -168,25 +164,25 @@ namespace popup {
   }
 
   void unfocus(hierro::World& world, entt::entity entity) {
-    auto* popup = world.registry().try_get<Popup>(entity);
+    auto* popup = world.try_get_mut<Popup>(entity);
     if (!popup)
       return;
     auto parent = popup->parent;
-    auto& registry = world.registry();
-    if (auto* toplevel = world.registry().try_get<Toplevel>(parent)) {
+    auto& registry = world;
+    if (auto* toplevel = world.try_get_mut<Toplevel>(parent)) {
       toplevel->unfocus();
       return;
     }
-    if (registry.all_of<LayerShell>(parent)) {
+    if (registry.has<LayerShell>(parent)) {
       layer_shell::unfocus(world, parent);
       return;
     }
-    if (registry.all_of<Popup>(parent))
+    if (registry.has<Popup>(parent))
       unfocus(world, parent);
   }
 
   entt::entity output_entity(hierro::World& world, entt::entity entity) {
-    auto* popup = world.registry().try_get<Popup>(entity);
+    auto* popup = world.try_get_mut<Popup>(entity);
     if (!popup)
       return entt::null;
     auto result = output_for_parent(world, popup->parent);
@@ -194,7 +190,7 @@ namespace popup {
   }
 
   void destroy(hierro::World& world, entt::entity entity) {
-    auto* popup = world.registry().try_get<Popup>(entity);
+    auto* popup = world.try_get_mut<Popup>(entity);
     if (!popup)
       return;
     popup->listeners = wlr::SignalGroup {};

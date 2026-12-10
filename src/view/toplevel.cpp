@@ -107,9 +107,7 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
     }
   }
 
-  if (
-    auto* meta = (*this->world).registry().try_get<ToplevelMeta>(this->entity)
-  ) {
+  if (auto* meta = (*this->world).try_get_mut<ToplevelMeta>(this->entity)) {
     meta->title = this->cached_title;
     meta->app_id = this->cached_app_id;
     meta->client_pid = this->client_pid;
@@ -118,7 +116,7 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
   auto output = output::current(*this->world);
   WindowTags tags;
   if (output != entt::null)
-    tags.values = (*this->world).registry().get<OutputTags>(output).values;
+    tags.values = (*this->world).get_mut<OutputTags>(output).values;
 
   this->world->resource<Scene>().attach_toplevel(
     this->entity,
@@ -241,7 +239,7 @@ void Toplevel::destroy() {
 
   if (animations && close_target != 0 && close_options.duration.count() > 0) {
     auto ghost = spawn_entity(*this->world);
-    auto& registry = (*this->world).registry();
+    auto& registry = (*this->world);
     auto& scene = this->scene_model();
     registry.emplace_or_replace<WindowLayout>(ghost, this->layout());
     registry.emplace_or_replace<SurfaceContent>(ghost, this->content());
@@ -269,7 +267,7 @@ void Toplevel::destroy() {
     options.opacity = close_opacity;
     animations->animate_from(ghost, from, to, options);
     if (
-      auto* animation = registry.try_get<WindowAnimation>(ghost);
+      auto* animation = registry.try_get_mut<WindowAnimation>(ghost);
       animation && animation->running
     ) {
       animation->destroy_on_finish = true;
@@ -359,7 +357,7 @@ void Toplevel::commit() {
       this->resize(geo.width, geo.height);
       this->move(geo.x, geo.y);
     } else if (this->handle->requested.maximized) {
-      auto geo = (*this->world).registry().get<Output>(output).usable_area;
+      auto geo = (*this->world).get_mut<Output>(output).usable_area;
       this->resize(geo.width, geo.height);
       this->move(geo.x, geo.y);
     } else {
@@ -479,13 +477,13 @@ Toplevel* Toplevel::from(hierro::World& world, wlr_surface* surface) {
     if (xdg_surface)
       entity = entity_from_userdata(xdg_surface->data);
   }
-  auto* toplevel = world.registry().try_get<Toplevel>(entity);
+  auto* toplevel = world.try_get_mut<Toplevel>(entity);
   return toplevel;
 }
 
 Toplevel* Toplevel::from(hierro::World& world, uint64_t id) {
   auto entity = ura::from_id(id);
-  return world.registry().try_get<Toplevel>(entity);
+  return world.try_get_mut<Toplevel>(entity);
 }
 
 namespace toplevel {
@@ -497,19 +495,19 @@ namespace toplevel {
       if (auto* xdg_surface = wlr_xdg_surface_try_from_wlr_surface(surface))
         entity = entity_from_userdata(xdg_surface->data);
     }
-    return world.registry().try_get<Toplevel>(entity);
+    return world.try_get_mut<Toplevel>(entity);
   }
 
   Toplevel* from_id(hierro::World& world, uint64_t id) {
     auto entity = ura::from_id(id);
-    return world.registry().try_get<Toplevel>(entity);
+    return world.try_get_mut<Toplevel>(entity);
   }
 
   entt::entity spawn(hierro::World& world, wlr_xdg_toplevel* handle) {
     if (!handle)
       return entt::null;
     auto entity = world.spawn();
-    auto& registry = world.registry();
+    auto& registry = world;
     registry.emplace<EntityUserdata>(entity);
     auto& toplevel = registry.emplace<Toplevel>(entity);
     toplevel.world = &world;
@@ -814,7 +812,6 @@ void Toplevel::request_close_animation(
   this->pending_close_scale = to_scale;
   this->pending_close_opacity = std::clamp(to_opacity, 0.f, 1.f);
   (*this->world)
-    .registry()
     .emplace_or_replace<PendingCloseAnimation>(
       this->entity,
       PendingCloseAnimation {
@@ -961,9 +958,7 @@ std::vector<std::array<int, 3>> Toplevel::icon_buffers() {
 
 void Toplevel::set_title(std::string title) {
   this->cached_title = title;
-  if (
-    auto* meta = (*this->world).registry().try_get<ToplevelMeta>(this->entity)
-  )
+  if (auto* meta = (*this->world).try_get_mut<ToplevelMeta>(this->entity))
     meta->title = title;
   wlr_foreign_toplevel_handle_v1_set_title(this->foreign_handle, title.data());
   emit_compositor_event(
@@ -975,9 +970,7 @@ void Toplevel::set_title(std::string title) {
 
 void Toplevel::set_app_id(std::string app_id) {
   this->cached_app_id = app_id;
-  if (
-    auto* meta = (*this->world).registry().try_get<ToplevelMeta>(this->entity)
-  )
+  if (auto* meta = (*this->world).try_get_mut<ToplevelMeta>(this->entity))
     meta->app_id = app_id;
   wlr_foreign_toplevel_handle_v1_set_app_id(
     this->foreign_handle,
@@ -1004,7 +997,7 @@ void Toplevel::center() {
   auto output = this->output_entity();
   if (output == entt::null)
     return;
-  auto area = (*this->world).registry().get<Output>(output).usable_area;
+  auto area = (*this->world).get_mut<Output>(output).usable_area;
   auto target = this->layout().target;
   auto geo = Rect<int> {
     static_cast<int>(std::lround(target.x)),
@@ -1163,14 +1156,13 @@ void Toplevel::set_fullscreen(bool flag) {
 void Toplevel::set_fullscreen_output(entt::entity output) {
   if (output == entt::null)
     return;
-  auto* out = (*this->world).registry().try_get<Output>(output);
+  auto* out = (*this->world).try_get_mut<Output>(output);
   if (!out)
     return;
   if (!this->prepared) {
     this->pending_fullscreen_output = out->name;
     if (
-      auto* full =
-        (*this->world).registry().try_get<ToplevelFullscreen>(this->entity)
+      auto* full = (*this->world).try_get_mut<ToplevelFullscreen>(this->entity)
     )
       full->pending_output = out->name;
     return;
@@ -1196,8 +1188,7 @@ void Toplevel::apply_fullscreen_output(entt::entity output, bool save_restore) {
     this->fullscreen_output_restore_tags = tags;
     this->fullscreen_output_restore_valid = true;
     if (
-      auto* full =
-        (*this->world).registry().try_get<ToplevelFullscreen>(this->entity)
+      auto* full = (*this->world).try_get_mut<ToplevelFullscreen>(this->entity)
     ) {
       full->restore_valid = true;
       full->restore_geometry = this->fullscreen_output_restore_geometry;
@@ -1205,7 +1196,7 @@ void Toplevel::apply_fullscreen_output(entt::entity output, bool save_restore) {
     }
   }
   this->move(geometry.x, geometry.y);
-  auto tags = (*this->world).registry().get<OutputTags>(output).values;
+  auto tags = (*this->world).get_mut<OutputTags>(output).values;
   this->set_tags(std::move(tags));
 }
 
@@ -1215,10 +1206,7 @@ void Toplevel::apply_pending_fullscreen_output() {
   auto output =
     output::find_by_name(*this->world, this->pending_fullscreen_output);
   this->pending_fullscreen_output.clear();
-  if (
-    auto* full =
-      (*this->world).registry().try_get<ToplevelFullscreen>(this->entity)
-  )
+  if (auto* full = (*this->world).try_get_mut<ToplevelFullscreen>(this->entity))
     full->pending_output.clear();
   if (output != entt::null)
     this->apply_fullscreen_output(output, false);
@@ -1228,10 +1216,7 @@ void Toplevel::restore_fullscreen_output() {
   if (!this->fullscreen_output_restore_valid)
     return;
   this->fullscreen_output_restore_valid = false;
-  if (
-    auto* full =
-      (*this->world).registry().try_get<ToplevelFullscreen>(this->entity)
-  )
+  if (auto* full = (*this->world).try_get_mut<ToplevelFullscreen>(this->entity))
     full->restore_valid = false;
   auto geometry = this->fullscreen_output_restore_geometry;
   auto tags = std::move(this->fullscreen_output_restore_tags);
@@ -1300,9 +1285,9 @@ entt::entity Toplevel::output_entity() {
 }
 
 void Toplevel::set_output(entt::entity output) {
-  auto& registry = (*this->world).registry();
-  auto* previous = registry.try_get<Output>(this->foreign_output);
-  auto* next = registry.try_get<Output>(output);
+  auto& registry = (*this->world);
+  auto* previous = registry.try_get_mut<Output>(this->foreign_output);
+  auto* next = registry.try_get_mut<Output>(output);
   if (this->foreign_output != output) {
     if (previous && previous->handle) {
       wlr_foreign_toplevel_handle_v1_output_leave(
@@ -1386,7 +1371,7 @@ bool Toplevel::is_tag_matched() {
   auto output = this->output_entity();
   if (output == entt::null)
     return false;
-  auto* tags = (*this->world).registry().try_get<OutputTags>(output);
+  auto* tags = (*this->world).try_get_mut<OutputTags>(output);
   if (!tags)
     return false;
   for (auto& tag : tags->values) {
@@ -1414,27 +1399,27 @@ void Toplevel::set_border_color(std::string_view color) {
 namespace toplevel {
   void
   init(hierro::World& world, entt::entity entity, wlr_xdg_toplevel* handle) {
-    world.registry().get<Toplevel>(entity).init(handle);
+    world.get_mut<Toplevel>(entity).init(handle);
   }
 
   void destroy(hierro::World& world, entt::entity entity) {
-    world.registry().get<Toplevel>(entity).destroy();
+    world.get_mut<Toplevel>(entity).destroy();
   }
 
   void commit(hierro::World& world, entt::entity entity) {
-    world.registry().get<Toplevel>(entity).commit();
+    world.get_mut<Toplevel>(entity).commit();
   }
 
   void focus(hierro::World& world, entt::entity entity) {
-    world.registry().get<Toplevel>(entity).focus();
+    world.get_mut<Toplevel>(entity).focus();
   }
 
   void unfocus(hierro::World& world, entt::entity entity) {
-    world.registry().get<Toplevel>(entity).unfocus();
+    world.get_mut<Toplevel>(entity).unfocus();
   }
 
   bool move(hierro::World& world, entt::entity entity, int x, int y) {
-    return world.registry().get<Toplevel>(entity).move(x, y);
+    return world.get_mut<Toplevel>(entity).move(x, y);
   }
 
   bool move(
@@ -1444,12 +1429,12 @@ namespace toplevel {
     int y,
     const AnimationOptions& options
   ) {
-    return world.registry().get<Toplevel>(entity).move(x, y, options);
+    return world.get_mut<Toplevel>(entity).move(x, y, options);
   }
 
   bool
   resize(hierro::World& world, entt::entity entity, int width, int height) {
-    return world.registry().get<Toplevel>(entity).resize(width, height);
+    return world.get_mut<Toplevel>(entity).resize(width, height);
   }
 
   bool resize(
@@ -1459,11 +1444,7 @@ namespace toplevel {
     int height,
     const AnimationOptions& options
   ) {
-    return world.registry().get<Toplevel>(entity).resize(
-      width,
-      height,
-      options
-    );
+    return world.get_mut<Toplevel>(entity).resize(width, height, options);
   }
 
   void animate_opacity(
@@ -1472,7 +1453,7 @@ namespace toplevel {
     float opacity,
     const AnimationOptions& options
   ) {
-    world.registry().get<Toplevel>(entity).animate_opacity(opacity, options);
+    world.get_mut<Toplevel>(entity).animate_opacity(opacity, options);
   }
 
   void animate_open(
@@ -1486,7 +1467,7 @@ namespace toplevel {
     float to_opacity,
     float to_rotation
   ) {
-    world.registry().get<Toplevel>(entity).animate_open(
+    world.get_mut<Toplevel>(entity).animate_open(
       options,
       from_scale,
       from_opacity,
@@ -1504,47 +1485,44 @@ namespace toplevel {
     float to_scale,
     float to_opacity
   ) {
-    world.registry().get<Toplevel>(entity).request_close_animation(
-      options,
-      to_scale,
-      to_opacity
-    );
+    world.get_mut<Toplevel>(entity)
+      .request_close_animation(options, to_scale, to_opacity);
   }
 
   void center(hierro::World& world, entt::entity entity) {
-    world.registry().get<Toplevel>(entity).center();
+    world.get_mut<Toplevel>(entity).center();
   }
 
   void close(hierro::World& world, entt::entity entity) {
-    world.registry().get<Toplevel>(entity).close();
+    world.get_mut<Toplevel>(entity).close();
   }
 
   bool mapped(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).mapped();
+    return world.get_mut<Toplevel>(entity).mapped();
   }
 
   void map(hierro::World& world, entt::entity entity) {
-    world.registry().get<Toplevel>(entity).map();
+    world.get_mut<Toplevel>(entity).map();
   }
 
   void unmap(hierro::World& world, entt::entity entity) {
-    world.registry().get<Toplevel>(entity).unmap();
+    world.get_mut<Toplevel>(entity).unmap();
   }
 
   std::string title(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).title();
+    return world.get_mut<Toplevel>(entity).title();
   }
 
   std::string app_id(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).app_id();
+    return world.get_mut<Toplevel>(entity).app_id();
   }
 
   void set_title(hierro::World& world, entt::entity entity, std::string title) {
-    world.registry().get<Toplevel>(entity).set_title(std::move(title));
+    world.get_mut<Toplevel>(entity).set_title(std::move(title));
   }
 
   void set_app_id(hierro::World& world, entt::entity entity, std::string id) {
-    world.registry().get<Toplevel>(entity).set_app_id(std::move(id));
+    world.get_mut<Toplevel>(entity).set_app_id(std::move(id));
   }
 
   void set_icon(
@@ -1552,40 +1530,40 @@ namespace toplevel {
     entt::entity entity,
     wlr_xdg_toplevel_icon_v1* icon
   ) {
-    world.registry().get<Toplevel>(entity).set_icon(icon);
+    world.get_mut<Toplevel>(entity).set_icon(icon);
   }
 
   int pid(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).pid();
+    return world.get_mut<Toplevel>(entity).pid();
   }
 
   std::string icon_name(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).icon_name();
+    return world.get_mut<Toplevel>(entity).icon_name();
   }
 
   std::vector<std::array<int, 3>>
   icon_buffers(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).icon_buffers();
+    return world.get_mut<Toplevel>(entity).icon_buffers();
   }
 
   void activate(hierro::World& world, entt::entity entity) {
-    world.registry().get<Toplevel>(entity).activate();
+    world.get_mut<Toplevel>(entity).activate();
   }
 
   void set_z_index(hierro::World& world, entt::entity entity, int z) {
-    world.registry().get<Toplevel>(entity).set_z_index(z);
+    world.get_mut<Toplevel>(entity).set_z_index(z);
   }
 
   bool is_focused(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).is_focused();
+    return world.get_mut<Toplevel>(entity).is_focused();
   }
 
   uint64_t id(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).id();
+    return world.get_mut<Toplevel>(entity).id();
   }
 
   void set_fullscreen(hierro::World& world, entt::entity entity, bool flag) {
-    world.registry().get<Toplevel>(entity).set_fullscreen(flag);
+    world.get_mut<Toplevel>(entity).set_fullscreen(flag);
   }
 
   void set_fullscreen_output(
@@ -1593,35 +1571,35 @@ namespace toplevel {
     entt::entity entity,
     entt::entity output
   ) {
-    world.registry().get<Toplevel>(entity).set_fullscreen_output(output);
+    world.get_mut<Toplevel>(entity).set_fullscreen_output(output);
   }
 
   bool is_fullscreen(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).is_fullscreen();
+    return world.get_mut<Toplevel>(entity).is_fullscreen();
   }
 
   void set_resizing(hierro::World& world, entt::entity entity, bool flag) {
-    world.registry().get<Toplevel>(entity).set_resizing(flag);
+    world.get_mut<Toplevel>(entity).set_resizing(flag);
   }
 
   bool is_resizing(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).is_resizing();
+    return world.get_mut<Toplevel>(entity).is_resizing();
   }
 
   void set_maximized(hierro::World& world, entt::entity entity, bool flag) {
-    world.registry().get<Toplevel>(entity).set_maximized(flag);
+    world.get_mut<Toplevel>(entity).set_maximized(flag);
   }
 
   bool is_maximized(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).is_maximized();
+    return world.get_mut<Toplevel>(entity).is_maximized();
   }
 
   entt::entity output_entity(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).output_entity();
+    return world.get_mut<Toplevel>(entity).output_entity();
   }
 
   void update_output(hierro::World& world, entt::entity entity) {
-    world.registry().get<Toplevel>(entity).update_output();
+    world.get_mut<Toplevel>(entity).update_output();
   }
 
   void output_destroyed(
@@ -1629,32 +1607,32 @@ namespace toplevel {
     entt::entity entity,
     entt::entity output
   ) {
-    world.registry().get<Toplevel>(entity).output_destroyed(output);
+    world.get_mut<Toplevel>(entity).output_destroyed(output);
   }
 
   double scale(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).scale();
+    return world.get_mut<Toplevel>(entity).scale();
   }
 
   void set_scale(hierro::World& world, entt::entity entity, double scale) {
-    world.registry().get<Toplevel>(entity).set_scale(scale);
+    world.get_mut<Toplevel>(entity).set_scale(scale);
   }
 
   void
   set_tags(hierro::World& world, entt::entity entity, std::vector<Tag>&& tags) {
-    world.registry().get<Toplevel>(entity).set_tags(std::move(tags));
+    world.get_mut<Toplevel>(entity).set_tags(std::move(tags));
   }
 
   bool is_tag_matched(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).is_tag_matched();
+    return world.get_mut<Toplevel>(entity).is_tag_matched();
   }
 
   void set_opacity(hierro::World& world, entt::entity entity, float opacity) {
-    world.registry().get<Toplevel>(entity).set_opacity(opacity);
+    world.get_mut<Toplevel>(entity).set_opacity(opacity);
   }
 
   unsigned int border_width(hierro::World& world, entt::entity entity) {
-    return world.registry().get<Toplevel>(entity).border_width();
+    return world.get_mut<Toplevel>(entity).border_width();
   }
 
   void set_border_color(
@@ -1662,7 +1640,7 @@ namespace toplevel {
     entt::entity entity,
     std::string_view color
   ) {
-    world.registry().get<Toplevel>(entity).set_border_color(color);
+    world.get_mut<Toplevel>(entity).set_border_color(color);
   }
 } // namespace toplevel
 
@@ -1673,28 +1651,28 @@ namespace ura {
 namespace {
 
   void handle_toplevel_map(hierro::World& world, entt::entity entity) {
-    if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
+    if (auto* toplevel = (world).try_get_mut<Toplevel>(entity))
       toplevel->map();
   }
 
   void handle_toplevel_unmap(hierro::World& world, entt::entity entity) {
-    if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
+    if (auto* toplevel = (world).try_get_mut<Toplevel>(entity))
       toplevel->unmap();
   }
 
   void handle_toplevel_commit(hierro::World& world, entt::entity entity) {
-    if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
+    if (auto* toplevel = (world).try_get_mut<Toplevel>(entity))
       toplevel->commit();
   }
 
   void handle_toplevel_destroy(hierro::World& world, entt::entity entity) {
-    if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
+    if (auto* toplevel = (world).try_get_mut<Toplevel>(entity))
       toplevel->destroy();
   }
 
   void
   handle_toplevel_request_maximize(hierro::World& world, entt::entity entity) {
-    auto* toplevel = (world).registry().try_get<Toplevel>(entity);
+    auto* toplevel = (world).try_get_mut<Toplevel>(entity);
     if (!toplevel)
       return;
     emit_compositor_event(
@@ -1708,7 +1686,7 @@ namespace {
     hierro::World& world,
     entt::entity entity
   ) {
-    auto* toplevel = (world).registry().try_get<Toplevel>(entity);
+    auto* toplevel = (world).try_get_mut<Toplevel>(entity);
     if (!toplevel)
       return;
     auto args = glz::generic {
@@ -1725,7 +1703,7 @@ namespace {
   }
 
   void handle_toplevel_set_app_id(hierro::World& world, entt::entity entity) {
-    auto* toplevel = (world).registry().try_get<Toplevel>(entity);
+    auto* toplevel = (world).try_get_mut<Toplevel>(entity);
     if (toplevel)
       toplevel->set_app_id(
         toplevel->handle->app_id ? toplevel->handle->app_id : ""
@@ -1733,7 +1711,7 @@ namespace {
   }
 
   void handle_toplevel_set_title(hierro::World& world, entt::entity entity) {
-    auto* toplevel = (world).registry().try_get<Toplevel>(entity);
+    auto* toplevel = (world).try_get_mut<Toplevel>(entity);
     if (toplevel)
       toplevel->set_title(
         toplevel->handle->title ? toplevel->handle->title : ""
@@ -1746,7 +1724,7 @@ namespace {
     wlr_foreign_toplevel_handle_v1_activated_event* event
   ) {
     (void)event;
-    if (auto* toplevel = (world).registry().try_get<Toplevel>(entity))
+    if (auto* toplevel = (world).try_get_mut<Toplevel>(entity))
       toplevel->activate();
   }
 
@@ -1755,7 +1733,7 @@ namespace {
     entt::entity entity,
     wlr_foreign_toplevel_handle_v1_fullscreen_event* event
   ) {
-    auto* toplevel = (world).registry().try_get<Toplevel>(entity);
+    auto* toplevel = (world).try_get_mut<Toplevel>(entity);
     if (!toplevel)
       return;
     auto args = glz::generic {

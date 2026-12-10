@@ -114,16 +114,16 @@ void FrozenSurfaceStore::destroy_scene_entity(
   hierro::World& world,
   entt::entity entity
 ) {
-  auto& registry = world.registry();
+  auto& registry = world;
   if (!registry.valid(entity))
     return;
-  if (auto* target = registry.try_get<RenderTarget>(entity))
+  if (auto* target = registry.try_get_mut<RenderTarget>(entity))
     this->release_render_target(target->resource);
   if (auto* scene = world.try_resource<Scene>()) {
     scene->destroy(entity);
     return;
   }
-  registry.destroy(entity);
+  registry.despawn(entity);
   world.trigger(SceneDirtyEvent {});
 }
 

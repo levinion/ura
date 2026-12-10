@@ -12,9 +12,6 @@
 
 namespace ura {
 
-// Short spelling used by static factory declarations.
-using Context = hierro::World;
-
 struct EntityUserdata {
   glz::generic value;
 };
@@ -72,62 +69,5 @@ inline entt::entity entity_from_userdata(void* data) {
   auto value = reinterpret_cast<uintptr_t>(data);
   return static_cast<entt::entity>(value - 1);
 }
-
-// Non-owning facade over an ECS entity. Domain views add typed convenience
-// methods while the storage stays entirely in hierro::World.
-class EntityView {
-public:
-  EntityView() = default;
-
-  EntityView(hierro::World& world, entt::entity entity) :
-    world_(&world),
-    entity_(entity) {}
-
-  bool valid() const {
-    return this->world_ && this->entity_ != entt::null
-      && this->world_->valid(this->entity_);
-  }
-
-  explicit operator bool() const {
-    return this->valid();
-  }
-
-  entt::entity entity() const {
-    return this->entity_;
-  }
-
-  uint64_t id() const {
-    return to_id(this->entity_);
-  }
-
-  hierro::World& world() const {
-    return *this->world_;
-  }
-
-  template<typename T>
-  T& get() const {
-    return this->world().get_mut<T>(this->entity_);
-  }
-
-  template<typename T>
-  T* try_get() const {
-    return this->world().try_get_mut<T>(this->entity_);
-  }
-
-  template<typename T>
-  bool has() const {
-    return this->world().has<T>(this->entity_);
-  }
-
-  template<typename T, typename... Args>
-  T& emplace_or_replace(Args&&... args) const {
-    return (this->world())
-      .emplace_or_replace<T>(this->entity_, std::forward<Args>(args)...);
-  }
-
-protected:
-  hierro::World* world_ = nullptr;
-  entt::entity entity_ = entt::null;
-};
 
 } // namespace ura

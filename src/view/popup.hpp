@@ -10,7 +10,6 @@
 namespace ura {
 
 struct Popup {
-  hierro::World* world = nullptr;
   wlr::SignalGroup listeners;
   wlr_xdg_popup* xdg_popup = nullptr;
   entt::entity parent = entt::null;
@@ -31,36 +30,4 @@ namespace popup {
 
 } // namespace popup
 
-class PopupView: public EntityView {
-public:
-  using EntityView::EntityView;
-
-  static PopupView spawn(Context& world, wlr_xdg_popup* popup) {
-    return PopupView(world, popup::spawn(world, popup));
-  }
-
-  static PopupView from_surface(Context& world, wlr_surface* surface) {
-    return PopupView(world, popup::from_surface(world, surface));
-  }
-
-  static PopupView from_id(Context& world, uint64_t id) {
-    return PopupView(world, popup::from_id(world, id));
-  }
-
-  void commit() const {
-    popup::commit(this->world(), this->entity());
-  }
-
-  void unconstrain() const {
-    popup::unconstrain(this->world(), this->entity());
-  }
-
-  void unfocus() const {
-    popup::unfocus(this->world(), this->entity());
-  }
-
-  void destroy() const {
-    popup::destroy(this->world(), this->entity());
-  }
-};
 } // namespace ura

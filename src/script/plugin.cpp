@@ -70,7 +70,7 @@ namespace {
     if (focused_output != entt::null)
       snapshot->focused_output_id = output::id(world, focused_output);
 
-    for (auto* toplevel : ToplevelView::all(world)) {
+    for (auto* toplevel : toplevel::all(world)) {
       if (!toplevel)
         continue;
       WindowSnapshot item;

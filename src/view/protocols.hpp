@@ -14,14 +14,12 @@
 namespace ura {
 
 struct OutputProtocolState {
-  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   wlr_output_manager_v1* output_manager = nullptr;
   wlr_output_power_manager_v1* output_power_manager = nullptr;
 };
 
 struct XdgShellProtocolState {
-  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   std::unordered_map<wlr_xdg_toplevel_decoration_v1*, wlr::SignalGroup>
     decorations;
@@ -36,13 +34,11 @@ struct XdgShellProtocolState {
 };
 
 struct LayerShellProtocolState {
-  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   wlr_layer_shell_v1* layer_shell = nullptr;
 };
 
 struct SessionLockProtocolState {
-  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   std::vector<std::unique_ptr<SessionLock>> locks;
   wlr_session_lock_manager_v1* session_lock_manager = nullptr;
@@ -51,7 +47,6 @@ struct SessionLockProtocolState {
 };
 
 struct InputProtocolsState {
-  hierro::World* world = nullptr;
   wlr::SignalGroup signals;
   std::unordered_map<wlr_keyboard_shortcuts_inhibitor_v1*, wlr::SignalGroup>
     shortcuts_inhibitors;

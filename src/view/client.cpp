@@ -29,7 +29,7 @@ SurfaceType get_surface_type(wlr_surface* surface) {
 Toplevel* Client::toplevel() const {
   if (this->entity == entt::null)
     return nullptr;
-  return this->world->registry().try_get<Toplevel>(this->entity);
+  return this->world->try_get_mut<Toplevel>(this->entity);
 }
 
 void Client::focus() {
@@ -53,24 +53,24 @@ Client Client::from(hierro::World& world, entt::entity entity) {
   Client client;
   client.world = &world;
   client.entity = entity;
-  auto& registry = (world).registry();
-  if (auto* toplevel = registry.try_get<Toplevel>(entity)) {
+  auto& registry = (world);
+  if (auto* toplevel = registry.try_get_mut<Toplevel>(entity)) {
     client.type = SurfaceType::Toplevel;
     client.surface = toplevel->handle->base->surface;
     return client;
   }
-  if (auto* shell = registry.try_get<LayerShell>(entity)) {
+  if (auto* shell = registry.try_get_mut<LayerShell>(entity)) {
     client.type = SurfaceType::LayerShell;
     client.surface = shell->surface ? shell->surface->surface : nullptr;
     return client;
   }
-  if (auto* popup = registry.try_get<Popup>(entity)) {
+  if (auto* popup = registry.try_get_mut<Popup>(entity)) {
     client.type = SurfaceType::Popup;
     client.surface =
       popup->xdg_popup ? popup->xdg_popup->base->surface : nullptr;
     return client;
   }
-  if (auto* lock = registry.try_get<SessionLockSurface>(entity)) {
+  if (auto* lock = registry.try_get_mut<SessionLockSurface>(entity)) {
     client.type = SurfaceType::SessionLock;
     client.surface = lock->surface ? lock->surface->surface : nullptr;
     return client;
@@ -154,7 +154,7 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
       : 1.0;
 
     if (role == SceneRole::Toplevel) {
-      auto* toplevel = world.registry().try_get<Toplevel>(*entity);
+      auto* toplevel = world.try_get_mut<Toplevel>(*entity);
       if (!toplevel || !toplevel->mapped())
         continue;
 
@@ -194,7 +194,7 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
       if (surface)
         return make_client(surface, sx, sy);
     } else if (role == SceneRole::LayerShell) {
-      auto* layer_shell = world.registry().try_get<LayerShell>(*entity);
+      auto* layer_shell = world.try_get_mut<LayerShell>(*entity);
       if (
         !layer_shell || !layer_shell->surface
         || !layer_shell->surface->surface->mapped
@@ -211,8 +211,7 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
       if (surface)
         return make_client(surface, sx, sy);
     } else if (role == SceneRole::SessionLock) {
-      auto* session_lock =
-        world.registry().try_get<SessionLockSurface>(*entity);
+      auto* session_lock = world.try_get_mut<SessionLockSurface>(*entity);
       if (
         !session_lock || !session_lock->surface
         || !session_lock->surface->surface->mapped

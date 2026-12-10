@@ -37,7 +37,7 @@ namespace {
   }
 
   void dismiss_popups(hierro::World& world, entt::entity entity) {
-    auto* shell = world.registry().try_get<LayerShell>(entity);
+    auto* shell = world.try_get_mut<LayerShell>(entity);
     if (!shell || !shell->surface)
       return;
     wlr::for_each_safe<wlr_xdg_popup>(
@@ -49,11 +49,11 @@ namespace {
   }
 
   entt::entity output_for(hierro::World& world, entt::entity entity) {
-    auto* shell = world.registry().try_get<LayerShell>(entity);
+    auto* shell = world.try_get_mut<LayerShell>(entity);
     if (!shell)
       return entt::null;
     if (shell->output != entt::null) {
-      auto* out = world.registry().try_get<Output>(shell->output);
+      auto* out = world.try_get_mut<Output>(shell->output);
       if (out)
         return shell->output;
     }
@@ -69,19 +69,19 @@ namespace layer_shell {
     if (!layer_surface)
       return entt::null;
     auto entity = world.spawn();
-    auto& registry = world.registry();
+    auto& registry = world;
     registry.emplace<EntityUserdata>(entity);
 
     auto output_entity = output::find_by_wlr(world, layer_surface->output);
     if (output_entity == entt::null)
       output_entity = output::current(world);
     if (output_entity != entt::null)
-      layer_surface->output = registry.get<Output>(output_entity).handle;
+      layer_surface->output = registry.get_mut<Output>(output_entity).handle;
     auto* out = output_entity != entt::null
-      ? &registry.get<Output>(output_entity)
+      ? &registry.get_mut<Output>(output_entity)
       : nullptr;
 
-    auto& layer_shell = registry.emplace<LayerShell>(
+    registry.emplace<LayerShell>(
       entity,
       LayerShell {
         .surface = layer_surface,
@@ -90,7 +90,6 @@ namespace layer_shell {
         .layer = static_cast<LayerShellLayer>(layer_surface->pending.layer),
       }
     );
-    layer_shell.world = &world;
     auto data = entity_to_userdata(entity);
     layer_surface->data = data;
     layer_surface->surface->data = data;
@@ -99,7 +98,7 @@ namespace layer_shell {
       entity,
       Rect<double> {},
       ZOrder {
-        LayerShellView::z_index(
+        layer_shell::z_index(
           static_cast<LayerShellLayer>(layer_surface->pending.layer)
         ),
         0,
@@ -112,7 +111,7 @@ namespace layer_shell {
         layer_surface->output->scale
       );
 
-    auto& signals = world.registry().get<LayerShell>(entity).listeners;
+    auto& signals = world.get_mut<LayerShell>(entity).listeners;
     signals.connect(&layer_surface->surface->events.commit, [&world, entity] {
       handle_layer_shell_surface_commit(world, entity);
     });
@@ -132,17 +131,14 @@ namespace layer_shell {
     if (!surface)
       return entt::null;
     auto entity = entity_from_userdata(surface->data);
-    return entity != entt::null && world.registry().all_of<LayerShell>(entity)
-      ? entity
-      : entt::null;
+    return entity != entt::null && world.has<LayerShell>(entity) ? entity
+                                                                 : entt::null;
   }
 
   entt::entity from_id(hierro::World& world, uint64_t id) {
     auto entity = ura::from_id(id);
-    return world.registry().valid(entity)
-        && world.registry().all_of<LayerShell>(entity)
-      ? entity
-      : entt::null;
+    return world.valid(entity) && world.has<LayerShell>(entity) ? entity
+                                                                : entt::null;
   }
 
   entt::entity
@@ -150,14 +146,14 @@ namespace layer_shell {
     if (!surface)
       return entt::null;
     auto entity = entity_from_userdata(surface->data);
-    if (entity != entt::null && world.registry().all_of<LayerShell>(entity))
+    if (entity != entt::null && world.has<LayerShell>(entity))
       return entity;
     return from_surface(world, surface->surface);
   }
 
   void focus(hierro::World& world, entt::entity entity) {
     (void)world;
-    auto* shell = world.registry().try_get<LayerShell>(entity);
+    auto* shell = world.try_get_mut<LayerShell>(entity);
     if (!shell || !shell->surface)
       return;
     auto keyboard = wlr_seat_get_keyboard(world.resource<SeatState>().seat);
@@ -178,12 +174,12 @@ namespace layer_shell {
   }
 
   void map(hierro::World& world, entt::entity entity) {
-    auto* shell = world.registry().try_get<LayerShell>(entity);
+    auto* shell = world.try_get_mut<LayerShell>(entity);
     if (!shell)
       return;
     auto output_entity = output_for(world, entity);
     auto* out = output_entity != entt::null
-      ? world.registry().try_get<Output>(output_entity)
+      ? world.try_get_mut<Output>(output_entity)
       : nullptr;
     auto geometry =
       out ? output::logical_geometry(world, output_entity) : Rect<int> {};
@@ -203,12 +199,12 @@ namespace layer_shell {
   }
 
   void commit(hierro::World& world, entt::entity entity) {
-    auto* shell = world.registry().try_get<LayerShell>(entity);
+    auto* shell = world.try_get_mut<LayerShell>(entity);
     if (!shell || !shell->surface)
       return;
     auto output_entity = output_for(world, entity);
     auto* out = output_entity != entt::null
-      ? world.registry().try_get<Output>(output_entity)
+      ? world.try_get_mut<Output>(output_entity)
       : nullptr;
     if (!out)
       return;
@@ -235,7 +231,7 @@ namespace layer_shell {
     ) {
       shell->layer =
         static_cast<LayerShellLayer>(shell->surface->current.layer);
-      set_scene_layer(world, entity, LayerShellView::z_index(shell->layer));
+      set_scene_layer(world, entity, layer_shell::z_index(shell->layer));
       layer_changed = true;
     }
 
@@ -268,7 +264,7 @@ namespace layer_shell {
     wlr_box* full_area,
     wlr_box* usable_area
   ) {
-    auto* shell = world.registry().try_get<LayerShell>(entity);
+    auto* shell = world.try_get_mut<LayerShell>(entity);
     if (!shell || !shell->surface || !full_area || !usable_area)
       return;
     if (!shell->surface->initialized)
@@ -364,7 +360,7 @@ namespace layer_shell {
     entt::entity entity,
     bool output_enabled
   ) {
-    auto* shell = world.registry().try_get<LayerShell>(entity);
+    auto* shell = world.try_get_mut<LayerShell>(entity);
     if (!shell || !shell->surface || !shell->surface->surface)
       return;
     scene(world).set_visible(
@@ -379,7 +375,7 @@ namespace layer_shell {
   }
 
   void destroy(hierro::World& world, entt::entity entity) {
-    auto* shell = world.registry().try_get<LayerShell>(entity);
+    auto* shell = world.try_get_mut<LayerShell>(entity);
     if (!shell)
       return;
     shell->listeners = wlr::SignalGroup {};
@@ -400,7 +396,7 @@ namespace layer_shell {
   }
 
   bool focusable(hierro::World& world, entt::entity entity) {
-    auto* shell = world.registry().try_get<LayerShell>(entity);
+    auto* shell = world.try_get_mut<LayerShell>(entity);
     return shell && shell->surface
       && shell->surface->current.keyboard_interactive
       != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
@@ -408,7 +404,7 @@ namespace layer_shell {
 
   std::vector<entt::entity> all(hierro::World& world) {
     std::vector<entt::entity> result;
-    auto view = world.registry().view<LayerShell>();
+    auto view = world.view<LayerShell>();
     for (auto entity : view) result.push_back(entity);
     return result;
   }

@@ -86,7 +86,6 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
 
   auto& world = app.world();
   auto& state = world.ensure_resource<XdgShellProtocolState>();
-  state.world = &world;
 
   state.xdg_shell = wlr_xdg_shell_create(wayland->display, 6);
   state.signals.connect<wlr_xdg_toplevel>(
@@ -162,7 +161,7 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
   world.observe<OutputLayoutChangedEvent>(
     [](hierro::World& world, const OutputLayoutChangedEvent&) {
       bool needs_refocus = false;
-      for (auto* toplevel : ToplevelView::all(world)) {
+      for (auto* toplevel : toplevel::all(world)) {
         toplevel->update_output();
         auto* surface = toplevel->handle->base->surface;
         if (!surface->mapped)

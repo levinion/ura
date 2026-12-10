@@ -68,9 +68,9 @@ namespace {
 
   std::optional<OutputFrameState>
   make_output_state(hierro::World& world, entt::entity entity) {
-    auto& registry = world.registry();
-    auto* out = registry.try_get<Output>(entity);
-    auto* render = registry.try_get<OutputRenderState>(entity);
+    auto& registry = world;
+    auto* out = registry.try_get_mut<Output>(entity);
+    auto* render = registry.try_get_mut<OutputRenderState>(entity);
     if (!out || !out->handle || !render)
       return {};
     auto geometry = output::logical_geometry(world, entity);
@@ -94,7 +94,7 @@ namespace {
   std::vector<entt::entity>
   layer_shells_for_output(hierro::World& world, entt::entity output_entity) {
     std::vector<entt::entity> result;
-    auto view = world.registry().view<LayerShell>();
+    auto view = world.view<LayerShell>();
     for (auto entity : view) {
       auto& shell = view.get<LayerShell>(entity);
       if (shell.output == output_entity)
@@ -109,15 +109,15 @@ namespace {
     LayerShellLayer layer
   ) {
     std::vector<entt::entity> result;
-    auto& registry = world.registry();
+    auto& registry = world;
     for (auto entity : layer_shells_for_output(world, output_entity)) {
-      if (registry.get<LayerShell>(entity).layer != layer)
+      if (registry.get_mut<LayerShell>(entity).layer != layer)
         continue;
       result.push_back(entity);
     }
     std::ranges::sort(result, [&](entt::entity lhs, entt::entity rhs) {
-      auto* left = registry.try_get<ZOrder>(lhs);
-      auto* right = registry.try_get<ZOrder>(rhs);
+      auto* left = registry.try_get_mut<ZOrder>(lhs);
+      auto* right = registry.try_get_mut<ZOrder>(rhs);
       auto left_order = left ? left->order : 0;
       auto right_order = right ? right->order : 0;
       if (left_order != right_order)
@@ -128,7 +128,7 @@ namespace {
   }
 
   Output* output_component(hierro::World& world, entt::entity entity) {
-    return world.registry().try_get<Output>(entity);
+    return world.try_get_mut<Output>(entity);
   }
 
 } // namespace
@@ -186,12 +186,12 @@ namespace output {
       return entt::null;
 
     auto entity = world.spawn();
-    auto& registry = world.registry();
+    auto& registry = world;
     registry.emplace<EntityUserdata>(entity);
     Output component;
     component.handle = handle;
     component.name = handle->name;
-    registry.emplace<Output>(entity, std::move(component)).world = &world;
+    registry.emplace<Output>(entity, std::move(component));
     registry.emplace_or_replace<OutputTags>(entity);
     registry.emplace_or_replace<OutputRenderState>(entity);
 
@@ -200,7 +200,7 @@ namespace output {
     auto* script = world.try_resource<ScriptState>();
     auto default_tags =
       script ? script->default_output_tags : std::vector<std::string> { ":1" };
-    auto& tags = registry.get<OutputTags>(entity).values;
+    auto& tags = registry.get_mut<OutputTags>(entity).values;
     tags.clear();
     for (auto& value : default_tags) {
       if (auto tag = Tag::parse_or_default(value))
@@ -210,7 +210,7 @@ namespace output {
       tags.push_back(Tag { .name_space = "", .index = 1 });
     std::ranges::sort(tags, TagLess {});
 
-    auto& out = registry.get<Output>(entity);
+    auto& out = registry.get_mut<Output>(entity);
     out.background_color = util::hex2rgba("#1D727A").value();
 
     wlr_output_init_render(
@@ -219,7 +219,7 @@ namespace output {
       world.resource<RenderState>().renderer
     );
 
-    auto& render = registry.get<OutputRenderState>(entity);
+    auto& render = registry.get_mut<OutputRenderState>(entity);
     if (
       wlr_backend_is_drm(handle->backend) && handle->backend->features.timeline
       && world.resource<RenderState>().renderer->features.timeline
@@ -236,7 +236,7 @@ namespace output {
       restored_context ? restored_context->logical_geometry : Rect<int> {};
     out.last_notified_scale = scale(world, entity);
 
-    auto& signals = registry.get<Output>(entity).listeners;
+    auto& signals = registry.get_mut<Output>(entity).listeners;
     signals.connect(&handle->events.frame, [&world, entity] {
       handle_output_frame(world, entity);
     });
@@ -273,7 +273,7 @@ namespace output {
       );
     }
 
-    auto& current = registry.get<Output>(entity);
+    auto& current = registry.get_mut<Output>(entity);
     current.usable_area = logical_geometry(world, entity);
     current.last_logical_geometry = current.usable_area;
     current.last_geometry_enabled =
@@ -285,7 +285,7 @@ namespace output {
     refresh_geometry(world, entity);
 
     auto configuration = wlr_output_configuration_v1_create();
-    for (auto output_entity : world.registry().view<Output>()) {
+    for (auto output_entity : world.view<Output>()) {
       auto* candidate = output_component(world, output_entity);
       if (candidate && candidate->handle)
         wlr_output_configuration_head_v1_create(
@@ -316,9 +316,9 @@ namespace output {
     if (!handle)
       return entt::null;
     auto entity = entity_from_userdata(handle->data);
-    if (entity != entt::null && world.registry().all_of<Output>(entity))
+    if (entity != entt::null && world.has<Output>(entity))
       return entity;
-    auto view = world.registry().view<Output>();
+    auto view = world.view<Output>();
     for (auto candidate : view) {
       if (view.get<Output>(candidate).handle == handle)
         return candidate;
@@ -327,7 +327,7 @@ namespace output {
   }
 
   entt::entity find_by_name(hierro::World& world, std::string_view name) {
-    auto view = world.registry().view<Output>();
+    auto view = world.view<Output>();
     for (auto entity : view) {
       if (view.get<Output>(entity).name == name)
         return entity;
@@ -337,10 +337,8 @@ namespace output {
 
   entt::entity find_by_id(hierro::World& world, uint64_t id) {
     auto entity = ura::from_id(id);
-    return world.registry().valid(entity)
-        && world.registry().all_of<Output>(entity)
-      ? entity
-      : entt::null;
+    return world.valid(entity) && world.has<Output>(entity) ? entity
+                                                            : entt::null;
   }
 
   entt::entity current(hierro::World& world) {
@@ -367,7 +365,7 @@ namespace output {
   }
 
   void wake_all(hierro::World& world) {
-    auto view = world.registry().view<Output>();
+    auto view = world.view<Output>();
     for (auto entity : view) {
       auto& out = view.get<Output>(entity);
       if (out.dpms_off)
@@ -391,7 +389,7 @@ namespace output {
     for (auto shell_entity : layer_shells_for_output(world, entity)) {
       layer_shell::refresh_visibility(world, shell_entity, enabled_geometry);
       if (enabled_geometry && scale_changed) {
-        auto& shell = world.registry().get<LayerShell>(shell_entity);
+        auto& shell = world.get_mut<LayerShell>(shell_entity);
         if (shell.surface && shell.surface->surface)
           world.resource<SurfaceExtensionsState>().notify_scale(
             shell.surface->surface,
@@ -401,7 +399,7 @@ namespace output {
     }
     if (out->session_lock_surface != entt::null) {
       auto lock_entity = out->session_lock_surface;
-      auto* lock = world.registry().try_get<SessionLockSurface>(lock_entity);
+      auto* lock = world.try_get_mut<SessionLockSurface>(lock_entity);
       if (lock && lock->surface) {
         if (enabled_geometry) {
           wlr_session_lock_surface_v1_configure(
@@ -426,7 +424,7 @@ namespace output {
       return;
     out->handle->scale = value;
     refresh_geometry(world, entity);
-    for (auto* toplevel : ToplevelView::all(world)) {
+    for (auto* toplevel : toplevel::all(world)) {
       if (toplevel->output_entity() == entity)
         toplevel->set_scale(value);
     }
@@ -515,7 +513,7 @@ namespace output {
                           LayerShellLayer::Bottom,
                           LayerShellLayer::Background }) {
         for (auto shell_entity : layer_shells_for_layer(world, entity, layer)) {
-          auto* shell = world.registry().try_get<LayerShell>(shell_entity);
+          auto* shell = world.try_get_mut<LayerShell>(shell_entity);
           if (!shell || !shell->surface || !shell->surface->initialized)
             continue;
           bool has_exclusive = shell->surface->current.exclusive_zone > 0;
@@ -544,8 +542,8 @@ namespace output {
   void
   commit(hierro::World& world, entt::entity entity, const RenderScene& scene) {
     auto* out = output_component(world, entity);
-    auto* state = world.registry().try_get<OutputCompositorState>(entity);
-    auto* render = world.registry().try_get<OutputRenderState>(entity);
+    auto* state = world.try_get_mut<OutputCompositorState>(entity);
+    auto* render = world.try_get_mut<OutputRenderState>(entity);
     if (!out || !out->handle || !state || !render)
       return;
 
@@ -627,11 +625,11 @@ namespace output {
         world,
         entity
       );
-    for (auto* toplevel : ToplevelView::all(world))
+    for (auto* toplevel : toplevel::all(world))
       toplevel->output_destroyed(entity);
     for (auto shell_entity : layer_shells_for_output(world, entity)) {
       layer_shell::refresh_visibility(world, shell_entity, false);
-      auto& shell = world.registry().get<LayerShell>(shell_entity);
+      auto& shell = world.get_mut<LayerShell>(shell_entity);
       if (shell.surface)
         shell.surface->output = nullptr;
       shell.output = entt::null;
@@ -639,14 +637,14 @@ namespace output {
     if (out->session_lock_surface != entt::null) {
       auto lock_entity = out->session_lock_surface;
       out->session_lock_surface = entt::null;
-      auto* lock = world.registry().try_get<SessionLockSurface>(lock_entity);
+      auto* lock = world.try_get_mut<SessionLockSurface>(lock_entity);
       if (lock) {
         lock->output = entt::null;
         session_lock::update_visibility(world, lock_entity);
       }
     }
     save_context(world, entity);
-    if (auto* state = world.registry().try_get<OutputRenderState>(entity))
+    if (auto* state = world.try_get_mut<OutputRenderState>(entity))
       state->cleanup();
     remove_output_compositor(world, entity);
     if (world.resource<WaylandState>().ext_workspace)
@@ -715,14 +713,14 @@ namespace output {
     auto* out = output_component(world, entity);
     if (!out)
       return;
-    auto old_tags = world.registry().get<OutputTags>(entity).values;
+    auto old_tags = world.get_mut<OutputTags>(entity).values;
     auto next_tags = std::move(tags);
     std::ranges::sort(next_tags, TagLess {});
-    world.registry().get<OutputTags>(entity).values = std::move(next_tags);
+    world.get_mut<OutputTags>(entity).values = std::move(next_tags);
     if (world.resource<WaylandState>().ext_workspace)
       world.resource<WaylandState>().ext_workspace->refresh();
     for (auto* toplevel :
-         ToplevelView::all(world) | std::views::filter([entity](auto* value) {
+         toplevel::all(world) | std::views::filter([entity](auto* value) {
            return value->output_entity() == entity;
          })) {
       if (toplevel->is_tag_matched())
@@ -744,7 +742,7 @@ namespace output {
       glz::generic {
         { "id", id(world, entity) },
         { "from", tag_names(old_tags) },
-        { "to", tag_names(world.registry().get<OutputTags>(entity).values) },
+        { "to", tag_names(world.get_mut<OutputTags>(entity).values) },
       }
     );
   }
@@ -764,7 +762,7 @@ namespace output {
     if (!out)
       return;
     OutputContext context;
-    context.tags = world.registry().get<OutputTags>(entity).values;
+    context.tags = world.get_mut<OutputTags>(entity).values;
     context.logical_geometry = out->last_logical_geometry;
     context.scale = scale(world, entity);
     world.resource<SavedOutputConfigs>().contexts[out->name] =
@@ -779,7 +777,7 @@ namespace output {
     auto it = world.resource<SavedOutputConfigs>().contexts.find(out->name);
     if (it == world.resource<SavedOutputConfigs>().contexts.end())
       return {};
-    world.registry().get<OutputTags>(entity).values = it->second.tags;
+    world.get_mut<OutputTags>(entity).values = it->second.tags;
     if (out->handle)
       out->handle->scale = it->second.scale;
     return it->second;
@@ -798,9 +796,7 @@ namespace {
   }
 
   void handle_output_frame(hierro::World& world, entt::entity entity) {
-    if (
-      auto* state = (world).registry().try_get<OutputCompositorState>(entity)
-    ) {
+    if (auto* state = (world).try_get_mut<OutputCompositorState>(entity)) {
       state->needs_render = true;
       state->damage_dirty = true;
     }
@@ -811,7 +807,7 @@ namespace {
     entt::entity entity,
     wlr_output_event_request_state* event
   ) {
-    auto* out = (world).registry().try_get<Output>(entity);
+    auto* out = (world).try_get_mut<Output>(entity);
     if (out && out->handle)
       wlr_output_commit_state(out->handle, event->state);
   }
@@ -821,9 +817,9 @@ namespace {
     entt::entity entity,
     wlr_output_event_damage* event
   ) {
-    auto& registry = (world).registry();
-    auto* out = registry.try_get<Output>(entity);
-    auto* state = registry.try_get<OutputRenderState>(entity);
+    auto& registry = (world);
+    auto* out = registry.try_get_mut<Output>(entity);
+    auto* state = registry.try_get_mut<OutputRenderState>(entity);
     if (
       !out || !out->handle || !out->handle->enabled || !event->damage || !state
     )
@@ -831,7 +827,9 @@ namespace {
     if (auto* ring = state->damage_ring.get())
       wlr_damage_ring_add(ring, event->damage);
     request_output_frame(world, entity);
-    if (auto* compositor = registry.try_get<OutputCompositorState>(entity)) {
+    if (
+      auto* compositor = registry.try_get_mut<OutputCompositorState>(entity)
+    ) {
       compositor->needs_render = true;
       compositor->damage_dirty = true;
     }
@@ -849,7 +847,7 @@ namespace {
     hierro::World& world,
     wlr_output_configuration_v1* config
   ) {
-    auto view = (world).registry().view<Output>();
+    auto view = (world).view<Output>();
     if (!view.empty()) {
       output::apply(world, *view.begin(), config);
       return;
@@ -859,7 +857,7 @@ namespace {
   }
 
   void handle_output_layout_change(hierro::World& world) {
-    auto view = (world).registry().view<Output>();
+    auto view = (world).view<Output>();
     for (auto entity : view) output::refresh_geometry(world, entity);
     world.send_event(OutputLayoutChangedEvent {});
   }
