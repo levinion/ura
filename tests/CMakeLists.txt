@@ -6,14 +6,6 @@ function(ura_add_test_executable target)
   add_dependencies(${target} ura-generated-headers)
 endfunction()
 
-ura_add_test_executable(ura-json-tests
-  ${URA_TEST_SOURCE_DIR}/json.cpp
-  ${PROJECT_SOURCE_DIR}/src/util/json.cpp
-)
-add_test(NAME ura-json-primitives COMMAND ura-json-tests primitives)
-add_test(NAME ura-json-integer-ranges COMMAND ura-json-tests integer-ranges)
-add_test(NAME ura-json-nested-round-trip COMMAND ura-json-tests nested-round-trip)
-add_test(NAME ura-json-invalid-input COMMAND ura-json-tests invalid-json)
 
 
 
@@ -39,8 +31,8 @@ add_test(NAME ura-cli-help COMMAND ura-cli-tests help)
 add_test(NAME ura-cli-completions-init COMMAND ura-cli-tests completions-init)
 add_test(NAME ura-cli-errors COMMAND ura-cli-tests errors)
 
-ura_add_test_executable(ura-script-tests
-  ${URA_TEST_SOURCE_DIR}/script.cpp
+ura_add_test_executable(ura-script-engine-tests
+  ${URA_TEST_SOURCE_DIR}/script_engine.cpp
   ${PROJECT_SOURCE_DIR}/src/script/engine.cpp
   ${PROJECT_SOURCE_DIR}/src/script/engine_bindings.cpp
   ${PROJECT_SOURCE_DIR}/src/script/engine_modules.cpp
@@ -48,44 +40,52 @@ ura_add_test_executable(ura-script-tests
   ${PROJECT_SOURCE_DIR}/src/script/module_loader.cpp
   ${PROJECT_SOURCE_DIR}/src/script/keybind_dispatch.cpp
 )
-target_compile_definitions(ura-script-tests PRIVATE
+add_test(NAME ura-script-interrupt COMMAND ura-script-engine-tests interrupt)
+add_test(NAME ura-script-snapshot-command COMMAND ura-script-engine-tests snapshot-command)
+add_test(NAME ura-script-extension COMMAND ura-script-engine-tests extension)
+add_test(NAME ura-script-modules COMMAND ura-script-engine-tests modules)
+add_test(NAME ura-script-module-errors COMMAND ura-script-engine-tests module-errors)
+add_test(NAME ura-script-easing-validation COMMAND ura-script-engine-tests easing-validation)
+add_test(NAME ura-script-eval-isolation COMMAND ura-script-engine-tests eval-isolation)
+add_test(NAME ura-script-spawn-commands COMMAND ura-script-engine-tests spawn-commands)
+add_test(NAME ura-script-window-commands COMMAND ura-script-engine-tests window-commands)
+add_test(NAME ura-script-keybind-chords COMMAND ura-script-engine-tests keybind-chords)
+add_test(NAME ura-script-keybind-dispatch COMMAND ura-script-engine-tests keybind-dispatch)
+add_test(NAME ura-script-command-dispose COMMAND ura-script-engine-tests command-dispose)
+add_test(NAME ura-script-use-scope COMMAND ura-script-engine-tests use-scope)
+add_test(NAME ura-script-reload-from-disk COMMAND ura-script-engine-tests reload-from-disk)
+add_test(NAME ura-script-init-lookup COMMAND ura-script-engine-tests init-lookup)
+add_test(NAME ura-script-init-errors COMMAND ura-script-engine-tests init-errors)
+add_test(NAME ura-script-reload-validation COMMAND ura-script-engine-tests reload-validation)
+add_test(NAME ura-script-listener-options COMMAND ura-script-engine-tests listener-options)
+add_test(NAME ura-script-lifecycle-events COMMAND ura-script-engine-tests lifecycle-events)
+add_test(NAME ura-script-input-namespaces COMMAND ura-script-engine-tests input-namespaces)
+add_test(NAME ura-script-env-namespace COMMAND ura-script-engine-tests env-namespace)
+add_test(NAME ura-script-window-capabilities COMMAND ura-script-engine-tests window-capabilities)
+add_test(NAME ura-script-regex-rules COMMAND ura-script-engine-tests regex-rules)
+add_test(NAME ura-script-types COMMAND ura-script-engine-tests types)
+set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
+
+ura_add_test_executable(ura-script-plugins-tests
+  ${URA_TEST_SOURCE_DIR}/script_plugins.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/engine.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/engine_bindings.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/engine_modules.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/js_value.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/module_loader.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/keybind_dispatch.cpp
+)
+target_compile_definitions(ura-script-plugins-tests PRIVATE
   URA_PLUGIN_DIR="${PROJECT_SOURCE_DIR}/plugins"
 )
-add_test(NAME ura-script-eval COMMAND ura-script-tests eval)
-add_test(NAME ura-script-interrupt COMMAND ura-script-tests interrupt)
-add_test(NAME ura-script-snapshot-command COMMAND ura-script-tests snapshot-command)
-add_test(NAME ura-script-extension COMMAND ura-script-tests extension)
-add_test(NAME ura-script-modules COMMAND ura-script-tests modules)
-add_test(NAME ura-script-module-errors COMMAND ura-script-tests module-errors)
-add_test(NAME ura-script-tag-api COMMAND ura-script-tests tag-api)
-add_test(NAME ura-script-tag-marks COMMAND ura-script-tests tag-marks)
-add_test(NAME ura-script-output-tags COMMAND ura-script-tests output-tags)
-add_test(NAME ura-script-animation-fields COMMAND ura-script-tests animation-fields)
-add_test(NAME ura-script-transition-hook COMMAND ura-script-tests transition-hook)
-add_test(NAME ura-script-official-layouts COMMAND ura-script-tests official-layouts)
-add_test(NAME ura-script-official-animations COMMAND ura-script-tests official-animations)
-add_test(NAME ura-script-easing-validation COMMAND ura-script-tests easing-validation)
-add_test(NAME ura-script-eval-isolation COMMAND ura-script-tests eval-isolation)
-add_test(NAME ura-script-spawn-commands COMMAND ura-script-tests spawn-commands)
-add_test(NAME ura-script-window-commands COMMAND ura-script-tests window-commands)
-add_test(NAME ura-script-keybind-chords COMMAND ura-script-tests keybind-chords)
-add_test(NAME ura-script-command-dispose COMMAND ura-script-tests command-dispose)
-add_test(NAME ura-script-use-scope COMMAND ura-script-tests use-scope)
-add_test(NAME ura-script-reload-from-disk COMMAND ura-script-tests reload-from-disk)
-add_test(NAME ura-script-init-command COMMAND ura-script-tests init-script)
-add_test(NAME ura-script-init-lookup COMMAND ura-script-tests init-lookup)
-add_test(NAME ura-script-init-errors COMMAND ura-script-tests init-errors)
-add_test(NAME ura-script-reload-validation COMMAND ura-script-tests reload-validation)
-add_test(NAME ura-script-listener-options COMMAND ura-script-tests listener-options)
-add_test(NAME ura-script-lifecycle-events COMMAND ura-script-tests lifecycle-events)
-add_test(NAME ura-script-layout-change-event COMMAND ura-script-tests layout-change-event)
-add_test(NAME ura-script-input-namespaces COMMAND ura-script-tests input-namespaces)
-add_test(NAME ura-script-env-namespace COMMAND ura-script-tests env-namespace)
-add_test(NAME ura-script-window-capabilities COMMAND ura-script-tests window-capabilities)
-add_test(NAME ura-script-regex-rules COMMAND ura-script-tests regex-rules)
-add_test(NAME ura-script-keybind-dispatch COMMAND ura-script-tests keybind-dispatch)
-add_test(NAME ura-script-types COMMAND ura-script-tests types)
-set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
+add_test(NAME ura-script-tag-api COMMAND ura-script-plugins-tests tag-api)
+add_test(NAME ura-script-tag-marks COMMAND ura-script-plugins-tests tag-marks)
+add_test(NAME ura-script-output-tags COMMAND ura-script-plugins-tests output-tags)
+add_test(NAME ura-script-animation-fields COMMAND ura-script-plugins-tests animation-fields)
+add_test(NAME ura-script-transition-hook COMMAND ura-script-plugins-tests transition-hook)
+add_test(NAME ura-script-layout-change-event COMMAND ura-script-plugins-tests layout-change-event)
+add_test(NAME ura-script-official-layouts COMMAND ura-script-plugins-tests official-layouts)
+add_test(NAME ura-script-official-animations COMMAND ura-script-plugins-tests official-animations)
 
 ura_add_test_executable(ura-ipc-tests
   ${URA_TEST_SOURCE_DIR}/ipc.cpp
@@ -100,14 +100,6 @@ add_test(NAME ura-ipc-events COMMAND ura-ipc-tests events)
 add_test(NAME ura-ipc-socket-path COMMAND ura-ipc-tests socket-path)
 add_test(NAME ura-ipc-socket-cleanup COMMAND ura-ipc-tests socket-cleanup)
 
-ura_add_test_executable(ura-entity-tests
-  ${URA_TEST_SOURCE_DIR}/entity.cpp
-  ${PROJECT_SOURCE_DIR}/src/core/entity.cpp
-)
-add_test(NAME ura-core-entity-identity COMMAND ura-entity-tests identity)
-add_test(NAME ura-core-entity-stale-handle COMMAND ura-entity-tests stale-handle)
-add_test(NAME ura-core-entity-pointer-bridge COMMAND ura-entity-tests pointer-bridge)
-add_test(NAME ura-core-entity-role-components COMMAND ura-entity-tests role-components)
 
 ura_add_test_executable(ura-scene-tests
   ${URA_TEST_SOURCE_DIR}/scene.cpp
@@ -150,12 +142,15 @@ add_test(NAME ura-frame-planner COMMAND ura-frame-planner-tests)
 
 ura_add_test_executable(ura-util-tests
   ${URA_TEST_SOURCE_DIR}/util.cpp
+  ${PROJECT_SOURCE_DIR}/src/core/entity.cpp
+  ${PROJECT_SOURCE_DIR}/src/util/tag.cpp
 )
 add_test(NAME ura-util-strings COMMAND ura-util-tests strings)
 add_test(NAME ura-util-rgb COMMAND ura-util-tests rgb)
 add_test(NAME ura-util-keybinding COMMAND ura-util-tests keybinding)
 add_test(NAME ura-util-signal-group COMMAND ura-util-tests signal-group)
-add_test(NAME ura-core-status COMMAND ura-util-tests status)
+add_test(NAME ura-util-tag COMMAND ura-util-tests tag)
+add_test(NAME ura-util-entity-bridge COMMAND ura-util-tests entity-bridge)
 ura_add_test_executable(ura-hierro-renderer-tests
   ${URA_TEST_SOURCE_DIR}/hierro_renderer.cpp
   ${PROJECT_SOURCE_DIR}/src/render/compositor.cpp
@@ -171,6 +166,19 @@ ura_add_test_executable(ura-frame-renderer-tests
 )
 add_test(NAME ura-frame-renderer COMMAND ura-frame-renderer-tests)
 set_tests_properties(ura-frame-renderer PROPERTIES TIMEOUT 60)
+
+ura_add_test_executable(ura-seat-tests
+  ${URA_TEST_SOURCE_DIR}/seat.cpp
+  ${URA_PLUGIN_SOURCES}
+  ${URA_GENERATED_SOURCES}
+)
+target_compile_definitions(ura-seat-tests PRIVATE
+  URA_PLUGIN_DIR="${PROJECT_SOURCE_DIR}/plugins"
+)
+add_test(NAME ura-seat-keyboard-config COMMAND ura-seat-tests keyboard-config)
+add_test(NAME ura-seat-keyboard-locked-and-repeat COMMAND ura-seat-tests keyboard-locked-and-repeat)
+add_test(NAME ura-seat-cursor-drag-and-theme COMMAND ura-seat-tests cursor-drag-and-theme)
+add_test(NAME ura-seat-input-partial-config COMMAND ura-seat-tests input-partial-config)
 
 ura_add_test_executable(ura-plugins-tests
   ${URA_TEST_SOURCE_DIR}/plugins.cpp

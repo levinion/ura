@@ -560,6 +560,18 @@ namespace cursor {
     world.resource<CursorState>().attach_device(device);
   }
 
+  void process_motion(
+    hierro::World& world,
+    uint32_t time_msec,
+    double dx,
+    double dy,
+    double dx_unaccel,
+    double dy_unaccel
+  ) {
+    world.resource<CursorState>().process_motion(
+      time_msec, dx, dy, dx_unaccel, dy_unaccel);
+  }
+
   void begin_move(hierro::World& world, entt::entity entity) {
     world.resource<CursorState>().begin_move(entity);
   }

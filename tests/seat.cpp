@@ -1,0 +1,661 @@
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "core/app.hpp"
+#include "core/entity.hpp"
+#include "core/wlr_headers.hpp"
+#include "scene/scene.hpp"
+#include "scene/animator.hpp"
+#include "script/commands.hpp"
+#include "script/engine.hpp"
+#include "script/events.hpp"
+#include "script/plugin.hpp"
+#include "script/snapshot.hpp"
+#include "seat/cursor.hpp"
+#include "seat/keyboard.hpp"
+#include "seat/seat.hpp"
+#include "seat/text_input.hpp"
+#include "util/keybinding.hpp"
+#include "view/protocols.hpp"
+#include "view/toplevel.hpp"
+
+extern "C" {
+#include <wlr/backend/headless.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_idle_notify_v1.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_seat.h>
+#include <xkbcommon/xkbcommon.h>
+}
+
+namespace {
+
+using namespace std::chrono_literals;
+using ura::ScriptEngine;
+
+struct Fixture {
+  wl_display* display = nullptr;
+  wl_event_loop* loop = nullptr;
+  wlr_backend* backend = nullptr;
+  wlr_output* output = nullptr;
+  wlr_output_layout* layout = nullptr;
+  wlr_seat* seat = nullptr;
+  wlr_keyboard* kb = nullptr;
+  wlr_cursor* cursor = nullptr;
+  std::unique_ptr<hierro::World> world;
+  ura::Keyboard* self = nullptr;
+  entt::entity kb_entity = entt::null;
+  ura::ScriptEngine* engine_ptr = nullptr;
+  std::unique_ptr<ScriptEngine> engine_owned;
+  std::vector<std::string> hits;
+  std::mutex hits_mutex;
+  std::condition_variable hits_cv;
+
+  ~Fixture() {
+    if (self) {
+      self->stop_keybind_repeat();
+      self->listeners.clear();
+    }
+    if (backend)
+      wlr_backend_destroy(backend);
+    if (seat)
+      wlr_seat_destroy(seat);
+    if (layout)
+      wlr_output_layout_destroy(layout);
+    if (cursor)
+      wlr_cursor_destroy(cursor);
+    if (kb)
+      std::free(kb);
+    if (display)
+      wl_display_destroy(display);
+  }
+
+  void hit(const std::string& name) {
+    {
+      std::scoped_lock lock(hits_mutex);
+      hits.push_back(name);
+    }
+    hits_cv.notify_all();
+  }
+
+  bool wait_hits(std::size_t count, std::chrono::milliseconds timeout) {
+    std::unique_lock lock(hits_mutex);
+    return hits_cv.wait_for(lock, timeout, [&] {
+      return hits.size() >= count;
+    });
+  }
+
+  void pump_for(std::chrono::milliseconds duration) {
+    auto deadline = std::chrono::steady_clock::now() + duration;
+    while (std::chrono::steady_clock::now() < deadline) {
+      wl_event_loop_dispatch(loop, 10);
+    }
+  }
+};
+
+bool key_id(const char* chord, uint64_t& id) {
+  auto parsed = ura::util::get_keybinding_id(chord);
+  if (!parsed)
+    return false;
+  id = *parsed;
+  return true;
+}
+
+bool setup(Fixture& fx) {
+  fx.display = wl_display_create();
+  if (!fx.display)
+    return false;
+  fx.loop = wl_display_get_event_loop(fx.display);
+  fx.backend = wlr_headless_backend_create(fx.loop);
+  if (!fx.backend)
+    return false;
+  fx.output = wlr_headless_add_output(fx.backend, 1280, 800);
+  if (!fx.output)
+    return false;
+  fx.layout = wlr_output_layout_create(fx.display);
+  wlr_output_layout_add(fx.layout, fx.output, 0, 0);
+  fx.seat = wlr_seat_create(fx.display, "seat0");
+  if (!fx.seat)
+    return false;
+
+  fx.kb = static_cast<wlr_keyboard*>(std::calloc(1, sizeof(wlr_keyboard)));
+  if (!fx.kb)
+    return false;
+  wl_signal_init(&fx.kb->events.modifiers);
+  wl_signal_init(&fx.kb->events.key);
+  wl_signal_init(&fx.kb->events.keymap);
+  wl_signal_init(&fx.kb->events.repeat_info);
+  wl_signal_init(&fx.kb->base.events.destroy);
+  fx.kb->base.type = WLR_INPUT_DEVICE_KEYBOARD;
+  fx.kb->base.name = "test-keyboard";
+
+  fx.cursor = wlr_cursor_create();
+  if (!fx.cursor)
+    return false;
+  // No output layout attach: without a renderer the output cursor path
+  // asserts. Cursor motion paths under test only read cursor->x/y.
+
+  fx.world = std::make_unique<hierro::World>();
+  auto& world = *fx.world;
+
+  auto& wayland = world.ensure_resource<ura::WaylandState>();
+  wayland.display = fx.display;
+  wayland.backend = fx.backend;
+  wayland.output_layout = fx.layout;
+
+  auto& seat = world.ensure_resource<ura::SeatState>();
+  seat.world = &world;
+  seat.seat = fx.seat;
+
+  auto& idle = world.ensure_resource<ura::SessionLockProtocolState>();
+  idle.idle_notifier = wlr_idle_notifier_v1_create(fx.display);
+
+  auto& cursor = world.ensure_resource<ura::CursorState>();
+  cursor.world = &world;
+  cursor.cursor = fx.cursor;
+  cursor.cursor_mgr = wlr_xcursor_manager_create(nullptr, 24);
+  cursor.visible = true;
+
+  world.ensure_resource<ura::InputProtocolsState>();
+  world.ensure_resource<ura::TextInputState>();
+  world.ensure_resource<ura::Scene>(ura::Scene(world));
+
+  fx.engine_owned = std::make_unique<ScriptEngine>(ura::ScriptOptions {});
+  fx.engine_ptr = fx.engine_owned.get();
+
+  auto& script = world.ensure_resource<ura::ScriptState>();
+  script.engine_alias = fx.engine_ptr;
+  script.world = &world;
+
+  fx.kb_entity = ura::spawn_entity(world);
+  auto& keyboard = world.emplace<ura::Keyboard>(fx.kb_entity);
+  keyboard.world = &world;
+  keyboard.entity = fx.kb_entity;
+  keyboard.handle = fx.kb;
+  fx.kb->data = ura::entity_to_userdata(fx.kb_entity);
+  fx.self = &keyboard;
+
+  auto xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+  if (!xkb_context)
+    return false;
+  auto xkb_keymap = xkb_keymap_new_from_names(xkb_context, nullptr, XKB_KEYMAP_COMPILE_NO_FLAGS);
+  if (!xkb_keymap) {
+    xkb_context_unref(xkb_context);
+    return false;
+  }
+  wlr_keyboard_set_keymap(fx.kb, xkb_keymap);
+  xkb_keymap_unref(xkb_keymap);
+  xkb_context_unref(xkb_context);
+  wlr_keyboard_set_repeat_info(fx.kb, 40, 300);
+  keyboard.keybind_repeat_rate = 40;
+  keyboard.keybind_repeat_delay = 300;
+  wlr_seat_set_keyboard(fx.seat, fx.kb);
+  keyboard.listeners.connect<wlr_keyboard_key_event>(
+    &fx.kb->events.key, [&fx](wlr_keyboard_key_event* event) {
+      fx.self->process_key(event);
+    });
+  return true;
+}
+
+void send_key(Fixture& fx, uint32_t keycode, wl_keyboard_key_state state) {
+  wlr_keyboard_key_event event {
+    .time_msec = 0,
+    .keycode = keycode,
+    .update_state = false,
+    .state = state,
+  };
+  fx.self->process_key(&event);
+}
+
+void set_modifiers(Fixture& fx, uint32_t depressed, uint32_t latched = 0,
+                   uint32_t locked = 0, uint32_t group = 0) {
+  // xkbcommon group argument is the layout group index.
+  xkb_state_update_mask(fx.kb->xkb_state, depressed, latched, locked, 0, 0, group);
+  fx.kb->modifiers.depressed = depressed;
+  fx.kb->modifiers.latched = latched;
+  fx.kb->modifiers.locked = locked;
+  fx.kb->modifiers.group = group;
+}
+
+uint32_t mod_bit(xkb_mod_index_t index) {
+  return 1u << index;
+}
+
+bool test_keyboard_config() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& seat = fx.world->resource<ura::SeatState>();
+  auto& keyboard = fx.self;
+
+  // 'a' is keycode 30 (xkeycode 38) in the default us layout.
+  auto before_state = fx.kb->xkb_state;
+  auto sym_before = xkb_state_key_get_one_sym(before_state, 38);
+  bool baseline = sym_before == XKB_KEY_a && fx.kb->keymap != nullptr;
+
+  seat.keyboard_repeat_rate = 25;
+  seat.keyboard_repeat_delay = 400;
+  seat.keyboard_layout_configured = true;
+  seat.keyboard_layout = "us";
+  seat.keyboard_variant = "";
+  seat.keyboard_options = "";
+  keyboard->apply_config();
+
+  auto after_state = fx.kb->xkb_state;
+  // set_keymap rebuilds the state; the new state must be live and usable.
+  auto sym_after = after_state
+    ? xkb_state_key_get_one_sym(after_state, 38)
+    : XKB_KEY_NoSymbol;
+  bool ok = baseline && after_state != nullptr && sym_after == XKB_KEY_a
+    && fx.kb->keymap != nullptr
+    && fx.kb->repeat_info.rate == 25 && fx.kb->repeat_info.delay == 400
+    && keyboard->keybind_repeat_rate == 25
+    && keyboard->keybind_repeat_delay == 400;
+  (void)before_state;
+
+  // A bogus layout must not invalidate the live state.
+  seat.keyboard_layout = "no-such-layout-xyz";
+  keyboard->apply_config();
+  ok = ok && fx.kb->xkb_state != nullptr
+    && xkb_state_key_get_one_sym(fx.kb->xkb_state, 38) == XKB_KEY_a;
+  return ok;
+}
+
+bool test_keyboard_locked_and_repeat() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& seat = world.resource<ura::SeatState>();
+  auto& script = world.resource<ura::ScriptState>();
+
+  auto bind = [&](const char* chord, const char* command, bool repeat,
+                  bool locked, bool release) {
+    uint64_t id = 0;
+    if (!key_id(chord, id))
+      return false;
+    script.keybinds[id] = ura::ScriptState::KeybindBinding {
+      .command = command,
+      .repeat = repeat,
+      .locked = locked,
+      .release = release,
+    };
+    return true;
+  };
+
+  // Keycodes (libinput): a=30, b=48, c=46, d=32, e=18, r=27, "3"=4.
+  constexpr uint32_t kKeyA = 30;
+  constexpr uint32_t kKeyB = 48;
+  constexpr uint32_t kKeyC = 46;
+  constexpr uint32_t kKeyD = 32;
+  constexpr uint32_t kKeyE = 18;
+  constexpr uint32_t kKeyR = 19; // libinput keycode; xkeycode = 27 = "r"
+  constexpr uint32_t kKey3 = 4;
+
+  auto super_index = xkb_keymap_mod_get_index(
+    fx.kb->keymap, XKB_MOD_NAME_LOGO);
+  auto shift_index = xkb_keymap_mod_get_index(
+    fx.kb->keymap, XKB_MOD_NAME_SHIFT);
+  uint32_t super_bit = mod_bit(super_index);
+  uint32_t shift_bit = mod_bit(shift_index);
+
+  fx.engine_ptr->eval_async(
+    R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('seat-keyboard-test');
+globalThis.__seat_hits = [];
+const hit = (name) => { globalThis.__seat_hits.push(name); };
+api.registerCommand('hit.press', { handler: () => hit('press') });
+api.registerCommand('hit.rel', { handler: () => hit('release') });
+api.registerCommand('hit.locked', { handler: () => hit('locked') });
+api.registerCommand('hit.locked_rel', { handler: () => hit('locked_release') });
+api.registerCommand('hit.repeat', { handler: () => hit('repeat') });
+api.registerCommand('hit.unshifted', { handler: () => hit('unshifted') });
+globalThis.__ura_eval_result = 'bound';
+)JS",
+    [](hierro::StatusOr<std::string>) {},
+    std::chrono::milliseconds(2000)
+  );
+  std::this_thread::sleep_for(50ms);
+  (void)fx.engine_ptr->drain_commands();
+
+  if (
+    !bind("super+a", "hit.press", false, false, false)
+    || !bind("super+b", "hit.rel", false, false, true)
+    || !bind("super+c", "hit.locked", false, true, false)
+    || !bind("super+d", "hit.locked_rel", false, true, true)
+    || !bind("super+r", "hit.repeat", true, false, false)
+    || !bind("super+shift+3", "hit.unshifted", false, false, false)
+  )
+    return false;
+  (void)bind;
+
+  // Handlers append to globalThis.__seat_hits in the engine realm; read it
+  // back with one eval after the event loop has drained (jobs are serial).
+  auto js_hits = [&]() {
+    auto result = std::make_shared<std::pair<bool, std::string>>(false, "");
+    auto mutex = std::make_shared<std::mutex>();
+    auto cv = std::make_shared<std::condition_variable>();
+    fx.engine_ptr->eval_async(
+      "globalThis.__ura_eval_result = (globalThis.__seat_hits || []).join(',');",
+      [result, mutex, cv](hierro::StatusOr<std::string> value) {
+        {
+          std::scoped_lock lock(*mutex);
+          result->first = value.has_value();
+          result->second = value ? *value : value.error().message;
+        }
+        cv->notify_one();
+      },
+      std::chrono::milliseconds(2000)
+    );
+    std::unique_lock lock(*mutex);
+    cv->wait(lock, [&] { return result->first; });
+    return result->second;
+  };
+
+  // Unlocked press.
+  set_modifiers(fx, super_bit);
+  send_key(fx, kKeyA, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKeyA, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+  // Unlocked release-only binding: press must not fire, release must.
+  send_key(fx, kKeyB, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKeyB, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+  // Locked: normal and release-only bindings are blocked.
+  seat.locked = true;
+  send_key(fx, kKeyA, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKeyA, WL_KEYBOARD_KEY_STATE_RELEASED);
+  send_key(fx, kKeyB, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKeyB, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+  // Locked: locked press and locked release fire.
+  send_key(fx, kKeyC, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKeyC, WL_KEYBOARD_KEY_STATE_RELEASED);
+  send_key(fx, kKeyD, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKeyD, WL_KEYBOARD_KEY_STATE_RELEASED);
+  seat.locked = false;
+
+  // Shift+3 fallback: Super+Shift held, level-0 keysym is '3'.
+  set_modifiers(fx, super_bit | shift_bit);
+  send_key(fx, kKey3, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKey3, WL_KEYBOARD_KEY_STATE_RELEASED);
+  // Repeat: fast rate so several timers fire within the pump window.
+  set_modifiers(fx, super_bit);
+  fx.self->set_repeat(50, 10);
+  send_key(fx, kKeyR, WL_KEYBOARD_KEY_STATE_PRESSED);
+  fx.pump_for(120ms);
+  send_key(fx, kKeyR, WL_KEYBOARD_KEY_STATE_RELEASED);
+  auto after_release = js_hits();
+  fx.pump_for(60ms);
+  bool repeat_stopped = js_hits() == after_release;
+
+  auto joined = js_hits();
+  auto count = [&](const char* name) {
+    std::size_t n = 0;
+    std::size_t pos = 0;
+    std::string target = name;
+    while (pos <= joined.size()) {
+      auto next = joined.find(',', pos);
+      auto token = joined.substr(pos, next == std::string::npos
+        ? std::string::npos
+        : next - pos);
+      if (token == target)
+        ++n;
+      if (next == std::string::npos)
+        break;
+      pos = next + 1;
+    }
+    return n;
+  };
+
+  std::fprintf(stderr, "hits=[%s] repeat_stopped=%d\n", joined.c_str(),
+    repeat_stopped ? 1 : 0);
+  return count("press") == 1 && count("release") == 1
+    && count("locked") == 1 && count("locked_release") == 1
+    && count("unshifted") == 1 && count("repeat") >= 3 && repeat_stopped;
+}
+
+bool test_cursor_drag_and_theme() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& cursor = world.resource<ura::CursorState>();
+  auto& seat = world.resource<ura::SeatState>();
+
+  cursor.set_theme("default", 24);
+  bool theme_ok = cursor.visible && cursor.get_size() == 24;
+
+  cursor.set_theme("default", 0);
+  theme_ok = theme_ok && cursor.visible && cursor.get_size() == 24;
+
+  cursor.set_theme("default", -5);
+  theme_ok = theme_ok && cursor.visible && cursor.get_size() == 24;
+  if (!theme_ok)
+    return false;
+
+  // A scene-backed toplevel so layout targets are observable. mapped()
+  // reads handle->base->surface->mapped, so provide zeroed stand-ins.
+  auto fake_toplevel = static_cast<wlr_xdg_toplevel*>(
+    std::calloc(1, sizeof(wlr_xdg_toplevel)));
+  auto fake_surface = static_cast<wlr_surface*>(
+    std::calloc(1, sizeof(wlr_surface)));
+  auto fake_role = static_cast<wlr_xdg_surface*>(
+    std::calloc(1, sizeof(wlr_xdg_surface)));
+  if (!fake_toplevel || !fake_surface || !fake_role)
+    return false;
+  fake_surface->mapped = true;
+  fake_role->surface = fake_surface;
+  fake_role->role = WLR_XDG_SURFACE_ROLE_TOPLEVEL;
+  fake_role->initialized = true;
+  fake_toplevel->base = fake_role;
+  fake_toplevel->base->initialized = false;
+
+  auto entity = ura::spawn_entity(world);
+  auto& toplevel = world.emplace<ura::Toplevel>(entity);
+  toplevel.entity = entity;
+  toplevel.world = &world;
+  toplevel.handle = fake_toplevel;
+  world.emplace<ura::SceneNode>(entity);
+  world.emplace<ura::SurfaceContent>(entity);
+  world.emplace<ura::Visibility>(entity, ura::Visibility { .visible = true });
+  world.emplace<ura::Opacity>(entity);
+  world.emplace<ura::ZOrder>(
+    entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 });
+  world.emplace<ura::WindowTags>(entity);
+  world.emplace<ura::ToplevelBorder>(entity);
+  world.emplace<ura::ToplevelFullscreen>(entity);
+  auto& scene = world.resource<ura::Scene>();
+  scene.attach_toplevel(
+    entity,
+    ura::Rect<double> {
+      .x = 100, .y = 100, .width = 400, .height = 300 },
+    ura::WindowTags {},
+    ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
+  );
+  (void)seat;
+  scene.set_visible(entity, true);
+
+  cursor.cursor->x = 300;
+  cursor.cursor->y = 250;
+
+  // Press without a mouse keybind consuming it increments the counter.
+  wlr_pointer_button_event press {
+    .pointer = nullptr,
+    .time_msec = 0,
+    .button = BTN_LEFT,
+    .state = WL_POINTER_BUTTON_STATE_PRESSED,
+  };
+  cursor.process_button(&press);
+  if (cursor.pressed_buttons != 1)
+    return false;
+
+  cursor.begin_move(entity);
+  if (cursor.grab.entity != entity || cursor.grab.resizing)
+    return false;
+
+  cursor.cursor->x = 360;
+  cursor.cursor->y = 290;
+  ura::cursor::process_motion(world, 0, 60, 40, 60, 40);
+  auto target = toplevel.layout().target;
+  if (target.x != 160 || target.y != 140)
+    return false;
+
+  // Release ends the grab and does not leak to the client path (returns
+  // early, so pressed count returns to zero and no iteration continues).
+  wlr_pointer_button_event release = press;
+  release.state = WL_POINTER_BUTTON_STATE_RELEASED;
+  cursor.process_button(&release);
+  if (cursor.pressed_buttons != 0 || cursor.grab.entity != entt::null)
+    return false;
+
+  // Resize path: press again, begin resize, drag right edge.
+  cursor.process_button(&press);
+  cursor.cursor->x = 560; // right edge of the 160..560 window
+  cursor.cursor->y = 290; // 140 + middle 150
+  cursor.begin_resize(entity);
+  if (cursor.grab.entity != entity || !cursor.grab.resizing)
+    return false;
+  cursor.cursor->x = 620;
+  ura::cursor::process_motion(world, 0, 60, 0, 60, 0);
+  target = toplevel.layout().target;
+  if (target.width != 460)
+    return false;
+  cursor.process_button(&release);
+  if (cursor.grab.entity != entt::null)
+    return false;
+
+  // Unmap clears an active grab on the next motion.
+  cursor.process_button(&press);
+  cursor.begin_move(entity);
+  if (cursor.grab.entity != entity)
+    return false;
+  world.get_mut<ura::Visibility>(entity).visible = false;
+  cursor.cursor->x += 10;
+  ura::cursor::process_motion(world, 0, 10, 0, 10, 0);
+  if (cursor.grab.entity != entt::null)
+    return false;
+  cursor.process_button(&release);
+  return cursor.pressed_buttons == 0;
+}
+
+bool test_input_partial_config() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& seat = fx.world->resource<ura::SeatState>();
+
+  auto apply = [&](ura::CompositorCommand command) {
+    (void)command;
+  };
+  (void)apply;
+
+  // The partial-merge policy lives in plugin.cpp's command handlers. Mirror
+  // it here against SeatState directly: handlers only assign present fields.
+  seat.pointer_accel_speed = 0.5;
+  seat.pointer_accel_profile = "flat";
+  seat.pointer_natural_scroll = false;
+
+  ura::InputSetPointer first;
+  first.accel_speed = 0.25;
+  if (first.accel_speed)
+    seat.pointer_accel_speed = first.accel_speed;
+  if (!first.accel_profile.empty())
+    seat.pointer_accel_profile = first.accel_profile;
+  if (first.natural_scroll)
+    seat.pointer_natural_scroll = first.natural_scroll;
+  bool ok = seat.pointer_accel_speed && *seat.pointer_accel_speed == 0.25
+    && seat.pointer_accel_profile == "flat"
+    && seat.pointer_natural_scroll && !*seat.pointer_natural_scroll;
+
+  ura::InputSetPointer second;
+  second.accel_profile = "adaptive";
+  second.natural_scroll = true;
+  if (second.accel_speed)
+    seat.pointer_accel_speed = second.accel_speed;
+  if (!second.accel_profile.empty())
+    seat.pointer_accel_profile = second.accel_profile;
+  if (second.natural_scroll)
+    seat.pointer_natural_scroll = second.natural_scroll;
+  ok = ok && seat.pointer_accel_speed && *seat.pointer_accel_speed == 0.25
+    && seat.pointer_accel_profile == "adaptive"
+    && seat.pointer_natural_scroll && *seat.pointer_natural_scroll;
+
+  seat.touchpad_tap_to_click = true;
+  seat.touchpad_natural_scroll = true;
+  seat.touchpad_disable_while_typing = false;
+  seat.touchpad_accel_speed = 0.0;
+
+  ura::InputSetTouchpad pad_first;
+  pad_first.natural_scroll = false;
+  if (pad_first.tap_to_click)
+    seat.touchpad_tap_to_click = pad_first.tap_to_click;
+  if (pad_first.natural_scroll)
+    seat.touchpad_natural_scroll = pad_first.natural_scroll;
+  if (pad_first.disable_while_typing)
+    seat.touchpad_disable_while_typing = pad_first.disable_while_typing;
+  if (pad_first.accel_speed)
+    seat.touchpad_accel_speed = pad_first.accel_speed;
+  ok = ok && seat.touchpad_tap_to_click && *seat.touchpad_tap_to_click
+    && seat.touchpad_natural_scroll && !*seat.touchpad_natural_scroll
+    && seat.touchpad_disable_while_typing
+    && !*seat.touchpad_disable_while_typing
+    && seat.touchpad_accel_speed && *seat.touchpad_accel_speed == 0.0;
+
+  ura::InputSetTouchpad pad_second;
+  pad_second.accel_speed = 0.75;
+  if (pad_second.tap_to_click)
+    seat.touchpad_tap_to_click = pad_second.tap_to_click;
+  if (pad_second.natural_scroll)
+    seat.touchpad_natural_scroll = pad_second.natural_scroll;
+  if (pad_second.disable_while_typing)
+    seat.touchpad_disable_while_typing = pad_second.disable_while_typing;
+  if (pad_second.accel_speed)
+    seat.touchpad_accel_speed = pad_second.accel_speed;
+  ok = ok && seat.touchpad_accel_speed && *seat.touchpad_accel_speed == 0.75
+    && seat.touchpad_tap_to_click && *seat.touchpad_tap_to_click;
+  return ok;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 2) {
+    std::cerr << "Expected one test case name\n";
+    return 2;
+  }
+
+  std::string_view name { argv[1] };
+  bool passed = false;
+  if (name == "keyboard-config")
+    passed = test_keyboard_config();
+  else if (name == "keyboard-locked-and-repeat")
+    passed = test_keyboard_locked_and_repeat();
+  else if (name == "cursor-drag-and-theme")
+    passed = test_cursor_drag_and_theme();
+  else if (name == "input-partial-config")
+    passed = test_input_partial_config();
+  else {
+    std::cerr << "Unknown test case: " << name << '\n';
+    return 2;
+  }
+
+  if (!passed) {
+    std::cerr << "Test failed: " << name << '\n';
+    return 1;
+  }
+  return 0;
+}

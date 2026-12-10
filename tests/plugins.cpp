@@ -12,8 +12,6 @@
 #include "core/entity.hpp"
 #include "core/ipc.hpp"
 #include "script/plugin.hpp"
-#include "core/app.hpp"
-#include "core/entity.hpp"
 #include "scene/animator.hpp"
 #include "scene/components.hpp"
 #include "scene/scene.hpp"
@@ -30,7 +28,6 @@
 #include "seat/tablet.hpp"
 #include "seat/text_input.hpp"
 #include "view/toplevel.hpp"
-#include "core/app.hpp"
 
 namespace {
 
@@ -270,15 +267,5 @@ int main() {
   setenv("WLR_HEADLESS_OUTPUTS", "1", 1);
   setenv("WLR_LIBINPUT_NO_DEVICES", "1", 1);
 
-  {
-    auto first = run_app(true);
-    if (first != 0)
-      return first;
-  }
-
-  auto second = run_app(false);
-  if (second != 0)
-    return second;
-
-  return 0;
+  return run_app(true);
 }

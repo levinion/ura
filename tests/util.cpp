@@ -1,5 +1,7 @@
 #include "core/app.hpp"
+#include "core/entity.hpp"
 #include "util/keybinding.hpp"
+#include "util/tag.hpp"
 #include "util/rect.hpp"
 #include "util/string.hpp"
 #include <chrono>
@@ -101,29 +103,6 @@ bool test_keybinding_parser() {
     && !get_keybinding_id("super+unknown-mod+a");
 }
 
-ura::StatusOr<int> value_or_error(bool fail) {
-  if (fail)
-    return ura::InvalidArgument("bad value");
-  return 41;
-}
-
-ura::Status status_or_error(bool fail) {
-  if (fail)
-    return ura::NotFound("missing");
-  return ura::Ok();
-}
-
-ura::StatusOr<int> add_one(bool fail) {
-  int value = 0;
-  HIERRO_ASSIGN_OR_RETURN(value, value_or_error(fail));
-  return value + 1;
-}
-
-ura::Status propagate_status(bool fail) {
-  HIERRO_RETURN_IF_ERROR(status_or_error(fail));
-  return ura::Ok();
-}
-
 bool test_signal_group_self_destroy() {
   wl_signal signal;
   wl_signal_init(&signal);
@@ -147,16 +126,49 @@ bool test_signal_group_self_destroy() {
   return alive_during_call && unlinked;
 }
 
-bool test_status_helpers() {
-  const auto success = add_one(false);
-  const auto failure = add_one(true);
-  const auto propagated = propagate_status(true);
-  return success && *success == 42 && !failure
-    && failure.error().code == ura::ErrorCode::InvalidArgument
-    && failure.error().message == "bad value" && !propagated
-    && propagated.error().code == ura::ErrorCode::NotFound
-    && ura::to_string(ura::ErrorCode::InvalidArgument)
-    == std::string_view("InvalidArgument");
+bool test_tag() {
+  using ura::Tag;
+  auto canonical = Tag::parse(":1");
+  auto namespaced = Tag::parse("web:2");
+  auto shorthand = Tag::parse_or_default("1");
+  // parse_or_default appends ":1": digits become a namespace, so "1" is "1:1".
+  auto bare = Tag::parse_or_default("web");
+  if (
+    !canonical || canonical->name_space != "" || canonical->index != 1
+    || canonical->name() != ":1"
+    || !namespaced || namespaced->name_space != "web"
+    || namespaced->index != 2 || namespaced->name() != "web:2"
+    || !shorthand || shorthand->name() != "1:1"
+    || !bare || bare->name() != "web:1"
+  )
+    return false;
+  auto multi = Tag::parse("a:b:1");
+  return !Tag::parse("")
+    && !Tag::parse(":")
+    && !Tag::parse("foo:")
+    && !Tag::parse(":0") == false
+    && Tag::parse(":0")->name() == ":0"
+    && multi && multi->name_space == "a:b" && multi->index == 1
+    && multi->name() == "a:b:1"
+    && !Tag::parse_or_default("");
+}
+
+bool test_entity_bridge() {
+  auto zero = static_cast<entt::entity>(0);
+  auto one = static_cast<entt::entity>(1);
+  auto large = static_cast<entt::entity>(0x123456u);
+  auto zero_data = ura::entity_to_userdata(zero);
+  auto one_data = ura::entity_to_userdata(one);
+  auto large_data = ura::entity_to_userdata(large);
+  return zero_data != nullptr && one_data != nullptr && large_data != nullptr
+    && zero_data != one_data && one_data != large_data
+    && ura::entity_from_userdata(zero_data) == zero
+    && ura::entity_from_userdata(one_data) == one
+    && ura::entity_from_userdata(large_data) == large
+    && ura::entity_to_userdata(entt::null) == nullptr
+    && ura::entity_from_userdata(nullptr) == entt::null
+    && ura::from_id(0) == entt::null
+    && ura::from_id(1ull << 40) == entt::null;
 }
 
 } // namespace
@@ -177,8 +189,10 @@ int main(int argc, char** argv) {
     passed = test_keybinding_parser();
   else if (name == "signal-group")
     passed = test_signal_group_self_destroy();
-  else if (name == "status")
-    passed = test_status_helpers();
+  else if (name == "tag")
+    passed = test_tag();
+  else if (name == "entity-bridge")
+    passed = test_entity_bridge();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;

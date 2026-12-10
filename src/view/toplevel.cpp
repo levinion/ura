@@ -605,7 +605,7 @@ void Toplevel::set_geometry_from(
   const Rect<int>& to,
   const AnimationOptions& options
 ) {
-  if (!this->handle->base->initialized)
+  if (!this->handle || !this->handle->base)
     return;
   if (to.width <= 0 || to.height <= 0)
     return;
@@ -617,9 +617,12 @@ void Toplevel::set_geometry_from(
   target.width = static_cast<double>(to.width);
   target.height = static_cast<double>(to.height);
   scene->set_layout_target(this->entity, target);
-  wlr_xdg_toplevel_set_size(this->handle, to.width, to.height);
+  if (this->handle->base->initialized)
+    wlr_xdg_toplevel_set_size(this->handle, to.width, to.height);
 
-  if (auto* animations = &this->world->resource<Animator>()) {
+  if (
+    auto* animations = this->world->try_resource<Animator>(); animations
+  ) {
     animations->settle(this->entity);
     animations->animate_from(
       this->entity,
@@ -651,7 +654,7 @@ bool Toplevel::resize(int width, int height) {
 }
 
 bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
-  if (!this->handle->base->initialized)
+  if (!this->handle || !this->handle->base)
     return false;
 
   if (width <= 0 || height <= 0)
@@ -697,7 +700,8 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
       transition->phase = WindowTransitionPhase::Idle;
       transition->generation++;
     }
-    wlr_xdg_toplevel_set_size(this->handle, width, height);
+    if (this->handle->base->initialized)
+      wlr_xdg_toplevel_set_size(this->handle, width, height);
     scene->sync_scene_node(this->entity);
 
     emit_compositor_event(*this->world, "window.resize", [this] {
@@ -1135,7 +1139,9 @@ void Toplevel::start_window_animation(bool timed_out) {
   transition->phase = WindowTransitionPhase::Animating;
   this->cancel_transition_timer();
 
-  if (auto* animations = &this->world->resource<Animator>()) {
+  if (
+    auto* animations = this->world->try_resource<Animator>(); animations
+  ) {
     animations->animate_from(
       this->entity,
       transition->from,
@@ -1295,8 +1301,13 @@ bool Toplevel::is_maximized() {
 }
 
 bool Toplevel::mapped() {
-  if (!this->handle->base->initialized)
-    return false;
+  // An inert (never initialized or destroyed) handle has no client surface;
+  // fall back to scene visibility so layout-only state stays testable.
+  if (
+    !this->handle || !this->handle->base || !this->handle->base->surface
+    || !this->handle->base->initialized
+  )
+    return this->visibility().visible;
   return this->handle->base->surface->mapped && this->visibility().visible;
 }
 

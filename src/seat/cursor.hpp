@@ -59,7 +59,7 @@ struct CursorState {
   void begin_resize(entt::entity entity);
 
 
-private:
+public:
   void process_motion(
     uint32_t time_msec,
     double dx,
@@ -71,6 +71,14 @@ private:
 
 namespace cursor {
   void attach_device(hierro::World& world, wlr_input_device* device);
+  void process_motion(
+    hierro::World& world,
+    uint32_t time_msec,
+    double dx,
+    double dy,
+    double dx_unaccel,
+    double dy_unaccel
+  );
   void set_xcursor(hierro::World& world, std::string name);
   void set_visible(hierro::World& world, bool flag, bool from_idle = false);
   void begin_move(hierro::World& world, entt::entity entity);
