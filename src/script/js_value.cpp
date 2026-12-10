@@ -65,19 +65,37 @@ std::string js_string(JSContext* ctx, JSValueConst value) {
   return result;
 }
 
+std::string value_text(JSContext* ctx, JSValueConst value) {
+  auto owned = JsValue(ctx, JS_DupValue(ctx, value));
+  if (JS_IsError(owned.get())) {
+    std::string message;
+    auto message_value =
+      JsValue(ctx, JS_GetPropertyStr(ctx, owned.get(), "message"));
+    if (!JS_IsException(message_value.get()))
+      message = js_string(ctx, message_value.get());
+
+    auto stack_value =
+      JsValue(ctx, JS_GetPropertyStr(ctx, owned.get(), "stack"));
+    if (!JS_IsException(stack_value.get())) {
+      auto stack = js_string(ctx, stack_value.get());
+      if (!stack.empty()) {
+        // QuickJS may already include the message in `stack`; keep whatever
+        // carries the most information so the failing line stays visible.
+        if (message.empty() || stack.find(message) != std::string::npos)
+          return stack;
+        return message + "\n" + stack;
+      }
+    }
+    if (!message.empty())
+      return message;
+  }
+  auto text = js_string(ctx, owned.get());
+  return text.empty() ? "JavaScript exception" : text;
+}
+
 std::string exception_text(JSContext* ctx) {
   auto exception = JsValue(ctx, JS_GetException(ctx));
-  if (JS_IsError(exception.get())) {
-    auto message =
-      JsValue(ctx, JS_GetPropertyStr(ctx, exception.get(), "message"));
-    if (!JS_IsException(message.get())) {
-      auto text = js_string(ctx, message.get());
-      if (!text.empty())
-        return text;
-    }
-  }
-  auto text = js_string(ctx, exception.get());
-  return text.empty() ? "JavaScript exception" : text;
+  return value_text(ctx, exception.get());
 }
 
 hierro::Status js_status(JSContext* ctx, std::string_view context) {

@@ -31,6 +31,9 @@ private:
 };
 
 std::string js_string(JSContext* ctx, JSValueConst value);
+// Human readable text for an arbitrary value: the message and stack for Error
+// objects, the string conversion otherwise.
+std::string value_text(JSContext* ctx, JSValueConst value);
 std::string exception_text(JSContext* ctx);
 hierro::Status js_status(JSContext* ctx, std::string_view context = {});
 glz::generic generic_from_js(JSContext* ctx, JSValueConst value);

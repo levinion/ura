@@ -280,6 +280,19 @@ struct ScriptEngine::Impl {
       return false;
     }
     this->drain_jobs();
+    // Module evaluation is asynchronous: JS_EvalFunction() returns the module
+    // promise and a top-level throw rejects it. Without checking the promise
+    // the error would be silently dropped (init.js would "load" fine).
+    if (
+      JS_IsPromise(result.get())
+      && JS_PromiseState(this->ctx, result.get()) == JS_PROMISE_REJECTED
+    ) {
+      auto reason =
+        JsValue(this->ctx, JS_PromiseResult(this->ctx, result.get()));
+      this->append_error(value_text(this->ctx, reason.get()));
+      (void)JS_PromiseMarkAsHandled(this->ctx, result.get());
+      return false;
+    }
     auto namespace_value =
       JsValue(this->ctx, JS_GetModuleNamespace(this->ctx, module));
     if (namespace_value.is_exception()) {
@@ -1242,6 +1255,11 @@ struct ScriptEngine::Impl {
     return js_string(this->ctx, result.get());
   }
 
+  std::string last_error_text() {
+    std::scoped_lock lock(this->state_mutex);
+    return this->last_error;
+  }
+
   void create_extension(const std::string& path, hierro::Status& status) {
     if (!this->ctx) {
       status = hierro::NotInitialized("script worker is not initialized");
@@ -1249,7 +1267,12 @@ struct ScriptEngine::Impl {
     }
     JsValue module;
     if (!this->eval_module_file(path, module)) {
-      status = hierro::Internal("failed to load extension: " + path);
+      std::string message = "failed to load extension: " + path;
+      // Keep the module error (message + stack): a broken init.js should say
+      // what failed and where.
+      if (auto detail = this->last_error_text(); !detail.empty())
+        message += ": " + detail;
+      status = hierro::Internal(std::move(message));
       return;
     }
     auto default_export =

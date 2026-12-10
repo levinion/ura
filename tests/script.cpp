@@ -687,6 +687,28 @@ bool test_reload_from_disk() {
   return info.active_extensions == 1 && updated == "two";
 }
 
+bool test_module_errors() {
+  ScriptEngine engine;
+
+  // Module evaluation errors (a top-level throw rejects the module promise)
+  // must be reported, not silently turned into an empty success.
+  auto error = evaluate(
+    engine,
+    "import ura from 'ura';\nthrow new Error('boom');\n"
+  );
+  if (error.find("boom") == std::string::npos)
+    return false;
+
+  auto path = std::filesystem::temp_directory_path()
+    / ("ura-script-module-throw-" + std::to_string(getpid()) + ".js");
+  write_text(path, "throw new Error('ext-boom');\n");
+  auto status = engine.load_extension_file(path.string());
+  std::filesystem::remove(path);
+  if (status)
+    return false;
+  return status.error().message.find("ext-boom") != std::string::npos;
+}
+
 bool test_builtin_animations() {
   ScriptEngine engine;
   auto snapshot = std::make_shared<WorldSnapshot>();
@@ -988,6 +1010,8 @@ int main(int argc, char** argv) {
     passed = test_extension_lifecycle();
   else if (name == "modules")
     passed = test_module_loading();
+  else if (name == "module-errors")
+    passed = test_module_errors();
   else if (name == "easing-validation")
     passed = test_easing_validation();
   else if (name == "eval-isolation")
