@@ -172,10 +172,12 @@ OutputRenderState::OutputRenderState(OutputRenderState&& other) noexcept :
   damage_ring(std::move(other.damage_ring)),
   retained_buffers(other.retained_buffers),
   render_timeline(other.render_timeline),
-  render_point(other.render_point) {
+  render_point(other.render_point),
+  timeline_supported(other.timeline_supported) {
   other.retained_buffers = { nullptr, nullptr };
   other.render_timeline = nullptr;
   other.render_point = 0;
+  other.timeline_supported = std::nullopt;
 }
 
 OutputRenderState&
@@ -186,9 +188,11 @@ OutputRenderState::operator=(OutputRenderState&& other) noexcept {
     this->retained_buffers = other.retained_buffers;
     this->render_timeline = other.render_timeline;
     this->render_point = other.render_point;
+    this->timeline_supported = other.timeline_supported;
     other.retained_buffers = { nullptr, nullptr };
     other.render_timeline = nullptr;
     other.render_point = 0;
+    other.timeline_supported = std::nullopt;
   }
   return *this;
 }
@@ -206,6 +210,7 @@ void OutputRenderState::cleanup() {
     }
   }
   this->render_point = 0;
+  this->timeline_supported = std::nullopt;
 }
 
 namespace output {
@@ -399,6 +404,10 @@ namespace output {
     auto* out = output_component(world, entity);
     if (!out)
       return;
+    if (auto* render = world.try_get_mut<OutputRenderState>(entity))
+      render->timeline_supported = std::nullopt;
+    if (auto* compositor = world.try_get_mut<OutputCompositorState>(entity))
+      compositor->surfaces_dirty = true;
     auto geometry = logical_geometry(world, entity);
     bool enabled_geometry = geometry.width > 0 && geometry.height > 0;
     bool scale_changed = out->last_notified_scale != scale(world, entity)
@@ -615,6 +624,7 @@ namespace output {
       plan.render_timeline = render->render_timeline;
       plan.render_point = ++render->render_point;
     }
+    plan.timeline_supported = &render->timeline_supported;
 
     if (plan.logical_box.width <= 0 || plan.logical_box.height <= 0) {
       reset_output_compositor(world, entity);
@@ -1017,14 +1027,14 @@ namespace {
     // frame cycle) as well as from capture clients. Forcing a full redraw
     // here would make every scheduled frame full-screen; captures that
     // actually hold an attach lock already force one via the planner's
-    // attach_render_locks check. request_output_frame() is still needed
-    // synchronously: it marks the scene dirty before the backend frame
-    // event can be dispatched, and capture clients take their attach
-    // lock only after this signal is emitted, so deferring the extract
-    // to handle_output_frame() can miss the capture's first frame
-    // entirely (screencopy clients then wait forever).
+    // attach_render_locks check. Scheduling the output frame is enough:
+    // handle_output_frame() sets needs_render/damage_dirty (and, under an
+    // attach lock, scene_dirty + force_full_redraw itself), so calling
+    // request_output_frame() here would only force a redundant
+    // extract_render_scene() pass on every frame. (The skip-present path
+    // in output::commit() clears wlroots' needs_frame flag so capture
+    // requests are never suppressed by an earlier skip.)
     wlr_output_schedule_frame(out->handle);
-    request_output_frame(world, entity);
   }
 
   void handle_output_destroy(hierro::World& world, entt::entity entity) {

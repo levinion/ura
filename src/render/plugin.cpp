@@ -109,16 +109,20 @@ hierro::Status FramePlugin::build(hierro::App& app) {
     .add_system<FrameExtract>([](hierro::World& w) -> hierro::Status {
       auto view = w.view<Output, OutputCompositorState>();
       bool needs_extract = false;
+      std::vector<entt::entity> extracted;
       for (auto entity : view) {
         auto& state = view.get<OutputCompositorState>(entity);
         if (state.needs_render && state.scene_dirty) {
           needs_extract = true;
+          extracted.push_back(entity);
           state.scene_dirty = false;
         }
       }
       if (needs_extract) {
         auto& scene = w.ensure_resource<RenderScene>();
         extract_render_scene(w, scene);
+        for (auto entity : extracted)
+          view.get<OutputCompositorState>(entity).surfaces_dirty = true;
       }
       return hierro::Ok();
     })
@@ -281,6 +285,24 @@ void finish_frame_plan(
   if (!out || !out->handle)
     return;
 
+  // Cursor-only frames reuse the last full pass's primary-output
+  // assignments: the scene, output box, and scale are all unchanged
+  // since then, so enter/leave and scale notifications are already
+  // correct and only the per-surface flags need restoring.
+  if (
+    !state.surfaces_dirty && state.initialized
+    && state.logical_box.x == plan.logical_box.x
+    && state.logical_box.y == plan.logical_box.y
+    && state.logical_box.width == plan.logical_box.width
+    && state.logical_box.height == plan.logical_box.height
+    && state.scale == output.scale
+  ) {
+    for (auto& surface : plan.surfaces)
+      surface.primary_output =
+        surface.surface && state.primary_surfaces.contains(surface.surface);
+    return;
+  }
+
   struct Candidate {
     entt::entity output;
     wlr_box box;
@@ -357,6 +379,11 @@ void finish_frame_plan(
     }
   }
   state.entered_surfaces = std::move(entered_surfaces);
+  state.primary_surfaces.clear();
+  for (auto& surface : plan.surfaces)
+    if (surface.primary_output && surface.surface)
+      state.primary_surfaces.insert(surface.surface);
+  state.surfaces_dirty = false;
   (void)output;
 }
 
@@ -429,6 +456,8 @@ void reset_output_compositor(hierro::World& world, entt::entity entity) {
   state->notified_scales.clear();
   state->previous_surfaces.clear();
   state->previous_rects.clear();
+  state->surfaces_dirty = true;
+  state->primary_surfaces.clear();
   state->orphan_damage.clear();
   state->scratch_surfaces.clear();
   state->scratch_rects.clear();
@@ -447,6 +476,7 @@ void forget_surface(hierro::World& world, wlr_surface* surface) {
     (void)entity;
     state.entered_surfaces.erase(surface);
     state.notified_scales.erase(surface);
+    state.primary_surfaces.erase(surface);
     for (auto& previous : state.previous_surfaces) {
       if (previous.surface == surface)
         state.orphan_damage.push_back(previous.dst_box);

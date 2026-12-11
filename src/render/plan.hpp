@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <unordered_map>
@@ -145,6 +146,9 @@ struct FramePlan {
   // Renderer-owned slots used to keep the previous two swapchain buffers
   // alive. May be NULL in tests or non-output clients.
   std::array<wlr_buffer*, 2>* retained_buffers = nullptr;
+  // Cached per-output wait-timeline support probe (see OutputRenderState).
+  // May be NULL in tests or non-output clients.
+  std::optional<bool>* timeline_supported = nullptr;
   // Set only for scene trees that have no additional compositor drawing
   // (borders, future scene rects, ...) outside the surface list.
   bool allow_direct_scanout = false;
@@ -189,6 +193,10 @@ struct OutputCompositorState {
   bool force_full_redraw = true;
 
   bool initialized = false;
+  // False only between a full finish_frame_plan() pass and the next
+  // scene extraction/reconfiguration; gates the primary-output fast path.
+  bool surfaces_dirty = true;
+  std::unordered_set<wlr_surface*> primary_surfaces;
   wlr_box logical_box {};
   float scale = 1.f;
   enum wl_output_transform transform = WL_OUTPUT_TRANSFORM_NORMAL;

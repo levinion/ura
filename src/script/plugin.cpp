@@ -797,8 +797,20 @@ void emit_compositor_event(
     return;
   }
   if (state->engine->has_event_subscribers(event_name)) {
-    state->engine->update_snapshot(build_snapshot(world));
-    state->snapshot_dirty = false;
+    // Pure input events cannot change snapshot state, so they may reuse
+    // the snapshot as-is when nothing marked it dirty (cursor motion at
+    // report rate would otherwise rebuild it every event). Every other
+    // event may imply a state change (window.move/resize/activate, tag
+    // changes, output changes, ...), so it always rebuilds first.
+    const bool pure_input = event_name == "seat.key"
+      || event_name == "seat.mouse_button"
+      || event_name == "seat.mouse_axis"
+      || event_name.starts_with("seat.swipe_")
+      || event_name.starts_with("idle.");
+    if (state->snapshot_dirty || !pure_input) {
+      state->engine->update_snapshot(build_snapshot(world));
+      state->snapshot_dirty = false;
+    }
     state->engine->emit_event(std::string(event_name), std::move(data));
     return;
   }

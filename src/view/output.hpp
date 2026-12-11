@@ -66,6 +66,9 @@ public:
   std::array<wlr_buffer*, 2> retained_buffers { nullptr, nullptr };
   wlr_drm_syncobj_timeline* render_timeline = nullptr;
   uint64_t render_point = 0;
+  // Cached wlr_output_test_state() probe for wait-timeline support;
+  // reset whenever the output mode/geometry is reconfigured.
+  std::optional<bool> timeline_supported;
 };
 
 struct SavedOutputConfigs {

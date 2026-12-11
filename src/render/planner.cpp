@@ -251,7 +251,7 @@ FramePlan build_frame_plan(
       auto order = current_it->second;
       if (
         !same_box(previous.dst_box, surface->dst_box)
-        || state.transform != surface->transform
+        || previous.transform != surface->transform
         || previous.opacity != surface->opacity || previous.order != order
         || previous.rotation != surface->rotation
         || previous.rotation_center_x != surface->rotation_center_x

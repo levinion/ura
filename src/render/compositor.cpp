@@ -416,16 +416,22 @@ namespace {
     bool should_use_timeline() {
       if (!plan.render_timeline || plan.render_point == 0)
         return false;
+      if (plan.timeline_supported && plan.timeline_supported->has_value())
+        return **plan.timeline_supported;
 
       OutputStateGuard test;
-      if (!wlr_output_state_copy(&test.state, &this->state))
-        return false;
-      wlr_output_state_set_wait_timeline(
-        &test.state,
-        plan.render_timeline,
-        plan.render_point
-      );
-      return wlr_output_test_state(this->output, &test.state);
+      bool supported = false;
+      if (wlr_output_state_copy(&test.state, &this->state)) {
+        wlr_output_state_set_wait_timeline(
+          &test.state,
+          plan.render_timeline,
+          plan.render_point
+        );
+        supported = wlr_output_test_state(this->output, &test.state);
+      }
+      if (plan.timeline_supported)
+        *plan.timeline_supported = supported;
+      return supported;
     }
 
     void draw_logo() {
@@ -626,6 +632,8 @@ namespace {
       this->buffer_locked = false;
 
       bool ok = wlr_output_commit_state(this->output, &this->state);
+      if (!ok && use_timeline && plan.timeline_supported)
+        *plan.timeline_supported = false;
       if (ok && plan.retained_buffers) {
         // Keep the last two presented buffers locked. With lazy swapchain
         // allocation this forces a three-buffer rotation, giving drivers that

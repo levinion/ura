@@ -426,6 +426,35 @@ bool test_unlocked_background_and_plan_flag() {
   return !plan.locked && plan.background_color == default_background;
 }
 
+// Regression: the per-surface damage check compared the OUTPUT transform
+// against the surface transform, forcing damage (and a full repaint) on
+// every surface every frame on rotated outputs. A steady surface on a
+// 90-degree output must produce zero damage on the second frame.
+bool test_rotated_output_steady_surface() {
+  auto output = fake_output(0x1C000);
+  ura::OutputCompositorState state;
+  ura::OutputFrameState output_state {
+    .output = output,
+    .enabled = true,
+    .name = "OUT-1",
+    .logical_box = { 0, 0, 100, 100 },
+    .transform = WL_OUTPUT_TRANSFORM_90,
+  };
+
+  ura::FrameScene world;
+  world.surfaces.push_back(surface_at(0x1C100, 10, 10, 40, 40, 1));
+  world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
+
+  auto first = ura::build_frame_plan(output_state, state, world);
+  if (!first.full_redraw || first.surfaces.size() != 1)
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  auto second = ura::build_frame_plan(output_state, state, world);
+  return !second.full_redraw && second.damage.empty()
+    && second.surfaces.size() == 1;
+}
+
 int main() {
   if (!test_damage_and_commit_state()) {
     std::cerr << "damage and commit state test failed\n";
@@ -465,6 +494,10 @@ int main() {
   }
   if (!test_unlocked_background_and_plan_flag()) {
     std::cerr << "unlocked background test failed\n";
+    return 1;
+  }
+  if (!test_rotated_output_steady_surface()) {
+    std::cerr << "rotated output steady surface test failed\n";
     return 1;
   }
   return 0;
