@@ -159,6 +159,18 @@ function(ura_apply_common_options target)
   target_link_libraries(${target} PRIVATE ${URA_LINK_LIBRARIES})
 endfunction()
 
+# #embed dependencies: Ninja does not track embedded files by itself, and a
+# stale object would silently ship an old runtime.js / ura.d.ts / init.js.
+set_source_files_properties(
+  ${PROJECT_SOURCE_DIR}/src/script/engine.cpp
+  ${PROJECT_SOURCE_DIR}/src/script/engine_modules.cpp
+  ${PROJECT_SOURCE_DIR}/src/cli/cli.cpp
+  ${PROJECT_SOURCE_DIR}/tests/script_engine.cpp
+  ${PROJECT_SOURCE_DIR}/tests/script_plugins.cpp
+  PROPERTIES OBJECT_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/script/runtime.js;${PROJECT_SOURCE_DIR}/src/script/ura.d.ts;${PROJECT_SOURCE_DIR}/assets/init.js"
+)
+
 set(URA_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/bridge/shaders)
 set(URA_SHADER_SPV ${URA_SHADER_DIR}/ura_quad.spv)
 set(URA_SHADER_BINDLESS_SPV ${URA_SHADER_DIR}/ura_quad.bindless.spv)
