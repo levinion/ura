@@ -8,6 +8,7 @@ const timers = new Map();
 const transitions = [];
 const childScopes = new Map();
 const scopedDisposables = new Map();
+const disposeCallbacks = new Map();
 const previousTags = new Map();
 const lastIndexes = new Map();
 let nextListener = 1;
@@ -291,16 +292,31 @@ class WindowHandle {
       animation_extras(value)
     );
   }
+  get rect() {
+    return { x: this.x, y: this.y, width: this.width, height: this.height };
+  }
   setGeometry(x, y, width, height, options) {
-    const rect = {
-      x: Number(x),
-      y: Number(y),
-      width: Number(width),
-      height: Number(height),
-    };
-    const opts = options === undefined
+    let rect;
+    let optsArg = options;
+    if (x && typeof x === "object") {
+      rect = {
+        x: Number(x.x),
+        y: Number(x.y),
+        width: Number(x.width),
+        height: Number(x.height),
+      };
+      optsArg = y;
+    } else {
+      rect = {
+        x: Number(x),
+        y: Number(y),
+        width: Number(width),
+        height: Number(height),
+      };
+    }
+    const opts = optsArg === undefined
       ? resolve_transition({ window: this, to: rect, kind: "geometry" })
-      : options;
+      : optsArg;
     const value = opts ?? {};
     raw.windowSetGeometry(
       this.id,
@@ -410,6 +426,14 @@ class OutputHandle {
   }
   get usable_height() {
     return this._data.usable_height;
+  }
+  get usable() {
+    return {
+      x: this.usable_x,
+      y: this.usable_y,
+      width: this.usable_width,
+      height: this.usable_height,
+    };
   }
   get scale() {
     return this._data.scale;
@@ -741,7 +765,7 @@ function deliverEvent(name, data) {
     if (entry.event !== name && entry.event !== "*") continue;
     if (entry.once) removeListener(id);
     try {
-      entry.handler(data);
+      entry.handler(data, name);
     } catch (error) {
       raw.log(`event handler failed: ${error && error.stack ? error.stack : error}`);
     }
@@ -943,6 +967,24 @@ function addScopedDisposable(scope, disposable) {
   entries.add(disposable);
 }
 
+function addDisposeCallback(scope, fn) {
+  if (typeof fn !== "function")
+    throw new TypeError("onDispose requires a function");
+  const entry = { fn };
+  let entries = disposeCallbacks.get(scope);
+  if (!entries) {
+    entries = [];
+    disposeCallbacks.set(scope, entries);
+  }
+  entries.push(entry);
+  return {
+    dispose() {
+      const index = entries.indexOf(entry);
+      if (index >= 0) entries.splice(index, 1);
+    },
+  };
+}
+
 function disposeScope(scopeId) {
   const scope = String(scopeId);
   for (const child of [...(childScopes.get(scope) ?? [])]) {
@@ -957,6 +999,15 @@ function disposeScope(scopeId) {
     }
   }
   scopedDisposables.delete(scope);
+  const callbacks = disposeCallbacks.get(scope) ?? [];
+  disposeCallbacks.delete(scope);
+  for (const entry of [...callbacks]) {
+    try {
+      entry.fn();
+    } catch (error) {
+      raw.log(`dispose failed: ${error && error.stack ? error.stack : error}`);
+    }
+  }
   for (const [id, entry] of [...listeners]) {
     if (entry.scope === scope) removeListener(id);
   }
@@ -1026,12 +1077,21 @@ function createExtensionApi(scopeId) {
     runCommand: ura.runCommand,
     log: ura.log,
     on(event, handler, options) {
-      return addListener(
-        scope,
-        event,
-        handler,
-        !!(options && options.once)
-      );
+      const once = !!(options && options.once);
+      if (Array.isArray(event)) {
+        const disposables = event.map((name) =>
+          addListener(scope, name, handler, once)
+        );
+        return {
+          dispose() {
+            for (const disposable of disposables) disposable.dispose();
+          },
+        };
+      }
+      return addListener(scope, event, handler, once);
+    },
+    onDispose(fn) {
+      return addDisposeCallback(scope, fn);
     },
     registerCommand(name, spec) {
       return registerCommand(scope, name, spec);

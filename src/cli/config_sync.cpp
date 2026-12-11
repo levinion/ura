@@ -40,9 +40,40 @@ void write_jsconfig(const std::filesystem::path& path) {
         continue;
       if (!std::filesystem::is_directory(plugin.target_dir, ec))
         continue;
-      auto declaration = plugin.target_dir / "index.d.ts";
-      if (!std::filesystem::is_regular_file(declaration, ec))
-        declaration = plugin.target_dir / read_package_entry(plugin.target_dir);
+      std::filesystem::path declaration;
+      // Honor package.json "types" first (e.g. dist/index.d.ts for compiled
+      // TypeScript plugins), then a root index.d.ts, then the JS entry so
+      // plain-JS plugins still get inference through jsconfig.
+      std::string package_json;
+      if (read_file((plugin.target_dir / "package.json").string(), package_json)) {
+        Json manifest;
+        if (!glz::read_json(manifest, package_json) && manifest.is_object()) {
+          if (auto* manifest_object = manifest.get_if<Json::object_t>()) {
+            auto it = manifest_object->find("types");
+            if (it != manifest_object->end() && it->second.is_string()) {
+              auto candidate = std::filesystem::weakly_canonical(
+                plugin.target_dir / it->second.get<std::string>(), ec
+              );
+              auto base =
+                std::filesystem::weakly_canonical(plugin.target_dir, ec);
+              bool inside = candidate == base
+                || (candidate.string().size() > base.string().size()
+                    && candidate.string().starts_with(base.string() + "/"));
+              if (inside && std::filesystem::is_regular_file(candidate, ec))
+                declaration = candidate;
+              ec.clear();
+            }
+          }
+        }
+      }
+      if (declaration.empty()) {
+        declaration = plugin.target_dir / "index.d.ts";
+        if (!std::filesystem::is_regular_file(declaration, ec)) {
+          ec.clear();
+          declaration =
+            plugin.target_dir / read_package_entry(plugin.target_dir);
+        }
+      }
       auto absolute = std::filesystem::absolute(declaration, ec);
       if (ec) {
         ec.clear();

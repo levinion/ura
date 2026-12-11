@@ -65,6 +65,7 @@ declare module "ura" {
     focus(): void;
     move(x: number, y: number, options?: AnimationOptions): void;
     resize(width: number, height: number, options?: AnimationOptions): void;
+    readonly rect: Rect;
     setGeometry(
       x: number,
       y: number,
@@ -72,6 +73,7 @@ declare module "ura" {
       height: number,
       options?: AnimationOptions
     ): void;
+    setGeometry(rect: Rect, options?: AnimationOptions): void;
     setOpacity(value: number, options?: AnimationOptions): void;
     setZIndex(z: number): void;
     setTags(tags: string[]): void;
@@ -103,6 +105,7 @@ declare module "ura" {
   }
 
   export interface OutputHandle extends Readonly<OutputData> {
+    readonly usable: Rect;
     select(tags: string[]): void;
     toggleTag(tag: string): void;
     selectPrevious(): void;
@@ -205,6 +208,8 @@ declare module "ura" {
     "window.app_id": { id: number };
     "window.icon": { id: number };
     "window.tags": { id: number; from: string[]; to: string[] };
+    "window.floating": { id: number; floating: boolean };
+    "window.fullscreen": { id: number; fullscreen: boolean };
     "window.request_fullscreen": {
       id: number;
       requested_fullscreen?: boolean;
@@ -268,14 +273,25 @@ declare module "ura" {
   export interface ExtensionAPI extends UraApi {
     on<K extends keyof UraEventMap>(
       event: K,
-      handler: (data: UraEventMap[K]) => void,
+      handler: (data: UraEventMap[K], event: K) => void,
       options?: ListenerOptions
     ): Disposable;
     on(
       event: string,
-      handler: (data: unknown) => void,
+      handler: (data: unknown, event: string) => void,
       options?: ListenerOptions
     ): Disposable;
+    on<K extends keyof UraEventMap>(
+      events: readonly K[],
+      handler: (data: UraEventMap[K], event: K) => void,
+      options?: ListenerOptions
+    ): Disposable;
+    on(
+      events: readonly string[],
+      handler: (data: unknown, event: string) => void,
+      options?: ListenerOptions
+    ): Disposable;
+    onDispose(fn: () => void): Disposable;
     registerCommand(name: string, spec: CommandSpec): Disposable;
     registerKeybind(
       combo: string | string[],

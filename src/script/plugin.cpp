@@ -187,6 +187,7 @@ namespace {
     auto* toplevel = toplevel::from_id(world, id);
     if (!toplevel)
       return;
+    const bool was_floating = state->floating_windows.contains(id);
     for (const auto& rule : state->rules) {
       if (!rule.app_id.empty() && rule.app_id != toplevel->app_id())
         continue;
@@ -220,6 +221,15 @@ namespace {
         toplevel->set_opacity(static_cast<float>(*rule.opacity));
       if (rule.border_color && !rule.border_color->empty())
         toplevel->set_border_color(*rule.border_color);
+    }
+    const bool is_floating = state->floating_windows.contains(id);
+    if (is_floating != was_floating) {
+      mark_script_snapshot_dirty(world);
+      emit_compositor_event(
+        world,
+        "window.floating",
+        glz::generic { { "id", id }, { "floating", is_floating } }
+      );
     }
   }
 
@@ -330,10 +340,22 @@ namespace {
         toplevel->set_fullscreen(fullscreen->fullscreen);
     } else if (auto* floating = std::get_if<WindowSetFloating>(&command)) {
       if (auto* state = world.try_resource<ScriptState>()) {
+        const bool was_floating =
+          state->floating_windows.contains(floating->id);
         if (floating->floating)
           state->floating_windows.insert(floating->id);
         else
           state->floating_windows.erase(floating->id);
+        if (was_floating != floating->floating) {
+          mark_script_snapshot_dirty(world);
+          emit_compositor_event(
+            world,
+            "window.floating",
+            glz::generic {
+              { "id", floating->id }, { "floating", floating->floating }
+            }
+          );
+        }
       }
     } else if (auto* output_tags = std::get_if<OutputSelectTags>(&command)) {
       std::vector<Tag> parsed;

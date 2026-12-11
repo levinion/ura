@@ -357,6 +357,16 @@ void Toplevel::commit() {
     || this->handle->current.maximized != this->committed_maximized
   ) {
     mark_script_snapshot_dirty(*this->world);
+    if (this->handle->current.fullscreen != this->committed_fullscreen) {
+      emit_compositor_event(
+        *this->world,
+        "window.fullscreen",
+        glz::generic {
+          { "id", this->id() },
+          { "fullscreen", this->handle->current.fullscreen },
+        }
+      );
+    }
     this->committed_fullscreen = this->handle->current.fullscreen;
     this->committed_maximized = this->handle->current.maximized;
   }
