@@ -134,6 +134,10 @@ namespace {
     dirty.y1 = std::clamp(dirty.y1, 0, height);
     dirty.x2 = std::clamp(dirty.x2, 0, width);
     dirty.y2 = std::clamp(dirty.y2, 0, height);
+    // Normalize the empty case so callers can never derive a wrapping
+    // unsigned extent from x2 < x1 or y2 < y1.
+    if (dirty.x2 <= dirty.x1 || dirty.y2 <= dirty.y1)
+      return pixman_box32_t { 0, 0, 0, 0 };
     return dirty;
   }
 
@@ -500,6 +504,8 @@ void RenderPass::add_rect_rotated(
     this->width,
     this->height
   );
+  if (command.scissors.empty())
+    this->commands.pop_back();
 }
 
 void RenderPass::add_texture(const wlr_render_texture_options* options) {
@@ -638,6 +644,8 @@ void RenderPass::add_texture_rotated(
     this->width,
     this->height
   );
+  if (command.scissors.empty())
+    this->commands.pop_back();
 }
 
 bool RenderPass::signal_render_timeline() {
@@ -678,8 +686,10 @@ bool RenderPass::render_dmabuf() {
     return false;
 
   const auto dirty = dirty_bounds(this->commands, this->width, this->height);
-  const auto dirty_w = static_cast<uint32_t>(dirty.x2 - dirty.x1);
-  const auto dirty_h = static_cast<uint32_t>(dirty.y2 - dirty.y1);
+  const auto dirty_w =
+    static_cast<uint32_t>(std::max(0, dirty.x2 - dirty.x1));
+  const auto dirty_h =
+    static_cast<uint32_t>(std::max(0, dirty.y2 - dirty.y1));
   if (
     this->target->initialized
     && (this->commands.empty() || dirty_w == 0 || dirty_h == 0)
@@ -789,8 +799,10 @@ bool RenderPass::render_shm() {
     return false;
 
   const auto dirty = dirty_bounds(this->commands, this->width, this->height);
-  const auto dirty_w = static_cast<uint32_t>(dirty.x2 - dirty.x1);
-  const auto dirty_h = static_cast<uint32_t>(dirty.y2 - dirty.y1);
+  const auto dirty_w =
+    static_cast<uint32_t>(std::max(0, dirty.x2 - dirty.x1));
+  const auto dirty_h =
+    static_cast<uint32_t>(std::max(0, dirty.y2 - dirty.y1));
   if (
     this->target->initialized
     && (this->commands.empty() || dirty_w == 0 || dirty_h == 0)

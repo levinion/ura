@@ -628,6 +628,14 @@ namespace output {
     const bool ring_dirty =
       ring && pixman_region32_not_empty(&ring->current);
     if (!plan.full_redraw && plan.damage.empty() && !ring_dirty) {
+      // Skipping the present leaves wlroots' needs_frame flag set (it is
+      // only cleared by a real commit), which would suppress every future
+      // needs_frame emission -- including screencopy/ext-image-copy
+      // capture requests, which rely on that signal alone to schedule
+      // their frame. No capture can be waiting here (a held attach lock
+      // forces a full redraw above), so clear the flag to keep the
+      // protocol unstuck.
+      out->handle->needs_frame = false;
       commit_frame_state(*state, *frame_state);
       state->spare_plan = std::move(plan);
       return;
@@ -1009,8 +1017,12 @@ namespace {
     // frame cycle) as well as from capture clients. Forcing a full redraw
     // here would make every scheduled frame full-screen; captures that
     // actually hold an attach lock already force one via the planner's
-    // attach_render_locks check. Just schedule the frame right away
-    // instead of waiting for the deferred OutputFrameRequestedEvent.
+    // attach_render_locks check. request_output_frame() is still needed
+    // synchronously: it marks the scene dirty before the backend frame
+    // event can be dispatched, and capture clients take their attach
+    // lock only after this signal is emitted, so deferring the extract
+    // to handle_output_frame() can miss the capture's first frame
+    // entirely (screencopy clients then wait forever).
     wlr_output_schedule_frame(out->handle);
     request_output_frame(world, entity);
   }
