@@ -326,7 +326,7 @@ export default function (ura) {
 
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `default` | `"tiling" \| "master_stack" \| "monocle" \| "floating"` | `"tiling"` | Layout used before any explicit switch |
+| `default` | layout name (built-in or from `custom`) | `"tiling"` | Layout used before any explicit switch |
 | `order` | layout name array | all four | Cycle order for `layout.next` and `layout.prev` |
 | `scope` | `"tag" \| "output"` | `"tag"` | Track the active layout per output tag or per output |
 | `inner` | `number` | `10` | Gap between columns and stacked windows |
@@ -340,10 +340,15 @@ Strategies:
 
 | Layout | Behavior |
 | --- | --- |
-| `tiling` | Weighted horizontal columns. Every column owns a normalized width fraction; `layout.expand` and `layout.shrink` move a fixed fraction of the screen width between the focused column and its neighbor, so the step stays constant with any window count. |
+| `columns` (alias `tiling`) | Weighted vertical columns. Every column owns a normalized width fraction; `layout.expand` and `layout.shrink` move a fixed fraction of the screen width between the focused column and its neighbor, so the step stays constant with any window count. |
+| `rows` | Horizontal rows with per-window height fractions; expand/shrink adjust the focused row height. |
 | `master_stack` | The first window occupies the left master column, the rest stack vertically on the right. `layout.expand` and `layout.shrink` adjust the master ratio instead of column fractions. |
+| `halves` | One window fills the area; with two or more, the first takes the left half and the rest stack on the right. |
+| `grid` | Balanced 2D grid (`ceil(sqrt(n))` columns); the last row stretches to fill the width. |
+| `spiral` | Dwindle spiral alternating vertical and horizontal half splits. |
 | `monocle` | Every visible tiled window receives the full tiling area. |
-| `floating` | Does not force geometry on existing windows. Unplaced, non-fullscreen windows are centered in the usable area, with a cascade offset when an origin is already taken. |
+| `scrolling` | Niri-style horizontal scrolling strip. Each window occupies `column_width` (default `0.5`) of the usable width, the viewport pans to keep the focused window visible, and expand/shrink adjust the focused column width. |
+| `floating` | Leaves existing windows alone; windows that map while this layout is active are centered in the usable area once, then left free. |
 
 Commands:
 
@@ -361,7 +366,7 @@ Commands:
 | `layout.focus_up` | none | Focus the nearest window above |
 | `layout.focus_down` | none | Focus the nearest window below |
 
-`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Retiling runs on window map, unmap, close, tag changes, output tag changes, usable-geometry changes, output add, and output resume.
+`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Retiling runs on window map, unmap, close, tag changes, floating/fullscreen changes, output tag changes, usable-geometry changes, output add, and output resume. Additional strategies can be registered with `options.custom` without forking the plugin; see [`plugins.md`](plugins.md).
 
 When the active layout actually changes, the plugin emits `layout.change` through `ura.emit()`:
 
@@ -431,7 +436,9 @@ Transition styles:
 | `fade` | Starts at the target geometry with opacity 0 |
 | `none` | No animation |
 
-The plugin cooperates with layouts through `ura.registerTransition()`: layouts call `setGeometry` without animation options, and the first geometry of a new window receives the open transition, later geometry receives the move transition, and `window.pre_unmap` runs the close transition. Layouts never duplicate animation configuration.
+Custom styles can be registered with `options.styles`, or a strategy object can be passed directly as `window_open.style` / `window_close.style`; see [`plugins.md`](plugins.md).
+
+The plugin cooperates with layouts through `ura.registerTransition()`: layouts call `setGeometry` without animation options, and the first geometry of a new window receives the open transition, later geometry receives the move transition, and `window.pre_unmap` runs the close transition. Layouts never duplicate animation configuration. Open animations fire at most once per newly mapped window regardless of whether `ura.use(animations)` runs before or after `ura.use(layouts)`.
 
 The `easings` export contains presets and two constructors:
 

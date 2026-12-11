@@ -582,7 +582,7 @@ globalThis.__ura_eval_result = "ok";
 bool test_layout_change_event() {
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7 }));
-  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
   if (auto status = engine.load_extension_file(plugin); !status)
     return false;
   if (!expect(
@@ -610,10 +610,391 @@ globalThis.__ura_eval_result = "listening";
        "monocle>master_stack@tag:1::1|"
        "master_stack>tiling@tag:1::1";
 }
+bool test_layout_strategies() {
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+
+  auto load_with = [&](ScriptEngine& engine, std::vector<uint64_t> ids) {
+    engine.update_snapshot(layout_snapshot(ids));
+    return engine.load_extension_file(plugin).has_value();
+  };
+  // rows: full-width rows splitting height evenly.
+  {
+    ScriptEngine engine;
+    if (!load_with(engine, { 7, 8, 9, 10 }))
+      return false;
+    (void)drain_commands(engine, 500);
+    (void)run_command(engine, "layout.set", glz::generic { { "name", "rows" } });
+    auto rects = drain_commands(engine, 500);
+    if (!rects)
+      return false;
+    auto r7 = geometry_for(*rects, 7);
+    auto r8 = geometry_for(*rects, 8);
+    auto r9 = geometry_for(*rects, 9);
+    auto r10 = geometry_for(*rects, 10);
+    if (!r7 || !r8 || !r9 || !r10)
+      return false;
+    if (
+      r7->x != 10 || r7->width != 980 || r7->height < 137 || r8->y <= r7->y
+      || r10->y + r10->height > 591
+    )
+      return false;
+  }
+
+  // halves: first window left half, rest stacked on the right.
+  {
+    ScriptEngine engine;
+    if (!load_with(engine, { 7, 8, 9, 10 }))
+      return false;
+    (void)drain_commands(engine, 500);
+    (void)run_command(engine, "layout.set", glz::generic { { "name", "halves" } });
+    auto rects = drain_commands(engine, 500);
+    if (!rects)
+      return false;
+    auto r7 = geometry_for(*rects, 7);
+    auto r8 = geometry_for(*rects, 8);
+    if (!r7 || !r8)
+      return false;
+    if (r7->x != 10 || r7->width != 485 || r7->height != 580)
+      return false;
+    if (r8->x != 505 || r8->width != 485)
+      return false;
+  }
+
+  // grid: 2x2 cells.
+  {
+    ScriptEngine engine;
+    if (!load_with(engine, { 7, 8, 9, 10 }))
+      return false;
+    (void)drain_commands(engine, 500);
+    (void)run_command(engine, "layout.set", glz::generic { { "name", "grid" } });
+    auto rects = drain_commands(engine, 500);
+    if (!rects)
+      return false;
+    auto r7 = geometry_for(*rects, 7);
+    auto r8 = geometry_for(*rects, 8);
+    auto r9 = geometry_for(*rects, 9);
+    auto r10 = geometry_for(*rects, 10);
+    if (!r7 || !r8 || !r9 || !r10)
+      return false;
+    if (
+      r7->x != 10 || r7->y != 10 || r7->width != 485 || r7->height != 285
+      || r8->x != 505 || r8->y != 10 || r9->x != 10 || r9->y != 305
+      || r10->x != 505 || r10->y != 305
+    )
+      return false;
+  }
+
+  // spiral: alternating half splits.
+  {
+    ScriptEngine engine;
+    if (!load_with(engine, { 7, 8, 9, 10 }))
+      return false;
+    (void)drain_commands(engine, 500);
+    (void)run_command(engine, "layout.set", glz::generic { { "name", "spiral" } });
+    auto rects = drain_commands(engine, 500);
+    if (!rects)
+      return false;
+    auto r7 = geometry_for(*rects, 7);
+    auto r8 = geometry_for(*rects, 8);
+    auto r9 = geometry_for(*rects, 9);
+    auto r10 = geometry_for(*rects, 10);
+    if (!r7 || !r8 || !r9 || !r10)
+      return false;
+    if (
+      r7->x != 10 || r7->width != 485 || r7->height != 580
+      || r8->x != 505 || r8->y != 10 || r8->width != 485 || r8->height != 285
+      || r9->x != 505 || r9->y != 305 || r9->width != 238 || r9->height != 285
+      || r10->x != 753 || r10->y != 305 || r10->width != 238
+    )
+      return false;
+  }
+
+  // scrolling: offscreen strip pans to keep the focused window visible.
+  {
+    ScriptEngine engine;
+    if (!load_with(engine, { 7, 8, 9, 10 }))
+      return false;
+    (void)drain_commands(engine, 500);
+    (void)run_command(engine, "layout.set", glz::generic { { "name", "scrolling" } });
+    auto rects = drain_commands(engine, 500);
+    if (!rects)
+      return false;
+    auto r7 = geometry_for(*rects, 7);
+    auto r9 = geometry_for(*rects, 9);
+    if (!r7 || !r9 || r7->x != 10 || r7->width != 490 || r9->x != 1010)
+      return false;
+    {
+      auto focused9 = layout_snapshot({ 7, 8, 9, 10 });
+      focused9->focused_window_id = 9;
+      engine.update_snapshot(focused9);
+    }
+    engine.emit_event("window.focus", glz::generic { { "id", 9 } });
+    if (!engine.wait_until_idle(1000ms))
+      return false;
+    auto panned = drain_commands(engine, 500);
+    if (!panned)
+      return false;
+    auto p9 = geometry_for(*panned, 9);
+    if (!p9 || p9->x != 500 || p9->width != 490)
+      return false;
+    {
+      auto focused7 = layout_snapshot({ 7, 8, 9, 10 });
+      focused7->focused_window_id = 7;
+      engine.update_snapshot(focused7);
+    }
+    engine.emit_event("window.focus", glz::generic { { "id", 7 } });
+    if (!engine.wait_until_idle(1000ms))
+      return false;
+    auto back = drain_commands(engine, 500);
+    if (!back)
+      return false;
+    auto b7 = geometry_for(*back, 7);
+    if (!b7 || b7->x != 10)
+      return false;
+  }
+
+  // Custom strategy from options.custom.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    auto code =
+      "import layouts from \"" + plugin + "\";\n"
+      "import { createExtensionApi } from 'ura';\n"
+      "const api = createExtensionApi('custom-layout');\n"
+      "api.use(layouts, { default: 'diagonal', custom: { diagonal: {"
+      " name: 'diagonal',"
+      " arrange(ctx) {"
+      "  const first = ctx.windows[0];"
+      "  return first ? new Map([[first.id, { x: 99, y: 88, width: 77, height: 66 }]]) : new Map();"
+      " } } } });\n"
+      "globalThis.__ura_eval_result = 'ok';";
+    if (!expect(engine, code, "ok"))
+      return false;
+    auto rects = drain_commands(engine, 500);
+    if (!rects)
+      return false;
+    auto r7 = geometry_for(*rects, 7);
+    if (!r7 || r7->x != 99 || r7->width != 77)
+      return false;
+    if (geometry_for(*rects, 8))
+      return false;
+  }
+
+  // floating/fullscreen events retile the remaining windows.
+  for (int mode = 0; mode < 2; mode++) {
+    ScriptEngine engine;
+    if (!load_with(engine, { 7, 8 }))
+      return false;
+    (void)drain_commands(engine, 500);
+    auto snapshot = layout_snapshot({ 7, 8 });
+    if (mode == 0)
+      snapshot->windows[0].floating = true;
+    else
+      snapshot->windows[0].fullscreen = true;
+    engine.update_snapshot(snapshot);
+    engine.emit_event(
+      mode == 0 ? "window.floating" : "window.fullscreen",
+      mode == 0
+        ? glz::generic { { "id", 7 }, { "floating", true } }
+        : glz::generic { { "id", 7 }, { "fullscreen", true } }
+    );
+    if (!engine.wait_until_idle(1000ms))
+      return false;
+    auto rects = drain_commands(engine, 500);
+    if (!rects)
+      return false;
+    auto r8 = geometry_for(*rects, 8);
+    if (!r8 || r8->width != 980 || geometry_for(*rects, 7))
+      return false;
+  }
+
+  // Geometry dedup: reapplying the same layout emits no new geometry.
+  {
+    ScriptEngine engine;
+    if (!load_with(engine, { 7, 8 }))
+      return false;
+    (void)drain_commands(engine, 500);
+    (void)run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
+    (void)drain_commands(engine, 500);
+    // Simulate the client committing the monocle geometry so the snapshot
+    // rects match what arrange returns on the second set.
+    auto settled = layout_snapshot({ 7, 8 });
+    for (auto& window : settled->windows) {
+      window.x = 10;
+      window.y = 10;
+      window.width = 980;
+      window.height = 580;
+    }
+    engine.update_snapshot(settled);
+    (void)run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
+    auto again = drain_commands(engine, 400);
+    if (again && !again->empty())
+      return false;
+  }
+
+  // Close cleanup: fractions prune closed ids and survivors refill.
+  {
+    ScriptEngine engine;
+    if (!load_with(engine, { 7, 8, 9 }))
+      return false;
+    (void)drain_commands(engine, 500);
+    engine.update_snapshot(layout_snapshot({ 7, 9 }));
+    engine.emit_event("window.close", glz::generic { { "id", 8 } });
+    if (!engine.wait_until_idle(1000ms))
+      return false;
+    auto after_close = drain_commands(engine, 500);
+    if (!after_close || geometry_for(*after_close, 8))
+      return false;
+    auto r7 = geometry_for(*after_close, 7);
+    if (!r7 || r7->width != 485)
+      return false;
+    engine.update_snapshot(layout_snapshot({ 7, 9, 11 }));
+    engine.emit_event("window.map", glz::generic { { "id", 11 } });
+    if (!engine.wait_until_idle(1000ms))
+      return false;
+    auto after_open = drain_commands(engine, 500);
+    if (!after_open)
+      return false;
+    auto r11 = geometry_for(*after_open, 11);
+    if (!r11 || r11->width != 320)
+      return false;
+  }
+
+  return true;
+}
+
+bool test_animation_styles() {
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/dist/index.js";
+
+  // Custom style object passed directly as window_open.style.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7 }));
+    auto code =
+      "import animations from \"" + plugin + "\";\n"
+      "import { createExtensionApi } from 'ura';\n"
+      "const api = createExtensionApi('anim-custom-object');\n"
+      "api.use(animations, { window_open: { style: {"
+      " open(to) { return { duration: 999, from: { x: to.x, y: to.y, width: 50, height: 50 } }; },"
+      " close() { return undefined; }"
+      " } } });\n"
+      "globalThis.__ura_eval_result = 'ok';";
+    if (!expect(engine, code, "ok"))
+      return false;
+    engine.update_snapshot(layout_snapshot({ 7, 11 }));
+    if (!expect(
+          engine,
+          R"JS(import ura from 'ura';
+ura.window.get(11).setGeometry(10, 10, 100, 100);
+globalThis.__ura_eval_result = "ok";
+)JS",
+          "ok"
+        ))
+      return false;
+    auto opened = drain_commands(engine, 500);
+    if (!opened)
+      return false;
+    auto geom = geometry_for(*opened, 11);
+    if (!geom || !geom->from || geom->from->width != 50 || geom->duration != 999.0)
+      return false;
+  }
+
+  // Custom style via options.styles registry name.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7 }));
+    auto code =
+      "import animations from \"" + plugin + "\";\n"
+      "import { createExtensionApi } from 'ura';\n"
+      "const api = createExtensionApi('anim-custom-registry');\n"
+      "api.use(animations, {"
+      " window_open: { style: 'zip' },"
+      " styles: { zip: {"
+      "  open(to) { return { duration: 555, from: { x: to.x, y: to.y, width: 10, height: 10 } }; },"
+      "  close() { return undefined; }"
+      " } } });\n"
+      "globalThis.__ura_eval_result = 'ok';";
+    if (!expect(engine, code, "ok"))
+      return false;
+    engine.update_snapshot(layout_snapshot({ 7, 11 }));
+    if (!expect(
+          engine,
+          R"JS(import ura from 'ura';
+ura.window.get(11).setGeometry(10, 10, 100, 100);
+globalThis.__ura_eval_result = "ok";
+)JS",
+          "ok"
+        ))
+      return false;
+    auto opened = drain_commands(engine, 500);
+    if (!opened)
+      return false;
+    auto geom = geometry_for(*opened, 11);
+    if (!geom || !geom->from || geom->from->width != 10 || geom->duration != 555.0)
+      return false;
+  }
+
+  // Registration order: animations before or after layouts must not
+  // retroactively animate already-mapped windows, and must animate new ones.
+  auto layouts_path = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  for (int order = 0; order < 2; order++) {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    auto code =
+      "import animations from \"" + plugin + "\";\n"
+      "import layouts from \"" + layouts_path + "\";\n"
+      "import { createExtensionApi } from 'ura';\n"
+      "const api = createExtensionApi('anim-order');\n"
+      + std::string(order == 0 ? "api.use(animations); api.use(layouts);"
+                               : "api.use(layouts); api.use(animations);")
+      + "\n"
+      "globalThis.__ura_eval_result = 'ok';";
+    if (!expect(engine, code, "ok"))
+      return false;
+    (void)drain_commands(engine, 300);
+    // Already-mapped window: first geometry after registration gets the
+    // plain move transition, not a popin.
+    if (!expect(
+          engine,
+          R"JS(import ura from 'ura';
+ura.window.get(7).setGeometry(20, 20, 100, 100);
+globalThis.__ura_eval_result = "ok";
+)JS",
+          "ok"
+        ))
+      return false;
+    auto moved = drain_commands(engine, 500);
+    if (!moved)
+      return false;
+    auto move7 = geometry_for(*moved, 7);
+    if (!move7 || move7->from)
+      return false;
+    // Newly mapped window still gets exactly one popin.
+    engine.update_snapshot(layout_snapshot({ 7, 8, 11 }));
+    if (!expect(
+          engine,
+          R"JS(import ura from 'ura';
+ura.window.get(11).setGeometry(10, 10, 100, 100);
+globalThis.__ura_eval_result = "ok";
+)JS",
+          "ok"
+        ))
+      return false;
+    auto opened = drain_commands(engine, 500);
+    if (!opened)
+      return false;
+    auto geom11 = geometry_for(*opened, 11);
+    if (!geom11 || !geom11->from || geom11->from->width != 88)
+      return false;
+  }
+
+  return true;
+}
+
 bool test_official_layouts() {
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7, 8 }));
-  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
   if (auto status = engine.load_extension_file(plugin); !status)
     return false;
 
@@ -695,8 +1076,8 @@ bool test_official_layouts() {
   )
     return false;
 
-  if (!expect(
-        engine,
+  {
+    auto seq = evaluate(engine,
         R"JS(import ura from 'ura';
 ura.runCommand("layout.next");
 const next = ura.runCommand("layout.current").layout;
@@ -708,10 +1089,10 @@ const toggled = ura.runCommand("layout.current").layout;
 ura.runCommand("layout.toggle", { name: "monocle" });
 const restored = ura.runCommand("layout.current").layout;
 globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
-)JS",
-        R"JS(floating|monocle|monocle|tiling)JS"
-      ))
-    return false;
+)JS");
+    if (seq != "floating|monocle|monocle|tiling")
+      return false;
+  }
 
   auto toggled = drain_commands(engine, 500);
   if (!toggled)
@@ -755,8 +1136,8 @@ globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
   return false;
 }
 bool test_official_animations() {
-  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/index.js";
-  auto layouts = std::string(URA_PLUGIN_DIR) + "/ura-layouts/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/dist/index.js";
+  auto layouts = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
 
   {
     ScriptEngine engine;
@@ -970,6 +1351,10 @@ int main(int argc, char** argv) {
     passed = test_official_layouts();
   else if (name == "official-animations")
     passed = test_official_animations();
+  else if (name == "layout-strategies")
+    passed = test_layout_strategies();
+  else if (name == "animation-styles")
+    passed = test_animation_styles();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;

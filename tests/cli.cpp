@@ -231,6 +231,61 @@ bool test_plugins_json_malformed() {
   return list() == 0;
 }
 
+bool test_plugins_json_types() {
+  auto home = temp_dir("types-home");
+  auto data = temp_dir("types-data");
+  auto config = temp_dir("types-config");
+  setenv("HOME", home.c_str(), 1);
+  setenv("XDG_DATA_HOME", data.c_str(), 1);
+  setenv("XDG_CONFIG_HOME", config.c_str(), 1);
+  auto config_dir = std::filesystem::path(config) / "ura";
+  auto packages = std::filesystem::path(data) / "ura" / "packages";
+  auto repo = packages / "repos" / "ura";
+
+  // Compiled-TS plugin: types live under dist/, declared via package.json.
+  write_text_file(
+    repo / "plugins" / "distpkg" / "package.json",
+    "{\"name\":\"ura/distpkg\",\"main\":\"dist/index.js\","
+    "\"types\":\"dist/index.d.ts\"}"
+  );
+  write_text_file(
+    repo / "plugins" / "distpkg" / "dist" / "index.js",
+    "export default function () {}\n"
+  );
+  write_text_file(
+    repo / "plugins" / "distpkg" / "dist" / "index.d.ts",
+    "declare const value: number;\n"
+  );
+  // Plain JS plugin: no declarations anywhere; entry should be mapped.
+  write_text_file(
+    repo / "plugins" / "plainpkg" / "package.json",
+    "{\"name\":\"ura/plainpkg\",\"main\":\"index.js\"}"
+  );
+  write_text_file(
+    repo / "plugins" / "plainpkg" / "index.js",
+    "export default function () {}\n"
+  );
+  // Legacy plugin: root index.d.ts, no types field.
+  make_plugin(repo / "plugins" / "ura-legacypkg", "ura/legacypkg");
+
+  const std::vector<std::string> sources {
+    "https://github.com/levinion/ura#dev:plugins/distpkg",
+    "https://github.com/levinion/ura#dev:plugins/plainpkg",
+    "https://github.com/levinion/ura#dev:plugins/ura-legacypkg",
+  };
+  if (!ura::write_plugin_sources(config_dir, sources))
+    return false;
+
+  Invocation types;
+  types.command = TypesCmd {};
+  if (run(types) != 0)
+    return false;
+  auto jsconfig = read_text(config_dir / "jsconfig.json");
+  return jsconfig.find("plugins/distpkg/dist/index.d.ts") != std::string::npos
+    && jsconfig.find("plugins/plainpkg/index.js") != std::string::npos
+    && jsconfig.find("plugins/ura-legacypkg/index.d.ts") != std::string::npos;
+}
+
 bool test_plugins_json() {
   auto home = temp_dir("plugins-home");
   auto data = temp_dir("plugins-data");
@@ -489,6 +544,8 @@ int main(int argc, char** argv) {
     passed = test_plugins_json();
   else if (name == "plugins-json-malformed")
     passed = test_plugins_json_malformed();
+  else if (name == "plugins-json-types")
+    passed = test_plugins_json_types();
   else if (name == "plugin-install")
     passed = test_plugin_install_source();
   else if (name == "plugin-upgrade")

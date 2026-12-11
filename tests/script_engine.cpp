@@ -1447,6 +1447,169 @@ globalThis.__ura_eval_result = 'armed';
   return count >= 1 && count < 1000;
 }
 
+bool test_ondispose() {
+  ScriptEngine engine;
+  return expect(
+    engine,
+    R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('ondispose-test');
+globalThis.__dispose_log = [];
+api.onDispose(() => globalThis.__dispose_log.push('a'));
+const early = api.onDispose(() => globalThis.__dispose_log.push('early'));
+api.onDispose(() => { throw new Error('dispose boom'); });
+api.onDispose(() => globalThis.__dispose_log.push('b'));
+early.dispose();
+const child = api.use((child) => {
+  child.onDispose(() => globalThis.__dispose_log.push('child'));
+  return 42;
+});
+globalThis.__dispose_log.push('child-made');
+child.dispose();
+globalThis.__dispose_log.push('after-child');
+api.dispose();
+globalThis.__dispose_log.push('after-parent');
+let type_msg = 'none';
+try {
+  api.onDispose(42);
+} catch (error) {
+  type_msg = error.constructor.name;
+}
+globalThis.__ura_eval_result =
+  globalThis.__dispose_log.join(',') + '|' + type_msg;
+)JS",
+    "child-made,child,after-child,a,b,after-parent|TypeError"
+  );
+}
+
+bool test_multi_event() {
+  ScriptEngine engine;
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('multi-event-test');
+globalThis.__multi_log = [];
+globalThis.__multi_api = api;
+globalThis.__multi_sub = api.on(['event.a', 'event.b'], (data, name) => {
+  globalThis.__multi_log.push(name + ':' + data.v);
+});
+globalThis.__ura_eval_result = 'subscribed';
+)JS",
+        "subscribed"
+      ))
+    return false;
+  engine.emit_event("event.a", glz::generic { { "v", 1 } });
+  engine.emit_event("event.b", glz::generic { { "v", 2 } });
+  engine.emit_event("event.c", glz::generic { { "v", 3 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__multi_sub.dispose();"
+        "globalThis.__ura_eval_result = globalThis.__multi_log.join(',');",
+        "event.a:1,event.b:2"
+      ))
+    return false;
+  engine.emit_event("event.a", glz::generic { { "v", 4 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  return expect(
+    engine,
+    "globalThis.__ura_eval_result = globalThis.__multi_log.join(',');",
+    "event.a:1,event.b:2"
+  );
+}
+
+bool test_rect_helpers() {
+  ScriptEngine engine;
+  auto snapshot = std::make_shared<WorldSnapshot>();
+  snapshot->windows = { WindowSnapshot {
+    .id = 7,
+    .app_id = "app",
+    .title = "rects",
+    .output = 1,
+    .x = 10,
+    .y = 20,
+    .width = 300,
+    .height = 200,
+    .focused = true,
+    .mapped = true,
+    .tags = { ":1" },
+  } };
+  snapshot->outputs = { OutputSnapshot {
+    .id = 1,
+    .name = "OUT-1",
+    .x = 0,
+    .y = 0,
+    .width = 1280,
+    .height = 800,
+    .usable_x = 0,
+    .usable_y = 38,
+    .usable_width = 1280,
+    .usable_height = 762,
+    .focused = true,
+    .tags = { ":1" },
+  } };
+  snapshot->focused_window_id = 7;
+  snapshot->focused_output_id = 1;
+  engine.update_snapshot(snapshot);
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const w = ura.window.get(7);
+const rect = w.rect;
+const usable = ura.output.focused().usable;
+w.setGeometry({ x: 1, y: 2, width: 3, height: 4 });
+globalThis.__ura_eval_result = [
+  rect.x, rect.y, rect.width, rect.height,
+  usable.x, usable.y, usable.width, usable.height,
+].join(',');
+)JS",
+        "10,20,300,200,0,38,1280,762"
+      ))
+    return false;
+  auto commands = drain_commands(engine);
+  if (!commands || commands->size() != 1)
+    return false;
+  auto* geometry = std::get_if<WindowSetGeometry>(&commands->front());
+  return geometry && geometry->x == 1 && geometry->y == 2
+    && geometry->width == 3 && geometry->height == 4;
+}
+
+bool test_state_events() {
+  ScriptEngine engine;
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('state-events-test');
+globalThis.__state_log = [];
+api.on(['window.floating', 'window.fullscreen'], (data, name) => {
+  const value = name === 'window.floating' ? data.floating : data.fullscreen;
+  globalThis.__state_log.push(name + ':' + data.id + ':' + value);
+});
+globalThis.__ura_eval_result = 'subscribed';
+)JS",
+        "subscribed"
+      ))
+    return false;
+  engine.emit_event(
+    "window.floating", glz::generic { { "id", 7 }, { "floating", true } }
+  );
+  engine.emit_event(
+    "window.fullscreen", glz::generic { { "id", 7 }, { "fullscreen", true } }
+  );
+  engine.emit_event(
+    "window.floating", glz::generic { { "id", 7 }, { "floating", false } }
+  );
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  return expect(
+    engine,
+    "globalThis.__ura_eval_result = globalThis.__state_log.join(',');",
+    "window.floating:7:true,window.fullscreen:7:true,window.floating:7:false"
+  );
+}
+
 bool test_types() {
   auto types = ura::script::builtin_ura_dts();
   return !types.empty()
@@ -1497,6 +1660,14 @@ int main(int argc, char** argv) {
     passed = test_keybind_dispatch();
   else if (name == "timer-validation")
     passed = test_timer_validation();
+  else if (name == "ondispose")
+    passed = test_ondispose();
+  else if (name == "multi-event")
+    passed = test_multi_event();
+  else if (name == "rect-helpers")
+    passed = test_rect_helpers();
+  else if (name == "state-events")
+    passed = test_state_events();
   else if (name == "command-dispose")
     passed = test_command_dispose();
   else if (name == "use-scope")

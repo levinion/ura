@@ -175,6 +175,8 @@ output?.nextNamespace();
 | `move(x, y, options?)` | Move with an optional animation |
 | `resize(width, height, options?)` | Resize with an optional animation |
 | `setGeometry(x, y, width, height, options?)` | Move and resize in one step |
+| `setGeometry(rect, options?)` | Move and resize from a `{ x, y, width, height }` rect |
+| `rect` (getter) | Current `{ x, y, width, height }` |
 | `setOpacity(value, options?)` | Set opacity, optionally animated |
 | `setZIndex(z)` | Set the stacking layer |
 | `setTags(tags)` | Replace the window tags |
@@ -220,6 +222,8 @@ for (const win of ura.window.all()) {
 | `scale` | `number` | Output scale |
 | `focused` | `boolean` | Focus state |
 | `tags` | `string[]` | Selected tags |
+
+`OutputHandle.usable` returns the usable area as a rect (`{ x, y, width, height }`), mirroring the `usable_x`/`usable_y`/`usable_width`/`usable_height` fields.
 
 `OutputHandle.select(tags)` replaces the output's selected tags. The handle also exposes `toggleTag`, `selectPrevious`, `selectNamespace`, `nextIndex`, `prevIndex`, `nextNamespace`, `prevNamespace`, and `windows`; see [Tags](#tags).
 
@@ -288,7 +292,9 @@ Disposing the returned handle, or disposing the scope that registered it, remove
 
 ## Events
 
-`ura.on(event, handler, options?)` subscribes and returns a `Disposable`. With `{ once: true }` the subscription is removed before the handler runs. Event names accept an exact name or `"*"` to receive every event.
+`ura.on(event, handler, options?)` subscribes and returns a `Disposable`. With `{ once: true }` the subscription is removed before the handler runs. Event names accept an exact name or `"*"` to receive every event. Passing an array of event names subscribes to all of them with a single `Disposable`. Handlers are called as `handler(data, eventName)`.
+
+`ura.onDispose(fn)` registers a cleanup callback on the current scope. It runs when the scope is disposed (including `ura.reload()`), throwing callbacks are caught and logged like other disposables, and the returned `Disposable` unregisters the callback early. Plugins returned from `ura.use()` may still return a `Disposable` or nothing, as before.
 
 | Event | Payload | Fires when |
 | --- | --- | --- |
@@ -310,6 +316,8 @@ Disposing the returned handle, or disposing the scope that registered it, remove
 | `window.tags` | `{ id, from, to }` | The window tags changed |
 | `window.request_fullscreen` | `{ id, requested_fullscreen?, fullscreen?, output_id? }` | A client requests fullscreen |
 | `window.request_maximize` | `{ id, maximized? }` | A client or foreign-toplevel client requests maximize |
+| `window.floating` | `{ id, floating }` | The window floating state changed |
+| `window.fullscreen` | `{ id, fullscreen }` | The window committed fullscreen state changed |
 | `window.request_minimize` | `{ id, minimized }` | A foreign-toplevel client requests minimize |
 | `output.add` | `{ id }` | An output is created and enabled |
 | `output.resume` | `{ id }` | A stored output configuration is restored |

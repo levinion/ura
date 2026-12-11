@@ -26,6 +26,7 @@ add_test(NAME ura-cli-eval-cmd COMMAND ura-cli-tests eval-cmd)
 add_test(NAME ura-cli-plugin-source COMMAND ura-cli-tests plugin-source)
 add_test(NAME ura-cli-plugins-json COMMAND ura-cli-tests plugins-json)
 add_test(NAME ura-cli-plugins-json-malformed COMMAND ura-cli-tests plugins-json-malformed)
+add_test(NAME ura-cli-plugins-json-types COMMAND ura-cli-tests plugins-json-types)
 add_test(NAME ura-cli-plugin-install COMMAND ura-cli-tests plugin-install)
 add_test(NAME ura-cli-plugin-upgrade COMMAND ura-cli-tests plugin-upgrade)
 add_test(NAME ura-cli-help COMMAND ura-cli-tests help)
@@ -66,6 +67,10 @@ add_test(NAME ura-script-window-capabilities COMMAND ura-script-engine-tests win
 add_test(NAME ura-script-regex-rules COMMAND ura-script-engine-tests regex-rules)
 add_test(NAME ura-script-types COMMAND ura-script-engine-tests types)
 add_test(NAME ura-script-timer-validation COMMAND ura-script-engine-tests timer-validation)
+add_test(NAME ura-script-ondispose COMMAND ura-script-engine-tests ondispose)
+add_test(NAME ura-script-multi-event COMMAND ura-script-engine-tests multi-event)
+add_test(NAME ura-script-rect-helpers COMMAND ura-script-engine-tests rect-helpers)
+add_test(NAME ura-script-state-events COMMAND ura-script-engine-tests state-events)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 
 ura_add_test_executable(ura-script-plugins-tests
@@ -88,6 +93,8 @@ add_test(NAME ura-script-transition-hook COMMAND ura-script-plugins-tests transi
 add_test(NAME ura-script-layout-change-event COMMAND ura-script-plugins-tests layout-change-event)
 add_test(NAME ura-script-official-layouts COMMAND ura-script-plugins-tests official-layouts)
 add_test(NAME ura-script-official-animations COMMAND ura-script-plugins-tests official-animations)
+add_test(NAME ura-script-layout-strategies COMMAND ura-script-plugins-tests layout-strategies)
+add_test(NAME ura-script-animation-styles COMMAND ura-script-plugins-tests animation-styles)
 
 ura_add_test_executable(ura-ipc-tests
   ${URA_TEST_SOURCE_DIR}/ipc.cpp
