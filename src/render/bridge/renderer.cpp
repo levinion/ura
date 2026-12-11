@@ -839,6 +839,21 @@ bool Renderer::wait_retire_serial(uint64_t serial) {
     == vk::Result::eSuccess;
 }
 
+bool Renderer::signal_retire_timeline(uint64_t serial) {
+  if (!this->engine || !this->retire_timeline)
+    return false;
+  vk::SemaphoreSubmitInfo info;
+  info.setSemaphore(this->retire_timeline)
+    .setValue(serial)
+    .setStageMask(vk::PipelineStageFlagBits2::eAllCommands);
+  vk::SubmitInfo2 submit;
+  submit.setSignalSemaphoreInfoCount(1).setPSignalSemaphoreInfos(&info);
+  if (this->queue().submit2(submit, nullptr) != vk::Result::eSuccess)
+    return false;
+  this->retire_serial = serial;
+  return true;
+}
+
 void Renderer::drain_retired() {
   if (this->retire_serial > 0)
     (void)this->wait_retire_serial(this->retire_serial);

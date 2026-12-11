@@ -123,12 +123,12 @@ namespace pointer {
     // covers the still-linked dying constraint that
     // constraint_for_surface() can return while its destroy signal is
     // being emitted.
-    if (next && state->dead_constraints.erase(next) > 0)
+    if (next && state->dead_constraints.contains(next))
       next = nullptr;
     if (state->active_constraint == next)
       return;
     if (auto* prev = state->active_constraint;
-        prev && state->dead_constraints.erase(prev) == 0 && prev->resource
+        prev && !state->dead_constraints.contains(prev) && prev->resource
         && prev->surface && prev->surface->mapped)
       wlr_pointer_constraint_v1_send_deactivated(prev);
     state->active_constraint = next;

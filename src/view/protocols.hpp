@@ -51,6 +51,7 @@ struct InputProtocolsState {
   wlr::SignalGroup signals;
   std::unordered_map<wlr_keyboard_shortcuts_inhibitor_v1*, wlr::SignalGroup>
     shortcuts_inhibitors;
+  std::unordered_map<wlr_tablet_tool*, wlr::SignalGroup> tool_signals;
   std::unordered_map<wlr_pointer_constraint_v1*, wlr::SignalGroup> constraints;
   wlr_cursor_shape_manager_v1* cursor_shape_manager = nullptr;
   wlr_text_input_manager_v3* text_input_manager = nullptr;

@@ -781,29 +781,22 @@ bool RenderPass::render_dmabuf() {
     return false;
   }
 
-  renderer.retire_serial = serial;
-  {
-    // Signal the retire timeline on a separate submit queued after the
-    // frame submit (same queue, so the counter only reaches `serial`
-    // once this frame's GPU work is done). Mixing the timeline signal
-    // into the frame submit crashes lavapipe.
-    vk::SemaphoreSubmitInfo retire_info;
-    retire_info.setSemaphore(renderer.retire_timeline)
-      .setValue(serial)
-      .setStageMask(vk::PipelineStageFlagBits2::eAllCommands);
-    vk::SubmitInfo2 signal_submit;
-    signal_submit.setSignalSemaphoreInfoCount(1)
-      .setPSignalSemaphoreInfos(&retire_info);
-    (void)renderer.queue().submit2(signal_submit, nullptr);
-  }
+  // Signal the retire timeline on a separate submit queued after the
+  // frame submit (same queue, so the counter only reaches `serial`
+  // once this frame's GPU work is done). Mixing the timeline signal
+  // into the frame submit crashes lavapipe. The helper only advances
+  // retire_serial on successful submission.
+  const bool retire_signaled = renderer.signal_retire_timeline(serial);
   if (!signaled) {
-    if (this->signal_timeline && this->signal_point != 0)
-      (void)renderer.wait_retire_serial(serial);
+    if (
+      retire_signaled && this->signal_timeline && this->signal_point != 0
+    )
+      (void)renderer.wait_retire_serial(renderer.retire_serial);
     signaled = this->signal_render_timeline();
   }
   {
     RetiredEntry entry;
-    entry.serial = serial;
+    entry.serial = renderer.retire_serial;
     if (signal_semaphore)
       entry.semaphores.push_back(signal_semaphore);
     entry.semaphores.insert(
@@ -885,20 +878,7 @@ bool RenderPass::render_shm() {
     destroy_waits(renderer, waits);
     return false;
   }
-  renderer.retire_serial = serial;
-  {
-    // Signal on a separate submit queued after the frame submit: same
-    // queue ordering, but avoids mixing the timeline signal into the
-    // frame submit itself.
-    vk::SemaphoreSubmitInfo retire_info;
-    retire_info.setSemaphore(renderer.retire_timeline)
-      .setValue(serial)
-      .setStageMask(vk::PipelineStageFlagBits2::eAllCommands);
-    vk::SubmitInfo2 signal_submit;
-    signal_submit.setSignalSemaphoreInfoCount(1)
-      .setPSignalSemaphoreInfos(&retire_info);
-    (void)renderer.queue().submit2(signal_submit, nullptr);
-  }
+  (void)renderer.signal_retire_timeline(serial);
 
   bool ok = renderer.copy_image_to_host(
     this->target->image,
@@ -913,7 +893,7 @@ bool RenderPass::render_shm() {
 
   {
     RetiredEntry entry;
-    entry.serial = serial;
+    entry.serial = renderer.retire_serial;
     entry.semaphores = std::move(waits.semaphores);
     waits.semaphores.clear();
     waits.infos.clear();

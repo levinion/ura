@@ -320,6 +320,12 @@ void Toplevel::destroy() {
   }
   this->pending_close_target = 0;
 
+  if (this->handle && this->handle->base) {
+    this->handle->base->data = nullptr;
+    if (this->handle->base->surface)
+      this->handle->base->surface->data = nullptr;
+  }
+
   // Keep the entity resolvable while window-close runs, then invalidate it.
   auto entity = this->entity;
   this->entity = entt::null;

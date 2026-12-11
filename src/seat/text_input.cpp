@@ -138,6 +138,20 @@ namespace {
     signals.connect(&text_input->events.commit, [&world, text_input] {
       world.resource<TextInputState>().send_state(text_input);
     });
+    // If the surface this text input belongs to already has keyboard
+    // focus, enter it now instead of waiting for the next focus change.
+    if (
+      auto* seat = world.try_resource<SeatState>();
+      seat && !seat->locked && seat->seat
+      && seat->seat->keyboard_state.focused_surface
+      && wl_resource_get_client(text_input->resource)
+        == wl_resource_get_client(
+             seat->seat->keyboard_state.focused_surface->resource
+           )
+      && !state.get_active_text_input()
+    ) {
+      state.focus_text_input(seat->seat->keyboard_state.focused_surface);
+    }
     signals.connect(&text_input->events.destroy, [&world, text_input] {
       auto& state = world.resource<TextInputState>();
       if (
@@ -155,6 +169,10 @@ namespace {
     wlr_input_method_v2* input_method
   ) {
     auto& state = world.resource<TextInputState>();
+    if (state.input_method && state.input_method != input_method) {
+      state.input_method_signals = wlr::SignalGroup {};
+      state.unfocus_active_text_input();
+    }
     state.input_method = input_method;
     auto& signals = state.input_method_signals;
     signals.connect(&input_method->events.commit, [&world, input_method] {
@@ -293,6 +311,8 @@ namespace {
 } // namespace
 
 void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
+  if (!text_input || !text_input->focused_surface)
+    return;
   auto client = Client::from(*this->world, text_input->focused_surface);
   if (client.type != SurfaceType::Toplevel)
     return;

@@ -411,6 +411,7 @@ struct Renderer {
   void retire(RetiredEntry entry);
   void collect_retired();
   bool wait_retire_serial(uint64_t serial);
+  bool signal_retire_timeline(uint64_t serial);
   void drain_retired();
   void destroy_retired(RetiredEntry& entry);
   hierro::Pipeline* pipeline_for(vk::Format format, bool blend_none);

@@ -142,12 +142,21 @@ namespace {
         world.resource<SeatState>().seat,
         event->tool
       );
+      if (!event->tool->data)
+        return;
+      auto* tool = event->tool;
+      auto& signals =
+        world.resource<InputProtocolsState>().tool_signals[tool];
+      signals.connect(&tool->events.destroy, [&world, tool] {
+        tool->data = nullptr;
+        world.resource<InputProtocolsState>().tool_signals.erase(tool);
+      });
     }
     auto tool = static_cast<wlr_tablet_v2_tablet_tool*>(event->tool->data);
     switch (event->state) {
       case WLR_TABLET_TOOL_PROXIMITY_IN: {
         auto client = Client::foreground(world);
-        if (!client)
+        if (!client || !client->surface)
           return;
         wlr_tablet_v2_tablet_tool_notify_proximity_in(
           tool,
