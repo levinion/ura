@@ -192,7 +192,7 @@ int compile_plugin_if_typescript(const std::filesystem::path& target_dir) {
     std::println(stderr, "ura plugin: tsc failed for {}", target_dir.string());
     return 1;
   }
-  auto entry = target_dir / "dist" / "index.js";
+  auto entry = target_dir / read_package_entry(target_dir);
   if (!std::filesystem::is_regular_file(entry, ec)) {
     std::println(
       stderr,

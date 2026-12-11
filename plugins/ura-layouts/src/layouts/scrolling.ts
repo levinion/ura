@@ -1,15 +1,30 @@
-import type { LayoutContext, LayoutStrategy } from "../types.js";
+import type {
+  LayoutContext,
+  LayoutStrategy,
+  ScrollingConfig,
+} from "../types.js";
 import { strategyState } from "./shared.js";
 
 interface ScrollState {
   pan: number;
-  widths: Map<number, number>;
 }
 
-function contentLayout(ctx: LayoutContext, state: ScrollState) {
+/**
+ * Per-window column widths keyed by window id, shared across scopes:
+ * a window keeps its chosen width when it moves between tags, and
+ * entries are pruned once a window stops being mapped anywhere.
+ */
+function widthsFor(ctx: LayoutContext<ScrollingConfig>): Map<number, number> {
+  return strategyState(ctx, "scrolling-widths", () => new Map<number, number>());
+}
+
+function contentLayout(
+  ctx: LayoutContext<ScrollingConfig>,
+  widths: Map<number, number>,
+) {
   const gap = Math.max(0, ctx.inner);
   const columnWidth = (id: number) =>
-    (state.widths.get(id) ?? ctx.options.column_width) * ctx.area.width;
+    (widths.get(id) ?? ctx.config.column_width) * ctx.area.width;
   const positions = new Map<number, number>();
   let contentX = 0;
   for (const window of ctx.windows) {
@@ -23,7 +38,7 @@ function contentLayout(ctx: LayoutContext, state: ScrollState) {
   };
 }
 
-function stateFor(ctx: LayoutContext): ScrollState {
+function stateFor(ctx: LayoutContext<ScrollingConfig>): ScrollState {
   const scopes = strategyState(
     ctx,
     "scrolling",
@@ -31,7 +46,7 @@ function stateFor(ctx: LayoutContext): ScrollState {
   );
   let state = scopes.get(ctx.key);
   if (!state) {
-    state = { pan: 0, widths: new Map() };
+    state = { pan: 0 };
     scopes.set(ctx.key, state);
   }
   return state;
@@ -41,23 +56,34 @@ function stateFor(ctx: LayoutContext): ScrollState {
  * Niri-style horizontal scrolling strip: windows lay out in a row wider
  * than the viewport, which pans to keep the focused window visible.
  */
-export const scrolling: LayoutStrategy = {
+export const scrolling: LayoutStrategy<ScrollingConfig> = {
   name: "scrolling",
+  defaults: {
+    column_width: 0.5,
+    column_widths: [1 / 3, 0.5, 2 / 3, 1],
+    center_focused: false,
+  },
   focus_tracks_viewport: true,
 
   arrange(ctx) {
     const rects = new Map();
     const state = stateFor(ctx);
-    const ids = new Set(ctx.windows.map((window) => window.id));
-    for (const id of [...state.widths.keys()])
-      if (!ids.has(id)) state.widths.delete(id);
+    const widths = widthsFor(ctx);
+    const alive = new Set(
+      ctx.ura.window
+        .all()
+        .filter((window) => window.mapped)
+        .map((window) => window.id),
+    );
+    for (const id of [...widths.keys()])
+      if (!alive.has(id)) widths.delete(id);
 
-    const { positions, columnWidth, total } = contentLayout(ctx, state);
+    const { positions, columnWidth, total } = contentLayout(ctx, widths);
 
     if (ctx.focused) {
       const focusedX = positions.get(ctx.focused.id) ?? 0;
       const focusedWidth = columnWidth(ctx.focused.id);
-      if (ctx.options.center_focused) {
+      if (ctx.config.center_focused) {
         state.pan = focusedX + focusedWidth / 2 - ctx.area.width / 2;
       } else if (focusedX < state.pan) {
         state.pan = focusedX;
@@ -85,39 +111,42 @@ export const scrolling: LayoutStrategy = {
 
   resize(ctx, delta) {
     if (!ctx.focused) return false;
-    const state = stateFor(ctx);
-    const current = state.widths.get(ctx.focused.id) ?? ctx.options.column_width;
+    const widths = widthsFor(ctx);
+    const current = widths.get(ctx.focused.id) ?? ctx.config.column_width;
     const min = Math.max(0.01, ctx.options.min_fraction);
     const next = Math.min(2, Math.max(min, current + delta));
     if (next === current) return false;
-    state.widths.set(ctx.focused.id, next);
+    widths.set(ctx.focused.id, next);
     return true;
   },
 
-  cycleColumnWidth(ctx) {
-    if (!ctx.focused) return false;
-    const presets = ctx.options.column_widths;
-    if (presets.length === 0) return false;
-    const state = stateFor(ctx);
-    const current =
-      state.widths.get(ctx.focused.id) ?? ctx.options.column_width;
-    const next =
-      presets.find((preset) => preset > current + 1e-9) ?? presets[0];
-    if (next === current) return false;
-    state.widths.set(ctx.focused.id, next);
-    return true;
-  },
+  actions: {
+    cycle_column_width(ctx) {
+      if (!ctx.focused) return false;
+      const presets = ctx.config.column_widths;
+      if (presets.length === 0) return false;
+      const widths = widthsFor(ctx);
+      const current = widths.get(ctx.focused.id) ?? ctx.config.column_width;
+      const next =
+        presets.find((preset) => preset > current + 1e-9) ?? presets[0];
+      if (next === current) return false;
+      widths.set(ctx.focused.id, next);
+      return true;
+    },
 
-  centerColumn(ctx) {
-    if (!ctx.focused) return false;
-    const state = stateFor(ctx);
-    const { positions, columnWidth, total } = contentLayout(ctx, state);
-    const focusedX = positions.get(ctx.focused.id) ?? 0;
-    const centered = focusedX + columnWidth(ctx.focused.id) / 2 - ctx.area.width / 2;
-    state.pan = Math.min(
-      Math.max(0, centered),
-      Math.max(0, total - ctx.area.width),
-    );
-    return true;
+    center_column(ctx) {
+      if (!ctx.focused) return false;
+      const state = stateFor(ctx);
+      const widths = widthsFor(ctx);
+      const { positions, columnWidth, total } = contentLayout(ctx, widths);
+      const focusedX = positions.get(ctx.focused.id) ?? 0;
+      const centered =
+        focusedX + columnWidth(ctx.focused.id) / 2 - ctx.area.width / 2;
+      state.pan = Math.min(
+        Math.max(0, centered),
+        Math.max(0, total - ctx.area.width),
+      );
+      return true;
+    },
   },
 };

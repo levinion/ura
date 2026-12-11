@@ -658,6 +658,374 @@ globalThis.__ura_eval_result = [
   );
 }
 
+bool test_layout_pure_tiling() {
+  // Every built-in strategy is a pure tiling function: floating and
+  // fullscreen windows are orthogonal states skipped by all of them,
+  // and there is no "floating" layout.
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  ScriptEngine engine;
+  auto snapshot = layout_snapshot({ 7, 8, 9 });
+  snapshot->windows[1].floating = true;
+  snapshot->windows[2].fullscreen = true;
+  snapshot->windows[2].floating = true; // fullscreen is orthogonal
+  engine.update_snapshot(snapshot);
+  if (!expect(
+        engine,
+        "import layouts from \"" + plugin + "\";\n"
+        "import { createExtensionApi } from 'ura';\n"
+        "createExtensionApi('pure').use(layouts, { default: 'columns' });\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  for (const char* name : { "tiling", "columns", "rows", "master_stack",
+                            "halves", "grid", "spiral", "monocle",
+                            "scrolling" }) {
+    (void)run_command(engine, "layout.set", glz::generic { { "name", name } });
+    auto rects = drain_commands(engine, 500);
+    if (!rects)
+      return false;
+    if (
+      !geometry_for(*rects, 7) || geometry_for(*rects, 8)
+      || geometry_for(*rects, 9)
+    )
+      return false;
+  }
+  (void)run_command(engine, "layout.set", glz::generic { { "name", "floating" } });
+  (void)drain_commands(engine, 200);
+  return evaluate(engine,
+             R"JS(import ura from 'ura';
+globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
+)JS")
+    == "scrolling";
+}
+
+bool test_layout_config_blocks() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  auto mount = [&](ScriptEngine& engine, const std::string& options) {
+    return expect(
+      engine,
+      "import layouts from \"" + plugin + "\";\n"
+      "import { createExtensionApi } from 'ura';\n"
+      "globalThis.__ctl ="
+      " createExtensionApi('cfg').use(layouts, " + options + ");\n"
+      "globalThis.__ura_eval_result = 'ok';",
+      "ok"
+    );
+  };
+
+  // master_stack ratio from its own config block.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    if (!mount(engine, "{ master_stack: { ratio: 0.7 } }"))
+      return false;
+    (void)drain_commands(engine, 500);
+    (void)run_command(engine, "layout.set",
+      glz::generic { { "name", "master_stack" } });
+    auto rects = drain_commands(engine, 500);
+    auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
+    if (!g7 || g7->width != 679)
+      return false;
+  }
+  // Legacy top-level master_ratio still works as a fallback.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    if (!mount(engine, "{ master_ratio: 0.7 }"))
+      return false;
+    (void)drain_commands(engine, 500);
+    (void)run_command(engine, "layout.set",
+      glz::generic { { "name", "master_stack" } });
+    auto rects = drain_commands(engine, 500);
+    auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
+    if (!g7 || g7->width != 679)
+      return false;
+  }
+  // scrolling column_width from its block.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7, 8, 9 }));
+    if (!mount(engine,
+               "{ default: 'scrolling', scrolling: { column_width: 0.25 } }"))
+      return false;
+    auto rects = drain_commands(engine, 500);
+    auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
+    if (!g7 || g7->width != 245)
+      return false;
+  }
+  // scrolling column_widths presets cycle through the block's list.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    if (!mount(engine,
+               "{ default: 'scrolling',"
+               " scrolling: { column_widths: [0.25, 0.75] } }"))
+      return false;
+    (void)drain_commands(engine, 500);
+    if (!expect(engine,
+          "globalThis.__ctl.cycleColumnWidth();"
+          " globalThis.__ura_eval_result = 'ok';",
+          "ok"))
+      return false;
+    auto rects = drain_commands(engine, 500);
+    auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
+    if (!g7 || g7->width != 735)
+      return false;
+  }
+  // scrolling center_focused keeps the focused column centered.
+  // (The middle window is used because the last column cannot center
+  // once the right-edge pan clamp engages.)
+  {
+    ScriptEngine engine;
+    auto snapshot = layout_snapshot({ 7, 8, 9 });
+    snapshot->focused_window_id = 8;
+    engine.update_snapshot(snapshot);
+    if (!mount(engine,
+               "{ default: 'scrolling',"
+               " scrolling: { center_focused: true } }"))
+      return false;
+    auto rects = drain_commands(engine, 500);
+    auto g8 = rects ? geometry_for(*rects, 8) : std::nullopt;
+    return g8 && g8->x + g8->width / 2 == 500;
+  }
+}
+
+bool test_layout_keybind_routing() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  ScriptEngine engine;
+  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  if (!expect(
+        engine,
+        "import layouts from \"" + plugin + "\";\n"
+        "import { createExtensionApi } from 'ura';\n"
+        "globalThis.__kbCtl = createExtensionApi('ctl-kb').use(layouts, {\n"
+        "  default: 'columns',\n"
+        "  columns: { keybinds: { promote: 'super+c' } },\n"
+        "  scrolling: { keybinds: { cycle_column_width: 'super+c',"
+        " center_column: 'super+x' } },\n"
+        "});\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  // One registration per unique chord, listing every layout mapping.
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const list = ura.keybinds();
+const shared = list.filter((entry) => entry.combo === 'super+c');
+const centered = list.find((entry) => entry.combo === 'super+x');
+globalThis.__ura_eval_result = [
+  shared.length,
+  shared[0]?.description.includes('columns:promote'),
+  shared[0]?.description.includes('scrolling:cycle_column_width'),
+  centered?.description.includes('scrolling:center_column'),
+].join('/');
+)JS",
+        "1/true/true/true"
+      ))
+    return false;
+  return expect(
+    engine,
+    "import ura from 'ura';\n"
+    "globalThis.__kbCtl.dispose();\n"
+    "globalThis.__ura_eval_result = String(ura.keybinds().length);",
+    "0"
+  );
+}
+
+bool test_layout_dispatch_register() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  ScriptEngine engine;
+  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  if (!expect(
+        engine,
+        "import layouts, { defineLayout } from \"" + plugin + "\";\n"
+        "import { createExtensionApi } from 'ura';\n"
+        "globalThis.__ctl ="
+        " createExtensionApi('disp').use(layouts, { default: 'columns' });\n"
+        "globalThis.__ctl.register(defineLayout({\n"
+        "  name: 'diag2',\n"
+        "  defaults: { step: 30 },\n"
+        "  arrange(ctx) {\n"
+        "    const rects = new Map();\n"
+        "    ctx.windows.forEach((window, index) => rects.set(window.id, {\n"
+        "      x: ctx.area.x + index * ctx.config.step,\n"
+        "      y: ctx.area.y, width: 100, height: 100 }));\n"
+        "    return rects;\n"
+        "  },\n"
+        "  actions: {\n"
+        "    bump(ctx) { ctx.config.step += 10; return true; },\n"
+        "  },\n"
+        "}), { step: 40 });\n"
+        "globalThis.__ctl.set('diag2');\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  if (!expect(
+        engine,
+        "globalThis.__ura_eval_result ="
+        " String(globalThis.__ctl.dispatch('bump'));",
+        "true"
+      ))
+    return false;
+  auto bumped = drain_commands(engine, 500);
+  if (!bumped)
+    return false;
+  auto g8 = geometry_for(*bumped, 8);
+  if (!g8 || g8->x != 60) // register config 40, then bump +10
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__ura_eval_result ="
+        " String(globalThis.__ctl.dispatch('nope'));",
+        "false"
+      ))
+    return false;
+  if (run_command(engine, "layout.dispatch",
+        glz::generic { { "action", "bump" } }) != "true")
+    return false;
+  auto via_command = drain_commands(engine, 500);
+  if (!via_command)
+    return false;
+  auto c8 = geometry_for(*via_command, 8);
+  return c8 && c8->x == 70;
+}
+
+bool test_scrolling_width_keys() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  ScriptEngine engine;
+  auto initial = layout_snapshot({ 7, 8, 9 });
+  initial->focused_window_id = 9;
+  engine.update_snapshot(initial);
+  if (!expect(
+        engine,
+        "import layouts from \"" + plugin + "\";\n"
+        "import { createExtensionApi } from 'ura';\n"
+        "globalThis.__ctl = createExtensionApi('scroll-keys').use(layouts,"
+        " { default: 'scrolling' });\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  if (!expect(engine,
+        "globalThis.__ctl.cycleColumnWidth();"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"))
+    return false;
+  auto widened = drain_commands(engine, 500);
+  if (!widened)
+    return false;
+  auto w9 = geometry_for(*widened, 9);
+  if (!w9 || w9->width != 653)
+    return false;
+
+  // Moving the window to another tag keeps its column width.
+  auto moved = layout_snapshot({ 7, 8, 9 });
+  moved->focused_window_id = 9;
+  moved->windows[2].tags = { ":2" };
+  moved->outputs[0].tags = { ":1", ":2" };
+  engine.update_snapshot(moved);
+  engine.emit_event("window.tags", glz::generic { { "id", 9 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  auto after_move = drain_commands(engine, 500);
+  if (!after_move)
+    return false;
+  auto m9 = geometry_for(*after_move, 9);
+  if (!m9 || m9->width != 653)
+    return false;
+
+  // Closing prunes the width entry: a later window reusing the id
+  // starts from the default column width again.
+  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  engine.emit_event("window.close", glz::generic { { "id", 9 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  (void)drain_commands(engine, 500);
+  auto reopened = layout_snapshot({ 7, 8, 9 });
+  reopened->focused_window_id = 9;
+  engine.update_snapshot(reopened);
+  engine.emit_event("window.map", glz::generic { { "id", 9 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  auto after_reopen = drain_commands(engine, 500);
+  if (!after_reopen)
+    return false;
+  auto r9 = geometry_for(*after_reopen, 9);
+  return r9 && r9->width == 490;
+}
+
+bool test_animation_dynamic_style() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-animations/dist/index.js";
+  ScriptEngine engine;
+  engine.update_snapshot(layout_snapshot({ 7 }));
+  if (!expect(
+        engine,
+        "import animations, { defineStyle } from \"" + plugin + "\";\n"
+        "import { createExtensionApi } from 'ura';\n"
+        "globalThis.__anim = createExtensionApi('anim-dyn').use(animations, {\n"
+        "  window_open: { style: 'zap' },\n"
+        "  keybinds: { toggle: 'super+shift+a' },\n"
+        "});\n"
+        "globalThis.__anim.registerStyle('zap', defineStyle({\n"
+        "  open(to, settings, base) {\n"
+        "    return { ...base, duration: 123, from: { ...to, width: 33 } };\n"
+        "  },\n"
+        "  close(from, settings, base) {\n"
+        "    return { ...base, from: { ...from, width: 33 } };\n"
+        "  },\n"
+        "}));\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const entry = ura.keybinds().find((e) => e.combo === 'super+shift+a');
+globalThis.__ura_eval_result = entry?.description ?? 'missing';
+)JS",
+        "Toggle animations"
+      ))
+    return false;
+  engine.update_snapshot(layout_snapshot({ 7, 11 }));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.window.get(11).setGeometry(10, 10, 100, 100);
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto opened = drain_commands(engine, 500);
+  if (!opened)
+    return false;
+  auto geom = geometry_for(*opened, 11);
+  if (!geom || !geom->from || geom->from->width != 33 || geom->duration != 123.0)
+    return false;
+  return expect(
+    engine,
+    "import ura from 'ura';\n"
+    "globalThis.__anim.dispose();\n"
+    "globalThis.__ura_eval_result = String(ura.keybinds().length);",
+    "0"
+  );
+}
+
 bool test_layout_controller() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
@@ -1430,7 +1798,7 @@ ura.runCommand("layout.toggle", { name: "monocle" });
 const restored = ura.runCommand("layout.current").layout;
 globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
 )JS");
-    if (seq != "floating|monocle|monocle|tiling")
+    if (seq != "tiling|monocle|monocle|tiling")
       return false;
   }
 
@@ -1438,12 +1806,21 @@ globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
   if (!toggled)
     return false;
 
+  // "floating" is not a layout anymore: switching to it is a no-op, and
+  // a newly mapped window is tiled like any other (never centered at
+  // its client-requested size by a layout).
   auto floating_snapshot = layout_snapshot({ 7, 8, 9, 10, 11 });
   floating_snapshot->windows.back().width = 200;
   floating_snapshot->windows.back().height = 100;
   engine.update_snapshot(floating_snapshot);
   (void)run_command(engine, "layout.set", glz::generic { { "name", "floating" } });
   drain_commands(engine, 200);
+  auto still_tiling = evaluate(engine,
+      R"JS(import ura from 'ura';
+globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
+)JS");
+  if (still_tiling != "tiling")
+    return false;
   engine.emit_event("window.map", glz::generic { { "id", 11 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
@@ -1451,10 +1828,7 @@ globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
   if (!centered)
     return false;
   auto centered11 = geometry_for(*centered, 11);
-  if (
-    !centered11 || centered11->x != 400 || centered11->y != 250
-    || centered11->width != 200 || centered11->height != 100
-  )
+  if (!centered11 || centered11->width == 200 || centered11->x == 400)
     return false;
 
   auto focus_snapshot = layout_snapshot({ 7, 8 });
@@ -1697,6 +2071,18 @@ int main(int argc, char** argv) {
     passed = test_layout_remount();
   else if (name == "layout-controller")
     passed = test_layout_controller();
+  else if (name == "layout-pure-tiling")
+    passed = test_layout_pure_tiling();
+  else if (name == "layout-config-blocks")
+    passed = test_layout_config_blocks();
+  else if (name == "layout-keybind-routing")
+    passed = test_layout_keybind_routing();
+  else if (name == "layout-dispatch-register")
+    passed = test_layout_dispatch_register();
+  else if (name == "scrolling-width-keys")
+    passed = test_scrolling_width_keys();
+  else if (name == "animation-dynamic-style")
+    passed = test_animation_dynamic_style();
   else if (name == "layout-keybinds")
     passed = test_layout_keybinds();
   else if (name == "animation-controller")

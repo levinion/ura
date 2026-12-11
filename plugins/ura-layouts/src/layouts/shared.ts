@@ -5,8 +5,8 @@ import type { LayoutContext, OuterEdges, Rect } from "../types.js";
  * strategy. The slot lives on `ctx.state`, which the orchestrator owns
  * per `layouts()` mount and clears on dispose.
  */
-export function strategyState<T>(
-  ctx: LayoutContext,
+export function strategyState<T, Opts>(
+  ctx: LayoutContext<Opts>,
   name: string,
   create: () => T,
 ): T {

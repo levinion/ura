@@ -62,6 +62,8 @@ export interface AnimationsOptions {
   window_move?: WindowMoveConfig | false;
   window_close?: WindowTransitionConfig | false;
   styles?: Record<string, TransitionStyleStrategy>;
+  /** Declarative keybinds: `toggle` flips the enabled state. */
+  keybinds?: { toggle?: string | string[] };
 }
 
 /**
@@ -72,4 +74,6 @@ export interface AnimationsController {
   isEnabled(): boolean;
   setEnabled(flag: boolean): void;
   setSlowdown(factor: number): void;
+  /** Register or replace a custom transition style at runtime. */
+  registerStyle(name: string, style: TransitionStyleStrategy): void;
 }

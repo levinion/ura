@@ -144,6 +144,12 @@ add_test(NAME ura-script-layout-strategies COMMAND ura-script-plugins-tests layo
 add_test(NAME ura-script-layout-remount COMMAND ura-script-plugins-tests layout-remount)
 add_test(NAME ura-script-layout-controller COMMAND ura-script-plugins-tests layout-controller)
 add_test(NAME ura-script-animation-controller COMMAND ura-script-plugins-tests animation-controller)
+add_test(NAME ura-script-layout-pure-tiling COMMAND ura-script-plugins-tests layout-pure-tiling)
+add_test(NAME ura-script-layout-config-blocks COMMAND ura-script-plugins-tests layout-config-blocks)
+add_test(NAME ura-script-layout-keybind-routing COMMAND ura-script-plugins-tests layout-keybind-routing)
+add_test(NAME ura-script-layout-dispatch-register COMMAND ura-script-plugins-tests layout-dispatch-register)
+add_test(NAME ura-script-scrolling-width-keys COMMAND ura-script-plugins-tests scrolling-width-keys)
+add_test(NAME ura-script-animation-dynamic-style COMMAND ura-script-plugins-tests animation-dynamic-style)
 add_test(NAME ura-script-layout-keybinds COMMAND ura-script-plugins-tests layout-keybinds)
 add_test(NAME ura-script-animation-styles COMMAND ura-script-plugins-tests animation-styles)
 

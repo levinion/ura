@@ -6,10 +6,18 @@ import type {
   AnimationsOptions,
   BaseTransitionOptions,
   WindowMoveConfig,
+  TransitionStyleStrategy,
   WindowTransitionConfig,
 } from "./types.js";
 
 export { easings } from "./easings.js";
+
+/** Identity helper for typed custom transition styles. */
+export function defineStyle(
+  strategy: TransitionStyleStrategy,
+): TransitionStyleStrategy {
+  return strategy;
+}
 export type {
   AnimationsController,
   AnimationsOptions,
@@ -65,7 +73,9 @@ export default function animations(
     options.window_close,
     global.enabled,
   );
-  const styles = options.styles;
+  const styles: Record<string, TransitionStyleStrategy> = {
+    ...options.styles,
+  };
 
   // Windows that already opened before this scope registered (e.g. layouts
   // was used first) count as seen, so the open animation fires at most once
@@ -148,6 +158,18 @@ export default function animations(
     seen.clear();
   });
 
+  if (options.keybinds?.toggle) {
+    const toggle = options.keybinds.toggle;
+    for (const combo of Array.isArray(toggle) ? toggle : [toggle])
+      ura.registerKeybind(
+        combo,
+        () => {
+          global.enabled = !global.enabled;
+        },
+        { description: "Toggle animations" },
+      );
+  }
+
   return {
     isEnabled: () => global.enabled,
     setEnabled: (flag) => {
@@ -155,6 +177,9 @@ export default function animations(
     },
     setSlowdown: (factor) => {
       global.slowdown = Math.max(0, factor);
+    },
+    registerStyle: (name, style) => {
+      styles[name] = style;
     },
   };
 }
