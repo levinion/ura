@@ -13,14 +13,8 @@
 export default function (ura) {
   ura.registerKeybind("super+t", () => ura.spawn(["foot"]));
   ura.registerKeybind("super+q", () => ura.window.focused()?.close());
-  ura.registerKeybind("super+f", () => {
-    const window = ura.window.focused();
-    if (window) window.setFullscreen(!window.fullscreen);
-  });
-  ura.registerKeybind("alt+space", () => {
-    const window = ura.window.focused();
-    if (window) window.setFloating(!window.floating);
-  });
+  ura.registerKeybind("super+f", () => ura.window.focused()?.toggleFullscreen());
+  ura.registerKeybind("alt+space", () => ura.window.focused()?.toggleFloating());
   ura.registerKeybind("super+mouse_left", () =>
     ura.window.atCursor()?.beginMove(),
   );

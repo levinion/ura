@@ -372,6 +372,12 @@ class WindowHandle {
   setFullscreen(flag) {
     raw.windowSetFullscreen(this.id, Boolean(flag));
   }
+  toggleFloating() {
+    this.setFloating(!this.floating);
+  }
+  toggleFullscreen() {
+    this.setFullscreen(!this.fullscreen);
+  }
   setBorderColor(color) {
     raw.windowSetBorderColor(this.id, String(color));
   }

@@ -51,6 +51,7 @@ using ura::WindowBeginResize;
 using ura::WindowSetBorderColor;
 using ura::RegisterRuleTable;
 using ura::WindowSetFloating;
+using ura::WindowSetFullscreen;
 using ura::WindowSetGeometry;
 using ura::WindowSetOpacity;
 using ura::WindowSetTags;
@@ -1576,6 +1577,75 @@ globalThis.__ura_eval_result = [
     && geometry->width == 3 && geometry->height == 4;
 }
 
+bool test_toggle_helpers() {
+  ScriptEngine engine;
+  auto make_snapshot = [](bool floating, bool fullscreen) {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->windows = { WindowSnapshot {
+      .id = 7,
+      .app_id = "app",
+      .title = "toggle",
+      .output = 1,
+      .focused = true,
+      .fullscreen = fullscreen,
+      .floating = floating,
+      .mapped = true,
+      .tags = { ":1" },
+    } };
+    snapshot->outputs = { OutputSnapshot {
+      .id = 1,
+      .name = "OUT-1",
+      .width = 1280,
+      .height = 800,
+      .usable_width = 1280,
+      .usable_height = 762,
+      .focused = true,
+      .tags = { ":1" },
+    } };
+    snapshot->focused_window_id = 7;
+    snapshot->focused_output_id = 1;
+    return snapshot;
+  };
+  auto toggles = R"JS(import ura from 'ura';
+ura.window.get(7).toggleFullscreen();
+ura.window.get(7).toggleFloating();
+globalThis.__ura_eval_result = "ok";
+)JS";
+
+  engine.update_snapshot(make_snapshot(false, false));
+  if (!expect(engine, toggles, "ok"))
+    return false;
+  auto on = drain_commands(engine, 500);
+  if (!on)
+    return false;
+  bool fullscreen_on = false;
+  bool floating_on = false;
+  for (auto& command : *on) {
+    if (auto* c = std::get_if<WindowSetFullscreen>(&command))
+      fullscreen_on = c->id == 7 && c->fullscreen;
+    if (auto* c = std::get_if<WindowSetFloating>(&command))
+      floating_on = c->id == 7 && c->floating;
+  }
+  if (!fullscreen_on || !floating_on)
+    return false;
+
+  engine.update_snapshot(make_snapshot(true, true));
+  if (!expect(engine, toggles, "ok"))
+    return false;
+  auto off = drain_commands(engine, 500);
+  if (!off)
+    return false;
+  bool fullscreen_off = false;
+  bool floating_off = false;
+  for (auto& command : *off) {
+    if (auto* c = std::get_if<WindowSetFullscreen>(&command))
+      fullscreen_off = c->id == 7 && !c->fullscreen;
+    if (auto* c = std::get_if<WindowSetFloating>(&command))
+      floating_off = c->id == 7 && !c->floating;
+  }
+  return fullscreen_off && floating_off;
+}
+
 bool test_state_events() {
   ScriptEngine engine;
   if (!expect(
@@ -1666,6 +1736,8 @@ int main(int argc, char** argv) {
     passed = test_multi_event();
   else if (name == "rect-helpers")
     passed = test_rect_helpers();
+  else if (name == "toggle-helpers")
+    passed = test_toggle_helpers();
   else if (name == "state-events")
     passed = test_state_events();
   else if (name == "command-dispose")

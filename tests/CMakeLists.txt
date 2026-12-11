@@ -70,6 +70,7 @@ add_test(NAME ura-script-timer-validation COMMAND ura-script-engine-tests timer-
 add_test(NAME ura-script-ondispose COMMAND ura-script-engine-tests ondispose)
 add_test(NAME ura-script-multi-event COMMAND ura-script-engine-tests multi-event)
 add_test(NAME ura-script-rect-helpers COMMAND ura-script-engine-tests rect-helpers)
+add_test(NAME ura-script-toggle-helpers COMMAND ura-script-engine-tests toggle-helpers)
 add_test(NAME ura-script-state-events COMMAND ura-script-engine-tests state-events)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 

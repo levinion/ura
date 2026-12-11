@@ -183,8 +183,8 @@ output?.nextNamespace();
 | `addTag(tag)` | Add a tag mark |
 | `removeTag(tag)` | Remove a tag mark, never leaving the window untagged |
 | `toggleTag(tag)` | Add or remove a tag mark |
-| `setFloating(flag)` | Toggle floating |
-| `setFullscreen(flag)` | Toggle fullscreen |
+| `setFloating(flag)` / `toggleFloating()` | Set floating state / toggle floating |
+| `setFullscreen(flag)` / `toggleFullscreen()` | Set fullscreen state / toggle fullscreen |
 | `setBorderColor(color)` | Set the border color |
 | `center(options?)` | Center in the output usable area |
 | `beginMove()` | Start an interactive move grab with the held pointer button |

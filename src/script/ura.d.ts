@@ -82,6 +82,8 @@ declare module "ura" {
     toggleTag(tag: string): void;
     setFloating(flag: boolean): void;
     setFullscreen(flag: boolean): void;
+    toggleFloating(): void;
+    toggleFullscreen(): void;
     setBorderColor(color: string): void;
     center(options?: AnimationOptions): void;
     beginMove(): void;
