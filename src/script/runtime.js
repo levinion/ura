@@ -1057,12 +1057,17 @@ function usePlugin(parentScope, plugin, options) {
   }
   if (result && typeof result.dispose === "function")
     addScopedDisposable(scope, result);
-  return {
-    dispose() {
-      disposeScope(scope);
-      removeChildScope(parent, scope);
-    },
+  const dispose = function () {
+    disposeScope(scope);
+    removeChildScope(parent, scope);
   };
+  // A plugin may return a controller object; pass its methods through on
+  // the handle (merged with Disposable) so callers get typed access
+  // instead of stringly-typed runCommand calls. Plugins returning
+  // nothing (or a Disposable) keep the plain { dispose } handle.
+  if (result !== null && typeof result === "object")
+    return { ...result, dispose };
+  return { dispose };
 }
 
 function createExtensionApi(scopeId) {

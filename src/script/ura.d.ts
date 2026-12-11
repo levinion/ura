@@ -266,10 +266,10 @@ declare module "ura" {
     reload(): void;
     runCommand(name: string, args?: unknown): unknown;
     log(...args: unknown[]): void;
-    use<Options = undefined>(
-      plugin: (ura: ExtensionAPI, options: Options) => void | Disposable,
-      options?: Options
-    ): Disposable;
+    use<Options = undefined, Result extends object | void = void>(
+      plugin: (ura: ExtensionAPI, options: Options) => Result,
+      options?: Options,
+    ): Result extends object ? Omit<Result, "dispose"> & Disposable : Disposable;
   }
 
   export interface ExtensionAPI extends UraApi {

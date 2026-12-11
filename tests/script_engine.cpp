@@ -1577,6 +1577,56 @@ globalThis.__ura_eval_result = [
     && geometry->width == 3 && geometry->height == 4;
 }
 
+bool test_use_passthrough() {
+  ScriptEngine engine;
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('use-pass');
+globalThis.__passDisposed = 0;
+globalThis.__passCleaned = 0;
+const plugin = (ura) => {
+  ura.onDispose(() => { globalThis.__passCleaned++; });
+  ura.registerCommand('pass.ping', { description: 'ping', handler: () => 'pong' });
+  return {
+    ping() { return 'pong'; },
+    dispose() { globalThis.__passDisposed++; },
+  };
+};
+const handle = api.use(plugin);
+const plain = api.use(() => {});
+globalThis.__passHandle = handle;
+globalThis.__passSummary = [
+  handle.ping(),
+  typeof handle.dispose,
+  typeof plain.dispose,
+  typeof handle.ping === 'function' && typeof plain.ping === 'undefined',
+].join('/');
+globalThis.__ura_eval_result = 'ok';
+)JS",
+        "ok"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__ura_eval_result = globalThis.__passSummary;",
+        "pong/function/function/true"
+      ))
+    return false;
+  if (run_command(engine, "pass.ping") != "pong")
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__passHandle.dispose();\n"
+        "globalThis.__ura_eval_result ="
+        " `${globalThis.__passDisposed}/${globalThis.__passCleaned}`;",
+        "1/1"
+      ))
+    return false;
+  return run_command(engine, "pass.ping").find("unknown command")
+    != std::string::npos;
+}
+
 bool test_toggle_helpers() {
   ScriptEngine engine;
   auto make_snapshot = [](bool floating, bool fullscreen) {
@@ -1690,7 +1740,7 @@ bool test_types() {
     && types.find("setGeometry") != std::string_view::npos
     && types.find("setZIndex") != std::string_view::npos
     && types.find("reload(): void") != std::string_view::npos
-    && types.find("use<Options = undefined>") != std::string_view::npos
+    && types.find("use<Options = undefined, Result") != std::string_view::npos
     && types.find("interface TagApi") != std::string_view::npos
     && types.find("registerTransition") != std::string_view::npos
     && types.find("declare module \"ura/layouts\"") == std::string_view::npos;
@@ -1738,6 +1788,8 @@ int main(int argc, char** argv) {
     passed = test_rect_helpers();
   else if (name == "toggle-helpers")
     passed = test_toggle_helpers();
+  else if (name == "use-passthrough")
+    passed = test_use_passthrough();
   else if (name == "state-events")
     passed = test_state_events();
   else if (name == "command-dispose")
