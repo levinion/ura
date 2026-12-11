@@ -2,7 +2,7 @@ const raw = globalThis.__ura_raw;
 
 const listeners = new Map();
 const commands = new Map();
-const keybinds = new Map();
+const keybindMap = new Map();
 const rules = new Map();
 const timers = new Map();
 const transitions = [];
@@ -666,6 +666,15 @@ const ura = {
   runCommand(name, args = {}) {
     return invokeCommand(String(name), JSON.stringify(args ?? {}));
   },
+  keybinds() {
+    return [...keybindMap.values()].map((entry) => ({
+      combo: entry.combo,
+      description: entry.description,
+      repeat: entry.repeat,
+      locked: entry.locked,
+      release: entry.release,
+    }));
+  },
   log(...args) {
     raw.log(args.map((value) => String(value)).join(" "));
   },
@@ -677,7 +686,7 @@ const ura = {
 function syncKeybinds() {
   raw.replaceKeybinds(
     JSON.stringify(
-      [...keybinds.values()].map(
+      [...keybindMap.values()].map(
         ({ mods, key, command, repeat, locked, release }) => ({
           mods,
           key,
@@ -854,10 +863,13 @@ function registerKeybind(scope, combo, handler, options = {}) {
   });
   raw.registerCommand(command);
   const ids = [];
-  for (const parsed of parsed_chords) {
+  for (let index = 0; index < parsed_chords.length; index++) {
+    const parsed = parsed_chords[index];
     const keybindId = nextKeybind++;
-    keybinds.set(keybindId, {
+    keybindMap.set(keybindId, {
       scope,
+      combo: String(chords[index]),
+      description: options?.description ?? "",
       mods: parsed.mods,
       key: parsed.key,
       command,
@@ -872,17 +884,17 @@ function registerKeybind(scope, combo, handler, options = {}) {
     dispose() {
       for (const keybindId of ids) removeKeybind(keybindId, false);
       syncKeybinds();
-      if (![...keybinds.values()].some((entry) => entry.command === command))
+      if (![...keybindMap.values()].some((entry) => entry.command === command))
         unregisterCommand(scope, command, token);
     },
   };
 }
 
 function removeKeybind(id, sync = true) {
-  const entry = keybinds.get(id);
+  const entry = keybindMap.get(id);
   if (!entry) return;
-  keybinds.delete(id);
-  if (![...keybinds.values()].some((item) => item.command === entry.command))
+  keybindMap.delete(id);
+  if (![...keybindMap.values()].some((item) => item.command === entry.command))
     unregisterCommand(entry.scope, entry.command);
   if (sync) syncKeybinds();
 }
@@ -1022,7 +1034,7 @@ function disposeScope(scopeId) {
       unregisterCommand(scope, name, entry.token);
   }
   let keybinds_changed = false;
-  for (const [id, entry] of [...keybinds]) {
+  for (const [id, entry] of [...keybindMap]) {
     if (entry.scope === scope) {
       removeKeybind(id, false);
       keybinds_changed = true;
@@ -1107,6 +1119,7 @@ function createExtensionApi(scopeId) {
     registerCommand(name, spec) {
       return registerCommand(scope, name, spec);
     },
+    keybinds: ura.keybinds,
     registerKeybind(combo, handler, options) {
       return registerKeybind(scope, combo, handler, options);
     },
@@ -1158,6 +1171,7 @@ export const reload = ura.reload;
 export const emit = ura.emit;
 export const runCommand = ura.runCommand;
 export const log = ura.log;
+export const keybinds = ura.keybinds;
 export const use = ura.use;
 export { createExtensionApi };
 export default ura;

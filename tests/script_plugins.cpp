@@ -610,6 +610,54 @@ globalThis.__ura_eval_result = "listening";
        "monocle>master_stack@tag:1::1|"
        "master_stack>tiling@tag:1::1";
 }
+bool test_layout_keybinds() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  ScriptEngine engine;
+  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  if (!expect(
+        engine,
+        "import layouts from \"" + plugin + "\";\n"
+        "import { createExtensionApi } from 'ura';\n"
+        "globalThis.__kbCtl = createExtensionApi('ctl-kb').use(layouts, {"
+        " default: 'columns',"
+        " keybinds: {"
+        "  next: 'super+space',"
+        "  focus_left: ['super+h', 'super+left'],"
+        "  promote: 'super+enter',"
+        " } });\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const byCombo = Object.fromEntries(
+  ura.keybinds().map((entry) => [entry.combo, entry]),
+);
+globalThis.__ura_eval_result = [
+  byCombo['super+space']?.description,
+  byCombo['super+h']?.description,
+  byCombo['super+left']?.description,
+  byCombo['super+enter']?.description,
+].join('/');
+)JS",
+        "Cycle to the next layout/Focus the nearest window to the left/"
+        "Focus the nearest window to the left/"
+        "Move the focused window to the master slot"
+      ))
+    return false;
+  return expect(
+    engine,
+    "import ura from 'ura';\n"
+    "globalThis.__kbCtl.dispose();\n"
+    "globalThis.__ura_eval_result = String(ura.keybinds().length);",
+    "0"
+  );
+}
+
 bool test_layout_controller() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
@@ -1649,6 +1697,8 @@ int main(int argc, char** argv) {
     passed = test_layout_remount();
   else if (name == "layout-controller")
     passed = test_layout_controller();
+  else if (name == "layout-keybinds")
+    passed = test_layout_keybinds();
   else if (name == "animation-controller")
     passed = test_animation_controller();
   else if (name == "animation-styles")

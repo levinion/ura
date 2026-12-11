@@ -1577,6 +1577,51 @@ globalThis.__ura_eval_result = [
     && geometry->width == 3 && geometry->height == 4;
 }
 
+bool test_keybinds_introspection() {
+  ScriptEngine engine;
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('kb-scope');
+globalThis.__kbHandle = api.use((ura) => {
+  globalThis.__kbChildType = typeof ura.keybinds;
+  ura.registerKeybind('super+a', () => {}, { description: 'Alpha' });
+  ura.registerKeybind(['super+b', 'super+c'], () => {}, { description: 'Both', repeat: true });
+  ura.registerKeybind('super+d', () => {}, { locked: true, release: true });
+});
+globalThis.__ura_eval_result = 'ok';
+)JS",
+        "ok"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        R"JS(import ura, { keybinds } from 'ura';
+const list = ura.keybinds();
+const byCombo = Object.fromEntries(list.map((entry) => [entry.combo, entry]));
+globalThis.__ura_eval_result = [
+  byCombo['super+a']?.description,
+  byCombo['super+b']?.description,
+  byCombo['super+b']?.repeat,
+  byCombo['super+c']?.locked,
+  byCombo['super+d']?.description === '',
+  byCombo['super+d']?.locked && byCombo['super+d']?.release,
+  keybinds().length === list.length,
+  globalThis.__kbChildType,
+].join('/');
+)JS",
+        "Alpha/Both/true/false/true/true/true/function"
+      ))
+    return false;
+  return expect(
+    engine,
+    "import ura from 'ura';\n"
+    "globalThis.__kbHandle.dispose();\n"
+    "globalThis.__ura_eval_result = String(ura.keybinds().length);",
+    "0"
+  );
+}
+
 bool test_use_passthrough() {
   ScriptEngine engine;
   if (!expect(
@@ -1790,6 +1835,8 @@ int main(int argc, char** argv) {
     passed = test_toggle_helpers();
   else if (name == "use-passthrough")
     passed = test_use_passthrough();
+  else if (name == "keybinds-introspection")
+    passed = test_keybinds_introspection();
   else if (name == "state-events")
     passed = test_state_events();
   else if (name == "command-dispose")

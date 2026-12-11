@@ -24,6 +24,26 @@ export type LayoutName = BuiltinLayoutName | (string & {});
 
 export type LayoutScope = "tag" | "output";
 
+/** Declarative layout actions bindable through `LayoutsOptions.keybinds`. */
+export type LayoutAction =
+  | "next"
+  | "prev"
+  | "expand"
+  | "shrink"
+  | "promote"
+  | "focus_left"
+  | "focus_right"
+  | "focus_up"
+  | "focus_down"
+  | "swap_left"
+  | "swap_right"
+  | "swap_up"
+  | "swap_down"
+  | "swap_next"
+  | "swap_prev"
+  | "cycle_column_width"
+  | "center_column";
+
 export interface OuterEdges {
   top?: number;
   right?: number;
@@ -62,6 +82,12 @@ export interface LayoutsOptions {
   focus_commands?: boolean;
   /** Additional or replacement layout strategies keyed by name. */
   custom?: Record<string, LayoutStrategy>;
+  /**
+   * Declarative keybindings: map a layout action to one chord or an
+   * array of chords. Registered on the layouts scope, so they appear in
+   * `ura.keybinds()` and unregister when the plugin is disposed.
+   */
+  keybinds?: Partial<Record<LayoutAction, string | string[]>>;
 }
 
 export interface LayoutContext {

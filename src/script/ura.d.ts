@@ -131,9 +131,18 @@ declare module "ura" {
   }
 
   export interface KeybindOptions {
+    description?: string;
     repeat?: boolean;
     locked?: boolean;
     release?: boolean;
+  }
+
+  export interface KeybindInfo {
+    combo: string;
+    description: string;
+    repeat: boolean;
+    locked: boolean;
+    release: boolean;
   }
 
   export interface KeyboardConfig {
@@ -300,6 +309,7 @@ declare module "ura" {
       handler: (args: unknown) => unknown,
       options?: KeybindOptions
     ): Disposable;
+    keybinds(): KeybindInfo[];
     registerRule(rule: WindowRule): Disposable;
     registerTransition(
       resolver: (ctx: TransitionContext) => AnimationOptions | null | undefined
@@ -327,6 +337,7 @@ declare module "ura" {
   export const emit: UraApi["emit"];
   export const runCommand: UraApi["runCommand"];
   export const log: UraApi["log"];
+  export const keybinds: UraApi["keybinds"];
   export const use: UraApi["use"];
 
   const ura: UraApi;

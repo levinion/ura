@@ -412,6 +412,34 @@ export default function layouts(ura, options = {}) {
             });
         }
     }
+    if (options.keybinds) {
+        const bindings = [
+            { action: "next", run: () => controller.next(), description: "Cycle to the next layout" },
+            { action: "prev", run: () => controller.prev(), description: "Cycle to the previous layout" },
+            { action: "expand", run: () => controller.expand(), description: "Give the focused window more space" },
+            { action: "shrink", run: () => controller.shrink(), description: "Give the focused window less space" },
+            { action: "promote", run: () => controller.promote(), description: "Move the focused window to the master slot" },
+            { action: "focus_left", run: () => controller.focus("left"), description: "Focus the nearest window to the left" },
+            { action: "focus_right", run: () => controller.focus("right"), description: "Focus the nearest window to the right" },
+            { action: "focus_up", run: () => controller.focus("up"), description: "Focus the nearest window above" },
+            { action: "focus_down", run: () => controller.focus("down"), description: "Focus the nearest window below" },
+            { action: "swap_left", run: () => controller.swap("left"), description: "Swap the focused window with the window to its left" },
+            { action: "swap_right", run: () => controller.swap("right"), description: "Swap the focused window with the window to its right" },
+            { action: "swap_up", run: () => controller.swap("up"), description: "Swap the focused window with the window above it" },
+            { action: "swap_down", run: () => controller.swap("down"), description: "Swap the focused window with the window below it" },
+            { action: "swap_next", run: () => controller.swap("next"), description: "Swap the focused window with the next window in order" },
+            { action: "swap_prev", run: () => controller.swap("prev"), description: "Swap the focused window with the previous window in order" },
+            { action: "cycle_column_width", run: () => controller.cycleColumnWidth(), description: "Cycle the focused column width through the presets" },
+            { action: "center_column", run: () => controller.centerColumn(), description: "Center the focused column in the viewport" },
+        ];
+        for (const { action, run, description } of bindings) {
+            const combos = options.keybinds[action];
+            if (!combos)
+                continue;
+            for (const combo of Array.isArray(combos) ? combos : [combos])
+                ura.registerKeybind(combo, run, { description });
+        }
+    }
     ura.onDispose(() => {
         active.clear();
         previous.clear();
