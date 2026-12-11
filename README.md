@@ -1,6 +1,6 @@
 # Ura
 
-<img src="assets/icon.png" style="width:30%">
+<img src="assets/logo.svg" style="width:30%">
 
 Ura is a minimalist Wayland compositor built on [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) and the [Hierro](https://github.com/levinion/hierro) Vulkan renderer. Window-management policy lives in isolated QuickJS-NG JavaScript extensions, and the official `ura/layouts` and `ura/animations` plugins cover tiling and transitions without living inside the compositor.
 

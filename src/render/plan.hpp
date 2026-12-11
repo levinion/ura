@@ -132,6 +132,9 @@ struct FramePlan {
   uint64_t render_point = 0;
   wlr_box logical_box {};
   std::array<float, 4> background_color { { 0.f, 0.f, 0.f, 1.f } };
+  // Copied from the scene so the compositor can suppress unlocked-only
+  // adornments (the default background logo) on the lock screen.
+  bool locked = false;
   std::vector<FrameSurface> surfaces;
   std::vector<FrameRect> rects;
   // Rendering order for surfaces and rectangles.

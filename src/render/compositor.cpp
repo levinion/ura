@@ -3,7 +3,9 @@
 #include "render/compositor.hpp"
 #include "render/bridge/internal.hpp"
 #include "render/renderer.hpp"
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <optional>
 #include <vector>
@@ -93,6 +95,98 @@ namespace {
     OutputStateGuard(const OutputStateGuard&) = delete;
     OutputStateGuard& operator=(const OutputStateGuard&) = delete;
   };
+
+  constexpr int logo_size = 256;
+  inline constexpr std::uint8_t logo_alpha[] = {
+#embed URA_LOGO_ALPHA_FILE
+  };
+  static_assert(sizeof(logo_alpha) == logo_size * logo_size);
+
+  wlr_texture* cached_logo_texture = nullptr;
+  wlr_renderer* cached_logo_renderer = nullptr;
+  wlr_renderer* failed_logo_renderer = nullptr;
+  bool logo_renderer_listener_registered = false;
+
+  void clear_cached_logo_texture(wl_listener* listener, void*) {
+    if (listener)
+      wl_list_remove(&listener->link);
+    cached_logo_texture = nullptr;
+    cached_logo_renderer = nullptr;
+    failed_logo_renderer = nullptr;
+    logo_renderer_listener_registered = false;
+  }
+
+  wl_listener logo_renderer_destroy_listener {};
+
+  void unregister_logo_renderer_listener() {
+    if (!logo_renderer_listener_registered)
+      return;
+    wl_list_remove(&logo_renderer_destroy_listener.link);
+    logo_renderer_listener_registered = false;
+  }
+
+  void destroy_cached_logo_texture(wlr_renderer* renderer) {
+    if (cached_logo_texture) {
+      if (renderer && cached_logo_renderer != renderer)
+        return;
+      unregister_logo_renderer_listener();
+      wlr_texture_destroy(cached_logo_texture);
+      cached_logo_texture = nullptr;
+      cached_logo_renderer = nullptr;
+    } else if (renderer && failed_logo_renderer != renderer) {
+      return;
+    }
+    failed_logo_renderer = nullptr;
+  }
+
+  wlr_texture* logo_texture(wlr_renderer* renderer) {
+    if (!renderer)
+      return nullptr;
+    if (cached_logo_texture && cached_logo_renderer == renderer)
+      return cached_logo_texture;
+    if (cached_logo_texture) {
+      // A renderer was replaced without the shutdown hook running. The
+      // old texture belongs to that renderer; drop the stale pointer
+      // instead of destroying it through the wrong renderer.
+      unregister_logo_renderer_listener();
+      cached_logo_texture = nullptr;
+      cached_logo_renderer = nullptr;
+      failed_logo_renderer = nullptr;
+    }
+    if (failed_logo_renderer == renderer)
+      return nullptr;
+
+    std::vector<std::uint32_t> pixels(logo_size * logo_size);
+    for (std::size_t i = 0; i < pixels.size(); ++i) {
+      const auto alpha = static_cast<std::uint32_t>(logo_alpha[i]);
+      const auto premultiply = [alpha](std::uint32_t channel) {
+        return (channel * alpha + 127) / 255;
+      };
+      pixels[i] = (alpha << 24) | (premultiply(0x1D) << 16)
+        | (premultiply(0x72) << 8) | premultiply(0x7A);
+    }
+
+    auto* texture = wlr_texture_from_pixels(
+      renderer,
+      DRM_FORMAT_ARGB8888,
+      static_cast<std::uint32_t>(logo_size * sizeof(std::uint32_t)),
+      logo_size,
+      logo_size,
+      pixels.data()
+    );
+    if (!texture) {
+      failed_logo_renderer = renderer;
+      log::error("failed to create the default background logo texture");
+      return nullptr;
+    }
+
+    cached_logo_texture = texture;
+    cached_logo_renderer = renderer;
+    logo_renderer_destroy_listener.notify = &clear_cached_logo_texture;
+    wl_signal_add(&renderer->events.destroy, &logo_renderer_destroy_listener);
+    logo_renderer_listener_registered = true;
+    return texture;
+  }
 
   class FrameRenderer {
   public:
@@ -334,6 +428,55 @@ namespace {
       return wlr_output_test_state(this->output, &test.state);
     }
 
+    void draw_logo() {
+      auto* texture = logo_texture(this->renderer);
+      if (!texture)
+        return;
+
+      const auto& logical = plan.logical_box;
+      const int side = std::clamp(
+        static_cast<int>(std::min(logical.width, logical.height) * 0.28),
+        160,
+        320
+      );
+      if (side <= 0)
+        return;
+
+      wlr_box dst {
+        .x = logical.x + (logical.width - side) / 2,
+        .y = logical.y + (logical.height - side) / 2,
+        .width = side,
+        .height = side,
+      };
+      this->output_box(this->buffer->width, this->buffer->height, &dst);
+      if (dst.width <= 0 || dst.height <= 0)
+        return;
+
+      static constexpr float opacity = 1.f;
+      auto transform = wlr_output_transform_compose(
+        wlr_output_transform_invert(WL_OUTPUT_TRANSFORM_NORMAL),
+        this->output->transform
+      );
+      wlr_render_texture_options options {
+        .texture = texture,
+        .src_box = { 0, 0, logo_size, logo_size },
+        .dst_box = dst,
+        .alpha = &opacity,
+        .clip = &this->damage,
+        .transform = transform,
+        .filter_mode = WLR_SCALE_FILTER_BILINEAR,
+        .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
+        .transfer_function = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22,
+        .primaries = nullptr,
+        .color_encoding = WLR_COLOR_ENCODING_NONE,
+        .color_range = WLR_COLOR_RANGE_NONE,
+        .luminance_multiplier = nullptr,
+        .wait_timeline = nullptr,
+        .wait_point = 0,
+      };
+      wlr_render_pass_add_texture(this->pass, &options);
+    }
+
     void render_operations() {
       wlr_render_rect_options background {
         .box = {
@@ -352,6 +495,8 @@ namespace {
         .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
       };
       wlr_render_pass_add_rect(this->pass, &background);
+      if (!plan.locked)
+        this->draw_logo();
 
       auto* pass = render::hierro_backend::RenderPass::try_from(this->pass);
       for (auto& operation : plan.operations) {
@@ -520,6 +665,10 @@ namespace {
   };
 
 } // namespace
+
+void destroy_logo_texture(wlr_renderer* renderer) {
+  destroy_cached_logo_texture(renderer);
+}
 
 bool render_frame(wlr_renderer* renderer, const FramePlan& plan) {
   return FrameRenderer(renderer, plan).execute();

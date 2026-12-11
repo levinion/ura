@@ -239,7 +239,7 @@ namespace output {
     std::ranges::sort(tags, TagLess {});
 
     auto& out = registry.get_mut<Output>(entity);
-    out.background_color = util::hex2rgba("#1D727A").value();
+    out.background_color = util::hex2rgba("#111B1D").value();
 
     if (
       !wlr_output_init_render(

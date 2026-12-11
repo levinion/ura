@@ -157,6 +157,7 @@ bool test_locked_world_filters_scene_surfaces() {
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 100, 100 },
+    .background_color = { 17.f / 255.f, 27.f / 255.f, 29.f / 255.f, 1.f },
   };
 
   ura::FrameScene world;
@@ -168,7 +169,7 @@ bool test_locked_world_filters_scene_surfaces() {
   world.operations.push_back({ ura::FrameOperationKind::Surface, 1 });
 
   auto plan = ura::build_frame_plan(output_state, state, world);
-  return plan.full_redraw && plan.surfaces.size() == 1
+  return plan.locked && plan.full_redraw && plan.surfaces.size() == 1
     && plan.surfaces[0].surface == world.surfaces[1].surface
     && plan.background_color == std::array<float, 4> { { 0.f, 0.f, 0.f, 1.f } };
 }
@@ -406,6 +407,25 @@ bool test_toplevel_output_clipping() {
     && plan_b.rects.empty();
 }
 
+bool test_unlocked_background_and_plan_flag() {
+  auto output = fake_output(0x18000);
+  ura::OutputCompositorState state;
+  constexpr std::array<float, 4> default_background {
+    { 17.f / 255.f, 27.f / 255.f, 29.f / 255.f, 1.f }
+  };
+  ura::OutputFrameState output_state {
+    .output = output,
+    .enabled = true,
+    .name = "OUT-1",
+    .logical_box = { 0, 0, 100, 100 },
+    .background_color = default_background,
+  };
+
+  ura::FrameScene world;
+  auto plan = ura::build_frame_plan(output_state, state, world);
+  return !plan.locked && plan.background_color == default_background;
+}
+
 int main() {
   if (!test_damage_and_commit_state()) {
     std::cerr << "damage and commit state test failed\n";
@@ -441,6 +461,10 @@ int main() {
   }
   if (!test_toplevel_output_clipping()) {
     std::cerr << "toplevel output clipping test failed\n";
+    return 1;
+  }
+  if (!test_unlocked_background_and_plan_flag()) {
+    std::cerr << "unlocked background test failed\n";
     return 1;
   }
   return 0;

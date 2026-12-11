@@ -109,6 +109,7 @@ FramePlan build_frame_plan(
   plan.background_color = scene.locked
     ? std::array<float, 4> { { 0.f, 0.f, 0.f, 1.f } }
     : output.background_color;
+  plan.locked = scene.locked;
   plan.surfaces.clear();
   plan.rects.clear();
   plan.operations.clear();

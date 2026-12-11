@@ -141,6 +141,7 @@ function(ura_apply_common_options target)
     "URA_BASH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.bash\""
     "URA_FISH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.fish\""
     "URA_INIT_JS_FILE=\"${PROJECT_SOURCE_DIR}/assets/init.js\""
+    "URA_LOGO_ALPHA_FILE=\"${PROJECT_SOURCE_DIR}/assets/logo.alpha\""
     "VULKAN_HPP_NO_EXCEPTIONS"
   )
   target_compile_options(${target} PRIVATE
@@ -169,6 +170,10 @@ set_source_files_properties(
   ${PROJECT_SOURCE_DIR}/tests/script_plugins.cpp
   PROPERTIES OBJECT_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/script/runtime.js;${PROJECT_SOURCE_DIR}/src/script/ura.d.ts;${PROJECT_SOURCE_DIR}/assets/init.js"
+)
+set_source_files_properties(
+  ${PROJECT_SOURCE_DIR}/src/render/compositor.cpp
+  PROPERTIES OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/assets/logo.alpha"
 )
 
 set(URA_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/bridge/shaders)

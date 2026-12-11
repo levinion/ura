@@ -62,6 +62,7 @@ hierro::Status HierroRenderPlugin::build(hierro::App& app) {
         auto* state = world.try_resource<RenderState>();
         if (!state)
           return hierro::Ok();
+        destroy_logo_texture(state->renderer);
         if (state->allocator) {
           wlr_allocator_destroy(state->allocator);
           state->allocator = nullptr;
