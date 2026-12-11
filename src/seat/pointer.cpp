@@ -15,6 +15,17 @@ void Pointer::init(wlr_input_device* device) {
   if (this->handle)
     this->handle->data = entity_to_userdata(this->entity);
   this->apply_config();
+  auto* world = this->world;
+  auto entity = this->entity;
+  this->listeners.connect(&device->events.destroy, [world, entity] {
+    if (auto* self = world->try_get_mut<Pointer>(entity)) {
+      if (self->handle)
+        self->handle->data = nullptr;
+      self->listeners = wlr::SignalGroup {};
+    }
+    destroy_entity(*world, entity);
+    world->resource<SeatState>().update_capability();
+  });
 }
 
 void Pointer::apply_config() {

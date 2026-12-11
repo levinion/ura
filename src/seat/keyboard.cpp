@@ -65,12 +65,18 @@ void Keyboard::start_keybind_repeat(uint64_t id, int rate, int delay) {
   auto* loop = wl_display_get_event_loop(display);
   auto* world = this->world;
   auto interval = rate > 0 ? 1000 / rate : 0;
-  this->keybind_timer.create(loop, [this, world, interval] {
-    if (this->repeated_keybind_id == 0)
+  // Keyboard is an EnTT component in dense storage: it can relocate when
+  // other keyboards connect/disconnect, so never capture raw `this` in
+  // the timer -- re-fetch by entity on every fire (and again after
+  // dispatch, whose script command may spawn/destroy keyboards).
+  this->keybind_timer.create(loop, [world, entity = this->entity, interval] {
+    auto* self = world->try_get_mut<Keyboard>(entity);
+    if (!self || self->repeated_keybind_id == 0)
       return;
-    (void)dispatch_script_keybinding(*world, this->repeated_keybind_id);
-    if (this->repeated_keybind_id != 0 && interval > 0)
-      this->keybind_timer.arm(std::chrono::milliseconds(interval));
+    (void)dispatch_script_keybinding(*world, self->repeated_keybind_id);
+    self = world->try_get_mut<Keyboard>(entity);
+    if (self && self->repeated_keybind_id != 0 && interval > 0)
+      self->keybind_timer.arm(std::chrono::milliseconds(interval));
   });
   if (interval > 0)
     this->keybind_timer.arm(std::chrono::milliseconds(
@@ -102,17 +108,25 @@ void Keyboard::init(wlr_input_device* device) {
   this->apply_config();
   // register callbacks
   auto entity = this->entity;
-  this->listeners.connect(&keyboard->events.modifiers, [this] {
-    this->process_modifiers();
+  auto* world = this->world;
+  this->listeners.connect(&keyboard->events.modifiers, [world, entity] {
+    if (auto* self = world->try_get_mut<Keyboard>(entity))
+      self->process_modifiers();
   });
   this->listeners.connect<wlr_keyboard_key_event>(
     &keyboard->events.key,
-    [this](wlr_keyboard_key_event* event) { this->process_key(event); }
+    [world, entity](wlr_keyboard_key_event* event) {
+      if (auto* self = world->try_get_mut<Keyboard>(entity))
+        self->process_key(event);
+    }
   );
   this->listeners.connect(
     &device->events.destroy,
-    [this, entity, world = this->world] {
-      this->listeners = wlr::SignalGroup {};
+    [world, entity] {
+      if (auto* self = world->try_get_mut<Keyboard>(entity)) {
+        self->stop_keybind_repeat();
+        self->listeners = wlr::SignalGroup {};
+      }
       destroy_entity(*world, entity);
       world->resource<SeatState>().update_capability();
     }

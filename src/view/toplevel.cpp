@@ -1230,12 +1230,19 @@ void Toplevel::schedule_transition_timeout(uint64_t generation) {
   if (!display)
     return;
   auto* loop = wl_display_get_event_loop(display);
-  if (this->transition_timer.create(loop, [this, generation] {
-        this->transition_timer.reset();
-        if (this->entity == entt::null)
+  // Toplevel is an EnTT component and can relocate when other windows
+  // close during the transition window: capture [world, entity], never
+  // raw `this`, and re-fetch on fire.
+  auto* world = this->world;
+  if (this->transition_timer.create(loop, [world, entity = this->entity, generation] {
+        auto* self = world->try_get_mut<Toplevel>(entity);
+        if (!self)
+          return;
+        self->transition_timer.reset();
+        if (self->entity == entt::null || self->destroying)
           return;
         auto* transition =
-          this->scene_model().try_get<WindowTransition>(this->entity);
+          self->scene_model().try_get<WindowTransition>(self->entity);
         if (
           !transition
           || transition->phase != WindowTransitionPhase::WaitingForCommit
@@ -1244,7 +1251,7 @@ void Toplevel::schedule_transition_timeout(uint64_t generation) {
           return;
         // Fall back to the last valid content geometry. This moves the window
         // without stretching stale content when a client never answers.
-        this->start_window_animation(true);
+        self->start_window_animation(true);
       }))
     this->transition_timer.arm(std::chrono::milliseconds(250));
 }
