@@ -368,6 +368,8 @@ struct Renderer {
     vk::ImageLayout current_layout,
     vk::ImageLayout final_layout,
     vk::Buffer destination,
+    int32_t x,
+    int32_t y,
     uint32_t width,
     uint32_t height
   );

@@ -383,7 +383,8 @@ void CursorState::process_motion(
 
   // focus if move to another surface
   if (focus_follow_mouse) {
-    auto callback = [this, script]() {
+    auto callback = [this]() {
+      auto* script = this->world->try_resource<ScriptState>();
       auto client = Client::foreground(*this->world);
       auto surface = client ? client.value().surface : nullptr;
       if (
@@ -403,14 +404,15 @@ void CursorState::process_motion(
     auto delay = script ? script->focus_delay : 5;
     if (delay <= 0) {
       callback();
-    } else {
-      auto* display = this->world->resource<WaylandState>().display;
-      if (display) {
-        auto* loop = wl_display_get_event_loop(display);
-        this->focus_timer.disarm();
-        if (this->focus_timer.create(loop, [callback] { callback(); }))
-          this->focus_timer.arm(std::chrono::milliseconds(delay));
-      }
+    } else if (auto* display = this->world->resource<WaylandState>().display) {
+      // Create the timer once and re-arm it in place on later motions;
+      // recreating the wl_event_source on every motion event (which can
+      // arrive at pointer report rate) is needless churn. The callback
+      // re-reads ScriptState, so only a [this] capture is safe to keep.
+      auto* loop = wl_display_get_event_loop(display);
+      if (!this->focus_timer && !this->focus_timer.create(loop, callback))
+        return;
+      this->focus_timer.arm(std::chrono::milliseconds(delay));
     }
   }
 }

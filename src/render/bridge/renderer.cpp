@@ -733,6 +733,8 @@ bool Renderer::copy_image_to_host(
   vk::ImageLayout current_layout,
   vk::ImageLayout final_layout,
   vk::Buffer destination,
+  int32_t x,
+  int32_t y,
   uint32_t width,
   uint32_t height
 ) {
@@ -757,7 +759,7 @@ bool Renderer::copy_image_to_host(
       .setBufferRowLength(0)
       .setBufferImageHeight(0)
       .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
-      .setImageOffset({ 0, 0, 0 })
+      .setImageOffset({ x, y, 0 })
       .setImageExtent({ width, height, 1 });
     command.copyImageToBuffer(
       image,

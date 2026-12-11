@@ -113,6 +113,8 @@ namespace {
       buffer->layout,
       vk::ImageLayout::eShaderReadOnlyOptimal,
       readback,
+      0,
+      0,
       static_cast<uint32_t>(buffer->width),
       static_cast<uint32_t>(buffer->height)
     );

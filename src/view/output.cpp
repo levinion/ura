@@ -1003,15 +1003,14 @@ namespace {
     auto* out = registry.try_get_mut<Output>(entity);
     if (!out || !out->handle || !out->handle->enabled)
       return;
-    if (auto* compositor = registry.try_get_mut<OutputCompositorState>(entity)) {
+    if (auto* compositor = registry.try_get_mut<OutputCompositorState>(entity))
       compositor->damage_dirty = true;
-      compositor->scene_dirty = true;
-      compositor->force_full_redraw = true;
-    }
-    // `needs_frame` is emitted by clients that lock the output for rendering
-    // (screencopy, ext-image-copy-capture). The desktop may be completely idle,
-    // so schedule a frame right away instead of waiting for the deferred
-    // OutputFrameRequestedEvent.
+    // `needs_frame` fires from wlr_output_schedule_frame() itself (once per
+    // frame cycle) as well as from capture clients. Forcing a full redraw
+    // here would make every scheduled frame full-screen; captures that
+    // actually hold an attach lock already force one via the planner's
+    // attach_render_locks check. Just schedule the frame right away
+    // instead of waiting for the deferred OutputFrameRequestedEvent.
     wlr_output_schedule_frame(out->handle);
     request_output_frame(world, entity);
   }

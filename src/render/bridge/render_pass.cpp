@@ -114,6 +114,29 @@ namespace {
     pixman_region32_fini(&region);
   }
 
+  // Union of every command's scissors, clamped to the target. An empty
+  // command list (or only empty scissors) yields an empty box, except
+  // on a fresh target where begin() already queued a full-screen clear.
+  pixman_box32_t dirty_bounds(
+    const std::vector<DrawCommand>& commands,
+    int width,
+    int height
+  ) {
+    pixman_box32_t dirty { width, height, 0, 0 };
+    for (const auto& command : commands)
+      for (const auto& scissor : command.scissors) {
+        dirty.x1 = std::min(dirty.x1, scissor.x1);
+        dirty.y1 = std::min(dirty.y1, scissor.y1);
+        dirty.x2 = std::max(dirty.x2, scissor.x2);
+        dirty.y2 = std::max(dirty.y2, scissor.y2);
+      }
+    dirty.x1 = std::clamp(dirty.x1, 0, width);
+    dirty.y1 = std::clamp(dirty.y1, 0, height);
+    dirty.x2 = std::clamp(dirty.x2, 0, width);
+    dirty.y2 = std::clamp(dirty.y2, 0, height);
+    return dirty;
+  }
+
   struct ImportedWaits {
     std::vector<vk::Semaphore> semaphores;
     std::vector<vk::SemaphoreSubmitInfo> infos;
@@ -654,6 +677,15 @@ bool RenderPass::render_dmabuf() {
   if (!this->target->image || !this->target->view)
     return false;
 
+  const auto dirty = dirty_bounds(this->commands, this->width, this->height);
+  const auto dirty_w = static_cast<uint32_t>(dirty.x2 - dirty.x1);
+  const auto dirty_h = static_cast<uint32_t>(dirty.y2 - dirty.y1);
+  if (
+    this->target->initialized
+    && (this->commands.empty() || dirty_w == 0 || dirty_h == 0)
+  )
+    return this->signal_render_timeline();
+
   for (auto& command : this->commands)
     command.pipeline =
       renderer.pipeline_for(this->target->vk_format, command.blend_none);
@@ -691,6 +723,8 @@ bool RenderPass::render_dmabuf() {
     renderer.current_extent.width,
     renderer.current_extent.height,
   };
+  target.render_area =
+    vk::Rect2D(vk::Offset2D(dirty.x1, dirty.y1), vk::Extent2D(dirty_w, dirty_h));
   target.initial_layout = this->target->layout;
   target.final_layout = vk::ImageLayout::eGeneral;
   target.foreign_queue_family = renderer.foreign_queue_supported
@@ -754,6 +788,14 @@ bool RenderPass::render_shm() {
   if (!this->target->readback || !this->target->readback_mapped)
     return false;
 
+  const auto dirty = dirty_bounds(this->commands, this->width, this->height);
+  const auto dirty_w = static_cast<uint32_t>(dirty.x2 - dirty.x1);
+  const auto dirty_h = static_cast<uint32_t>(dirty.y2 - dirty.y1);
+  if (
+    this->target->initialized
+    && (this->commands.empty() || dirty_w == 0 || dirty_h == 0)
+  )
+    return this->signal_render_timeline();
   for (auto& command : this->commands)
     command.pipeline =
       renderer.pipeline_for(this->target->vk_format, command.blend_none);
@@ -774,6 +816,8 @@ bool RenderPass::render_shm() {
     renderer.current_extent.width,
     renderer.current_extent.height,
   };
+  target.render_area =
+    vk::Rect2D(vk::Offset2D(dirty.x1, dirty.y1), vk::Extent2D(dirty_w, dirty_h));
   target.initial_layout = this->target->layout;
   target.final_layout = vk::ImageLayout::eTransferSrcOptimal;
 
@@ -801,12 +845,12 @@ bool RenderPass::render_shm() {
     vk::ImageLayout::eTransferSrcOptimal,
     vk::ImageLayout::eGeneral,
     this->target->readback,
-    static_cast<uint32_t>(this->width),
-    static_cast<uint32_t>(this->height)
+    dirty.x1,
+    dirty.y1,
+    dirty_w,
+    dirty_h
   );
 
-  auto device = renderer.device();
-  (void)device.waitIdle();
   destroy_waits(renderer, waits);
 
   this->target->layout = vk::ImageLayout::eGeneral;
@@ -823,14 +867,17 @@ bool RenderPass::render_shm() {
     ura::log::error("SHM render target stride is too small");
     return false;
   }
+  const size_t copy_bytes = static_cast<size_t>(dirty_w) * 4;
+  const size_t x_bytes = static_cast<size_t>(dirty.x1) * 4;
   const auto* source =
     static_cast<const uint8_t*>(this->target->readback_mapped);
   auto* destination = static_cast<uint8_t*>(this->shm_data);
-  for (int y = 0; y < this->height; y++) {
+  for (int32_t y = 0; y < static_cast<int32_t>(dirty_h); y++) {
     memcpy(
-      destination + static_cast<size_t>(y) * this->shm_stride,
-      source + static_cast<size_t>(y) * row_bytes,
-      row_bytes
+      destination
+        + static_cast<size_t>(dirty.y1 + y) * this->shm_stride + x_bytes,
+      source + static_cast<size_t>(y) * copy_bytes,
+      copy_bytes
     );
   }
 
