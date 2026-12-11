@@ -77,7 +77,7 @@ export default function (ura) {
 
 ## Fast iteration loop
 
-1. Declare the plugin in `plugins.json`. A local directory works as a source, for example a path to your checkout; published plugins use a repository URL with an optional `#ref:subdir` fragment (see [`configuration.md`](configuration.md)).
+1. Make the plugin visible to Ura. Published plugins are declared in `plugins.json` as git repository sources (a repository URL with an optional `#ref:subdir` fragment) and fetched with `ura plugin install` (see [`configuration.md`](configuration.md)). A plugin that lives in your configuration directory needs no declaration at all: import it directly from `init.js` by relative path, for example `import myPlugin from "./my-plugin/dist/index.js"` after compiling TypeScript, or `import myPlugin from "./my-plugin/index.js"` for plain JavaScript.
 2. Refresh editor metadata after changing declarations or the plugin list: `ura types`.
 3. Edit the source (and rerun `tsc` for TypeScript plugins).
 4. Reload with `ura reload` (or the `super+shift+r` binding in the default configuration). A failed reload keeps the previous working configuration running and reports the error.
