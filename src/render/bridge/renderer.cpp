@@ -277,9 +277,13 @@ Renderer::~Renderer() {
     [](Texture& texture) { delete &texture; }
   );
 
+  this->drain_retired();
+
   wlr::for_each_safe<Buffer>(&this->buffers, &Buffer::link, [](Buffer& buffer) {
     delete &buffer;
   });
+
+  this->drain_retired();
 
   if (this->engine && this->upload_staging) {
     auto device = this->device();
@@ -294,6 +298,11 @@ Renderer::~Renderer() {
     this->upload_staging_memory = nullptr;
   }
   this->upload_staging_size = 0;
+
+  if (this->engine && this->retire_timeline) {
+    this->device().destroySemaphore(this->retire_timeline);
+    this->retire_timeline = nullptr;
+  }
 
   this->engine.reset();
 
@@ -537,6 +546,18 @@ bool Renderer::init(wlr_backend* backend) {
   if (this->dmabuf_supported)
     caps |= WLR_BUFFER_CAP_DMABUF;
 
+  {
+    vk::SemaphoreTypeCreateInfo type_info(vk::SemaphoreType::eTimeline, 0);
+    vk::SemaphoreCreateInfo create_info;
+    create_info.setPNext(&type_info);
+    auto semaphore_result = this->device().createSemaphore(create_info);
+    if (semaphore_result.result != vk::Result::eSuccess) {
+      ura::log::error("Failed to create retire timeline semaphore");
+      return false;
+    }
+    this->retire_timeline = semaphore_result.value;
+  }
+
   wlr_renderer_init(&this->base, &renderer_impl, caps);
   this->base.features.input_color_transform = false;
   this->base.features.output_color_transform = false;
@@ -740,6 +761,92 @@ bool Renderer::create_host_buffer(
     *mapped = map_result.value;
   }
   return true;
+}
+
+void Renderer::destroy_retired(RetiredEntry& entry) {
+  if (!this->engine) {
+    if (entry.wlr_buf) {
+      wlr_buffer_unlock(entry.wlr_buf);
+      entry.wlr_buf = nullptr;
+    }
+    return;
+  }
+  auto device = this->device();
+  for (auto semaphore : entry.semaphores)
+    if (semaphore)
+      device.destroySemaphore(semaphore);
+  entry.semaphores.clear();
+  if (entry.view) {
+    device.destroyImageView(entry.view);
+    entry.view = nullptr;
+  }
+  if (entry.image) {
+    device.destroyImage(entry.image);
+    entry.image = nullptr;
+  }
+  if (entry.memory) {
+    device.freeMemory(entry.memory);
+    entry.memory = nullptr;
+  }
+  if (entry.buffer) {
+    if (entry.buffer_mapped && entry.buffer_memory)
+      device.unmapMemory(entry.buffer_memory);
+    device.destroyBuffer(entry.buffer);
+    entry.buffer = nullptr;
+  }
+  if (entry.buffer_memory) {
+    device.freeMemory(entry.buffer_memory);
+    entry.buffer_memory = nullptr;
+  }
+  if (entry.wlr_buf) {
+    wlr_buffer_unlock(entry.wlr_buf);
+    entry.wlr_buf = nullptr;
+  }
+}
+
+void Renderer::retire(RetiredEntry entry) {
+  if (!this->engine || !this->retire_timeline || entry.serial == 0) {
+    this->destroy_retired(entry);
+    return;
+  }
+  this->retired.push_back(std::move(entry));
+  this->collect_retired();
+}
+
+void Renderer::collect_retired() {
+  if (!this->engine || !this->retire_timeline || this->retired.empty())
+    return;
+  auto result = this->device().getSemaphoreCounterValue(this->retire_timeline);
+  if (result.result != vk::Result::eSuccess)
+    return;
+  while (
+    !this->retired.empty() && this->retired.front().serial <= result.value
+  ) {
+    auto entry = std::move(this->retired.front());
+    // Pop before destroying/unlocking: wlr_buffer_unlock can re-enter
+    // Buffer destruction, which must not corrupt the deque iteration.
+    this->retired.pop_front();
+    this->destroy_retired(entry);
+  }
+}
+
+bool Renderer::wait_retire_serial(uint64_t serial) {
+  if (!this->engine || !this->retire_timeline || serial == 0)
+    return true;
+  vk::SemaphoreWaitInfo info;
+  info.setSemaphores(this->retire_timeline).setValues(serial);
+  return this->device().waitSemaphores(info, UINT64_MAX)
+    == vk::Result::eSuccess;
+}
+
+void Renderer::drain_retired() {
+  if (this->retire_serial > 0)
+    (void)this->wait_retire_serial(this->retire_serial);
+  while (!this->retired.empty()) {
+    auto entry = std::move(this->retired.front());
+    this->retired.pop_front();
+    this->destroy_retired(entry);
+  }
 }
 
 bool Renderer::ensure_upload_staging(vk::DeviceSize required_size) {

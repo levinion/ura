@@ -67,12 +67,8 @@ Buffer::~Buffer() {
     auto device = this->renderer->device();
     auto& resources = this->renderer->engine->resources();
 
-    if (this->sampled || this->image)
-      (void)device.waitIdle();
-
     if (this->sampled) {
-      // Descriptor slot reuse is deferred by hierro; the queue has been
-      // drained so the external image can be released immediately.
+      // Descriptor slot reuse is deferred by hierro.
       (void)hierro::native::vulkan::unregister_external_image(
         resources,
         this->sampled_handle
@@ -83,26 +79,19 @@ Buffer::~Buffer() {
       device.unmapMemory(this->readback_memory);
       this->readback_mapped = nullptr;
     }
-    if (this->readback) {
-      device.destroyBuffer(this->readback);
-      this->readback = nullptr;
-    }
-    if (this->readback_memory) {
-      device.freeMemory(this->readback_memory);
-      this->readback_memory = nullptr;
-    }
-    if (this->view) {
-      device.destroyImageView(this->view);
-      this->view = nullptr;
-    }
-    if (this->image) {
-      device.destroyImage(this->image);
-      this->image = nullptr;
-    }
-    if (this->memory) {
-      device.freeMemory(this->memory);
-      this->memory = nullptr;
-    }
+    RetiredEntry entry;
+    entry.serial = this->renderer->retire_serial;
+    entry.view = this->view;
+    this->view = nullptr;
+    entry.image = this->image;
+    this->image = nullptr;
+    entry.memory = this->memory;
+    this->memory = nullptr;
+    entry.buffer = this->readback;
+    this->readback = nullptr;
+    entry.buffer_memory = this->readback_memory;
+    this->readback_memory = nullptr;
+    this->renderer->retire(std::move(entry));
   }
 
   if (this->linked) {

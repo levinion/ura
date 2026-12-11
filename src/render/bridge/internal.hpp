@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <ctime>
 #include <functional>
 #include <memory>
@@ -291,6 +292,20 @@ private:
   bool render_shm();
 };
 
+// Vulkan handles whose GPU work may still be in flight, destroyed once
+// the retire timeline semaphore passes `serial` (or at renderer drain).
+struct RetiredEntry {
+  uint64_t serial = 0;
+  std::vector<vk::Semaphore> semaphores;
+  vk::ImageView view = nullptr;
+  vk::Image image = nullptr;
+  vk::DeviceMemory memory = nullptr;
+  vk::Buffer buffer = nullptr;
+  vk::DeviceMemory buffer_memory = nullptr;
+  bool buffer_mapped = false;
+  wlr_buffer* wlr_buf = nullptr;
+};
+
 struct Renderer {
   wlr_renderer base {};
   std::unique_ptr<hierro::Renderer> engine;
@@ -317,6 +332,12 @@ struct Renderer {
   // Valid only while RenderPass::submit() is executing.
   const std::vector<DrawCommand>* current_commands = nullptr;
   vk::Extent2D current_extent {};
+
+  // Timeline semaphore tracking submitted frame serials for deferred
+  // retirement of semaphores/handles/wlr_buffer locks (fully async).
+  vk::Semaphore retire_timeline = nullptr;
+  uint64_t retire_serial = 0;
+  std::deque<RetiredEntry> retired;
 
   // Reusable host-visible staging buffer for SHM texture uploads; grows
   // on demand and is kept mapped for the renderer's lifetime.
@@ -387,6 +408,11 @@ struct Renderer {
     uint32_t height
   );
   bool ensure_upload_staging(vk::DeviceSize required_size);
+  void retire(RetiredEntry entry);
+  void collect_retired();
+  bool wait_retire_serial(uint64_t serial);
+  void drain_retired();
+  void destroy_retired(RetiredEntry& entry);
   hierro::Pipeline* pipeline_for(vk::Format format, bool blend_none);
   hierro::Status record_quads(hierro::RenderContext& context);
   bool import_white_texture();

@@ -254,30 +254,44 @@ Texture::~Texture() {
     wl_list_remove(&this->link);
     this->linked = false;
   }
+
+  RetiredEntry entry;
+  entry.serial = this->owner ? this->owner->retire_serial : 0;
+
   if (this->owner && this->owner->engine && this->is_shm) {
-    auto device = this->owner->device();
-    (void)device.waitIdle();
     (void)hierro::native::vulkan::unregister_external_image(
       this->owner->engine->resources(),
       this->shm_handle
     );
-    if (this->view) {
-      device.destroyImageView(this->view);
-      this->view = nullptr;
-    }
-    if (this->image) {
-      device.destroyImage(this->image);
-      this->image = nullptr;
-    }
-    if (this->memory) {
-      device.freeMemory(this->memory);
-      this->memory = nullptr;
-    }
+    entry.view = this->view;
+    this->view = nullptr;
+    entry.image = this->image;
+    this->image = nullptr;
+    entry.memory = this->memory;
+    this->memory = nullptr;
     this->is_shm = false;
   }
   if (this->locked && this->buffer && this->buffer->buffer) {
-    wlr_buffer_unlock(this->buffer->buffer);
+    if (
+      this->owner && this->owner->engine && this->owner->retire_timeline
+      && this->owner->retire_serial > 0
+    ) {
+      // Defer the wlr_buffer unlock until in-flight GPU sampling of
+      // this DMABUF texture has completed.
+      entry.wlr_buf = this->buffer->buffer;
+    } else {
+      wlr_buffer_unlock(this->buffer->buffer);
+    }
     this->locked = false;
+  }
+
+  if (
+    this->owner
+    && (entry.view || entry.image || entry.memory || entry.buffer
+        || entry.buffer_memory || entry.wlr_buf
+        || !entry.semaphores.empty())
+  ) {
+    this->owner->retire(std::move(entry));
   }
 }
 

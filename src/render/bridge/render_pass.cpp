@@ -704,6 +704,9 @@ bool RenderPass::render_dmabuf() {
   if (!import_waits(renderer, this->waits, waits))
     return false;
 
+  renderer.collect_retired();
+
+  const uint64_t serial = renderer.retire_serial + 1;
   auto device = renderer.device();
   vk::Semaphore signal_semaphore = nullptr;
   std::vector<vk::SemaphoreSubmitInfo> signal_infos;
@@ -766,25 +769,52 @@ bool RenderPass::render_dmabuf() {
   }
 
   if (!status) {
+    // With wait_idle=false a failed render_frame_to_external submitted
+    // nothing to the GPU, so the semaphores are safe to destroy now.
     ura::log::error(
       "Failed to render DMA-BUF frame: {}",
       status.error().message
     );
-    (void)device.waitIdle();
     if (signal_semaphore)
       device.destroySemaphore(signal_semaphore);
     destroy_waits(renderer, waits);
     return false;
   }
 
-  // Keep semaphore lifetimes bounded. The frame is complete before we return,
-  // which also makes the external image safe to release from wlroots.
-  (void)device.waitIdle();
-  if (!signaled)
+  renderer.retire_serial = serial;
+  {
+    // Signal the retire timeline on a separate submit queued after the
+    // frame submit (same queue, so the counter only reaches `serial`
+    // once this frame's GPU work is done). Mixing the timeline signal
+    // into the frame submit crashes lavapipe.
+    vk::SemaphoreSubmitInfo retire_info;
+    retire_info.setSemaphore(renderer.retire_timeline)
+      .setValue(serial)
+      .setStageMask(vk::PipelineStageFlagBits2::eAllCommands);
+    vk::SubmitInfo2 signal_submit;
+    signal_submit.setSignalSemaphoreInfoCount(1)
+      .setPSignalSemaphoreInfos(&retire_info);
+    (void)renderer.queue().submit2(signal_submit, nullptr);
+  }
+  if (!signaled) {
+    if (this->signal_timeline && this->signal_point != 0)
+      (void)renderer.wait_retire_serial(serial);
     signaled = this->signal_render_timeline();
-  if (signal_semaphore)
-    device.destroySemaphore(signal_semaphore);
-  destroy_waits(renderer, waits);
+  }
+  {
+    RetiredEntry entry;
+    entry.serial = serial;
+    if (signal_semaphore)
+      entry.semaphores.push_back(signal_semaphore);
+    entry.semaphores.insert(
+      entry.semaphores.end(),
+      waits.semaphores.begin(),
+      waits.semaphores.end()
+    );
+    waits.semaphores.clear();
+    waits.infos.clear();
+    renderer.retire(std::move(entry));
+  }
 
   this->target->layout = vk::ImageLayout::eGeneral;
   this->target->initialized = true;
@@ -816,6 +846,9 @@ bool RenderPass::render_shm() {
   if (!import_waits(renderer, this->waits, waits))
     return false;
 
+  renderer.collect_retired();
+  const uint64_t serial = renderer.retire_serial + 1;
+
   renderer.current_commands = &this->commands;
   renderer.current_extent.width = static_cast<uint32_t>(this->width);
   renderer.current_extent.height = static_cast<uint32_t>(this->height);
@@ -835,6 +868,7 @@ bool RenderPass::render_shm() {
 
   hierro::native::vulkan::ExternalSyncDesc sync;
   sync.wait_semaphores = waits.infos;
+
   sync.wait_idle = false;
 
   auto status = hierro::native::vulkan::render_frame_to_external(
@@ -851,6 +885,20 @@ bool RenderPass::render_shm() {
     destroy_waits(renderer, waits);
     return false;
   }
+  renderer.retire_serial = serial;
+  {
+    // Signal on a separate submit queued after the frame submit: same
+    // queue ordering, but avoids mixing the timeline signal into the
+    // frame submit itself.
+    vk::SemaphoreSubmitInfo retire_info;
+    retire_info.setSemaphore(renderer.retire_timeline)
+      .setValue(serial)
+      .setStageMask(vk::PipelineStageFlagBits2::eAllCommands);
+    vk::SubmitInfo2 signal_submit;
+    signal_submit.setSignalSemaphoreInfoCount(1)
+      .setPSignalSemaphoreInfos(&retire_info);
+    (void)renderer.queue().submit2(signal_submit, nullptr);
+  }
 
   bool ok = renderer.copy_image_to_host(
     this->target->image,
@@ -863,7 +911,14 @@ bool RenderPass::render_shm() {
     dirty_h
   );
 
-  destroy_waits(renderer, waits);
+  {
+    RetiredEntry entry;
+    entry.serial = serial;
+    entry.semaphores = std::move(waits.semaphores);
+    waits.semaphores.clear();
+    waits.infos.clear();
+    renderer.retire(std::move(entry));
+  }
 
   this->target->layout = vk::ImageLayout::eGeneral;
   if (!ok) {
