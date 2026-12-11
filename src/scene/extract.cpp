@@ -171,6 +171,7 @@ void RenderSceneExtractor::emit_toplevel(
     collect_surface_cb,
     &context
   );
+  auto rect_start = out.rects.size();
   emit_toplevel_borders(out, *toplevel, node);
   wlr_xdg_surface_for_each_popup_surface(
     toplevel->handle->base,
@@ -204,6 +205,37 @@ void RenderSceneExtractor::emit_toplevel(
   auto fullscreen = toplevel->is_fullscreen();
   for (std::size_t i = surface_start; i < out.surfaces.size(); ++i)
     out.surfaces[i].allow_direct_scanout = fullscreen;
+
+  // Pin this toplevel to its single visible output when its tags are
+  // selected on exactly one output, so a window scrolled past that
+  // output's edge can never bleed onto a neighboring monitor (the
+  // planner's box intersection alone would draw the overlap there).
+  // Windows visible on several outputs keep the empty name and are
+  // culled per output by box intersection.
+  std::string_view pinned_output {};
+  std::size_t visible_outputs = 0;
+  {
+    auto outputs = world.view<Output, OutputTags>();
+    for (auto output_entity : outputs) {
+      auto& output_tags = outputs.get<OutputTags>(output_entity);
+      bool selected = false;
+      for (const auto& tag : output_tags.values)
+        if (toplevel->tags().contains(tag)) {
+          selected = true;
+          break;
+        }
+      if (selected) {
+        ++visible_outputs;
+        pinned_output = outputs.get<Output>(output_entity).name;
+      }
+    }
+  }
+  if (visible_outputs == 1) {
+    for (std::size_t i = surface_start; i < out.surfaces.size(); ++i)
+      out.surfaces[i].output_name = pinned_output;
+    for (std::size_t i = rect_start; i < out.rects.size(); ++i)
+      out.rects[i].output_name = pinned_output;
+  }
 }
 
 void RenderSceneExtractor::emit_layer_shell(

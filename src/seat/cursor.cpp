@@ -18,6 +18,29 @@ namespace ura {
 
 namespace {
 
+  void emit_drag_event(
+    hierro::World& world,
+    uint64_t window_id,
+    bool resizing,
+    std::string_view name
+  ) {
+    double x = 0;
+    double y = 0;
+    if (auto* cursor = world.try_resource<CursorState>();
+        cursor && cursor->cursor) {
+      x = cursor->cursor->x;
+      y = cursor->cursor->y;
+    }
+    emit_compositor_event(world, name, [=] {
+      return glz::generic {
+        { "id", window_id },
+        { "kind", resizing ? "resize" : "move" },
+        { "x", x },
+        { "y", y },
+      };
+    });
+  }
+
   void handle_seat_request_cursor(
     hierro::World& world,
     wlr_seat_pointer_request_set_cursor_event* event
@@ -70,6 +93,24 @@ void CursorState::init() {
     &this->cursor->events.axis,
     [this](wlr_pointer_axis_event* event) { this->process_axis(event); }
   );
+  signals.connect<wlr_pointer_swipe_begin_event>(
+    &this->cursor->events.swipe_begin,
+    [this](wlr_pointer_swipe_begin_event* event) {
+      this->handle_swipe_begin(event);
+    }
+  );
+  signals.connect<wlr_pointer_swipe_update_event>(
+    &this->cursor->events.swipe_update,
+    [this](wlr_pointer_swipe_update_event* event) {
+      this->handle_swipe_update(event);
+    }
+  );
+  signals.connect<wlr_pointer_swipe_end_event>(
+    &this->cursor->events.swipe_end,
+    [this](wlr_pointer_swipe_end_event* event) {
+      this->handle_swipe_end(event);
+    }
+  );
   signals.connect(&this->cursor->events.frame, [this] {
     wlr_seat_pointer_notify_frame(this->world->resource<SeatState>().seat);
   });
@@ -104,6 +145,8 @@ void CursorState::init() {
       this->world->resource<WaylandState>().display,
       1
     );
+  this->world->resource<InputProtocolsState>().pointer_gestures =
+    wlr_pointer_gestures_v1_create(this->world->resource<WaylandState>().display);
   signals.connect<wlr_cursor_shape_manager_v1_request_set_shape_event>(
     &this->world->resource<InputProtocolsState>()
        .cursor_shape_manager->events.request_set_shape,
@@ -208,8 +251,13 @@ void CursorState::process_motion(
     this->grab.entity != entt::null
     && (!this->world->try_get_mut<Toplevel>(this->grab.entity)
         || !this->world->get_mut<Toplevel>(this->grab.entity).mapped())
-  )
+  ) {
+    emit_drag_event(
+      *this->world, this->grab.window_id, this->grab.resizing, "window.drag_end"
+    );
+    mark_script_snapshot_dirty(*this->world);
     this->grab = {};
+  }
 
   // Interactive move/resize: the layout position is already up to date
   // because wlr_cursor_move ran before this call.
@@ -378,6 +426,10 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
   if (this->grab.entity != entt::null
       && event->state == WL_POINTER_BUTTON_STATE_RELEASED
       && this->pressed_buttons == 0) {
+    emit_drag_event(
+      *this->world, this->grab.window_id, this->grab.resizing, "window.drag_end"
+    );
+    mark_script_snapshot_dirty(*this->world);
     this->grab = {};
     return;
   }
@@ -443,6 +495,7 @@ void CursorState::begin_move(entt::entity entity) {
   auto target = toplevel->layout().target;
   this->grab = {};
   this->grab.entity = entity;
+  this->grab.window_id = toplevel->id();
   this->grab.resizing = false;
   this->grab.origin_x = this->cursor->x;
   this->grab.origin_y = this->cursor->y;
@@ -450,6 +503,7 @@ void CursorState::begin_move(entt::entity entity) {
   this->grab.start_y = target.y;
   this->grab.start_width = target.width;
   this->grab.start_height = target.height;
+  emit_drag_event(*this->world, this->grab.window_id, false, "window.drag_start");
 }
 
 void CursorState::begin_resize(entt::entity entity) {
@@ -461,6 +515,7 @@ void CursorState::begin_resize(entt::entity entity) {
   auto target = toplevel->layout().target;
   this->grab = {};
   this->grab.entity = entity;
+  this->grab.window_id = toplevel->id();
   this->grab.resizing = true;
   this->grab.origin_x = this->cursor->x;
   this->grab.origin_y = this->cursor->y;
@@ -474,6 +529,59 @@ void CursorState::begin_resize(entt::entity entity) {
   this->grab.edge_left = !this->grab.edge_right;
   this->grab.edge_bottom = this->cursor->y >= center_y;
   this->grab.edge_top = !this->grab.edge_bottom;
+  emit_drag_event(*this->world, this->grab.window_id, true, "window.drag_start");
+}
+
+void CursorState::handle_swipe_begin(wlr_pointer_swipe_begin_event* event) {
+  auto& seat = this->world->resource<SeatState>();
+  if (auto* gestures =
+        this->world->resource<InputProtocolsState>().pointer_gestures) {
+    wlr_pointer_gestures_v1_send_swipe_begin(
+      gestures, seat.seat, event->time_msec, event->fingers
+    );
+  }
+  seat.notify_idle_activity();
+  if (seat.locked)
+    return;
+  emit_compositor_event(*this->world, "seat.swipe_begin", [=] {
+    return glz::generic { { "fingers", event->fingers } };
+  });
+}
+
+void CursorState::handle_swipe_update(wlr_pointer_swipe_update_event* event) {
+  auto& seat = this->world->resource<SeatState>();
+  if (auto* gestures =
+        this->world->resource<InputProtocolsState>().pointer_gestures) {
+    wlr_pointer_gestures_v1_send_swipe_update(
+      gestures, seat.seat, event->time_msec, event->dx, event->dy
+    );
+  }
+  seat.notify_idle_activity();
+  if (seat.locked)
+    return;
+  emit_compositor_event(*this->world, "seat.swipe_update", [=] {
+    return glz::generic {
+      { "fingers", event->fingers },
+      { "dx", event->dx },
+      { "dy", event->dy },
+    };
+  });
+}
+
+void CursorState::handle_swipe_end(wlr_pointer_swipe_end_event* event) {
+  auto& seat = this->world->resource<SeatState>();
+  if (auto* gestures =
+        this->world->resource<InputProtocolsState>().pointer_gestures) {
+    wlr_pointer_gestures_v1_send_swipe_end(
+      gestures, seat.seat, event->time_msec, event->cancelled
+    );
+  }
+  seat.notify_idle_activity();
+  if (seat.locked)
+    return;
+  emit_compositor_event(*this->world, "seat.swipe_end", [=] {
+    return glz::generic { { "cancelled", event->cancelled } };
+  });
 }
 
 void CursorState::destroy() {

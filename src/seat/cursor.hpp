@@ -29,6 +29,9 @@ struct CursorState {
   void absolute_move(wlr_pointer_motion_absolute_event* event);
   void process_button(wlr_pointer_button_event* event);
   void process_axis(wlr_pointer_axis_event* event);
+  void handle_swipe_begin(wlr_pointer_swipe_begin_event* event);
+  void handle_swipe_update(wlr_pointer_swipe_update_event* event);
+  void handle_swipe_end(wlr_pointer_swipe_end_event* event);
   void set_xcursor(std::string name);
   void set_visible(bool flag, bool from_idle = false);
   void notify_activity();
@@ -41,6 +44,7 @@ struct CursorState {
   // Interactive move/resize grab, active while a pointer button is held.
   struct Interactive {
     entt::entity entity = entt::null;
+    uint64_t window_id = 0;
     bool resizing = false;
     double origin_x = 0;
     double origin_y = 0;

@@ -355,6 +355,57 @@ bool test_abort_frame_retry() {
 
 } // namespace
 
+// A toplevel pinned to output A (its only tag-visible output) must not
+// appear in output B's plan even when its geometry extends past A's
+// right edge into B's box; an unpinned surface overlapping B still does.
+bool test_toplevel_output_clipping() {
+  auto output_a = fake_output(0x6000);
+  auto output_b = fake_output(0x7000);
+  ura::OutputCompositorState state_a;
+  ura::OutputCompositorState state_b;
+  ura::OutputFrameState out_a {
+    .output = output_a,
+    .enabled = true,
+    .name = "OUT-A",
+    .logical_box = { 0, 0, 100, 100 },
+  };
+  ura::OutputFrameState out_b {
+    .output = output_b,
+    .enabled = true,
+    .name = "OUT-B",
+    .logical_box = { 100, 0, 100, 100 },
+  };
+
+  ura::FrameScene scene;
+  auto pinned = surface_at(0x8000, 90, 10, 40, 40, 1);
+  pinned.output_name = "OUT-A";
+  scene.surfaces.push_back(pinned);
+  scene.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
+  scene.rects.push_back(ura::FrameRect {
+    .dst_box = { 120, 10, 10, 10 },
+    .output_name = "OUT-A",
+  });
+  scene.operations.push_back({ ura::FrameOperationKind::Rect, 0 });
+  scene.rects.push_back(ura::FrameRect {
+    .dst_box = { 10, 80, 10, 10 },
+    .output_name = "OUT-A",
+  });
+  scene.operations.push_back({ ura::FrameOperationKind::Rect, 1 });
+  scene.surfaces.push_back(surface_at(0x9000, 110, 10, 10, 10, 1));
+  scene.operations.push_back({ ura::FrameOperationKind::Surface, 1 });
+
+  auto plan_a = ura::build_frame_plan(out_a, state_a, scene);
+  auto plan_b = ura::build_frame_plan(out_b, state_b, scene);
+  // Rect 0 lies fully inside B's box: box-culled from A, name-culled
+  // from B, so it appears in neither plan. Rect 1 is inside A.
+  if (plan_a.surfaces.size() != 1 || plan_a.rects.size() != 1
+      || plan_a.rects[0].dst_box.x != 10)
+    return false;
+  return plan_b.surfaces.size() == 1
+    && plan_b.surfaces[0].surface == scene.surfaces[1].surface
+    && plan_b.rects.empty();
+}
+
 int main() {
   if (!test_damage_and_commit_state()) {
     std::cerr << "damage and commit state test failed\n";
@@ -386,6 +437,10 @@ int main() {
   }
   if (!test_abort_frame_retry()) {
     std::cerr << "abort frame retry test failed\n";
+    return 1;
+  }
+  if (!test_toplevel_output_clipping()) {
+    std::cerr << "toplevel output clipping test failed\n";
     return 1;
   }
   return 0;

@@ -229,6 +229,18 @@ declare module "ura" {
     };
     "window.request_maximize": { id: number; maximized?: boolean };
     "window.request_minimize": { id: number; minimized: boolean };
+    "window.drag_start": {
+      id: number;
+      kind: "move" | "resize";
+      x: number;
+      y: number;
+    };
+    "window.drag_end": {
+      id: number;
+      kind: "move" | "resize";
+      x: number;
+      y: number;
+    };
     "output.add": { id: number };
     "output.resume": { id: number };
     "output.tags": { id: number; from: string[]; to: string[] };
@@ -237,6 +249,9 @@ declare module "ura" {
     "seat.key": { id: number; state: "pressed" | "released" };
     "seat.mouse_button": { id: number; state: "pressed" | "released" };
     "seat.mouse_axis": { id: number };
+    "seat.swipe_begin": { fingers: number };
+    "seat.swipe_update": { fingers: number; dx: number; dy: number };
+    "seat.swipe_end": { cancelled: boolean };
     "session.lock": null;
     "session.unlock": null;
     "idle.timeout": { name: string; timeout: number };

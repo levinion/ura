@@ -195,6 +195,8 @@ target_compile_definitions(ura-seat-tests PRIVATE
 add_test(NAME ura-seat-keyboard-config COMMAND ura-seat-tests keyboard-config)
 add_test(NAME ura-seat-keyboard-locked-and-repeat COMMAND ura-seat-tests keyboard-locked-and-repeat)
 add_test(NAME ura-seat-cursor-drag-and-theme COMMAND ura-seat-tests cursor-drag-and-theme)
+add_test(NAME ura-seat-cursor-drag-events COMMAND ura-seat-tests cursor-drag-events)
+add_test(NAME ura-seat-swipe-events COMMAND ura-seat-tests seat-swipe-events)
 add_test(NAME ura-seat-input-partial-config COMMAND ura-seat-tests input-partial-config)
 add_test(NAME ura-seat-virtual-keyboard-enter COMMAND ura-seat-tests virtual-keyboard-enter)
 add_test(NAME ura-seat-keybind-flush COMMAND ura-seat-tests keybind-flush)

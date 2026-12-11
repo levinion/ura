@@ -553,6 +553,199 @@ bool test_cursor_drag_and_theme() {
   return cursor.pressed_buttons == 0;
 }
 
+entt::entity spawn_fake_toplevel(Fixture& fx) {
+  auto& world = *fx.world;
+  auto fake_toplevel = static_cast<wlr_xdg_toplevel*>(
+    std::calloc(1, sizeof(wlr_xdg_toplevel)));
+  auto fake_surface = static_cast<wlr_surface*>(
+    std::calloc(1, sizeof(wlr_surface)));
+  auto fake_role = static_cast<wlr_xdg_surface*>(
+    std::calloc(1, sizeof(wlr_xdg_surface)));
+  if (!fake_toplevel || !fake_surface || !fake_role)
+    return entt::null;
+  fake_surface->mapped = true;
+  fake_role->surface = fake_surface;
+  fake_role->role = WLR_XDG_SURFACE_ROLE_TOPLEVEL;
+  fake_role->initialized = true;
+  fake_toplevel->base = fake_role;
+  fake_toplevel->base->initialized = false;
+
+  auto entity = ura::spawn_entity(world);
+  auto& toplevel = world.emplace<ura::Toplevel>(entity);
+  toplevel.entity = entity;
+  toplevel.world = &world;
+  toplevel.handle = fake_toplevel;
+  world.emplace<ura::SceneNode>(entity);
+  world.emplace<ura::SurfaceContent>(entity);
+  world.emplace<ura::Visibility>(entity, ura::Visibility { .visible = true });
+  world.emplace<ura::Opacity>(entity);
+  world.emplace<ura::ZOrder>(
+    entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 });
+  world.emplace<ura::WindowTags>(entity);
+  world.emplace<ura::ToplevelBorder>(entity);
+  world.emplace<ura::ToplevelFullscreen>(entity);
+  auto& scene = world.resource<ura::Scene>();
+  scene.attach_toplevel(
+    entity,
+    ura::Rect<double> {
+      .x = 100, .y = 100, .width = 400, .height = 300 },
+    ura::WindowTags {},
+    ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
+  );
+  scene.set_visible(entity, true);
+  return entity;
+}
+
+auto make_eval_sync(Fixture& fx) {
+  return [&fx](const char* code) {
+    auto result = std::make_shared<std::pair<bool, std::string>>(false, "");
+    auto mutex = std::make_shared<std::mutex>();
+    auto cv = std::make_shared<std::condition_variable>();
+    fx.engine_ptr->eval_async(
+      code,
+      [result, mutex, cv](hierro::StatusOr<std::string> value) {
+        {
+          std::scoped_lock lock(*mutex);
+          result->first = value.has_value();
+          result->second = value ? *value : value.error().message;
+        }
+        cv->notify_one();
+      },
+      std::chrono::milliseconds(2000)
+    );
+    std::unique_lock lock(*mutex);
+    cv->wait_for(lock, std::chrono::seconds(5), [&] { return result->first; });
+    return result->second;
+  };
+}
+
+bool test_cursor_drag_events() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& cursor = world.resource<ura::CursorState>();
+  auto eval_sync = make_eval_sync(fx);
+  // emit_compositor_event delivers through ScriptState::engine (the
+  // owning pointer); the fixture only sets engine_alias by default.
+  world.resource<ura::ScriptState>().engine = std::move(fx.engine_owned);
+  fx.engine_ptr = world.resource<ura::ScriptState>().engine.get();
+  if (eval_sync(
+        "import { createExtensionApi } from 'ura';"
+        "const api = createExtensionApi('drag-test');"
+        "globalThis.__drag_events = [];"
+        "api.on('*', (data, name) =>"
+        " globalThis.__drag_events.push(name + ':' + JSON.stringify(data)));"
+        "globalThis.__ura_eval_result = 'ok';"
+      ) != "ok")
+    return false;
+
+  auto entity = spawn_fake_toplevel(fx);
+  if (entity == entt::null)
+    return false;
+
+  wlr_pointer_button_event press {
+    .pointer = nullptr,
+    .time_msec = 0,
+    .button = BTN_LEFT,
+    .state = WL_POINTER_BUTTON_STATE_PRESSED,
+  };
+  wlr_pointer_button_event release = press;
+  release.state = WL_POINTER_BUTTON_STATE_RELEASED;
+
+  cursor.cursor->x = 300;
+  cursor.cursor->y = 250;
+  cursor.process_button(&press);
+  cursor.begin_move(entity);
+  cursor.process_button(&release);
+
+  cursor.process_button(&press);
+  cursor.begin_resize(entity);
+  cursor.process_button(&release);
+
+  // Unmap while grabbed ends the drag on the next motion.
+  cursor.process_button(&press);
+  cursor.begin_move(entity);
+  world.get_mut<ura::Visibility>(entity).visible = false;
+  cursor.cursor->x += 10;
+  ura::cursor::process_motion(world, 0, 10, 0, 10, 0);
+  cursor.process_button(&release);
+
+  if (!fx.engine_ptr->wait_until_idle(1000ms))
+    return false;
+  auto events = eval_sync(
+    "globalThis.__ura_eval_result = globalThis.__drag_events.join('|');"
+  );
+  auto count = [&](std::string_view needle) {
+    std::size_t found = 0;
+    std::size_t at = 0;
+    while ((at = events.find(needle, at)) != std::string::npos) {
+      ++found;
+      at += needle.size();
+    }
+    return found;
+  };
+  return count("window.drag_start:") == 3
+    && count("window.drag_end:") == 3
+    && count("\"kind\":\"move\"") == 4
+    && count("\"kind\":\"resize\"") == 2
+    && count("\"id\":") >= 6;
+}
+
+bool test_swipe_events() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& cursor = world.resource<ura::CursorState>();
+  auto& seat = world.resource<ura::SeatState>();
+  auto eval_sync = make_eval_sync(fx);
+  world.resource<ura::ScriptState>().engine = std::move(fx.engine_owned);
+  fx.engine_ptr = world.resource<ura::ScriptState>().engine.get();
+  if (eval_sync(
+        "import { createExtensionApi } from 'ura';"
+        "const api = createExtensionApi('swipe-test');"
+        "globalThis.__swipe_events = [];"
+        "api.on('*', (data, name) =>"
+        " globalThis.__swipe_events.push(name + ':' + JSON.stringify(data)));"
+        "globalThis.__ura_eval_result = 'ok';"
+      ) != "ok")
+    return false;
+
+  wlr_pointer_swipe_begin_event begin { .time_msec = 1, .fingers = 3 };
+  wlr_pointer_swipe_update_event update {
+    .time_msec = 2, .fingers = 3, .dx = 12.5, .dy = -4.0 };
+  wlr_pointer_swipe_end_event end { .time_msec = 3, .cancelled = false };
+  cursor.handle_swipe_begin(&begin);
+  cursor.handle_swipe_update(&update);
+  cursor.handle_swipe_end(&end);
+
+  seat.locked = true;
+  wlr_pointer_swipe_begin_event locked_begin { .time_msec = 4, .fingers = 2 };
+  cursor.handle_swipe_begin(&locked_begin);
+  seat.locked = false;
+
+  if (!fx.engine_ptr->wait_until_idle(1000ms))
+    return false;
+  auto events = eval_sync(
+    "globalThis.__ura_eval_result = globalThis.__swipe_events.join('|');"
+  );
+  auto count = [&](std::string_view needle) {
+    std::size_t found = 0;
+    std::size_t at = 0;
+    while ((at = events.find(needle, at)) != std::string::npos) {
+      ++found;
+      at += needle.size();
+    }
+    return found;
+  };
+  return count("seat.swipe_begin:") == 1
+    && count("\"fingers\":3") == 2
+    && count("\"dx\":12.5") == 1
+    && count("seat.swipe_end:") == 1
+    && count("\"cancelled\":false") == 1;
+}
+
 bool test_input_partial_config() {
   Fixture fx;
   if (!setup(fx))
@@ -810,6 +1003,10 @@ int main(int argc, char** argv) {
     passed = test_keyboard_locked_and_repeat();
   else if (name == "cursor-drag-and-theme")
     passed = test_cursor_drag_and_theme();
+  else if (name == "cursor-drag-events")
+    passed = test_cursor_drag_events();
+  else if (name == "seat-swipe-events")
+    passed = test_swipe_events();
   else if (name == "input-partial-config")
     passed = test_input_partial_config();
   else if (name == "virtual-keyboard-enter")
