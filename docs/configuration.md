@@ -338,6 +338,7 @@ export default function (ura) {
 | `column_widths` | `number[]` | `[1/3, 0.5, 2/3, 1]` | Scrolling: width presets cycled by `layout.cycle_column_width` |
 | `center_focused` | `boolean` | `false` | Scrolling: center the focused column instead of edge-panning to it |
 | `focus_commands` | `boolean` | `true` | Register the `layout.focus_*` commands |
+| `keybinds` | `Partial<Record<LayoutAction, string \| string[]>>` | none | Declarative chords for layout actions (`next`, `prev`, `expand`, `shrink`, `promote`, `focus_*`, `swap_*`, `cycle_column_width`, `center_column`); registered with descriptions, listed by `ura.keybinds()`, and removed on dispose |
 
 Strategies:
 

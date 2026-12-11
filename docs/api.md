@@ -379,6 +379,9 @@ Invalid chords throw at registration time with the chord name in the message.
 | `repeat` | Re-triggers while held at the keyboard repeat rate and delay |
 | `locked` | Fires while the session is locked |
 | `release` | Fires on release instead of press |
+| `description` | Human-readable label shown by `ura.keybinds()` in hotkey listings |
+
+`ura.keybinds()` (also the named `keybinds` export, and available on every `ExtensionAPI`) returns a fresh array of `{ combo, description, repeat, locked, release }` for all currently registered keybinds across every scope, so launchers and bars can build cheat sheets from it. Array registrations produce one entry per chord. Entries disappear when their registration `Disposable` or owning scope is disposed.
 
 ## Input, cursor, environment, and idle
 
