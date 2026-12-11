@@ -1,4 +1,10 @@
-import type { OuterEdges, Rect } from "../types.js";
+import type { LayoutContext, OuterEdges, Rect } from "../types.js";
+/**
+ * Lazily create and return the named per-instance state slot for a
+ * strategy. The slot lives on `ctx.state`, which the orchestrator owns
+ * per `layouts()` mount and clears on dispose.
+ */
+export declare function strategyState<T>(ctx: LayoutContext, name: string, create: () => T): T;
 export interface Edges {
     top: number;
     right: number;

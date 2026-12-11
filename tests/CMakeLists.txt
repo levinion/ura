@@ -94,6 +94,7 @@ add_test(NAME ura-script-layout-change-event COMMAND ura-script-plugins-tests la
 add_test(NAME ura-script-official-layouts COMMAND ura-script-plugins-tests official-layouts)
 add_test(NAME ura-script-official-animations COMMAND ura-script-plugins-tests official-animations)
 add_test(NAME ura-script-layout-strategies COMMAND ura-script-plugins-tests layout-strategies)
+add_test(NAME ura-script-layout-remount COMMAND ura-script-plugins-tests layout-remount)
 add_test(NAME ura-script-animation-styles COMMAND ura-script-plugins-tests animation-styles)
 
 ura_add_test_executable(ura-ipc-tests

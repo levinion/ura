@@ -1,9 +1,10 @@
-const scopes = new Map();
-function stateFor(key) {
-    let state = scopes.get(key);
+import { strategyState } from "./shared.js";
+function stateFor(ctx) {
+    const scopes = strategyState(ctx, "scrolling", () => new Map());
+    let state = scopes.get(ctx.key);
     if (!state) {
         state = { pan: 0, widths: new Map() };
-        scopes.set(key, state);
+        scopes.set(ctx.key, state);
     }
     return state;
 }
@@ -16,7 +17,7 @@ export const scrolling = {
     focus_tracks_viewport: true,
     arrange(ctx) {
         const rects = new Map();
-        const state = stateFor(ctx.key);
+        const state = stateFor(ctx);
         const ids = new Set(ctx.windows.map((window) => window.id));
         for (const id of [...state.widths.keys()])
             if (!ids.has(id))
@@ -53,7 +54,7 @@ export const scrolling = {
     resize(ctx, delta) {
         if (!ctx.focused)
             return false;
-        const state = stateFor(ctx.key);
+        const state = stateFor(ctx);
         const current = state.widths.get(ctx.focused.id) ?? ctx.options.column_width;
         const min = Math.max(0.01, ctx.options.min_fraction);
         const next = Math.min(2, Math.max(min, current + delta));

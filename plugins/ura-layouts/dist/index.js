@@ -60,6 +60,7 @@ export default function layouts(ura, options = {}) {
     };
     const active = new Map();
     const previous = new Map();
+    const strategyStateBag = new Map();
     function scopeKey(output) {
         if (!output)
             return config.scope === "output" ? "output:0" : "tag:0";
@@ -89,6 +90,7 @@ export default function layouts(ura, options = {}) {
             windows: visibleWindows(output),
             focused: ura.window.focused(),
             key: scopeKey(output),
+            state: strategyStateBag,
             options: config,
         };
     }
@@ -250,6 +252,7 @@ export default function layouts(ura, options = {}) {
     ura.onDispose(() => {
         active.clear();
         previous.clear();
+        strategyStateBag.clear();
     });
     retileAll();
 }

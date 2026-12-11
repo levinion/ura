@@ -50,6 +50,14 @@ export interface LayoutContext {
     key: string;
     /** Event that triggered this retile, when known. */
     event?: string;
+    /**
+     * Per-instance strategy state, shared by every arrange/resize call of
+     * one `layouts()` mount and cleared when it is disposed. Strategies
+     * keep their caches here (keyed by strategy name via `strategyState`)
+     * instead of module-level mutable state, so disposing and remounting
+     * layouts in the same realm never leaks stale state.
+     */
+    state: Map<string, unknown>;
     options: ResolvedLayoutOptions;
 }
 export interface LayoutStrategy {

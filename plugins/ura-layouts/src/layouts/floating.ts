@@ -1,6 +1,5 @@
 import type { LayoutStrategy } from "../types.js";
-
-const seen = new Map<string, Set<number>>();
+import { strategyState } from "./shared.js";
 
 /**
  * Centers each window once when it first appears in this scope, then
@@ -10,6 +9,11 @@ export const floating: LayoutStrategy = {
   name: "floating",
 
   arrange(ctx) {
+    const seen = strategyState(
+      ctx,
+      "floating",
+      () => new Map<string, Set<number>>(),
+    );
     let centered = seen.get(ctx.key);
     if (!centered) {
       centered = new Set();

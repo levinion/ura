@@ -1,17 +1,21 @@
-import type { LayoutStrategy } from "../types.js";
+import type { LayoutContext, LayoutStrategy } from "../types.js";
+import { strategyState } from "./shared.js";
 
 interface ScrollState {
   pan: number;
   widths: Map<number, number>;
 }
 
-const scopes = new Map<string, ScrollState>();
-
-function stateFor(key: string): ScrollState {
-  let state = scopes.get(key);
+function stateFor(ctx: LayoutContext): ScrollState {
+  const scopes = strategyState(
+    ctx,
+    "scrolling",
+    () => new Map<string, ScrollState>(),
+  );
+  let state = scopes.get(ctx.key);
   if (!state) {
     state = { pan: 0, widths: new Map() };
-    scopes.set(key, state);
+    scopes.set(ctx.key, state);
   }
   return state;
 }
@@ -26,7 +30,7 @@ export const scrolling: LayoutStrategy = {
 
   arrange(ctx) {
     const rects = new Map();
-    const state = stateFor(ctx.key);
+    const state = stateFor(ctx);
     const ids = new Set(ctx.windows.map((window) => window.id));
     for (const id of [...state.widths.keys()])
       if (!ids.has(id)) state.widths.delete(id);
@@ -66,7 +70,7 @@ export const scrolling: LayoutStrategy = {
 
   resize(ctx, delta) {
     if (!ctx.focused) return false;
-    const state = stateFor(ctx.key);
+    const state = stateFor(ctx);
     const current = state.widths.get(ctx.focused.id) ?? ctx.options.column_width;
     const min = Math.max(0.01, ctx.options.min_fraction);
     const next = Math.min(2, Math.max(min, current + delta));

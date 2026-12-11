@@ -610,6 +610,46 @@ globalThis.__ura_eval_result = "listening";
        "monocle>master_stack@tag:1::1|"
        "master_stack>tiling@tag:1::1";
 }
+bool test_layout_remount() {
+  // Strategy state is per layouts() instance: disposing and remounting in
+  // the same realm must not leak skewed column fractions.
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  ScriptEngine engine;
+  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  auto mount =
+    "import layouts from \"" + plugin + "\";\n"
+    "import { createExtensionApi } from 'ura';\n"
+    "globalThis.__remountHandle ="
+    " createExtensionApi('layouts-remount').use(layouts, { default: 'columns' });\n"
+    "globalThis.__ura_eval_result = 'ok';";
+  if (!expect(engine, mount, "ok"))
+    return false;
+  (void)drain_commands(engine, 500);
+  (void)run_command(engine, "layout.expand");
+  auto expanded = drain_commands(engine, 500);
+  if (!expanded)
+    return false;
+  auto skewed = geometry_for(*expanded, 7);
+  if (!skewed || skewed->width <= 490)
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__remountHandle.dispose();\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  if (!expect(engine, mount, "ok"))
+    return false;
+  auto remounted = drain_commands(engine, 500);
+  if (!remounted)
+    return false;
+  auto fresh = geometry_for(*remounted, 7);
+  if (!fresh || fresh->width != 485)
+    return false;
+  return true;
+}
+
 bool test_layout_strategies() {
   auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
 
@@ -1383,6 +1423,8 @@ int main(int argc, char** argv) {
     passed = test_official_animations();
   else if (name == "layout-strategies")
     passed = test_layout_strategies();
+  else if (name == "layout-remount")
+    passed = test_layout_remount();
   else if (name == "animation-styles")
     passed = test_animation_styles();
   else {

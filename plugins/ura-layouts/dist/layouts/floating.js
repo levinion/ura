@@ -1,4 +1,4 @@
-const seen = new Map();
+import { strategyState } from "./shared.js";
 /**
  * Centers each window once when it first appears in this scope, then
  * leaves geometry entirely to the client/user.
@@ -6,6 +6,7 @@ const seen = new Map();
 export const floating = {
     name: "floating",
     arrange(ctx) {
+        const seen = strategyState(ctx, "floating", () => new Map());
         let centered = seen.get(ctx.key);
         if (!centered) {
             centered = new Set();

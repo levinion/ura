@@ -1,6 +1,9 @@
-import type { LayoutStrategy } from "../types.js";
+import type { LayoutContext, LayoutStrategy } from "../types.js";
+import { strategyState } from "./shared.js";
 
-const ratios = new Map<string, number>();
+function ratiosFor(ctx: LayoutContext): Map<string, number> {
+  return strategyState(ctx, "master_stack", () => new Map<string, number>());
+}
 
 /** First window in a left master column, the rest stacked on the right. */
 export const masterStack: LayoutStrategy = {
@@ -21,6 +24,7 @@ export const masterStack: LayoutStrategy = {
     }
     const gap = Math.max(0, ctx.inner);
     const available = Math.max(0, area.width - gap);
+    const ratios = ratiosFor(ctx);
     const ratio = ratios.get(ctx.key) ?? ctx.options.master_ratio;
     const masterWidth = available * ratio;
     rects.set(ctx.windows[0].id, {
@@ -49,6 +53,7 @@ export const masterStack: LayoutStrategy = {
   },
 
   resize(ctx, delta) {
+    const ratios = ratiosFor(ctx);
     const current = ratios.get(ctx.key) ?? ctx.options.master_ratio;
     const next = Math.min(0.8, Math.max(0.2, current + delta));
     ratios.set(ctx.key, next);

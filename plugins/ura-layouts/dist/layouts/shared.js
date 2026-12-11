@@ -1,3 +1,15 @@
+/**
+ * Lazily create and return the named per-instance state slot for a
+ * strategy. The slot lives on `ctx.state`, which the orchestrator owns
+ * per `layouts()` mount and clears on dispose.
+ */
+export function strategyState(ctx, name, create) {
+    if (ctx.state.has(name))
+        return ctx.state.get(name);
+    const created = create();
+    ctx.state.set(name, created);
+    return created;
+}
 export function outerEdges(outer) {
     if (typeof outer === "number")
         return { top: outer, right: outer, bottom: outer, left: outer };

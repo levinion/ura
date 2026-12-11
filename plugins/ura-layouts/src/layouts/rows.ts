@@ -1,7 +1,5 @@
 import type { LayoutStrategy } from "../types.js";
-import { FractionStore } from "./shared.js";
-
-const fractions = new FractionStore();
+import { FractionStore, strategyState } from "./shared.js";
 
 /** Horizontal rows with per-window resizable height fractions. */
 export const rows: LayoutStrategy = {
@@ -10,6 +8,7 @@ export const rows: LayoutStrategy = {
   arrange(ctx) {
     const rects = new Map();
     if (ctx.windows.length === 0) return rects;
+    const fractions = strategyState(ctx, "rows", () => new FractionStore());
     const map = fractions.fractions(
       ctx.key,
       ctx.windows.map((window) => window.id),
@@ -35,6 +34,7 @@ export const rows: LayoutStrategy = {
 
   resize(ctx, delta) {
     if (!ctx.focused) return false;
+    const fractions = strategyState(ctx, "rows", () => new FractionStore());
     return fractions.transfer(
       ctx.key,
       ctx.windows.map((window) => window.id),

@@ -1,4 +1,7 @@
-const ratios = new Map();
+import { strategyState } from "./shared.js";
+function ratiosFor(ctx) {
+    return strategyState(ctx, "master_stack", () => new Map());
+}
 /** First window in a left master column, the rest stacked on the right. */
 export const masterStack = {
     name: "master_stack",
@@ -18,6 +21,7 @@ export const masterStack = {
         }
         const gap = Math.max(0, ctx.inner);
         const available = Math.max(0, area.width - gap);
+        const ratios = ratiosFor(ctx);
         const ratio = ratios.get(ctx.key) ?? ctx.options.master_ratio;
         const masterWidth = available * ratio;
         rects.set(ctx.windows[0].id, {
@@ -44,6 +48,7 @@ export const masterStack = {
         return rects;
     },
     resize(ctx, delta) {
+        const ratios = ratiosFor(ctx);
         const current = ratios.get(ctx.key) ?? ctx.options.master_ratio;
         const next = Math.min(0.8, Math.max(0.2, current + delta));
         ratios.set(ctx.key, next);
