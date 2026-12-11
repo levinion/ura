@@ -1370,6 +1370,8 @@ bool Toplevel::is_maximized() {
 }
 
 bool Toplevel::mapped() {
+  if (this->destroying)
+    return false;
   // An inert (never initialized or destroyed) handle has no client surface;
   // fall back to scene visibility so layout-only state stays testable.
   if (
