@@ -228,17 +228,34 @@ namespace {
     raw->signals.connect(&session_lock->events.destroy, [&world, raw] {
       handle_session_lock_destroy(world, raw);
     });
-    wlr_session_lock_v1_send_locked(session_lock);
+    // Lock the seat before telling the client: on the first lock the
+    // session is blank immediately, and a locker that dies without
+    // unlock must never expose the desktop (see destroy handler).
+    const auto was_locked = world.resource<SeatState>().locked;
+    world.resource<SeatState>().locked = true;
+    world.resource<SeatState>().unfocus();
+    world.resource<CursorState>().set_visible(false);
+    request_all_output_frames(world, true);
+    if (!was_locked)
+      emit_compositor_event(world, "session.lock");
     world.resource<SessionLockProtocolState>().locks.push_back(std::move(lock));
+    wlr_session_lock_v1_send_locked(session_lock);
   }
 
   void handle_session_lock_destroy(hierro::World& world, SessionLock* lock) {
-    if (world.resource<SeatState>().locked)
-      restore_session_after_unlock(world, lock);
+    // The lock client went away without unlock() (crash/kill). Per
+    // ext-session-lock-v1 the session must stay locked on a blank
+    // screen; only handle_session_lock_unlock() may restore it. Drop
+    // the dead lock so a recovery locker can acquire a fresh one.
     auto& locks = world.resource<SessionLockProtocolState>().locks;
     std::erase_if(locks, [lock](const auto& value) {
       return value.get() == lock;
     });
+    if (world.resource<SeatState>().locked) {
+      world.resource<SeatState>().unfocus();
+      world.resource<CursorState>().set_visible(false);
+      request_all_output_frames(world, true);
+    }
   }
 
   void handle_session_lock_unlock(hierro::World& world, SessionLock* lock) {
@@ -257,14 +274,9 @@ namespace {
     if (entity == entt::null)
       return;
 
-    auto was_locked = world.resource<SeatState>().locked;
     world.resource<SeatState>().unfocus();
-    world.resource<CursorState>().set_visible(false);
-    world.resource<SeatState>().locked = true;
     session_lock::focus(world, entity);
     request_all_output_frames(world, true);
-    if (!was_locked)
-      emit_compositor_event(world, "session.lock");
   }
 
   void handle_session_lock_surface_commit(

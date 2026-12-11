@@ -223,7 +223,6 @@ namespace layer_shell {
       scene(world).sync_scene_node(entity);
     }
 
-    auto layer_changed = false;
     if (
       shell->surface->initialized
       && shell->surface->current.committed & WLR_LAYER_SURFACE_V1_STATE_LAYER
@@ -231,25 +230,27 @@ namespace layer_shell {
       shell->layer =
         static_cast<LayerShellLayer>(shell->surface->current.layer);
       set_scene_layer(world, entity, layer_shell::z_index(shell->layer));
-      layer_changed = true;
     }
 
     auto output_geo = output::logical_geometry(world, output_entity);
     if (output_geo.width <= 0 || output_geo.height <= 0)
       return;
 
-    auto width = shell->surface->current.desired_width;
-    auto height = shell->surface->current.desired_height;
-    if (width == 0)
-      width = output_geo.width;
-    if (height == 0)
-      height = output_geo.height;
+    // Reconfigure only when the client committed layout-affecting state
+    // (or first commit). Comparing desired vs actual sizes here loops
+    // forever for margin-carrying surfaces (actual is always smaller
+    // than the full output width) and misses exclusive_zone/anchor/
+    // margin changes that keep the same desired size.
+    constexpr uint32_t layout_flags =
+      WLR_LAYER_SURFACE_V1_STATE_DESIRED_SIZE
+      | WLR_LAYER_SURFACE_V1_STATE_ANCHOR
+      | WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_ZONE
+      | WLR_LAYER_SURFACE_V1_STATE_MARGIN
+      | WLR_LAYER_SURFACE_V1_STATE_LAYER;
     if (
-      layer_changed || width != shell->surface->current.actual_width
-      || height != shell->surface->current.actual_height
+      shell->surface->initial_commit
+      || (shell->surface->current.committed & layout_flags) != 0
     ) {
-      if (width <= 0 || height <= 0)
-        return;
       output::configure_layers(world, output_entity);
     }
 
@@ -266,7 +267,7 @@ namespace layer_shell {
     auto* shell = world.try_get_mut<LayerShell>(entity);
     if (!shell || !shell->surface || !full_area || !usable_area)
       return;
-    if (!shell->surface->initialized)
+    if (!shell->surface->initialized && !shell->surface->initial_commit)
       return;
     auto* state = &shell->surface->current;
     auto bounds = state->exclusive_zone == -1 ? *full_area : *usable_area;

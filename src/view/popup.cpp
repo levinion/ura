@@ -95,6 +95,12 @@ namespace popup {
     signals.connect(&xdg_popup->events.destroy, [&world, entity] {
       handle_popup_destroy(world, entity);
     });
+    signals.connect<wlr_xdg_popup_configure>(
+      &xdg_popup->events.reposition,
+      [&world, entity](wlr_xdg_popup_configure*) {
+        unconstrain(world, entity);
+      }
+    );
     return entity;
   }
 
@@ -159,7 +165,16 @@ namespace popup {
   }
 
   void commit(hierro::World& world, entt::entity entity) {
-    unconstrain(world, entity);
+    // Unconstraining sends a configure; doing it on every commit makes
+    // clients that re-commit on configure (GTK/Qt/Chromium menus) ping
+    // -pong forever. Only the initial commit needs constraining --
+    // later adjustments arrive via the reposition event.
+    auto* popup = world.try_get_mut<Popup>(entity);
+    if (
+      popup && popup->xdg_popup && popup->xdg_popup->base
+      && popup->xdg_popup->base->initial_commit
+    )
+      unconstrain(world, entity);
   }
 
   void unfocus(hierro::World& world, entt::entity entity) {
@@ -194,6 +209,11 @@ namespace popup {
       return;
     popup->listeners = wlr::SignalGroup {};
     dismiss_popups(world, entity);
+    if (popup->xdg_popup && popup->xdg_popup->base) {
+      popup->xdg_popup->base->data = nullptr;
+      if (popup->xdg_popup->base->surface)
+        popup->xdg_popup->base->surface->data = nullptr;
+    }
     destroy_entity(world, entity);
     request_all_output_frames(world, true);
   }

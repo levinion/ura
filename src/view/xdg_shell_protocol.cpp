@@ -43,6 +43,16 @@ namespace {
       apply_server_decoration(world, decoration);
     });
     signals.connect(&decoration->events.destroy, [&world, decoration] {
+      if (
+        decoration->toplevel && decoration->toplevel->base
+        && decoration->toplevel->base->surface
+      ) {
+        if (auto* toplevel = Toplevel::from(
+              world, decoration->toplevel->base->surface
+            );
+            toplevel && toplevel->decoration == decoration)
+          toplevel->decoration = nullptr;
+      }
       auto* state = world.try_resource<XdgShellProtocolState>();
       if (state)
         state->decorations.erase(decoration);

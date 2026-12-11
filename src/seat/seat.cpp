@@ -147,6 +147,7 @@ void SeatState::notify_idle_activity() {
     this->seat
   );
 
+  const bool resumed = this->idle;
   if (this->idle) {
     this->idle = false;
     auto elapsed = std::chrono::duration<double>(
@@ -163,7 +164,30 @@ void SeatState::notify_idle_activity() {
     }
     emit_compositor_event(*this->world, "idle.resume", std::move(args));
   }
-  this->restart_idle_timers();
+
+  // Pointer motion can arrive at 500-1000 Hz while idle timeouts are
+  // tens of seconds; re-arming every event is wasted timerfd updates.
+  // Reset at most every min(500ms, shortest timeout / 4) -- short
+  // timeouts still reset accurately -- and always on resume.
+  if (resumed) {
+    this->last_idle_timer_reset = std::chrono::steady_clock::now();
+    this->restart_idle_timers();
+    return;
+  }
+  if (this->idle_timeouts.empty())
+    return;
+  const auto now = std::chrono::steady_clock::now();
+  auto interval = std::chrono::milliseconds(500);
+  for (const auto& stage : this->idle_timeouts)
+    if (stage.timeout.count() > 0)
+      interval = std::min(interval, stage.timeout / 4);
+  if (
+    this->last_idle_timer_reset == std::chrono::steady_clock::time_point {}
+    || now - this->last_idle_timer_reset >= interval
+  ) {
+    this->last_idle_timer_reset = now;
+    this->restart_idle_timers();
+  }
 }
 
 void SeatState::set_idle_inhibitor(bool flag) {
@@ -174,14 +198,17 @@ void SeatState::set_idle_inhibitor(bool flag) {
   );
   if (flag)
     this->cancel_idle_timers();
-  else
+  else {
+    this->last_idle_timer_reset = {};
     this->restart_idle_timers();
+  }
 }
 
 void SeatState::clear_idle_timeouts() {
   this->cancel_idle_timers();
   this->idle_timeouts.clear();
   this->idle = false;
+  this->last_idle_timer_reset = {};
 }
 
 void SeatState::add_idle_timeout(
@@ -194,6 +221,7 @@ void SeatState::add_idle_timeout(
     name = "default";
   this->cancel_idle_timers();
   this->idle = false;
+  this->last_idle_timer_reset = {};
 
   auto it = std::ranges::find_if(this->idle_timeouts, [&name](auto& value) {
     return value.name == name;
@@ -227,6 +255,7 @@ void SeatState::add_idle_timeout(
 void SeatState::remove_idle_timeout(const std::string& name) {
   this->cancel_idle_timers();
   this->idle = false;
+  this->last_idle_timer_reset = {};
   std::erase_if(this->idle_timeouts, [&name](auto& value) {
     return value.name == name;
   });
@@ -245,9 +274,10 @@ void SeatState::cancel_idle_timers() {
 }
 
 void SeatState::restart_idle_timers() {
-  this->cancel_idle_timers();
-  if (this->idle_inhibited || this->idle)
+  if (this->idle_inhibited || this->idle) {
+    this->cancel_idle_timers();
     return;
+  }
   auto* display = this->world->resource<WaylandState>().display;
   if (!display)
     return;
@@ -256,11 +286,17 @@ void SeatState::restart_idle_timers() {
   for (auto& stage : this->idle_timeouts) {
     if (stage.timeout.count() <= 0)
       continue;
-    auto name = stage.name;
-    if (stage.timer.create(loop, [this, name] {
-          this->handle_idle_stage(name);
-        }))
-      stage.timer.arm(stage.timeout);
+    // Create each timerfd once; later resets just re-arm it in place
+    // (arm() updates the existing timerfd expiry). Recreating per call
+    // made every pointer motion event destroy/recreate every timer.
+    if (!stage.timer) {
+      auto name = stage.name;
+      if (!stage.timer.create(loop, [this, name] {
+            this->handle_idle_stage(name);
+          }))
+        continue;
+    }
+    stage.timer.arm(stage.timeout);
   }
 }
 

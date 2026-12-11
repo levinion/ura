@@ -78,6 +78,10 @@ struct SeatState {
 
   std::vector<IdleTimeout> idle_timeouts;
   std::chrono::steady_clock::time_point idle_since;
+  // Last restart_idle_timers() run from notify_idle_activity(); used to
+  // throttle timer re-arms on high-frequency input events. Empty means
+  // the next activity resets immediately.
+  std::chrono::steady_clock::time_point last_idle_timer_reset {};
 
 private:
   void cancel_idle_timers();
