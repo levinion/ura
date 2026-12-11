@@ -281,6 +281,20 @@ Renderer::~Renderer() {
     delete &buffer;
   });
 
+  if (this->engine && this->upload_staging) {
+    auto device = this->device();
+    if (this->upload_staging_mapped)
+      device.unmapMemory(this->upload_staging_memory);
+    device.destroyBuffer(this->upload_staging);
+    this->upload_staging = nullptr;
+    this->upload_staging_mapped = nullptr;
+  }
+  if (this->engine && this->upload_staging_memory) {
+    this->device().freeMemory(this->upload_staging_memory);
+    this->upload_staging_memory = nullptr;
+  }
+  this->upload_staging_size = 0;
+
   this->engine.reset();
 
   wlr_drm_format_set_finish(&this->texture_formats);
@@ -725,6 +739,39 @@ bool Renderer::create_host_buffer(
     }
     *mapped = map_result.value;
   }
+  return true;
+}
+
+bool Renderer::ensure_upload_staging(vk::DeviceSize required_size) {
+  if (this->upload_staging && required_size <= this->upload_staging_size)
+    return true;
+
+  const auto old_size = this->upload_staging_size;
+  if (this->upload_staging) {
+    auto device = this->device();
+    if (this->upload_staging_mapped)
+      device.unmapMemory(this->upload_staging_memory);
+    device.destroyBuffer(this->upload_staging);
+    this->upload_staging = nullptr;
+    this->upload_staging_mapped = nullptr;
+  }
+  if (this->upload_staging_memory) {
+    this->device().freeMemory(this->upload_staging_memory);
+    this->upload_staging_memory = nullptr;
+  }
+  this->upload_staging_size = 0;
+
+  const auto grow = std::max<vk::DeviceSize>(required_size, old_size * 2);
+  if (!this->create_host_buffer(
+        grow,
+        this->upload_staging,
+        this->upload_staging_memory,
+        &this->upload_staging_mapped,
+        vk::BufferUsageFlagBits::eTransferSrc
+      )) {
+    return false;
+  }
+  this->upload_staging_size = grow;
   return true;
 }
 

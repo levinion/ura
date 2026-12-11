@@ -186,9 +186,11 @@ struct Texture {
   bool locked = false;
   wl_list link {}; // Renderer::textures
 
-  // CPU-backed SHM texture owned by this wrapper. SHM textures do not depend
-  // on the lifetime of the source wlr_buffer (wlr_texture_from_pixels may
-  // release its temporary buffer immediately).
+  // Native-format SHM texture owned by this wrapper. SHM textures do not
+  // depend on the lifetime of the source wlr_buffer (wlr_texture_from_pixels
+  // may release its temporary buffer immediately). Pixels live only in the
+  // Vulkan image (uploaded in the buffer's native format); there is no CPU
+  // copy kept around.
   bool is_shm = false;
   vk::Image image = nullptr;
   vk::DeviceMemory memory = nullptr;
@@ -196,7 +198,6 @@ struct Texture {
   vk::ImageLayout layout = vk::ImageLayout::eUndefined;
   hierro::TextureHandle shm_handle {};
   hierro::TextureHandles shm_bindless {};
-  std::vector<uint8_t> shm_rgba;
 
   Texture();
   ~Texture();
@@ -211,7 +212,12 @@ struct Texture {
     bool update
   );
   bool ensure_sampled_layout();
-  bool upload_shm_pixels();
+  // Upload the given damage rects (buffer coordinates) from `data`.
+  bool upload_shm_pixels(
+    const uint8_t* data,
+    size_t stride,
+    std::span<const pixman_box32_t> rects
+  );
 
   static Texture* from(wlr_texture* texture) {
     return URA_WL_CONTAINER_OF(texture, Texture, base);
@@ -312,6 +318,13 @@ struct Renderer {
   const std::vector<DrawCommand>* current_commands = nullptr;
   vk::Extent2D current_extent {};
 
+  // Reusable host-visible staging buffer for SHM texture uploads; grows
+  // on demand and is kept mapped for the renderer's lifetime.
+  vk::Buffer upload_staging = nullptr;
+  vk::DeviceMemory upload_staging_memory = nullptr;
+  void* upload_staging_mapped = nullptr;
+  vk::DeviceSize upload_staging_size = 0;
+
   Renderer();
   ~Renderer();
   Renderer(const Renderer&) = delete;
@@ -373,6 +386,7 @@ struct Renderer {
     uint32_t width,
     uint32_t height
   );
+  bool ensure_upload_staging(vk::DeviceSize required_size);
   hierro::Pipeline* pipeline_for(vk::Format format, bool blend_none);
   hierro::Status record_quads(hierro::RenderContext& context);
   bool import_white_texture();

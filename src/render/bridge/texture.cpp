@@ -1,6 +1,8 @@
 #include "render/bridge/internal.hpp"
 #include "core/log.hpp"
+#include <array>
 #include <cstring>
+#include <algorithm>
 #include <new>
 
 namespace ura::render::hierro_backend {
@@ -12,10 +14,6 @@ namespace {
     wlr_buffer* buffer,
     const pixman_region32_t* damage
   ) {
-    // hierro's public texture update replaces the whole mip, so the CPU
-    // conversion refreshes all rows. Damage is kept for API correctness and
-    // future partial-upload optimizations; rendering never depends on it.
-    (void)damage;
     Texture* texture = Texture::from(wlr_texture);
     if (!texture->mutable_texture || !texture->is_shm)
       return false;
@@ -48,7 +46,30 @@ namespace {
 
     bool ok = false;
     if (format == texture->drm_format) {
-      ok = texture->ensure_shm_image(format, stride, data, true);
+      const auto* pixels = static_cast<const uint8_t*>(data);
+      if (!damage) {
+        const std::array<pixman_box32_t, 1> full {
+          { { 0, 0, static_cast<int32_t>(texture->base.width),
+              static_cast<int32_t>(texture->base.height) } }
+        };
+        ok = texture->upload_shm_pixels(pixels, stride, full);
+      } else if (pixman_region32_empty(damage)) {
+        ok = true;
+      } else {
+        int count = 0;
+        const auto* rects = pixman_region32_rectangles(damage, &count);
+        if (count <= 8) {
+          ok = texture->upload_shm_pixels(
+            pixels,
+            stride,
+            std::span<const pixman_box32_t>(rects, static_cast<size_t>(count))
+          );
+        } else {
+          const pixman_box32_t extents = *pixman_region32_extents(damage);
+          const std::array<pixman_box32_t, 1> box { { extents } };
+          ok = texture->upload_shm_pixels(pixels, stride, box);
+        }
+      }
     }
     wlr_buffer_end_data_ptr_access(buffer);
     return ok;
@@ -76,19 +97,70 @@ namespace {
       + static_cast<size_t>(options->dst_x) * 4;
 
     if (texture->is_shm) {
-      const size_t rgba_stride = static_cast<size_t>(texture->base.width) * 4;
-      const auto* source_pixels = texture->shm_rgba.data()
-        + static_cast<size_t>(source.y) * rgba_stride
-        + static_cast<size_t>(source.x) * 4;
-      return rgba_convert_to_drm(
-        source_pixels,
-        rgba_stride,
-        destination,
-        options->stride,
-        source.width,
-        source.height,
-        options->format
+      if (!texture->image)
+        return false;
+      Renderer* renderer = texture->owner;
+
+      vk::Buffer readback = nullptr;
+      vk::DeviceMemory memory = nullptr;
+      void* mapped = nullptr;
+      const auto size = static_cast<vk::DeviceSize>(source.width)
+        * static_cast<vk::DeviceSize>(source.height) * 4;
+      if (!renderer->create_host_buffer(size, readback, memory, &mapped))
+        return false;
+
+      bool ok = renderer->copy_image_to_host(
+        texture->image,
+        texture->layout,
+        vk::ImageLayout::eShaderReadOnlyOptimal,
+        readback,
+        source.x,
+        source.y,
+        static_cast<uint32_t>(source.width),
+        static_cast<uint32_t>(source.height)
       );
+      if (ok)
+        texture->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+      if (ok) {
+        const size_t src_stride = static_cast<size_t>(source.width) * 4;
+        if (options->format == texture->drm_format) {
+          const auto* source_pixels = static_cast<const uint8_t*>(mapped);
+          for (int y = 0; y < source.height; y++) {
+            memcpy(
+              destination + static_cast<size_t>(y) * options->stride,
+              source_pixels + static_cast<size_t>(y) * src_stride,
+              src_stride
+            );
+          }
+        } else {
+          std::vector<uint8_t> rgba;
+          ok = drm_convert_to_rgba(
+            static_cast<const uint8_t*>(mapped),
+            src_stride,
+            source.width,
+            source.height,
+            texture->drm_format,
+            rgba
+          );
+          if (ok) {
+            ok = rgba_convert_to_drm(
+              rgba.data(),
+              src_stride,
+              destination,
+              options->stride,
+              source.width,
+              source.height,
+              options->format
+            );
+          }
+        }
+      }
+
+      auto device = renderer->device();
+      device.unmapMemory(memory);
+      device.destroyBuffer(readback);
+      device.freeMemory(memory);
+      return ok;
     }
 
     Buffer* buffer = texture->buffer;
@@ -209,32 +281,68 @@ Texture::~Texture() {
   }
 }
 
-bool Texture::upload_shm_pixels() {
-  if (!this->owner || !this->owner->engine || !this->image)
+bool Texture::upload_shm_pixels(
+  const uint8_t* data,
+  size_t stride,
+  std::span<const pixman_box32_t> rects
+) {
+  if (!this->owner || !this->owner->engine || !this->image || !data)
     return false;
   if (this->base.width == 0 || this->base.height == 0)
     return false;
-
-  const auto size = static_cast<vk::DeviceSize>(this->base.width)
-    * static_cast<vk::DeviceSize>(this->base.height) * 4;
-  if (this->shm_rgba.size() < static_cast<size_t>(size))
+  if (stride < static_cast<size_t>(this->base.width) * 4)
     return false;
 
-  vk::Buffer staging = nullptr;
-  vk::DeviceMemory staging_memory = nullptr;
-  void* mapped = nullptr;
-  if (!this->owner->create_host_buffer(
-        size,
-        staging,
-        staging_memory,
-        &mapped,
-        vk::BufferUsageFlagBits::eTransferSrc
-      )) {
-    return false;
+  const auto width = static_cast<int32_t>(this->base.width);
+  const auto height = static_cast<int32_t>(this->base.height);
+  std::vector<pixman_box32_t> clamped;
+  clamped.reserve(rects.size());
+  vk::DeviceSize total_bytes = 0;
+  for (const auto& rect : rects) {
+    const int32_t x1 = std::clamp(rect.x1, 0, width);
+    const int32_t y1 = std::clamp(rect.y1, 0, height);
+    const int32_t x2 = std::clamp(rect.x2, 0, width);
+    const int32_t y2 = std::clamp(rect.y2, 0, height);
+    if (x2 <= x1 || y2 <= y1)
+      continue;
+    clamped.push_back({ x1, y1, x2, y2 });
+    total_bytes += static_cast<vk::DeviceSize>(x2 - x1) * (y2 - y1) * 4;
   }
-  memcpy(mapped, this->shm_rgba.data(), static_cast<size_t>(size));
+  if (clamped.empty())
+    return true;
+  if (!this->owner->ensure_upload_staging(total_bytes))
+    return false;
 
-  auto old_layout = this->layout;
+  auto* staging = static_cast<uint8_t*>(this->owner->upload_staging_mapped);
+  std::vector<vk::BufferImageCopy> regions;
+  regions.reserve(clamped.size());
+  vk::DeviceSize offset = 0;
+  for (const auto& rect : clamped) {
+    const auto rect_w = static_cast<uint32_t>(rect.x2 - rect.x1);
+    const auto rect_h = static_cast<uint32_t>(rect.y2 - rect.y1);
+    const size_t row_bytes = static_cast<size_t>(rect_w) * 4;
+    for (int32_t y = rect.y1; y < rect.y2; y++) {
+      memcpy(
+        staging + offset + static_cast<size_t>(y - rect.y1) * row_bytes,
+        data + static_cast<size_t>(y) * stride
+          + static_cast<size_t>(rect.x1) * 4,
+        row_bytes
+      );
+    }
+    vk::BufferImageCopy region;
+    region.setBufferOffset(offset)
+      .setBufferRowLength(0)
+      .setBufferImageHeight(0)
+      .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
+      .setImageOffset({ rect.x1, rect.y1, 0 })
+      .setImageExtent({ rect_w, rect_h, 1 });
+    regions.push_back(region);
+    offset += static_cast<vk::DeviceSize>(rect_w) * rect_h * 4;
+  }
+
+  const auto staging_buffer = this->owner->upload_staging;
+  const auto old_layout = this->layout;
+  const auto image = this->image;
   bool ok = this->owner->immediate([&](vk::CommandBuffer command) {
     vk::ImageMemoryBarrier2 to_transfer;
     to_transfer
@@ -252,24 +360,17 @@ bool Texture::upload_shm_pixels() {
       .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
       .setOldLayout(old_layout)
       .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
-      .setImage(this->image)
+      .setImage(image)
       .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
     command.pipelineBarrier2(
       vk::DependencyInfo {}.setImageMemoryBarriers(to_transfer)
     );
 
-    vk::BufferImageCopy region;
-    region.setBufferOffset(0)
-      .setBufferRowLength(0)
-      .setBufferImageHeight(0)
-      .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
-      .setImageOffset({ 0, 0, 0 })
-      .setImageExtent({ this->base.width, this->base.height, 1 });
     command.copyBufferToImage(
-      staging,
-      this->image,
+      staging_buffer,
+      image,
       vk::ImageLayout::eTransferDstOptimal,
-      region
+      regions
     );
 
     vk::ImageMemoryBarrier2 to_sampled;
@@ -282,17 +383,13 @@ bool Texture::upload_shm_pixels() {
       .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
       .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
       .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-      .setImage(this->image)
+      .setImage(image)
       .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
     command.pipelineBarrier2(
       vk::DependencyInfo {}.setImageMemoryBarriers(to_sampled)
     );
   });
 
-  auto device = this->owner->device();
-  device.unmapMemory(staging_memory);
-  device.destroyBuffer(staging);
-  device.freeMemory(staging_memory);
   if (ok)
     this->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
   return ok;
@@ -327,27 +424,28 @@ bool Texture::ensure_shm_image(
 ) {
   if (!this->owner || !this->owner->engine || !data)
     return false;
-  if (!DrmFormat::from_drm(format))
+  const auto* info = DrmFormat::from_drm(format);
+  if (!info)
     return false;
-  if (!drm_convert_to_rgba(
-        static_cast<const uint8_t*>(data),
-        stride,
-        static_cast<int>(this->base.width),
-        static_cast<int>(this->base.height),
-        format,
-        this->shm_rgba
-      )) {
-    return false;
-  }
+
+  const pixman_box32_t full {
+    0,
+    0,
+    static_cast<int32_t>(this->base.width),
+    static_cast<int32_t>(this->base.height),
+  };
+  const std::array<pixman_box32_t, 1> full_rect { { full } };
+  const auto* pixels = static_cast<const uint8_t*>(data);
 
   auto& engine = *this->owner->engine;
   if (!this->is_shm) {
     if (!this->owner->create_local_image(
-          vk::Format::eR8G8B8A8Unorm,
+          info->vk_format,
           this->base.width,
           this->base.height,
           vk::ImageUsageFlagBits::eSampled
-            | vk::ImageUsageFlagBits::eTransferDst,
+            | vk::ImageUsageFlagBits::eTransferDst
+            | vk::ImageUsageFlagBits::eTransferSrc,
           this->image,
           this->memory,
           this->view
@@ -357,7 +455,7 @@ bool Texture::ensure_shm_image(
     this->is_shm = true;
     this->drm_format = format;
     this->layout = vk::ImageLayout::eUndefined;
-    if (!this->upload_shm_pixels()) {
+    if (!this->upload_shm_pixels(pixels, stride, full_rect)) {
       auto device = this->owner->device();
       device.destroyImageView(this->view);
       device.freeMemory(this->memory);
@@ -374,7 +472,7 @@ bool Texture::ensure_shm_image(
     hierro::native::vulkan::ExternalImageViewDesc desc;
     desc.image = this->image;
     desc.image_view = this->view;
-    desc.format = vk::Format::eR8G8B8A8Unorm;
+    desc.format = info->vk_format;
     desc.extent = {
       this->base.width,
       this->base.height,
@@ -414,7 +512,7 @@ bool Texture::ensure_shm_image(
 
   if (!update)
     return true;
-  return this->upload_shm_pixels();
+  return this->upload_shm_pixels(pixels, stride, full_rect);
 }
 
 Texture* Texture::from_buffer(Renderer& renderer, wlr_buffer* buffer) {
