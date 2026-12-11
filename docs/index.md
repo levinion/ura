@@ -18,7 +18,7 @@ The quickstart also covers pairing the compositor with external desktop tools: b
 | --- | --- |
 | [`configuration.md`](configuration.md) | You want to change shortcuts, autostart commands, tag navigation, window rules, or layout and animation behavior through `ura/layouts`, `ura/animations`, and `plugins.json`. |
 | [`api.md`](api.md) | You need the semantics behind the API: scopes, `Disposable`, tags, events, animation curves, window and output handles, timers, and lifecycle. |
-| [`plugins.md`](plugins.md) | You are writing a plugin: TypeScript authoring with committed `dist/` output, zero-build JavaScript plugins, and extending the official plugins with custom strategies. |
+| [`plugins.md`](plugins.md) | You are writing a plugin: TypeScript authoring compiled on `ura plugin install`, zero-build JavaScript plugins, and extending the official plugins with custom strategies. |
 
 Configuration is loaded from `init.js` in the Ura configuration directory. Declared plugins live in `plugins.json`, and the API page documents runtime behavior while the TypeScript declarations describe exact signatures.
 
@@ -35,8 +35,8 @@ Every CLI control command is a thin wrapper over an IPC method, so anything the 
 | File | Contents |
 | --- | --- |
 | [`../src/script/ura.d.ts`](../src/script/ura.d.ts) | Authoritative TypeScript declarations for the core `"ura"` module. |
-| [`../plugins/ura-layouts/dist/index.d.ts`](../plugins/ura-layouts/dist/index.d.ts) | Layout manager options, strategies, commands, and directional focus helpers. |
-| [`../plugins/ura-animations/dist/index.d.ts`](../plugins/ura-animations/dist/index.d.ts) | Animation options, transition styles, custom styles, and easings. |
+| [`../plugins/ura-layouts/README.md`](../plugins/ura-layouts/README.md) | Layout manager overview, options, commands, and custom strategies. |
+| [`../plugins/ura-animations/README.md`](../plugins/ura-animations/README.md) | Animation overview, options, built-in styles, custom styles, and easings. |
 | [`../assets/init.js`](../assets/init.js) | Default configuration template written by `ura init`. |
 | [`../CMakeLists.txt`](../CMakeLists.txt) | Build options, dependency detection, and install layout. |
 

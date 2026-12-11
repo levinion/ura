@@ -21,7 +21,7 @@ The configuration directory also holds the declarative plugin list and the edito
 | `ura.d.ts` | TypeScript declarations for the core `"ura"` module |
 | `jsconfig.json` | Maps `"ura"` and every declared plugin to its declarations |
 
-`plugins.json` is plain JSON and belongs in your dotfiles repository. On a new machine, `ura plugin install` with no argument clones every declared plugin again.
+`plugins.json` is plain JSON and belongs in your dotfiles repository. On a new machine, `ura plugin install` with no argument clones every declared plugin again. Installing or upgrading a TypeScript plugin (one carrying a `tsconfig.json`, including the official `ura/layouts` and `ura/animations`) compiles it with the host `tsc`; plain JavaScript plugins install with no extra tools.
 
 `ura init` writes `init.js`, `ura.d.ts`, and `jsconfig.json`. `ura plugin` writes and reads `plugins.json`:
 

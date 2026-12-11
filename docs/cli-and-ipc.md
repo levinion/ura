@@ -133,7 +133,7 @@ Pre-validates every extension and its imports, then reloads extensions and re-ev
 ura reload
 ```
 
-### `ura plugin <list|install|upgrade|remove> [arg]`
+### `ura plugin <list|install|upgrade|remove|init> [arg] [--force]`
 
 Manages plugins declared in `<config>/ura/plugins.json`. Repositories are cached once under `$XDG_DATA_HOME/ura/packages/repos/<repo>`; multiple entries from the same repository share one clone.
 
@@ -143,6 +143,7 @@ Manages plugins declared in `<config>/ura/plugins.json`. Repositories are cached
 | `install` | optional source | Clone and declare one plugin, or sync every entry from `plugins.json` when the source is omitted |
 | `upgrade` | optional name | Run `git pull --ff-only` once per unique repository |
 | `remove` | name | Drop the declaration and delete the repository when no entry references it |
+| `init` | optional directory | Scaffold a TypeScript plugin (`package.json`, `tsconfig.json`, `ura.d.ts`, `src/index.ts`) in the directory, default `.`; existing files are kept unless `--force` is passed |
 
 Sources accept a plain URL or local path, `<url>#<ref>`, `<url>#<ref>:<subdir>`, `<url>#:<subdir>`, and GitHub `/tree/<ref>[/<subdir>]` URLs:
 
@@ -153,9 +154,12 @@ ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
 ura plugin install            # restore every declared plugin on a new machine
 ura plugin upgrade            # pull each repository once
 ura plugin remove ura/layouts
+ura plugin init ./my-plugin   # scaffold a new TypeScript plugin
 ```
 
 `install` writes the source string into `plugins.json` and refreshes `jsconfig.json` when the configuration directory already exists. `remove` accepts the plugin name or the exact source string.
+
+TypeScript plugins (those containing a `tsconfig.json`) are compiled during `install` and `upgrade` with the host `tsc`, which must be in `PATH`; if it is missing the command fails with install instructions. Plain JavaScript plugins skip compilation entirely and need no extra tools. Compilation pins the `ura` module to the installed `<packages>/ura.d.ts` regardless of checkout-relative paths in the plugin's own `tsconfig.json`, and refreshes `jsconfig.json` afterwards.
 
 ### `ura completions <zsh|bash|fish>`
 

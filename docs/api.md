@@ -327,6 +327,11 @@ Disposing the returned handle, or disposing the scope that registered it, remove
 | `seat.key` | `{ id, state }` | A key is pressed or released |
 | `seat.mouse_button` | `{ id, state }` | A pointer button is pressed or released |
 | `seat.mouse_axis` | `{ id }` | A pointer axis event occurs |
+| `seat.swipe_begin` | `{ fingers }` | A pointer swipe gesture begins on the touchpad |
+| `seat.swipe_update` | `{ fingers, dx, dy }` | A pointer swipe gesture moves |
+| `seat.swipe_end` | `{ cancelled }` | A pointer swipe gesture ends or is cancelled |
+| `window.drag_start` | `{ id, kind, x, y }` | An interactive move/resize grab starts (`kind` is `"move"` or `"resize"`) |
+| `window.drag_end` | `{ id, kind, x, y }` | The grab ends (button release, or the window unmapped/closed mid-drag) |
 | `session.lock` | `null` | The session is locked |
 | `session.unlock` | `null` | The session is unlocked |
 | `idle.timeout` | `{ name, timeout }` | A named idle timeout fires |

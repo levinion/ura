@@ -23,7 +23,7 @@ The C++ core owns the event loop, renderer, scene graph, damage tracking, and pr
 | [`docs/configuration.md`](docs/configuration.md) | `init.js`, tags, keybindings, window rules, `plugins.json`, `ura/layouts`, `ura/animations` |
 | [`docs/api.md`](docs/api.md) | JavaScript runtime, `ExtensionAPI`, tags, windows and outputs, transitions, events |
 | [`docs/cli-and-ipc.md`](docs/cli-and-ipc.md) | CLI subcommands, environment variables, Unix-socket IPC protocol |
-| [`docs/plugins.md`](docs/plugins.md) | Write plugins: TypeScript authoring with committed `dist/`, zero-build JavaScript plugins, custom layout and animation strategies |
+| [`docs/plugins.md`](docs/plugins.md) | Write plugins: TypeScript authoring compiled on `ura plugin install`, zero-build JavaScript plugins, custom layout and animation strategies |
 
 Each page is self-contained; start with the quickstart and follow the links when a task needs more depth.
 
@@ -45,6 +45,7 @@ paru -S ura-git
 | GBM, libdrm, pixman, Vulkan | Runtime, buffer allocation and rendering |
 | CMake 3.25 or newer, Ninja, pkgconf | Build |
 | `wayland-scanner`, `wayland-protocols` | Build, protocol generation |
+| `typescript` (`tsc`) | Compiling TypeScript plugins in `ura plugin install` and running the plugin tests; not needed to build Ura itself |
 
 Hierro, QuickJS-NG, Lyra, and EnTT are fetched through CPM; set `CPM_SOURCE_CACHE` to share them between build trees.
 
