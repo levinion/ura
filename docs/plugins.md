@@ -60,6 +60,10 @@ Notes:
 
 Publish checklist: bump `version` in `package.json`, run `tsc -p tsconfig.json` with zero errors, and commit `src/`, `dist/`, `package.json`, and `tsconfig.json` together.
 
+## Returning a controller handle
+
+A plugin may return an object of methods (a controller) from its default export. `ura.use()` merges that object with `Disposable` and returns it, so the caller gets typed, completion-friendly methods instead of stringly-typed `ura.runCommand(...)` calls; a `dispose()` method on the returned object runs when the scope is disposed. The official plugins demonstrate the pattern: `const layout = ura.use(layouts, ...)` exposes `layout.set/next/toggle/focus/swap/promote(...)`, and the matching `layout.*` commands remain registered for IPC and external tools. `ura.use(animations, ...)` likewise returns an `AnimationsController` with `isEnabled/setEnabled/setSlowdown`.
+
 ## Plain-JavaScript plugins (zero-build)
 
 For a small local plugin, a single JavaScript file is enough. Ura resolves the entry from `package.json` `"main"`, and `ura types` maps the plugin in `jsconfig.json` to its `"types"` declaration when present, otherwise to `index.d.ts` when present, otherwise to the JavaScript entry itself, so editors still get JSDoc inference with no declarations file:

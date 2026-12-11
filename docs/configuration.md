@@ -334,6 +334,9 @@ export default function (ura) {
 | `master_ratio` | `number` | `0.55` | Initial master width fraction, clamped to `[0.2, 0.8]` |
 | `resize_step` | `number` | `0.05` | Fraction of the screen width transferred per expand or shrink |
 | `min_fraction` | `number` | `0.1` | Smallest allowed column fraction |
+| `column_width` | `number` | `0.5` | Scrolling: fraction of the usable width per column |
+| `column_widths` | `number[]` | `[1/3, 0.5, 2/3, 1]` | Scrolling: width presets cycled by `layout.cycle_column_width` |
+| `center_focused` | `boolean` | `false` | Scrolling: center the focused column instead of edge-panning to it |
 | `focus_commands` | `boolean` | `true` | Register the `layout.focus_*` commands |
 
 Strategies:
@@ -365,8 +368,13 @@ Commands:
 | `layout.focus_right` | none | Focus the nearest window to the right |
 | `layout.focus_up` | none | Focus the nearest window above |
 | `layout.focus_down` | none | Focus the nearest window below |
+| `layout.swap_left` / `layout.swap_right` / `layout.swap_up` / `layout.swap_down` | none | Swap the focused window with its neighbor in that direction |
+| `layout.swap_next` / `layout.swap_prev` | none | Swap the focused window with the next/previous window in scope order |
+| `layout.promote` | none | Move the focused window to the master slot; when already first, swap with the second window |
+| `layout.cycle_column_width` | none | Scrolling: cycle the focused column through the `column_widths` presets |
+| `layout.center_column` | none | Scrolling: center the focused column in the viewport |
 
-`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Retiling runs on window map, unmap, close, tag changes, floating/fullscreen changes, output tag changes, usable-geometry changes, output add, and output resume. Additional strategies can be registered with `options.custom` without forking the plugin; see [`plugins.md`](plugins.md).
+`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Windows tile in a per-scope order list shown in `layout.current` order; `layout.swap_*` and `layout.promote` rearrange it, and every strategy (including `master_stack` and `monocle`) respects the reordered sequence. In `monocle`, directional focus steps through that order instead of searching geometrically. Retiling runs on window map, unmap, close, tag changes, floating/fullscreen changes, output tag changes, usable-geometry changes, output add, and output resume. Additional strategies can be registered with `options.custom` without forking the plugin; see [`plugins.md`](plugins.md).
 
 When the active layout actually changes, the plugin emits `layout.change` through `ura.emit()`:
 

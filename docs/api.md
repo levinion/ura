@@ -57,7 +57,7 @@ export default function (ura) {
 
 ## Scope lifecycle and Disposable
 
-`ura.use(plugin, options)` creates a child scope, calls `plugin(childApi, options)`, and returns a `Disposable`. A plugin may also return an object with a `dispose()` method; it is invoked when the scope is disposed.
+`ura.use(plugin, options)` creates a child scope, calls `plugin(childApi, options)`, and returns the plugin's return value merged with `Disposable` when the plugin returns an object, otherwise a plain `Disposable`. A plugin that returns a controller object (typed methods such as `layout.next()`) makes those methods directly available to the caller; a plugin-supplied `dispose()` method, if present, is invoked when the scope is disposed.
 
 Disposing a scope performs these steps in order:
 
@@ -294,7 +294,7 @@ Disposing the returned handle, or disposing the scope that registered it, remove
 
 `ura.on(event, handler, options?)` subscribes and returns a `Disposable`. With `{ once: true }` the subscription is removed before the handler runs. Event names accept an exact name or `"*"` to receive every event. Passing an array of event names subscribes to all of them with a single `Disposable`. Handlers are called as `handler(data, eventName)`.
 
-`ura.onDispose(fn)` registers a cleanup callback on the current scope. It runs when the scope is disposed (including `ura.reload()`), throwing callbacks are caught and logged like other disposables, and the returned `Disposable` unregisters the callback early. Plugins returned from `ura.use()` may still return a `Disposable` or nothing, as before.
+`ura.onDispose(fn)` registers a cleanup callback on the current scope. It runs when the scope is disposed (including `ura.reload()`), throwing callbacks are caught and logged like other disposables, and the returned `Disposable` unregisters the callback early. Plugins returned from `ura.use()` may return a controller object, a `Disposable`, or nothing.
 
 | Event | Payload | Fires when |
 | --- | --- | --- |
