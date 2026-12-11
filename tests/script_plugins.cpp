@@ -899,6 +899,36 @@ globalThis.__ura_eval_result = "ok";
       return false;
   }
 
+  // Built-in 'none' style settles instantly at the target.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7 }));
+    auto code =
+      "import animations from \"" + plugin + "\";\n"
+      "import { createExtensionApi } from 'ura';\n"
+      "const api = createExtensionApi('anim-none');\n"
+      "api.use(animations, { window_open: { style: 'none' } });\n"
+      "globalThis.__ura_eval_result = 'ok';";
+    if (!expect(engine, code, "ok"))
+      return false;
+    engine.update_snapshot(layout_snapshot({ 7, 11 }));
+    if (!expect(
+          engine,
+          R"JS(import ura from 'ura';
+ura.window.get(11).setGeometry(10, 10, 100, 100);
+globalThis.__ura_eval_result = "ok";
+)JS",
+          "ok"
+        ))
+      return false;
+    auto opened = drain_commands(engine, 500);
+    if (!opened)
+      return false;
+    auto geom = geometry_for(*opened, 11);
+    if (!geom || !geom->from || geom->from->width != 100 || geom->duration != 0.0)
+      return false;
+  }
+
   // Custom style via options.styles registry name.
   {
     ScriptEngine engine;
