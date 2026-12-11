@@ -84,7 +84,7 @@ ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
 ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
 ```
 
-Both commands share one repository cache. The first clone lands in `$XDG_DATA_HOME/ura/packages/repos/ura`; the second reuses it. Both plugins are declared in `<config>/ura/plugins.json`, which is the single source of truth for installed plugins. On a new machine, `ura plugin install` with no argument clones every declared plugin again.
+Both commands share one repository cache. The first clone lands in `$XDG_DATA_HOME/ura/packages/repos/ura`; the second reuses it. Both plugins are declared in `<config>/ura/plugins.json`, which is the single source of truth for installed plugins. On a new machine, `ura plugin install` with no argument clones every declared plugin again. After installing, uncomment the plugin section in `init.js` (the commented imports at the top and the `ura.use(...)` block inside the configuration function) and reload with `super+shift+r` to enable tiling and transitions.
 
 `ura init --force` overwrites an existing `init.js`. `ura types` refreshes the declarations and the path mapping, which is useful after installing or removing plugins.
 
@@ -110,6 +110,8 @@ The default configuration uses [foot](https://codeberg.org/dnkl/foot) as the ter
 | `super+q` | Close the focused window |
 | `super+f` | Toggle fullscreen |
 | `alt+space` | Toggle floating |
+| `super+mouse_left` | Drag-move the window under the cursor |
+| `super+mouse_right` | Drag-resize the window under the cursor |
 | `super+shift+r` | Reload configuration |
 | `super+shift+e` | Quit Ura |
 | `super+1` | Select tag 1 |
@@ -119,7 +121,7 @@ The default configuration uses [foot](https://codeberg.org/dnkl/foot) as the ter
 | `super+5` | Select tag 5 |
 | `super+tab` | Select the previous tag |
 
-The default configuration does not include a layout plugin, so new windows keep the geometry requested by their clients. Install `ura/layouts`, then follow [`configuration.md`](configuration.md) to wire `layout.next` to `super+space`, `layout.toggle` to `super+m`, and directional focus to `super+h/j/k/l`.
+The default configuration does not include a layout plugin, so new windows keep the geometry requested by their clients. Uncomment the plugin block in `init.js` after `ura plugin install`—or install `ura/layouts` and follow [`configuration.md`](configuration.md) to wire `layout.next` to `super+space`, `layout.toggle` to `super+m`, and directional focus to `super+h/j/k/l`.
 
 ## 4. Pair with desktop tools
 
