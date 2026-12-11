@@ -43,6 +43,7 @@ struct StatusCmd {};
 struct PluginCmd {
   std::string action;
   std::string arg;
+  bool force = false;
 };
 
 struct CompletionsCmd {

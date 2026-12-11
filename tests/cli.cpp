@@ -391,6 +391,108 @@ bool test_plugin_install_source() {
   return run(invalid) != 0;
 }
 
+bool test_plugin_init() {
+  auto target = std::filesystem::path(temp_dir("plugin-init")) / "myplug";
+  auto run_init = [&](bool force) {
+    Invocation invocation;
+    invocation.command = PluginCmd { "init", target.string(), force };
+    return run(invocation);
+  };
+  if (run_init(false) != 0)
+    return false;
+  for (const char* file :
+       { "package.json", "tsconfig.json", "ura.d.ts", "src/index.ts" })
+    if (!std::filesystem::exists(target / file))
+      return false;
+  if (read_text(target / "package.json").find("\"myplug\"") == std::string::npos)
+    return false;
+  if (read_text(target / "ura.d.ts").find("declare module") == std::string::npos)
+    return false;
+
+  write_text_file(target / "package.json", "SENTINEL");
+  if (run_init(false) != 0)
+    return false;
+  if (read_text(target / "package.json") != "SENTINEL")
+    return false;
+  if (run_init(true) != 0)
+    return false;
+  if (read_text(target / "package.json").find("SENTINEL") != std::string::npos)
+    return false;
+
+  bool tsc_available =
+    ura::spawn_process_sync({ "tsc", "--version" }) == 0;
+  if (!tsc_available)
+    return true;
+  if (ura::spawn_process_sync(std::vector<std::string> {
+        "tsc", "-p", (target / "tsconfig.json").string() }) != 0)
+    return false;
+  return std::filesystem::exists(target / "dist" / "index.js");
+}
+
+bool test_plugin_install_compile() {
+  if (ura::spawn_process_sync({ "git", "--version" }) != 0)
+    return true; // git is unavailable in this environment
+  auto home = temp_dir("compile-home");
+  auto data = temp_dir("compile-data");
+  auto config = temp_dir("compile-config");
+  setenv("HOME", home.c_str(), 1);
+  setenv("XDG_DATA_HOME", data.c_str(), 1);
+  setenv("XDG_CONFIG_HOME", config.c_str(), 1);
+
+  auto packages = std::filesystem::path(data) / "ura" / "packages";
+  auto repo = packages / "repos" / "ura";
+  make_plugin(repo / "plugins" / "plainx", "ura/plainx");
+  auto tsdir = repo / "plugins" / "tsplug";
+  write_text_file(
+    tsdir / "package.json",
+    "{\"name\":\"ura/tsplug\",\"version\":\"0.1.0\","
+    "\"main\":\"dist/index.js\",\"types\":\"dist/index.d.ts\"}"
+  );
+  write_text_file(
+    tsdir / "tsconfig.json",
+    "{\"compilerOptions\":{\"strict\":true,\"target\":\"ES2022\","
+    "\"module\":\"ESNext\",\"moduleResolution\":\"bundler\","
+    "\"lib\":[\"ES2022\"],\"declaration\":true,\"rootDir\":\"src\","
+    "\"outDir\":\"dist\",\"skipLibCheck\":true,"
+    "\"paths\":{\"ura\":[\"./ura.d.ts\"]}},\"include\":[\"src\"]}"
+  );
+  write_text_file(
+    tsdir / "src" / "index.ts",
+    "import type { ExtensionAPI } from \"ura\";\n"
+    "export default function (ura: ExtensionAPI) {\n"
+    "  return { ping: () => \"pong\" };\n}\n"
+  );
+
+  auto install = [&](const char* source) {
+    Invocation invocation;
+    invocation.command = PluginCmd { "install", source };
+    return run(invocation);
+  };
+  const char* plain_source =
+    "https://github.com/levinion/ura#dev:plugins/plainx";
+  const char* ts_source = "https://github.com/levinion/ura#dev:plugins/tsplug";
+
+  // With no tsc in PATH (the repo cache is pre-seeded, so install needs
+  // no git either): plain JS installs fine, TypeScript fails cleanly.
+  const char* old_path = std::getenv("PATH");
+  std::string saved_path = old_path ? old_path : "";
+  auto empty_bin = temp_dir("compile-bin");
+  std::filesystem::create_directories(empty_bin);
+  setenv("PATH", empty_bin.c_str(), 1);
+  bool plain_ok = install(plain_source) == 0;
+  bool ts_rejected = install(ts_source) != 0;
+  setenv("PATH", saved_path.c_str(), 1);
+  if (!plain_ok || !ts_rejected)
+    return false;
+
+  if (ura::spawn_process_sync({ "tsc", "--version" }) != 0)
+    return true; // tsc unavailable here; the rejection above still ran
+  if (install(ts_source) != 0)
+    return false;
+  return std::filesystem::exists(tsdir / "dist" / "index.js")
+    && std::filesystem::exists(tsdir / "dist" / "index.d.ts");
+}
+
 bool test_plugin_upgrade() {
   if (ura::spawn_process_sync({ "git", "--version" }) != 0)
     return true; // git is unavailable in this environment
@@ -550,6 +652,10 @@ int main(int argc, char** argv) {
     passed = test_plugin_install_source();
   else if (name == "plugin-upgrade")
     passed = test_plugin_upgrade();
+  else if (name == "plugin-init")
+    passed = test_plugin_init();
+  else if (name == "plugin-install-compile")
+    passed = test_plugin_install_compile();
   else if (name == "help")
     passed = test_help();
   else if (name == "completions-init")

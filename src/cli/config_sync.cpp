@@ -7,6 +7,7 @@
 #include <glaze/json/generic.hpp>
 #include "core/ipc.hpp"
 #include "script/module_loader.hpp"
+#include "script/runtime.hpp"
 #include "util/paths.hpp"
 
 namespace ura::cli {
@@ -23,6 +24,19 @@ namespace {
   }
 
 } // namespace
+
+bool write_types(const std::filesystem::path& path) {
+  std::error_code ec;
+  if (path.has_parent_path())
+    std::filesystem::create_directories(path.parent_path(), ec);
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  if (!file)
+    return false;
+  auto types = builtin_ura_dts();
+  file.write(types.data(), static_cast<std::streamsize>(types.size()));
+  write_jsconfig(path.parent_path() / "jsconfig.json");
+  return true;
+}
 
 void write_jsconfig(const std::filesystem::path& path) {
   if (path.empty())

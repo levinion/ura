@@ -66,19 +66,6 @@ namespace {
     return IpcClient::connect(invocation.socket);
   }
 
-  bool write_types(const std::filesystem::path& path) {
-    std::error_code ec;
-    if (path.has_parent_path())
-      std::filesystem::create_directories(path.parent_path(), ec);
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    if (!file)
-      return false;
-    auto types = builtin_ura_dts();
-    file.write(types.data(), static_cast<std::streamsize>(types.size()));
-    write_jsconfig(path.parent_path() / "jsconfig.json");
-    return true;
-  }
-
   std::string read_stdin() {
     std::string result;
     char buffer[4096];
@@ -542,6 +529,7 @@ Invocation parse(int argc, char** argv) {
   bool init_force = false;
   std::string plugin_action;
   std::string plugin_arg;
+  bool plugin_force = false;
   std::string completion_shell;
 
   auto eval_command = lyra::command("eval", [&](const lyra::group&) {
@@ -593,13 +581,16 @@ Invocation parse(int argc, char** argv) {
 
   auto plugin_command = lyra::command("plugin", [&](const lyra::group&) {
                           invocation.command =
-                            PluginCmd { plugin_action, plugin_arg };
+                            PluginCmd { plugin_action, plugin_arg, plugin_force };
                         }).help("Manage extension packages.");
   plugin_command.add_argument(
     lyra::arg(plugin_action, "action")
-      .choices("list", "install", "upgrade", "remove")
+      .choices("list", "install", "upgrade", "remove", "init")
   );
   plugin_command.add_argument(lyra::arg(plugin_arg, "arg").optional());
+  plugin_command.add_argument(
+    lyra::opt(plugin_force).name("--force").optional()
+  );
 
   auto completions_command =
     lyra::command("completions", [&](const lyra::group&) {

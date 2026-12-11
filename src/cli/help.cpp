@@ -17,7 +17,7 @@ Commands:
   types [output_path]           Write ura.d.ts and jsconfig.json
   init [config_dir] [--force]   Write init.js, ura.d.ts, and jsconfig.json
   status                        Show compositor and script status
-  plugin <list|install|upgrade|remove> [source|name]
+  plugin <list|install|upgrade|remove|init> [source|name]
                                 Manage plugin packages
   completions <zsh|bash|fish>   Write shell completion script
   help [subcommand]             Show help
@@ -120,7 +120,7 @@ Reload extensions and re-evaluate init.js from disk. Prints {"ok":true}.
 Examples:
   ura reload)TEXT";
   if (name == "plugin")
-    return R"TEXT(Usage: ura plugin <list|install|upgrade|remove> [source|name]
+    return R"TEXT(Usage: ura plugin <list|install|upgrade|remove|init> [source|name] [--force]
 
 Manage plugins declared in plugins.json and the repository cache under
 $XDG_DATA_HOME/ura/packages/repos.
@@ -131,6 +131,8 @@ Actions:
                      source is omitted
   upgrade [name]     git pull --ff-only once per repository
   remove <name>      Remove the declaration and prune the unused repository
+  init [dir]         Scaffold a TypeScript plugin in dir (default: .);
+                     existing files are kept unless --force is given
 
 Sources accept https://github.com/<owner>/<repo>/tree/<ref>[/<subdir>] and
 <url>#<ref>[:<subdir>] forms; ref and subdir are optional.
@@ -139,7 +141,8 @@ Examples:
   ura plugin install https://github.com/levinion/ura#dev:plugins/ura-layouts
   ura plugin install
   ura plugin upgrade
-  ura plugin remove ura-layouts)TEXT";
+  ura plugin remove ura-layouts
+  ura plugin init ./my-plugin)TEXT";
   if (name == "completions")
     return R"TEXT(Usage: ura completions <zsh|bash|fish>
 

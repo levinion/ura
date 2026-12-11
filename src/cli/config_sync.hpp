@@ -4,6 +4,9 @@
 
 namespace ura::cli {
 
+// Write ura.d.ts to `path` and refresh the jsconfig.json next to it.
+bool write_types(const std::filesystem::path& path);
+
 // Write jsconfig.json for `path`, mapping "ura" and declared plugins.
 void write_jsconfig(const std::filesystem::path& path);
 

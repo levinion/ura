@@ -1,6 +1,6 @@
 complete -c ura -f -n '__fish_use_subcommand' -a 'eval cmd watch script reload types init status plugin completions help'
 complete -c ura -n '__fish_seen_subcommand_from cmd' -a 'ping methods windows focused close focus outputs quit'
 complete -c ura -n '__fish_seen_subcommand_from script' -a 'status cancel reload'
-complete -c ura -n '__fish_seen_subcommand_from plugin' -a 'list install upgrade remove'
+complete -c ura -n '__fish_seen_subcommand_from plugin' -a 'list install upgrade remove init'
 complete -c ura -n '__fish_seen_subcommand_from help' -a 'eval cmd watch script reload types init status plugin completions help'
 complete -c ura -n '__fish_seen_subcommand_from completions' -a 'zsh bash fish'

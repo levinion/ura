@@ -10,3 +10,4 @@
 /CMakeUserPresets.json
 /.cache
 .ruff_cache/
+/plugins/*/dist/
