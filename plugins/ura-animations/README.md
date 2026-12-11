@@ -27,7 +27,7 @@ export default function (ura) {
 }
 ```
 
-`ura.use()` returns the `AnimationsController` (`isEnabled()`, `setEnabled(flag)`, `setSlowdown(factor)`). The first geometry of a new window receives the open transition, later geometry the move transition, and `window.pre_unmap` runs the close transition — regardless of whether `ura.use(animations)` runs before or after the layouts plugin. Open animations fire at most once per newly mapped window.
+`ura.use()` returns the `AnimationsController` (`isEnabled()`, `setEnabled(flag)`, `setSlowdown(factor)`, `registerStyle(name, style)`). A declarative toggle chord can be bound with `keybinds: { toggle: "super+shift+a" }` (registered with the description "Toggle animations"). The first geometry of a new window receives the open transition, later geometry the move transition, and `window.pre_unmap` runs the close transition — regardless of whether `ura.use(animations)` runs before or after the layouts plugin. Open animations fire at most once per newly mapped window.
 
 ## Built-in styles
 
@@ -50,6 +50,7 @@ export default function (ura) {
 | `window_move` | `{}` | Move/resize transition overrides (same fields) |
 | `window_close` | `{ style: "fade", fade: true }` | Close transition (same fields) |
 | `styles` | — | Custom transition styles by name |
+| `keybinds` | — | `{ toggle?: chord \| chord[] }` — declarative toggle chord(s) |
 
 ## Easings
 
@@ -57,7 +58,7 @@ The named `easings` export provides presets (`linear`, `easeInQuad`, `easeOutQua
 
 ## Custom styles
 
-Register a style by name in `options.styles`, or pass a strategy object directly as `window_open.style` / `window_close.style`. A style implements `open(to, settings, base)` and `close(from, settings, base)` returning animation options; for `close`, the returned `from` field carries the destination rect:
+Register a style by name in `options.styles`, pass a strategy object directly as `window_open.style` / `window_close.style`, wrap it in the typed `defineStyle` helper, or register it at runtime with `controller.registerStyle(name, style)`. A style implements `open(to, settings, base)` and `close(from, settings, base)` returning animation options; for `close`, the returned `from` field carries the destination rect:
 
 ```ts
 import animations from "ura/animations";

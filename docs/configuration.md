@@ -316,7 +316,7 @@ import layouts from "ura/layouts";
 export default function (ura) {
   ura.use(layouts, {
     default: "tiling",
-    order: ["tiling", "master_stack", "monocle", "floating"],
+    order: ["tiling", "master_stack", "monocle"],
     scope: "tag",
     inner: 10,
     outer: 10,
@@ -331,14 +331,13 @@ export default function (ura) {
 | `scope` | `"tag" \| "output"` | `"tag"` | Track the active layout per output tag or per output |
 | `inner` | `number` | `10` | Gap between columns and stacked windows |
 | `outer` | `number \| { top, right, bottom, left }` | `10` | Gap between the tiling area and the usable area |
-| `master_ratio` | `number` | `0.55` | Initial master width fraction, clamped to `[0.2, 0.8]` |
+| `master_stack` | `{ ratio?, keybinds? }` | `ratio: 0.55` | Per-layout block: master width fraction (clamped to `[0.2, 0.8]`) and this layout's keybinds |
+| `scrolling` | `{ column_width?, column_widths?, center_focused?, keybinds? }` | `0.5`, `[1/3, 0.5, 2/3, 1]`, `false` | Per-layout block for scrolling column width, width presets, centering, and its keybinds |
+| `columns` / `layouts.<name>` | `{ keybinds?, ... }` | none | Per-layout blocks for other built-in or custom layouts |
 | `resize_step` | `number` | `0.05` | Fraction of the screen width transferred per expand or shrink |
 | `min_fraction` | `number` | `0.1` | Smallest allowed column fraction |
-| `column_width` | `number` | `0.5` | Scrolling: fraction of the usable width per column |
-| `column_widths` | `number[]` | `[1/3, 0.5, 2/3, 1]` | Scrolling: width presets cycled by `layout.cycle_column_width` |
-| `center_focused` | `boolean` | `false` | Scrolling: center the focused column instead of edge-panning to it |
 | `focus_commands` | `boolean` | `true` | Register the `layout.focus_*` commands |
-| `keybinds` | `Partial<Record<LayoutAction, string \| string[]>>` | none | Declarative chords for layout actions (`next`, `prev`, `expand`, `shrink`, `promote`, `focus_*`, `swap_*`, `cycle_column_width`, `center_column`); registered with descriptions, listed by `ura.keybinds()`, and removed on dispose |
+| `keybinds` | `Partial<Record<LayoutAction, string \| string[]>>` | none | Global declarative chords for layout actions (`next`, `prev`, `expand`, `shrink`, `promote`, `focus_*`, `swap_*`, `cycle_column_width`, `center_column`); registered with descriptions, listed by `ura.keybinds()`, and removed on dispose. Per-layout keybinds in each layout's block fire only while that layout is active |
 
 Strategies:
 
@@ -351,8 +350,7 @@ Strategies:
 | `grid` | Balanced 2D grid (`ceil(sqrt(n))` columns); the last row stretches to fill the width. |
 | `spiral` | Dwindle spiral alternating vertical and horizontal half splits. |
 | `monocle` | Every visible tiled window receives the full tiling area. |
-| `scrolling` | Niri-style horizontal scrolling strip. Each window occupies `column_width` (default `0.5`) of the usable width, the viewport pans to keep the focused window visible, and expand/shrink adjust the focused column width. |
-| `floating` | Leaves existing windows alone; windows that map while this layout is active are centered in the usable area once, then left free. |
+| `scrolling` | Niri-style horizontal scrolling strip. Each window occupies the scrolling block's `column_width` (default `0.5`) of the usable width, the viewport pans to keep the focused window visible, and expand/shrink adjust the focused column width. |
 
 Commands:
 
@@ -374,8 +372,9 @@ Commands:
 | `layout.promote` | none | Move the focused window to the master slot; when already first, swap with the second window |
 | `layout.cycle_column_width` | none | Scrolling: cycle the focused column through the `column_widths` presets |
 | `layout.center_column` | none | Scrolling: center the focused column in the viewport |
+| `layout.dispatch` | `{ action, args? }` or `[action, args?]` | Invoke a named action on the active layout strategy (for example `center_column` or a custom action) |
 
-`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Windows tile in a per-scope order list shown in `layout.current` order; `layout.swap_*` and `layout.promote` rearrange it, and every strategy (including `master_stack` and `monocle`) respects the reordered sequence. In `monocle`, directional focus steps through that order instead of searching geometrically. Retiling runs on window map, unmap, close, tag changes, floating/fullscreen changes, output tag changes, usable-geometry changes, output add, and output resume. Additional strategies can be registered with `options.custom` without forking the plugin; see [`plugins.md`](plugins.md).
+`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Windows tile in a per-scope order list shown in `layout.current` order; `layout.swap_*` and `layout.promote` rearrange it, and every strategy (including `master_stack` and `monocle`) respects the reordered sequence. In `monocle`, directional focus steps through that order instead of searching geometrically. Retiling runs on window map, unmap, close, tag changes, floating/fullscreen changes, output tag changes, usable-geometry changes, output add, and output resume. Additional strategies can be registered with `options.custom`, `layout.register(...)`, or the typed `defineLayout` helper without forking the plugin; see [`plugins.md`](plugins.md). Floating and fullscreen are orthogonal per-window states rather than layouts: every strategy skips floating/fullscreen windows, and they are toggled with `toggleFloating()` / `toggleFullscreen()` or rules. Legacy top-level `master_ratio`, `column_width`, `column_widths`, and `center_focused` options are still honored as fallbacks when a per-layout block omits the setting.
 
 When the active layout actually changes, the plugin emits `layout.change` through `ura.emit()`:
 
