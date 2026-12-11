@@ -80,6 +80,9 @@ void SeatState::unfocus() {
   if (this->seat->keyboard_state.focused_surface)
     wlr_seat_keyboard_notify_clear_focus(seat);
   mark_script_snapshot_dirty(*this->world);
+  keyboard::sync_shortcuts_inhibitor(*this->world);
+  if (this->locked)
+    pointer::sync_constraint(*this->world);
 }
 
 void SeatState::focus(Client client) {
@@ -111,6 +114,7 @@ void SeatState::focus(Client client) {
   else
     this->logical_focused = entt::null;
   mark_script_snapshot_dirty(*this->world);
+  keyboard::sync_shortcuts_inhibitor(*this->world);
 }
 
 void SeatState::focus_toplevel(entt::entity toplevel) {

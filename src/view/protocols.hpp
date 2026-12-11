@@ -2,6 +2,7 @@
 
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <hierro/core/app.hpp>
 #include <hierro/core/plugin.hpp>
@@ -57,9 +58,14 @@ struct InputProtocolsState {
   wlr_virtual_keyboard_manager_v1* virtual_keyboard_manager = nullptr;
   wlr_keyboard_shortcuts_inhibit_manager_v1*
     keyboard_shortcuts_inhibit_manager = nullptr;
+  wlr_keyboard_shortcuts_inhibitor_v1* active_shortcuts_inhibitor = nullptr;
   wlr_relative_pointer_manager_v1* relative_pointer_manager = nullptr;
   wlr_pointer_constraints_v1* pointer_constraints = nullptr;
   wlr_pointer_constraint_v1* active_constraint = nullptr;
+  // Pointer values of constraints whose destroy signal already fired.
+  // sync_constraint() must never post events to these again (their
+  // resources may be mid-teardown); entries are dropped once skipped.
+  std::unordered_set<wlr_pointer_constraint_v1*> dead_constraints;
   wlr_tablet_manager_v2* tablet_manager = nullptr;
   wlr_virtual_pointer_manager_v1* virtual_pointer_manager = nullptr;
   wlr_pointer_gestures_v1* pointer_gestures = nullptr;

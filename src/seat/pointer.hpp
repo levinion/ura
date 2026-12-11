@@ -31,6 +31,7 @@ namespace pointer {
   void apply_config(hierro::World& world, entt::entity entity);
   std::optional<std::string> name(hierro::World& world, entt::entity entity);
   void install_protocols(hierro::World& world, InputProtocolsState& state);
+  void sync_constraint(hierro::World& world);
 } // namespace pointer
 
 } // namespace ura

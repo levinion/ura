@@ -99,6 +99,42 @@ namespace pointer {
   std::optional<std::string> name(hierro::World& world, entt::entity entity) {
     return world.get_mut<Pointer>(entity).name();
   }
+
+  void sync_constraint(hierro::World& world) {
+    auto* state = world.try_resource<InputProtocolsState>();
+    auto* seat = world.try_resource<SeatState>();
+    if (!state || !state->pointer_constraints || !seat || !seat->seat)
+      return;
+
+    wlr_surface* focused =
+      seat->locked ? nullptr : seat->seat->pointer_state.focused_surface;
+    wlr_pointer_constraint_v1* next = focused
+      ? wlr_pointer_constraints_v1_constraint_for_surface(
+          state->pointer_constraints,
+          focused,
+          seat->seat
+        )
+      : nullptr;
+
+    // A constraint whose destroy signal already fired must never be
+    // posted to again: during client teardown its resource may be
+    // mid-destruction (posting can crash inside wl_resource_post_event)
+    // even though the struct lingers until wlroots frees it. This also
+    // covers the still-linked dying constraint that
+    // constraint_for_surface() can return while its destroy signal is
+    // being emitted.
+    if (next && state->dead_constraints.erase(next) > 0)
+      next = nullptr;
+    if (state->active_constraint == next)
+      return;
+    if (auto* prev = state->active_constraint;
+        prev && state->dead_constraints.erase(prev) == 0 && prev->resource
+        && prev->surface && prev->surface->mapped)
+      wlr_pointer_constraint_v1_send_deactivated(prev);
+    state->active_constraint = next;
+    if (next)
+      wlr_pointer_constraint_v1_send_activated(next);
+  }
 } // namespace pointer
 
 } // namespace ura
@@ -112,33 +148,23 @@ namespace {
     wlr_pointer_constraint_v1* constraint
   ) {
     auto* state = &world.resource<InputProtocolsState>();
-    auto activate = [&world, constraint] {
-      auto* state = world.try_resource<InputProtocolsState>();
-      auto* seat = world.try_resource<SeatState>();
-      if (
-        !state || !seat || !seat->seat || !constraint->surface
-        || constraint->surface != seat->seat->pointer_state.focused_surface
-      )
-        return;
-      if (state->active_constraint == constraint)
-        return;
-      if (state->active_constraint)
-        wlr_pointer_constraint_v1_send_deactivated(state->active_constraint);
-      state->active_constraint = constraint;
-      wlr_pointer_constraint_v1_send_activated(constraint);
-    };
-
     auto& signals = state->constraints[constraint];
-    signals.connect(&constraint->events.set_region, activate);
+    signals.connect(&constraint->events.set_region, [&world] {
+      pointer::sync_constraint(world);
+    });
     signals.connect(&constraint->events.destroy, [&world, constraint] {
       auto* state = world.try_resource<InputProtocolsState>();
-      if (!state)
-        return;
-      if (state->active_constraint == constraint)
-        state->active_constraint = nullptr;
-      state->constraints.erase(constraint);
+      if (state) {
+        state->dead_constraints.insert(constraint);
+        if (state->active_constraint == constraint)
+          state->active_constraint = nullptr;
+        state->constraints.erase(constraint);
+      }
+      pointer::sync_constraint(world);
+      if (state)
+        state->dead_constraints.erase(constraint);
     });
-    activate();
+    pointer::sync_constraint(world);
   }
 
   void handle_new_virtual_pointer(

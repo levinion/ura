@@ -368,6 +368,47 @@ namespace keyboard {
   }
 } // namespace keyboard
 
+namespace keyboard {
+
+  void sync_shortcuts_inhibitor(hierro::World& world) {
+    auto* seat = world.try_resource<SeatState>();
+    auto* state = world.try_resource<InputProtocolsState>();
+    if (!seat || !state)
+      return;
+
+    wlr_surface* focused = nullptr;
+    if (!seat->locked && seat->seat)
+      focused = seat->seat->keyboard_state.focused_surface;
+
+    wlr_keyboard_shortcuts_inhibitor_v1* match = nullptr;
+    if (focused) {
+      for (auto& [inhibitor, signals] : state->shortcuts_inhibitors) {
+        (void)signals;
+        if (inhibitor->surface == focused && inhibitor->seat == seat->seat) {
+          match = inhibitor;
+          break;
+        }
+      }
+    }
+
+    if (state->active_shortcuts_inhibitor != match) {
+      // As with pointer constraints, never post to an inhibitor whose
+      // surface is gone/unmapped (client teardown in progress).
+      if (
+        auto* prev = state->active_shortcuts_inhibitor;
+        prev && prev->resource && prev->surface && prev->surface->mapped
+      )
+        wlr_keyboard_shortcuts_inhibitor_v1_deactivate(prev);
+      state->active_shortcuts_inhibitor = match;
+      if (match)
+        wlr_keyboard_shortcuts_inhibitor_v1_activate(match);
+    }
+    seat->keyboard_shortcuts_inhibited =
+      state->active_shortcuts_inhibitor != nullptr;
+  }
+
+} // namespace keyboard
+
 } // namespace ura
 
 namespace ura {
@@ -381,14 +422,14 @@ namespace {
     auto& signals =
       world.resource<InputProtocolsState>().shortcuts_inhibitors[inhibitor];
     signals.connect(&inhibitor->events.destroy, [&world, inhibitor] {
-      wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
-      world.resource<SeatState>().keyboard_shortcuts_inhibited = false;
-      world.resource<InputProtocolsState>().shortcuts_inhibitors.erase(
-        inhibitor
-      );
+      auto* state = world.try_resource<InputProtocolsState>();
+      if (state && state->active_shortcuts_inhibitor == inhibitor)
+        state->active_shortcuts_inhibitor = nullptr;
+      if (state)
+        state->shortcuts_inhibitors.erase(inhibitor);
+      keyboard::sync_shortcuts_inhibitor(world);
     });
-    wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
-    world.resource<SeatState>().keyboard_shortcuts_inhibited = true;
+    keyboard::sync_shortcuts_inhibitor(world);
   }
 
 } // namespace

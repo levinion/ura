@@ -7,6 +7,7 @@
 #include "core/wlr.hpp"
 #include "core/app.hpp"
 #include "seat/seat.hpp"
+#include "seat/pointer.hpp"
 #include "script/events.hpp"
 #include "script/plugin.hpp"
 #include "core/wlr_headers.hpp"
@@ -157,6 +158,77 @@ void CursorState::init() {
 }
 
 void CursorState::relative_move(wlr_pointer_motion_event* event) {
+  // Pointer constraints are enforced here: a locked pointer never moves
+  // the cursor (clients still receive relative motion), a confined one
+  // is clamped to its region (clients still receive the raw deltas).
+  if (
+    auto* protocols = this->world->try_resource<InputProtocolsState>();
+    protocols && protocols->active_constraint
+    && this->grab.entity == entt::null
+    && !this->world->resource<SeatState>().locked
+  ) {
+    auto* constraint = protocols->active_constraint;
+    auto& seat = this->world->resource<SeatState>();
+    if (constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
+      wlr_relative_pointer_manager_v1_send_relative_motion(
+        protocols->relative_pointer_manager,
+        seat.seat,
+        static_cast<uint64_t>(event->time_msec) * 1000,
+        event->delta_x,
+        event->delta_y,
+        event->unaccel_dx,
+        event->unaccel_dy
+      );
+      seat.notify_idle_activity();
+      return;
+    }
+    if (constraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED) {
+      auto client = Client::foreground(*this->world);
+      if (client && client->surface == constraint->surface && client->sx && client->sy) {
+        const double sx = *client->sx;
+        const double sy = *client->sy;
+        double confined_x = 0;
+        double confined_y = 0;
+        if (wlr_region_confine(
+              &constraint->region,
+              sx,
+              sy,
+              sx + event->delta_x,
+              sy + event->delta_y,
+              &confined_x,
+              &confined_y
+            )) {
+          wlr_cursor_move(
+            this->cursor,
+            &event->pointer->base,
+            confined_x - sx,
+            confined_y - sy
+          );
+          this->process_motion(
+            event->time_msec,
+            event->delta_x,
+            event->delta_y,
+            event->unaccel_dx,
+            event->unaccel_dy
+          );
+          seat.notify_idle_activity();
+          return;
+        }
+      }
+      wlr_relative_pointer_manager_v1_send_relative_motion(
+        protocols->relative_pointer_manager,
+        seat.seat,
+        static_cast<uint64_t>(event->time_msec) * 1000,
+        event->delta_x,
+        event->delta_y,
+        event->unaccel_dx,
+        event->unaccel_dy
+      );
+      seat.notify_idle_activity();
+      return;
+    }
+  }
+
   wlr_cursor_move(
     this->cursor,
     &event->pointer->base,
@@ -176,12 +248,6 @@ void CursorState::relative_move(wlr_pointer_motion_event* event) {
 
 void CursorState::absolute_move(wlr_pointer_motion_absolute_event* event) {
   this->world->resource<SeatState>().notify_idle_activity();
-  wlr_cursor_warp_absolute(
-    this->cursor,
-    &event->pointer->base,
-    event->x,
-    event->y
-  );
   double lx, ly;
   wlr_cursor_absolute_to_layout_coords(
     this->cursor,
@@ -191,8 +257,16 @@ void CursorState::absolute_move(wlr_pointer_motion_absolute_event* event) {
     &lx,
     &ly
   );
+  // Compute the delta before warping: wlr_cursor_warp_absolute() moves
+  // cursor->x/y first, which would make the delta always zero.
   auto dx = lx - this->cursor->x;
   auto dy = ly - this->cursor->y;
+  wlr_cursor_warp_absolute(
+    this->cursor,
+    &event->pointer->base,
+    event->x,
+    event->y
+  );
   this->process_motion(event->time_msec, dx, dy, dx, dy);
 }
 
@@ -335,13 +409,15 @@ void CursorState::process_motion(
     if (!surface) {
       wlr_seat_pointer_notify_clear_focus(seat);
       this->world->resource<CursorState>().set_xcursor("left_ptr");
-    } else
+    } else {
       wlr_seat_pointer_notify_enter(
         seat,
         surface,
         client->sx.value(),
         client->sy.value()
       );
+    }
+    pointer::sync_constraint(*this->world);
   }
 
   if (surface) {
