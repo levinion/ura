@@ -39,6 +39,8 @@ export interface ResolvedLayoutOptions {
   resize_step: number;
   min_fraction: number;
   column_width: number;
+  column_widths: number[];
+  center_focused: boolean;
   focus_commands: boolean;
 }
 
@@ -53,6 +55,10 @@ export interface LayoutsOptions {
   min_fraction?: number;
   /** Fraction of the usable width occupied by one scrolling column. */
   column_width?: number;
+  /** Scrolling column width presets cycled by `layout.cycle_column_width`. */
+  column_widths?: number[];
+  /** Scrolling: keep the focused column centered instead of edge-panned. */
+  center_focused?: boolean;
   focus_commands?: boolean;
   /** Additional or replacement layout strategies keyed by name. */
   custom?: Record<string, LayoutStrategy>;
@@ -91,6 +97,35 @@ export interface LayoutStrategy {
   resize?(ctx: LayoutContext, delta: number): boolean;
   /** When true, window focus changes also retile (scrolling viewport). */
   focus_tracks_viewport?: boolean;
+  /**
+   * Pick the focus target for a directional focus request. Return null
+   * to fall back to geometric nearest-neighbor focus. Strategies whose
+   * windows overlap (monocle) use this to step through windows by order.
+   */
+  focus?(ctx: LayoutContext, direction: FocusDirection): WindowHandle | null;
+  /** Step the focused window to the next preset size. True if handled. */
+  cycleColumnWidth?(ctx: LayoutContext): boolean;
+  /** Center the focused window in the area. True if handled. */
+  centerColumn?(ctx: LayoutContext): boolean;
+}
+
+/**
+ * Typed handle returned by `layouts()` (and passed through by `ura.use()`),
+ * mirroring the `layout.*` commands for use from `init.js`.
+ */
+export interface LayoutsController {
+  set(name: string): void;
+  next(): void;
+  prev(): void;
+  toggle(name: string): void;
+  current(): { layout: string; scope: string };
+  expand(step?: number): void;
+  shrink(step?: number): void;
+  focus(direction: FocusDirection): void;
+  swap(target: FocusDirection | "next" | "prev"): void;
+  promote(): void;
+  cycleColumnWidth(): void;
+  centerColumn(): void;
 }
 
 export type FocusDirection = "left" | "right" | "up" | "down";

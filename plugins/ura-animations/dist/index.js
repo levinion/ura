@@ -95,4 +95,13 @@ export default function animations(ura, options = {}) {
     ura.onDispose(() => {
         seen.clear();
     });
+    return {
+        isEnabled: () => global.enabled,
+        setEnabled: (flag) => {
+            global.enabled = Boolean(flag);
+        },
+        setSlowdown: (factor) => {
+            global.slowdown = Math.max(0, factor);
+        },
+    };
 }

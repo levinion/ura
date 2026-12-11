@@ -63,3 +63,13 @@ export interface AnimationsOptions {
   window_close?: WindowTransitionConfig | false;
   styles?: Record<string, TransitionStyleStrategy>;
 }
+
+/**
+ * Typed handle returned by `animations()` (and passed through by
+ * `ura.use()`), for toggling the plugin at runtime from `init.js`.
+ */
+export interface AnimationsController {
+  isEnabled(): boolean;
+  setEnabled(flag: boolean): void;
+  setSlowdown(factor: number): void;
+}

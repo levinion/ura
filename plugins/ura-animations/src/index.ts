@@ -2,6 +2,7 @@ import type { EasingSpec, ExtensionAPI } from "ura";
 import { easings } from "./easings.js";
 import { resolveStyle } from "./styles/index.js";
 import type {
+  AnimationsController,
   AnimationsOptions,
   BaseTransitionOptions,
   WindowMoveConfig,
@@ -10,6 +11,7 @@ import type {
 
 export { easings } from "./easings.js";
 export type {
+  AnimationsController,
   AnimationsOptions,
   BaseTransitionOptions,
   BezierEasing,
@@ -40,7 +42,7 @@ function resolveCategory<T extends { enabled?: boolean }>(
 export default function animations(
   ura: ExtensionAPI,
   options: AnimationsOptions = {},
-): void {
+): AnimationsController {
   const global = {
     enabled: options.enabled ?? true,
     slowdown: Math.max(0, options.slowdown ?? 1),
@@ -145,4 +147,14 @@ export default function animations(
   ura.onDispose(() => {
     seen.clear();
   });
+
+  return {
+    isEnabled: () => global.enabled,
+    setEnabled: (flag) => {
+      global.enabled = Boolean(flag);
+    },
+    setSlowdown: (factor) => {
+      global.slowdown = Math.max(0, factor);
+    },
+  };
 }

@@ -71,6 +71,7 @@ add_test(NAME ura-script-ondispose COMMAND ura-script-engine-tests ondispose)
 add_test(NAME ura-script-multi-event COMMAND ura-script-engine-tests multi-event)
 add_test(NAME ura-script-rect-helpers COMMAND ura-script-engine-tests rect-helpers)
 add_test(NAME ura-script-toggle-helpers COMMAND ura-script-engine-tests toggle-helpers)
+add_test(NAME ura-script-use-passthrough COMMAND ura-script-engine-tests use-passthrough)
 add_test(NAME ura-script-state-events COMMAND ura-script-engine-tests state-events)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 
@@ -96,6 +97,8 @@ add_test(NAME ura-script-official-layouts COMMAND ura-script-plugins-tests offic
 add_test(NAME ura-script-official-animations COMMAND ura-script-plugins-tests official-animations)
 add_test(NAME ura-script-layout-strategies COMMAND ura-script-plugins-tests layout-strategies)
 add_test(NAME ura-script-layout-remount COMMAND ura-script-plugins-tests layout-remount)
+add_test(NAME ura-script-layout-controller COMMAND ura-script-plugins-tests layout-controller)
+add_test(NAME ura-script-animation-controller COMMAND ura-script-plugins-tests animation-controller)
 add_test(NAME ura-script-animation-styles COMMAND ura-script-plugins-tests animation-styles)
 
 ura_add_test_executable(ura-ipc-tests

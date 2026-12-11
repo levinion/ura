@@ -33,17 +33,19 @@ export default function (ura) {
     ura.output.focused()?.selectPrevious();
   });
 
-  // Optional layouts and animations. Requires `ura plugin install`:
-  // ura.use(layouts, { inner: 10, outer: 10 });
+  // Optional layouts and animations. Requires `ura plugin install`.
+  // ura.use() returns the plugin's controller handle, so bindings call
+  // typed methods directly instead of stringly-typed runCommand calls:
+  // const layout = ura.use(layouts, { inner: 10, outer: 10 });
   // ura.use(animations, { duration: 200, easing: easings.easeOutCubic });
-  // ura.registerKeybind("super+space", () => ura.runCommand("layout.next"));
-  // ura.registerKeybind("super+m", () =>
-  //   ura.runCommand("layout.toggle", { name: "monocle" }),
-  // );
-  // ura.registerKeybind("super+h", () => ura.runCommand("layout.focus_left"));
-  // ura.registerKeybind("super+j", () => ura.runCommand("layout.focus_down"));
-  // ura.registerKeybind("super+k", () => ura.runCommand("layout.focus_up"));
-  // ura.registerKeybind("super+l", () => ura.runCommand("layout.focus_right"));
-  // ura.registerKeybind("super+left", () => ura.runCommand("layout.shrink"));
-  // ura.registerKeybind("super+right", () => ura.runCommand("layout.expand"));
+  // ura.registerKeybind("super+space", () => layout.next());
+  // ura.registerKeybind("super+m", () => layout.toggle("monocle"));
+  // ura.registerKeybind("super+h", () => layout.focus("left"));
+  // ura.registerKeybind("super+j", () => layout.focus("down"));
+  // ura.registerKeybind("super+k", () => layout.focus("up"));
+  // ura.registerKeybind("super+l", () => layout.focus("right"));
+  // ura.registerKeybind("super+left", () => layout.shrink());
+  // ura.registerKeybind("super+right", () => layout.expand());
+  // ura.registerKeybind("super+shift+h", () => layout.swap("left"));
+  // ura.registerKeybind("super+shift+return", () => layout.promote());
 }

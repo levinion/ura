@@ -610,6 +610,228 @@ globalThis.__ura_eval_result = "listening";
        "monocle>master_stack@tag:1::1|"
        "master_stack>tiling@tag:1::1";
 }
+bool test_layout_controller() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  ScriptEngine engine;
+  engine.update_snapshot(layout_snapshot({ 7, 8, 9, 10 }));
+  if (!expect(
+        engine,
+        "import layouts from \"" + plugin + "\";\n"
+        "import { createExtensionApi } from 'ura';\n"
+        "globalThis.__ctl ="
+        " createExtensionApi('ctl').use(layouts, { default: 'columns' });\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  auto ctl = [&](const char* code, std::string_view expected) {
+    return expect(engine, code, expected);
+  };
+  // set/current/next through the typed controller.
+  if (!ctl(
+        "globalThis.__ctl.set('tiling');\n"
+        "globalThis.__ura_eval_result ="
+        " JSON.stringify(globalThis.__ctl.current());",
+        "{\"layout\":\"tiling\",\"scope\":\"tag:1::1\"}"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  if (!ctl(
+        "globalThis.__ctl.next();\n"
+        "globalThis.__ura_eval_result = globalThis.__ctl.current().layout;",
+        "master_stack"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  if (!ctl(
+        "globalThis.__ctl.set('columns');"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+
+  // promote() at index 0 swaps with index 1 (dwm zoom toggle).
+  if (!expect(engine, "globalThis.__ctl.promote(); globalThis.__ura_eval_result = \'ok\';", "ok"))
+    return false;
+  auto promoted = drain_commands(engine, 500);
+  if (!promoted)
+    return false;
+  auto p8 = geometry_for(*promoted, 8);
+  auto p7 = geometry_for(*promoted, 7);
+  if (!p8 || !p7 || p8->x != 10 || p7->x <= p8->x)
+    return false;
+
+  // swap('next') moves focused 7 behind 9; swap('left') moves it back.
+  if (!expect(engine, "globalThis.__ctl.swap('next'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+    return false;
+  auto swapped = drain_commands(engine, 500);
+  if (!swapped)
+    return false;
+  auto s9 = geometry_for(*swapped, 9);
+  auto s7 = geometry_for(*swapped, 7);
+  if (!s9 || !s7 || s9->x >= s7->x)
+    return false;
+  if (!expect(engine, "globalThis.__ctl.swap('left'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+    return false;
+  auto swapped_back = drain_commands(engine, 500);
+  if (!swapped_back)
+    return false;
+  auto b7 = geometry_for(*swapped_back, 7);
+  auto b9 = geometry_for(*swapped_back, 9);
+  if (!b7 || !b9 || b7->x >= b9->x)
+    return false;
+
+  // monocle directional focus steps through the order list.
+  if (!ctl("globalThis.__ctl.set('monocle'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+    return false;
+  (void)drain_commands(engine, 500);
+  auto focused_id = [&](const std::vector<CompositorCommand>& commands) {
+    uint64_t found = 0;
+    for (const auto& command : commands) {
+      if (auto* focus = std::get_if<WindowFocus>(&command))
+        found = focus->id;
+    }
+    return found;
+  };
+  if (!expect(engine, "globalThis.__ctl.focus('right'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+    return false;
+  auto right = drain_commands(engine, 500);
+  if (!right || focused_id(*right) != 9)  // order [8,7,9,10], focused 7
+    return false;
+  if (!expect(engine, "globalThis.__ctl.focus('left'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+    return false;
+  auto left = drain_commands(engine, 500);
+  if (!left || focused_id(*left) != 8)
+    return false;
+
+  // scrolling: pan follows focus, clamps at the right edge after close.
+  if (!ctl("globalThis.__ctl.set('scrolling'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+    return false;
+  (void)drain_commands(engine, 500);
+  {
+    auto snap = layout_snapshot({ 7, 8, 9, 10 });
+    snap->focused_window_id = 10;
+    engine.update_snapshot(snap);
+  }
+  engine.emit_event("window.focus", glz::generic { { "id", 10 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  auto panned = drain_commands(engine, 500);
+  if (!panned)
+    return false;
+  auto w10 = geometry_for(*panned, 10);
+  if (!w10 || w10->x != 500 || w10->width != 490)
+    return false;
+  {
+    auto snap = layout_snapshot({ 7, 8, 9 });
+    snap->focused_window_id = 9;
+    engine.update_snapshot(snap);
+  }
+  engine.emit_event("window.close", glz::generic { { "id", 10 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  auto clamped = drain_commands(engine, 500);
+  if (!clamped)
+    return false;
+  auto w9 = geometry_for(*clamped, 9);
+  if (!w9 || w9->x + w9->width < 980)  // pan clamped: right edge at area end
+    return false;
+
+  // cycleColumnWidth steps 0.5 -> 2/3 preset.
+  if (!expect(engine, "globalThis.__ctl.cycleColumnWidth(); globalThis.__ura_eval_result = \'ok\';", "ok"))
+    return false;
+  auto cycled = drain_commands(engine, 500);
+  if (!cycled)
+    return false;
+  auto c9 = geometry_for(*cycled, 9);
+  if (!c9 || c9->width != 653)
+    return false;
+
+  // centerColumn centers the focused window in the area. The scope
+  // order here is [8, 7, 9] after the swaps above, so focus 7 (middle).
+  {
+    auto snap = layout_snapshot({ 7, 8, 9 });
+    snap->focused_window_id = 7;
+    engine.update_snapshot(snap);
+  }
+  engine.emit_event("window.focus", glz::generic { { "id", 7 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  (void)drain_commands(engine, 500);
+  if (!expect(engine, "globalThis.__ctl.centerColumn(); globalThis.__ura_eval_result = \'ok\';", "ok"))
+    return false;
+  auto centered = drain_commands(engine, 500);
+  if (!centered)
+    return false;
+  auto c7 = geometry_for(*centered, 7);
+  return c7 && c7->x + c7->width / 2 == 500;
+}
+
+bool test_animation_controller() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-animations/dist/index.js";
+  ScriptEngine engine;
+  engine.update_snapshot(layout_snapshot({ 7 }));
+  if (!expect(
+        engine,
+        "import animations from \"" + plugin + "\";\n"
+        "import { createExtensionApi } from 'ura';\n"
+        "globalThis.__anim = createExtensionApi('anim-ctl').use(animations, {});\n"
+        "globalThis.__ura_eval_result = String(globalThis.__anim.isEnabled());",
+        "true"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__anim.setEnabled(false);\n"
+        "globalThis.__ura_eval_result = String(globalThis.__anim.isEnabled());",
+        "false"
+      ))
+    return false;
+  engine.update_snapshot(layout_snapshot({ 7, 11 }));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.window.get(11).setGeometry(10, 10, 100, 100);
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto plain = drain_commands(engine, 500);
+  if (!plain)
+    return false;
+  auto g11 = geometry_for(*plain, 11);
+  if (!g11 || g11->from)
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__anim.setEnabled(true);\n"
+        "globalThis.__anim.setSlowdown(2);\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  engine.update_snapshot(layout_snapshot({ 7, 12 }));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.window.get(12).setGeometry(10, 10, 100, 100);
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto slowed = drain_commands(engine, 500);
+  if (!slowed)
+    return false;
+  auto g12 = geometry_for(*slowed, 12);
+  return g12 && g12->from && g12->from->width == 88 && g12->duration == 400.0;
+}
+
 bool test_layout_remount() {
   // Strategy state is per layouts() instance: disposing and remounting in
   // the same realm must not leak skewed column fractions.
@@ -1425,6 +1647,10 @@ int main(int argc, char** argv) {
     passed = test_layout_strategies();
   else if (name == "layout-remount")
     passed = test_layout_remount();
+  else if (name == "layout-controller")
+    passed = test_layout_controller();
+  else if (name == "animation-controller")
+    passed = test_animation_controller();
   else if (name == "animation-styles")
     passed = test_animation_styles();
   else {

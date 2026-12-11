@@ -16,4 +16,21 @@ export const monocle: LayoutStrategy = {
     }
     return rects;
   },
+
+  // All windows share one rect, so geometric focus dead-ends; step
+  // through the ordered window list instead (wrapping around).
+  focus(ctx, direction) {
+    if (ctx.windows.length === 0) return null;
+    const index = ctx.focused
+      ? ctx.windows.findIndex((window) => window.id === ctx.focused?.id)
+      : -1;
+    const step = direction === "left" || direction === "up" ? -1 : 1;
+    const next =
+      index < 0
+        ? step > 0
+          ? 0
+          : ctx.windows.length - 1
+        : (index + step + ctx.windows.length) % ctx.windows.length;
+    return ctx.windows[next] ?? null;
+  },
 };

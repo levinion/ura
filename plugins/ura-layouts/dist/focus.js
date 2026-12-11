@@ -1,17 +1,16 @@
 const DIRECTIONS = ["left", "right", "up", "down"];
 /**
- * Focus the nearest window in `direction` relative to the focused window.
+ * Find the nearest mapped window in `direction` from `current` by center
+ * distance. Returns null when nothing lies in that direction (windows
+ * sharing the same center, as in monocle, never match).
  */
-export function focusDirection(ura, direction) {
-    const current = ura.window.focused();
-    if (!current)
-        return;
+export function findNeighbor(windows, current, direction) {
     const crect = current.rect;
     const cx = crect.x + crect.width / 2;
     const cy = crect.y + crect.height / 2;
     let best = null;
     let bestDistance = Infinity;
-    for (const window of ura.window.all()) {
+    for (const window of windows) {
         if (window.id === current.id || !window.mapped)
             continue;
         const rect = window.rect;
@@ -31,7 +30,16 @@ export function focusDirection(ura, direction) {
             best = window;
         }
     }
-    best?.focus();
+    return best;
+}
+/**
+ * Focus the nearest window in `direction` relative to the focused window.
+ */
+export function focusDirection(ura, direction) {
+    const current = ura.window.focused();
+    if (!current)
+        return;
+    findNeighbor(ura.window.all(), current, direction)?.focus();
 }
 /**
  * Register the directional focus commands without a layout manager.

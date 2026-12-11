@@ -1,24 +1,25 @@
-import type { Disposable, ExtensionAPI } from "ura";
+import type { Disposable, ExtensionAPI, WindowHandle } from "ura";
 import type { DirectionalFocusOptions, FocusDirection } from "./types.js";
 
 const DIRECTIONS: FocusDirection[] = ["left", "right", "up", "down"];
 
 /**
- * Focus the nearest window in `direction` relative to the focused window.
+ * Find the nearest mapped window in `direction` from `current` by center
+ * distance. Returns null when nothing lies in that direction (windows
+ * sharing the same center, as in monocle, never match).
  */
-export function focusDirection(
-  ura: ExtensionAPI,
+export function findNeighbor(
+  windows: WindowHandle[],
+  current: WindowHandle,
   direction: FocusDirection,
-): void {
-  const current = ura.window.focused();
-  if (!current) return;
+): WindowHandle | null {
   const crect = current.rect;
   const cx = crect.x + crect.width / 2;
   const cy = crect.y + crect.height / 2;
-  let best: ReturnType<typeof ura.window.all>[number] | null = null;
+  let best: WindowHandle | null = null;
   let bestDistance = Infinity;
 
-  for (const window of ura.window.all()) {
+  for (const window of windows) {
     if (window.id === current.id || !window.mapped) continue;
     const rect = window.rect;
     const dx = rect.x + rect.width / 2 - cx;
@@ -34,7 +35,19 @@ export function focusDirection(
     }
   }
 
-  best?.focus();
+  return best;
+}
+
+/**
+ * Focus the nearest window in `direction` relative to the focused window.
+ */
+export function focusDirection(
+  ura: ExtensionAPI,
+  direction: FocusDirection,
+): void {
+  const current = ura.window.focused();
+  if (!current) return;
+  findNeighbor(ura.window.all(), current, direction)?.focus();
 }
 
 /**
