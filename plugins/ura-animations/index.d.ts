@@ -1,4 +1,13 @@
-import type { AnimationOptions, EasingSpec, Rect } from "ura";
+// Public TypeScript declarations for ura/animations. The runtime is
+// plain ESM JavaScript under src/; this file only carries the types so
+// init.js keeps full editor completion through jsconfig.json.
+
+import type {
+  AnimationOptions,
+  EasingSpec,
+  ExtensionAPI,
+  Rect,
+} from "ura";
 
 export type { EasingSpec, Rect } from "ura";
 
@@ -77,3 +86,27 @@ export interface AnimationsController {
   /** Register or replace a custom transition style at runtime. */
   registerStyle(name: string, style: TransitionStyleStrategy): void;
 }
+
+export declare const easings: {
+  linear: "linear";
+  easeInQuad: BezierEasing;
+  easeOutQuad: BezierEasing;
+  easeInOutQuad: BezierEasing;
+  easeInCubic: BezierEasing;
+  easeOutCubic: BezierEasing;
+  easeInOutCubic: BezierEasing;
+  easeOutExpo: BezierEasing;
+  easeInOutSine: BezierEasing;
+  cubicBezier(x1: number, y1: number, x2: number, y2: number): BezierEasing;
+  spring(options?: SpringOptions): (t: number) => number;
+};
+
+/** Identity helper for typed custom transition styles. */
+export function defineStyle(
+  strategy: TransitionStyleStrategy,
+): TransitionStyleStrategy;
+
+export default function animations(
+  ura: ExtensionAPI,
+  options?: AnimationsOptions,
+): AnimationsController;

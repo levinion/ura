@@ -1,4 +1,9 @@
+// Public TypeScript declarations for ura/layouts. The runtime is plain
+// ESM JavaScript under src/; this file only carries the types so
+// init.js keeps full editor completion through jsconfig.json.
+
 import type {
+  Disposable,
   ExtensionAPI,
   OutputHandle,
   Rect,
@@ -210,3 +215,39 @@ export type FocusDirection = "left" | "right" | "up" | "down";
 export interface DirectionalFocusOptions {
   commands?: boolean;
 }
+
+export function findNeighbor(
+  windows: WindowHandle[],
+  current: WindowHandle,
+  direction: FocusDirection,
+): WindowHandle | null;
+
+export function focusDirection(
+  ura: ExtensionAPI,
+  direction: FocusDirection,
+): void;
+
+export function directionalFocus(
+  ura: ExtensionAPI,
+  options?: DirectionalFocusOptions,
+): Disposable;
+
+/** Identity helper giving custom layouts precise config typing. */
+export function defineLayout<Opts>(
+  strategy: LayoutStrategy<Opts>,
+): LayoutStrategy<Opts>;
+
+declare module "ura" {
+  interface UraEventMap {
+    "layout.change": {
+      layout: string;
+      previous: string;
+      scope: string;
+    };
+  }
+}
+
+export default function layouts(
+  ura: ExtensionAPI,
+  options?: LayoutsOptions,
+): LayoutsController;

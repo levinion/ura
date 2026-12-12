@@ -30,7 +30,7 @@ add_test(NAME ura-cli-plugins-json-types COMMAND ura-cli-tests plugins-json-type
 add_test(NAME ura-cli-plugin-install COMMAND ura-cli-tests plugin-install)
 add_test(NAME ura-cli-plugin-upgrade COMMAND ura-cli-tests plugin-upgrade)
 add_test(NAME ura-cli-plugin-init COMMAND ura-cli-tests plugin-init)
-add_test(NAME ura-cli-plugin-install-compile COMMAND ura-cli-tests plugin-install-compile)
+add_test(NAME ura-cli-plugin-install-no-toolchain COMMAND ura-cli-tests plugin-install-no-toolchain)
 add_test(NAME ura-cli-help COMMAND ura-cli-tests help)
 add_test(NAME ura-cli-completions-init COMMAND ura-cli-tests completions-init)
 add_test(NAME ura-cli-errors COMMAND ura-cli-tests errors)
@@ -78,45 +78,6 @@ add_test(NAME ura-script-keybinds-introspection COMMAND ura-script-engine-tests 
 add_test(NAME ura-script-state-events COMMAND ura-script-engine-tests state-events)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 
-# Official plugins are TypeScript sources; compile them into the build
-# tree (never the source tree) so tests exercise the live sources. When
-# tsc is unavailable the compile step is skipped with a warning and the
-# plugin-backed cases will fail with missing dist/ files.
-find_program(URA_TSC NAMES tsc)
-if(URA_TSC)
-  foreach(ura_plugin_name IN ITEMS ura-layouts ura-animations)
-    file(GLOB_RECURSE ura_plugin_ts_sources
-      CONFIGURE_DEPENDS
-      ${PROJECT_SOURCE_DIR}/plugins/${ura_plugin_name}/src/*.ts)
-    add_custom_command(
-      OUTPUT
-        ${CMAKE_BINARY_DIR}/plugins/${ura_plugin_name}/dist/index.js
-        ${CMAKE_BINARY_DIR}/plugins/${ura_plugin_name}/dist/index.d.ts
-        ${CMAKE_BINARY_DIR}/plugins/${ura_plugin_name}/package.json
-      COMMAND ${CMAKE_COMMAND} -E make_directory
-        ${CMAKE_BINARY_DIR}/plugins/${ura_plugin_name}/dist
-      COMMAND ${URA_TSC} -p
-        ${PROJECT_SOURCE_DIR}/plugins/${ura_plugin_name}/tsconfig.json
-        --outDir ${CMAKE_BINARY_DIR}/plugins/${ura_plugin_name}/dist
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${PROJECT_SOURCE_DIR}/plugins/${ura_plugin_name}/package.json
-        ${CMAKE_BINARY_DIR}/plugins/${ura_plugin_name}/package.json
-      DEPENDS ${ura_plugin_ts_sources}
-        ${PROJECT_SOURCE_DIR}/plugins/${ura_plugin_name}/tsconfig.json
-        ${PROJECT_SOURCE_DIR}/src/script/ura.d.ts
-      COMMENT "Compiling ${ura_plugin_name} with tsc for tests"
-      VERBATIM)
-  endforeach()
-  add_custom_target(ura-test-plugins
-    DEPENDS
-      ${CMAKE_BINARY_DIR}/plugins/ura-layouts/dist/index.js
-      ${CMAKE_BINARY_DIR}/plugins/ura-animations/dist/index.js)
-else()
-  message(WARNING
-    "tsc not found: official plugin tests need TypeScript (tsc) "
-    "to compile plugins/ura-* into the build tree")
-endif()
-
 ura_add_test_executable(ura-script-plugins-tests
   ${URA_TEST_SOURCE_DIR}/script_plugins.cpp
   ${PROJECT_SOURCE_DIR}/src/script/engine.cpp
@@ -127,11 +88,8 @@ ura_add_test_executable(ura-script-plugins-tests
   ${PROJECT_SOURCE_DIR}/src/script/keybind_dispatch.cpp
 )
 target_compile_definitions(ura-script-plugins-tests PRIVATE
-  URA_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins"
+  URA_PLUGIN_DIR="${PROJECT_SOURCE_DIR}/plugins"
 )
-if(TARGET ura-test-plugins)
-  add_dependencies(ura-script-plugins-tests ura-test-plugins)
-endif()
 add_test(NAME ura-script-tag-api COMMAND ura-script-plugins-tests tag-api)
 add_test(NAME ura-script-tag-marks COMMAND ura-script-plugins-tests tag-marks)
 add_test(NAME ura-script-output-tags COMMAND ura-script-plugins-tests output-tags)
@@ -240,7 +198,7 @@ ura_add_test_executable(ura-seat-tests
   ${URA_GENERATED_SOURCES}
 )
 target_compile_definitions(ura-seat-tests PRIVATE
-  URA_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins"
+  URA_PLUGIN_DIR="${PROJECT_SOURCE_DIR}/plugins"
 )
 add_test(NAME ura-seat-keyboard-config COMMAND ura-seat-tests keyboard-config)
 add_test(NAME ura-seat-keyboard-locked-and-repeat COMMAND ura-seat-tests keyboard-locked-and-repeat)

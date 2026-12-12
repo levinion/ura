@@ -34,7 +34,6 @@ Build dependencies:
 | pkgconf | `pkg-config` lookups for wlroots and friends |
 | `wayland-scanner` | Generates protocol glue |
 | `wayland-protocols`, `wlr-protocols` | Protocol XML |
-| `typescript` (`tsc`) | Compiling TypeScript plugins in `ura plugin install` and running the plugin tests; not needed to build Ura itself |
 
 Hierro, QuickJS-NG, Lyra, and EnTT are obtained through [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake). Set `CPM_SOURCE_CACHE` to reuse downloaded sources across build trees. Precompiled SPIR-V shaders are checked in; `slangc` is only needed with `-DURA_COMPILE_SHADERS=ON`.
 
@@ -85,7 +84,7 @@ ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
 ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
 ```
 
-Both commands share one repository cache. The first clone lands in `$XDG_DATA_HOME/ura/packages/repos/ura`; the second reuses it. Both plugins are declared in `<config>/ura/plugins.json`, which is the single source of truth for installed plugins. On a new machine, `ura plugin install` with no argument clones every declared plugin again. Both official plugins are TypeScript sources: installing them runs your `tsc` (install the `typescript` package if `ura plugin install` reports it missing), while plain JavaScript plugins need no such tool. After installing, uncomment the plugin section in `init.js` (the commented imports at the top and the `ura.use(...)` block inside the configuration function) and reload with `super+shift+r` to enable tiling and transitions.
+Both commands share one repository cache. The first clone lands in `$XDG_DATA_HOME/ura/packages/repos/ura`; the second reuses it. Both plugins are declared in `<config>/ura/plugins.json`, which is the single source of truth for installed plugins. On a new machine, `ura plugin install` with no argument clones every declared plugin again. Both official plugins are plain ES modules, so installing them needs no build step or extra toolchain. After installing, uncomment the plugin section in `init.js` (the commented imports at the top and the `ura.use(...)` block inside the configuration function) and reload with `super+shift+r` to enable tiling and transitions.
 
 `ura init --force` overwrites an existing `init.js`. `ura types` refreshes the declarations and the path mapping, which is useful after installing or removing plugins.
 

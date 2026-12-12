@@ -45,7 +45,6 @@ paru -S ura-git
 | GBM, libdrm, pixman, Vulkan | Runtime, buffer allocation and rendering |
 | CMake 3.25 or newer, Ninja, pkgconf | Build |
 | `wayland-scanner`, `wayland-protocols` | Build, protocol generation |
-| `typescript` (`tsc`) | Compiling TypeScript plugins in `ura plugin install` and running the plugin tests; not needed to build Ura itself |
 
 Hierro, QuickJS-NG, Lyra, and EnTT are fetched through CPM; set `CPM_SOURCE_CACHE` to share them between build trees.
 

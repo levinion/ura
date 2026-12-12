@@ -143,7 +143,7 @@ Manages plugins declared in `<config>/ura/plugins.json`. Repositories are cached
 | `install` | optional source | Clone and declare one plugin, or sync every entry from `plugins.json` when the source is omitted |
 | `upgrade` | optional name | Run `git pull --ff-only` once per unique repository |
 | `remove` | name | Drop the declaration and delete the repository when no entry references it |
-| `init` | optional directory | Scaffold a TypeScript plugin (`package.json`, `tsconfig.json`, `ura.d.ts`, `src/index.ts`) in the directory, default `.`; existing files are kept unless `--force` is passed |
+| `init` | optional directory | Scaffold a plain-JavaScript plugin (`package.json`, `jsconfig.json`, `ura.d.ts`, `index.js`) in the directory, default `.`; existing files are kept unless `--force` is passed |
 
 Sources accept a plain URL or local path, `<url>#<ref>`, `<url>#<ref>:<subdir>`, `<url>#:<subdir>`, and GitHub `/tree/<ref>[/<subdir>]` URLs:
 
@@ -159,7 +159,7 @@ ura plugin init ./my-plugin   # scaffold a new TypeScript plugin
 
 `install` writes the source string into `plugins.json` and refreshes `jsconfig.json` when the configuration directory already exists. `remove` accepts the plugin name or the exact source string.
 
-TypeScript plugins (those containing a `tsconfig.json`) are compiled during `install` and `upgrade` with the host `tsc`, which must be in `PATH`; if it is missing the command fails with install instructions. Plain JavaScript plugins skip compilation entirely and need no extra tools. Compilation pins the `ura` module to the installed `<packages>/ura.d.ts` regardless of checkout-relative paths in the plugin's own `tsconfig.json`, and refreshes `jsconfig.json` afterwards.
+Plugins are installed as plain ES modules with no build step: `install` and `upgrade` only clone/pull and refresh `jsconfig.json` afterwards. Authors who prefer TypeScript compile to JavaScript themselves before publishing.
 
 ### `ura completions <zsh|bash|fish>`
 

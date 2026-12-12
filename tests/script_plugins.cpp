@@ -582,7 +582,7 @@ globalThis.__ura_eval_result = "ok";
 bool test_layout_change_event() {
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7 }));
-  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   if (auto status = engine.load_extension_file(plugin); !status)
     return false;
   if (!expect(
@@ -612,7 +612,7 @@ globalThis.__ura_eval_result = "listening";
 }
 bool test_layout_keybinds() {
   auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7, 8 }));
   if (!expect(
@@ -663,7 +663,7 @@ bool test_layout_pure_tiling() {
   // fullscreen windows are orthogonal states skipped by all of them,
   // and there is no "floating" layout.
   auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   ScriptEngine engine;
   auto snapshot = layout_snapshot({ 7, 8, 9 });
   snapshot->windows[1].floating = true;
@@ -704,7 +704,7 @@ globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
 
 bool test_layout_config_blocks() {
   auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   auto mount = [&](ScriptEngine& engine, const std::string& options) {
     return expect(
       engine,
@@ -796,7 +796,7 @@ bool test_layout_config_blocks() {
 
 bool test_layout_keybind_routing() {
   auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7, 8 }));
   if (!expect(
@@ -842,7 +842,7 @@ globalThis.__ura_eval_result = [
 
 bool test_layout_dispatch_register() {
   auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7, 8 }));
   if (!expect(
@@ -903,7 +903,7 @@ bool test_layout_dispatch_register() {
 
 bool test_scrolling_width_keys() {
   auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   ScriptEngine engine;
   auto initial = layout_snapshot({ 7, 8, 9 });
   initial->focused_window_id = 9;
@@ -969,7 +969,7 @@ bool test_scrolling_width_keys() {
 
 bool test_animation_dynamic_style() {
   auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-animations/dist/index.js";
+    std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7 }));
   if (!expect(
@@ -1028,7 +1028,7 @@ globalThis.__ura_eval_result = "ok";
 
 bool test_layout_controller() {
   auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7, 8, 9, 10 }));
   if (!expect(
@@ -1188,7 +1188,7 @@ bool test_layout_controller() {
 
 bool test_animation_controller() {
   auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-animations/dist/index.js";
+    std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7 }));
   if (!expect(
@@ -1251,7 +1251,7 @@ globalThis.__ura_eval_result = "ok";
 bool test_layout_remount() {
   // Strategy state is per layouts() instance: disposing and remounting in
   // the same realm must not leak skewed column fractions.
-  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7, 8 }));
   auto mount =
@@ -1289,7 +1289,7 @@ bool test_layout_remount() {
 }
 
 bool test_layout_strategies() {
-  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
 
   auto load_with = [&](ScriptEngine& engine, std::vector<uint64_t> ids) {
     engine.update_snapshot(layout_snapshot(ids));
@@ -1542,7 +1542,7 @@ bool test_layout_strategies() {
 }
 
 bool test_animation_styles() {
-  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/dist/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
 
   // Custom style object passed directly as window_open.style.
   {
@@ -1644,7 +1644,7 @@ globalThis.__ura_eval_result = "ok";
 
   // Registration order: animations before or after layouts must not
   // retroactively animate already-mapped windows, and must animate new ones.
-  auto layouts_path = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  auto layouts_path = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   for (int order = 0; order < 2; order++) {
     ScriptEngine engine;
     engine.update_snapshot(layout_snapshot({ 7, 8 }));
@@ -1702,7 +1702,7 @@ globalThis.__ura_eval_result = "ok";
 bool test_official_layouts() {
   ScriptEngine engine;
   engine.update_snapshot(layout_snapshot({ 7, 8 }));
-  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   if (auto status = engine.load_extension_file(plugin); !status)
     return false;
 
@@ -1850,8 +1850,8 @@ globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
   return false;
 }
 bool test_official_animations() {
-  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/dist/index.js";
-  auto layouts = std::string(URA_PLUGIN_DIR) + "/ura-layouts/dist/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
+  auto layouts = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
 
   {
     ScriptEngine engine;

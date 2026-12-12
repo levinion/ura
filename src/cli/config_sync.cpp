@@ -55,8 +55,8 @@ void write_jsconfig(const std::filesystem::path& path) {
       if (!std::filesystem::is_directory(plugin.target_dir, ec))
         continue;
       std::filesystem::path declaration;
-      // Honor package.json "types" first (e.g. dist/index.d.ts for compiled
-      // TypeScript plugins), then a root index.d.ts, then the JS entry so
+      // Honor package.json "types" first (e.g. the plugin's index.d.ts),
+      // then a root index.d.ts, then the JS entry so
       // plain-JS plugins still get inference through jsconfig.
       std::string package_json;
       if (read_file((plugin.target_dir / "package.json").string(), package_json)) {
@@ -106,7 +106,7 @@ void write_jsconfig(const std::filesystem::path& path) {
   };
   Json config_file = Json::object_t {
     { "compilerOptions", std::move(compiler) },
-    { "include", Json::array_t { "**/*.js", "**/*.ts", "ura.d.ts" } },
+    { "include", Json::array_t { "**/*.js", "ura.d.ts" } },
   };
   auto text = json_text(config_file);
   if (text.empty())

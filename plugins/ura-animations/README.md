@@ -8,7 +8,7 @@ Transition animations for Ura: open/move/close window animations driven through 
 ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
 ```
 
-This is a TypeScript plugin: `ura plugin install` compiles it with your `tsc` (install the `typescript` package if missing) and caches the output under `$XDG_DATA_HOME/ura/packages`. `ura plugin upgrade` pulls and recompiles.
+Plain ES module JavaScript with no build step: `ura plugin install` clones it as-is into `$XDG_DATA_HOME/ura/packages`, and `ura plugin upgrade` pulls new versions. Type declarations live in `index.d.ts`.
 
 ## Usage
 
@@ -80,4 +80,4 @@ export default function (ura) {
 }
 ```
 
-See `src/types.ts` in this directory for the full contracts (`TransitionStyleStrategy`, `WindowTransitionConfig`, `AnimationsOptions`).
+See `index.d.ts` in this directory for the full contracts (`TransitionStyleStrategy`, `WindowTransitionConfig`, `AnimationsOptions`).

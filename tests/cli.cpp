@@ -401,12 +401,29 @@ bool test_plugin_init() {
   if (run_init(false) != 0)
     return false;
   for (const char* file :
-       { "package.json", "tsconfig.json", "ura.d.ts", "src/index.ts" })
+       { "package.json", "jsconfig.json", "ura.d.ts", "index.js" })
     if (!std::filesystem::exists(target / file))
       return false;
-  if (read_text(target / "package.json").find("\"myplug\"") == std::string::npos)
+  if (std::filesystem::exists(
+        target / (std::string("tsconfig") + ".json")))
+    return false;
+  auto package_json = read_text(target / "package.json");
+  if (
+    package_json.find("\"myplug\"") == std::string::npos
+    || package_json.find("\"main\": \"index.js\"") == std::string::npos
+  )
     return false;
   if (read_text(target / "ura.d.ts").find("declare module") == std::string::npos)
+    return false;
+  if (
+    read_text(target / "jsconfig.json").find("./ura.d.ts")
+    == std::string::npos
+  )
+    return false;
+  if (
+    read_text(target / "index.js").find("hello from example plugin")
+    == std::string::npos
+  )
     return false;
 
   write_text_file(target / "package.json", "SENTINEL");
@@ -416,25 +433,15 @@ bool test_plugin_init() {
     return false;
   if (run_init(true) != 0)
     return false;
-  if (read_text(target / "package.json").find("SENTINEL") != std::string::npos)
-    return false;
-
-  bool tsc_available =
-    ura::spawn_process_sync({ "tsc", "--version" }) == 0;
-  if (!tsc_available)
-    return true;
-  if (ura::spawn_process_sync(std::vector<std::string> {
-        "tsc", "-p", (target / "tsconfig.json").string() }) != 0)
-    return false;
-  return std::filesystem::exists(target / "dist" / "index.js");
+  return read_text(target / "package.json").find("SENTINEL") == std::string::npos;
 }
 
-bool test_plugin_install_compile() {
+bool test_plugin_install_no_toolchain() {
   if (ura::spawn_process_sync({ "git", "--version" }) != 0)
     return true; // git is unavailable in this environment
-  auto home = temp_dir("compile-home");
-  auto data = temp_dir("compile-data");
-  auto config = temp_dir("compile-config");
+  auto home = temp_dir("toolchain-home");
+  auto data = temp_dir("toolchain-data");
+  auto config = temp_dir("toolchain-config");
   setenv("HOME", home.c_str(), 1);
   setenv("XDG_DATA_HOME", data.c_str(), 1);
   setenv("XDG_CONFIG_HOME", config.c_str(), 1);
@@ -442,25 +449,24 @@ bool test_plugin_install_compile() {
   auto packages = std::filesystem::path(data) / "ura" / "packages";
   auto repo = packages / "repos" / "ura";
   make_plugin(repo / "plugins" / "plainx", "ura/plainx");
+  // A repo that also carries a tsconfig file (author compiled separately):
+  // install must ignore it entirely -- no tsc invocation, no dist output.
   auto tsdir = repo / "plugins" / "tsplug";
   write_text_file(
     tsdir / "package.json",
     "{\"name\":\"ura/tsplug\",\"version\":\"0.1.0\","
-    "\"main\":\"dist/index.js\",\"types\":\"dist/index.d.ts\"}"
+    "\"main\":\"src/index.js\",\"types\":\"index.d.ts\"}"
   );
   write_text_file(
-    tsdir / "tsconfig.json",
-    "{\"compilerOptions\":{\"strict\":true,\"target\":\"ES2022\","
-    "\"module\":\"ESNext\",\"moduleResolution\":\"bundler\","
-    "\"lib\":[\"ES2022\"],\"declaration\":true,\"rootDir\":\"src\","
-    "\"outDir\":\"dist\",\"skipLibCheck\":true,"
-    "\"paths\":{\"ura\":[\"./ura.d.ts\"]}},\"include\":[\"src\"]}"
+    tsdir / (std::string("tsconfig") + ".json"), "{\"compilerOptions\":{}}"
   );
   write_text_file(
-    tsdir / "src" / "index.ts",
-    "import type { ExtensionAPI } from \"ura\";\n"
-    "export default function (ura: ExtensionAPI) {\n"
-    "  return { ping: () => \"pong\" };\n}\n"
+    tsdir / "src" / "index.js",
+    "export default function () { return { ping: () => \"pong\" }; }\n"
+  );
+  write_text_file(
+    tsdir / "index.d.ts",
+    "declare const marker: number;\nexport default marker;\n"
   );
 
   auto install = [&](const char* source) {
@@ -472,25 +478,20 @@ bool test_plugin_install_compile() {
     "https://github.com/levinion/ura#dev:plugins/plainx";
   const char* ts_source = "https://github.com/levinion/ura#dev:plugins/tsplug";
 
-  // With no tsc in PATH (the repo cache is pre-seeded, so install needs
-  // no git either): plain JS installs fine, TypeScript fails cleanly.
+  // With an empty PATH (the repo cache is pre-seeded, so install needs
+  // no git either): both plugins install successfully with zero
+  // external toolchain dependency, and no dist/ is produced.
   const char* old_path = std::getenv("PATH");
   std::string saved_path = old_path ? old_path : "";
-  auto empty_bin = temp_dir("compile-bin");
+  auto empty_bin = temp_dir("toolchain-bin");
   std::filesystem::create_directories(empty_bin);
   setenv("PATH", empty_bin.c_str(), 1);
   bool plain_ok = install(plain_source) == 0;
-  bool ts_rejected = install(ts_source) != 0;
+  bool ts_ok = install(ts_source) == 0;
   setenv("PATH", saved_path.c_str(), 1);
-  if (!plain_ok || !ts_rejected)
+  if (!plain_ok || !ts_ok)
     return false;
-
-  if (ura::spawn_process_sync({ "tsc", "--version" }) != 0)
-    return true; // tsc unavailable here; the rejection above still ran
-  if (install(ts_source) != 0)
-    return false;
-  return std::filesystem::exists(tsdir / "dist" / "index.js")
-    && std::filesystem::exists(tsdir / "dist" / "index.d.ts");
+  return !std::filesystem::exists(tsdir / "dist");
 }
 
 bool test_plugin_upgrade() {
@@ -654,8 +655,8 @@ int main(int argc, char** argv) {
     passed = test_plugin_upgrade();
   else if (name == "plugin-init")
     passed = test_plugin_init();
-  else if (name == "plugin-install-compile")
-    passed = test_plugin_install_compile();
+  else if (name == "plugin-install-no-toolchain")
+    passed = test_plugin_install_no_toolchain();
   else if (name == "help")
     passed = test_help();
   else if (name == "completions-init")

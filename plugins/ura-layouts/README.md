@@ -8,7 +8,7 @@ Window layout manager for Ura: tiling strategies, per-scope window ordering, dir
 ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
 ```
 
-This is a TypeScript plugin: `ura plugin install` compiles it with your `tsc` (install the `typescript` package if missing) and caches the output under `$XDG_DATA_HOME/ura/packages`. `ura plugin upgrade` pulls and recompiles.
+Plain ES module JavaScript with no build step: `ura plugin install` clones it as-is into `$XDG_DATA_HOME/ura/packages`, and `ura plugin upgrade` pulls new versions. Type declarations live in `index.d.ts`.
 
 ## Usage
 
@@ -101,4 +101,4 @@ export default function (ura) {
 }
 ```
 
-Strategies receive a `LayoutContext` (`ura`, `output`, `area`, `usable`, `inner`, ordered `windows`, `focused`, `key`, merged per-layout `config`, per-instance `state`, global `options`) and return a `Map<windowId, Rect>`. Optional hooks: `resize(ctx, delta)`, `focus(ctx, direction)`, `focus_tracks_viewport`, and an `actions` map of named handlers invoked through `layout.dispatch` / `controller.dispatch(action, args?)`. Wrap a strategy in the typed `defineLayout` helper for config inference, and register it at runtime with `controller.register(strategy, config?)`. Legacy top-level `master_ratio`, `column_width`, `column_widths`, and `center_focused` options still work as fallbacks when a block omits them. See `src/types.ts` in this directory for the full contract.
+Strategies receive a `LayoutContext` (`ura`, `output`, `area`, `usable`, `inner`, ordered `windows`, `focused`, `key`, merged per-layout `config`, per-instance `state`, global `options`) and return a `Map<windowId, Rect>`. Optional hooks: `resize(ctx, delta)`, `focus(ctx, direction)`, `focus_tracks_viewport`, and an `actions` map of named handlers invoked through `layout.dispatch` / `controller.dispatch(action, args?)`. Wrap a strategy in the typed `defineLayout` helper for config inference, and register it at runtime with `controller.register(strategy, config?)`. Legacy top-level `master_ratio`, `column_width`, `column_widths`, and `center_focused` options still work as fallbacks when a block omits them. See `index.d.ts` in this directory for the full contract.

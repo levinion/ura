@@ -24,7 +24,7 @@ jobs:
           pacman -Syu --noconfirm --needed \
             cmake ninja git pkgconf \
             wlroots0.20 wayland wayland-protocols libxkbcommon libinput \
-            mesa libdrm pixman vulkan-headers vulkan-icd-loader glaze typescript
+            mesa libdrm pixman vulkan-headers vulkan-icd-loader glaze
 
       - name: Checkout
         uses: actions/checkout@v4
