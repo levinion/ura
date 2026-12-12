@@ -134,6 +134,18 @@ declare module "ura" {
     fullscreen?: boolean;
     opacity?: number;
     border_color?: string;
+    /**
+     * Target width in pixels, or a fraction in (0, 1] of the output's
+     * usable width. Values > 1 are pixels; values <= 1 are fractions.
+     */
+    width?: number;
+    /** Target height; same pixels/fraction convention as `width`. */
+    height?: number;
+    /** Center the window in the output's usable area. */
+    center?: boolean;
+    z_index?: number;
+    /** Focus the window when the rule applies. */
+    focus?: boolean;
   }
 
   export interface KeybindOptions {

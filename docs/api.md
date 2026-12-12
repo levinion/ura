@@ -203,6 +203,8 @@ for (const win of ura.window.all()) {
 }
 ```
 
+Window rules (`ura.registerRule(rule)`) apply at `window.pre_map` when `app_id`/`title`/`output` patterns match (strings or RegExps). Rules may set `tags`, `floating`, `fullscreen`, `opacity`, and `border_color`. Rules using `width`, `height`, `center`, `z_index`, or `focus` are applied by the JS runtime on `window.pre_map`: `width`/`height` are pixels when greater than 1, or fractions in `(0, 1]` of the output's usable dimension; `center` centers the result in the usable area (clamped inside it), `z_index` sets the stacking layer, and `focus: true` focuses the window. Rule geometry is re-asserted on `window.map` because clients can override it with their initial commit size.
+
 ## Outputs
 
 `ura.output` mirrors the window API:

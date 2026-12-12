@@ -77,6 +77,7 @@ add_test(NAME ura-script-use-passthrough COMMAND ura-script-engine-tests use-pas
 add_test(NAME ura-script-keybinds-introspection COMMAND ura-script-engine-tests keybinds-introspection)
 add_test(NAME ura-script-state-events COMMAND ura-script-engine-tests state-events)
 add_test(NAME ura-script-api-parity COMMAND ura-script-engine-tests api-parity)
+add_test(NAME ura-script-window-rule-geometry COMMAND ura-script-engine-tests window-rule-geometry)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 
 ura_add_test_executable(ura-script-plugins-tests

@@ -338,6 +338,7 @@ namespace {
             toplevel->entity,
             radians
           );
+          mark_script_snapshot_dirty(world);
         }
       }
     } else if (auto* geometry = std::get_if<WindowSetGeometry>(&command)) {
@@ -405,8 +406,10 @@ namespace {
       output::set_tags(world, from_id(output_tags->id), std::move(parsed));
     } else if (auto* dpms = std::get_if<OutputSetDpms>(&command)) {
       if (auto entity = output::find_by_id(world, dpms->id);
-          entity != entt::null)
+          entity != entt::null) {
         output::set_dpms_mode(world, entity, dpms->enabled);
+        mark_script_snapshot_dirty(world);
+      }
     } else if (auto* spawn = std::get_if<SpawnProcess>(&command)) {
       if (!spawn->argv.empty())
         spawn_detached(spawn->argv);

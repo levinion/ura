@@ -1826,6 +1826,26 @@ globalThis.__ura_eval_result = "ok";
   if (!saw_rotation || !saw_dpms)
     return false;
 
+  // Next snapshot read reflects the applied values (compositor flushed
+  // these after marking the snapshot dirty in the command handlers).
+  {
+    auto updated = make_snapshot(false, true);
+    updated->windows[0].rotation = 45.0;
+    updated->outputs[0].dpms = true;
+    engine.update_snapshot(updated);
+  }
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__ura_eval_result = [
+  ura.window.get(7).rotation, ura.output.focused().dpms,
+].join('/');
+)JS",
+        "45/true"
+      ))
+    return false;
+  engine.update_snapshot(make_snapshot(true, false));
+
   // Idle stages: validation, add/remove/clear commands, scoped cleanup.
   if (!expect(
         engine,
@@ -1994,6 +2014,129 @@ globalThis.__ura_eval_result = 'ok';
     == "w:7:7:t|o:1:OUT-1";
 }
 
+bool test_window_rule_geometry() {
+  ScriptEngine engine;
+  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>(
+    [] {
+      auto snapshot = std::make_shared<WorldSnapshot>();
+      snapshot->windows = {
+        WindowSnapshot {
+          .id = 5,
+          .app_id = "app",
+          .title = "t",
+          .output = 1,
+          .x = 0,
+          .y = 0,
+          .width = 100,
+          .height = 100,
+          .focused = true,
+          .mapped = true,
+          .opacity = 1.0,
+          .tags = { ":1" },
+        },
+      };
+      snapshot->outputs = { OutputSnapshot {
+        .id = 1,
+        .name = "eDP-1",
+        .width = 1000,
+        .height = 600,
+        .usable_width = 1000,
+        .usable_height = 600,
+        .focused = true,
+        .tags = { ":1" },
+      } };
+      snapshot->focused_window_id = 5;
+      snapshot->focused_output_id = 1;
+      return snapshot;
+    }()
+  ));
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('rule-geo');
+api.registerRule({
+  app_id: 'app', floating: true, width: 0.5, height: 120,
+  center: true, z_index: 42, focus: true,
+});
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  // The native table carries the stripped copy (state fields only);
+  // geometry/z_index/focus stay JS-side.
+  auto registered = drain_commands(engine, 500);
+  if (!registered)
+    return false;
+  bool saw_native_copy = false;
+  for (auto& command : *registered) {
+    if (auto* table = std::get_if<RegisterRuleTable>(&command)) {
+      for (const auto& spec : table->rules)
+        saw_native_copy = spec.app_id == "app"
+          && spec.floating && *spec.floating;
+    }
+  }
+  if (!saw_native_copy)
+    return false;
+
+  auto apply_and_collect = [&]() {
+    engine.emit_event("window.pre_map", glz::generic { { "id", 5 } });
+    if (!engine.wait_until_idle(1000ms))
+      return std::vector<CompositorCommand> {};
+    auto drained = drain_commands(engine, 500);
+    return drained ? std::move(*drained) : std::vector<CompositorCommand> {};
+  };
+  auto applied = apply_and_collect();
+  bool saw_geometry = false;
+  bool saw_zindex = false;
+  bool saw_focus = false;
+  for (auto& command : applied) {
+    if (auto* g = std::get_if<WindowSetGeometry>(&command))
+      saw_geometry = g->id == 5 && g->x == 250 && g->y == 240
+        && g->width == 500 && g->height == 120;
+    else if (auto* z = std::get_if<WindowSetZIndex>(&command))
+      saw_zindex = z->id == 5 && z->z_index == 42;
+    else if (auto* f = std::get_if<WindowFocus>(&command))
+      saw_focus = f->id == 5;
+  }
+  if (!saw_geometry || !saw_zindex || !saw_focus)
+    return false;
+
+  // window.map re-asserts rule geometry (clients may override the
+  // pre_map size with their initial commit), without re-applying the
+  // state fields.
+  engine.emit_event("window.map", glz::generic { { "id", 5 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  auto remapped = drain_commands(engine, 500);
+  if (!remapped)
+    return false;
+  bool remap_geometry = false;
+  for (auto& command : *remapped) {
+    if (auto* g = std::get_if<WindowSetGeometry>(&command))
+      remap_geometry = g->id == 5 && g->width == 500 && g->height == 120;
+  }
+  if (!remap_geometry)
+    return false;
+  for (auto& command : *remapped)
+    if (
+      std::get_if<WindowSetFloating>(&command)
+      || std::get_if<WindowSetZIndex>(&command)
+    )
+      return false;
+
+  // Applied once per window id until window.close cleans the record.
+  auto reapplied = apply_and_collect();
+  if (!reapplied.empty())
+    return false;
+  engine.emit_event("window.close", glz::generic { { "id", 5 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  (void)drain_commands(engine, 500);
+  auto after_close = apply_and_collect();
+  return !after_close.empty();
+}
+
 bool test_state_events() {
   ScriptEngine engine;
   if (!expect(
@@ -2094,6 +2237,8 @@ int main(int argc, char** argv) {
     passed = test_state_events();
   else if (name == "api-parity")
     passed = test_script_api_parity();
+  else if (name == "window-rule-geometry")
+    passed = test_window_rule_geometry();
   else if (name == "command-dispose")
     passed = test_command_dispose();
   else if (name == "use-scope")

@@ -800,52 +800,121 @@ function rule_matches(pattern, value) {
   return String(pattern) === String(value ?? "");
 }
 
-function rule_is_native(rule) {
-  // Rules without patterns, or with only string patterns, and without
-  // opacity/border_color are still applied by the native side at window.open.
+function rule_has_string_patterns(rule) {
   return (
     typeof rule.app_id !== "object"
     && typeof rule.title !== "object"
     && typeof rule.output !== "object"
-    && rule.opacity === undefined
-    && rule.border_color === undefined
   );
 }
 
-function apply_rule(ura, window, rule) {
+// The native (C++) side applies string-pattern rules synchronously at
+// window.open, so state fields (tags/floating/fullscreen) are already in
+// effect before window.map -- layout engines must be able to rely on
+// that. JS-only fields (opacity/border_color/geometry/z_index/focus)
+// are stripped from the native copy and applied in the realm instead.
+function native_rule_copy(rule) {
+  if (!rule_has_string_patterns(rule))
+    return null;
+  const copy = { ...rule };
+  delete copy.opacity;
+  delete copy.border_color;
+  delete copy.width;
+  delete copy.height;
+  delete copy.center;
+  delete copy.z_index;
+  delete copy.focus;
+  return copy;
+}
+
+function rule_dimension(value, usable) {
+  const size = Number(value);
+  if (!Number.isFinite(size) || size <= 0)
+    return null;
+  // Convention: values in (0, 1] are fractions of the usable dimension,
+  // values > 1 are pixels.
+  return Math.round(size <= 1 ? usable * size : size);
+}
+
+function apply_rule(ura, window, rule, mode = "full") {
   if (!rule_matches(rule.app_id, window.app_id)) return;
   if (!rule_matches(rule.title, window.title)) return;
   const output = ura.output.get(window.output);
   if (!rule_matches(rule.output, output ? output.name : "")) return;
-  if (Array.isArray(rule.tags))
-    window.setTags(rule.tags);
-  if (rule.floating !== undefined) window.setFloating(!!rule.floating);
-  if (rule.fullscreen !== undefined) window.setFullscreen(!!rule.fullscreen);
-  if (rule.opacity !== undefined) window.setOpacity(Number(rule.opacity));
-  if (rule.border_color !== undefined)
-    window.setBorderColor(String(rule.border_color));
+  if (mode === "full") {
+    if (Array.isArray(rule.tags))
+      window.setTags(rule.tags);
+    if (rule.floating !== undefined) window.setFloating(!!rule.floating);
+    if (rule.fullscreen !== undefined) window.setFullscreen(!!rule.fullscreen);
+  }
+  if (mode === "full" || mode === "js") {
+    if (rule.opacity !== undefined) window.setOpacity(Number(rule.opacity));
+    if (rule.border_color !== undefined)
+      window.setBorderColor(String(rule.border_color));
+  }
+  if (
+    rule.width !== undefined || rule.height !== undefined || rule.center
+  ) {
+    const output = ura.output.get(window.output) ?? ura.output.focused();
+    let x = window.x;
+    let y = window.y;
+    let width = window.width;
+    let height = window.height;
+    if (output) {
+      const resolved_width = rule.width !== undefined
+        ? rule_dimension(rule.width, output.usable_width)
+        : null;
+      const resolved_height = rule.height !== undefined
+        ? rule_dimension(rule.height, output.usable_height)
+        : null;
+      if (resolved_width !== null) width = resolved_width;
+      if (resolved_height !== null) height = resolved_height;
+      if (rule.center) {
+        x = Math.round(output.usable_x + (output.usable_width - width) / 2);
+        y = Math.round(output.usable_y + (output.usable_height - height) / 2);
+      }
+      x = Math.min(
+        Math.max(x, output.usable_x),
+        Math.max(output.usable_x, output.usable_x + output.usable_width - width)
+      );
+      y = Math.min(
+        Math.max(y, output.usable_y),
+        Math.max(output.usable_y, output.usable_y + output.usable_height - height)
+      );
+    }
+    window.setGeometry({ x, y, width, height });
+  }
+  if (mode !== "geometry") {
+    if (rule.z_index !== undefined) window.setZIndex(Number(rule.z_index));
+    if (rule.focus === true) window.focus();
+  }
 }
 
-const ura_applied_rules = new WeakSet();
+const ura_applied_rules = new Set();
 
-function apply_rules_for_window(ura, window) {
-  if (ura_applied_rules.has(window)) return;
-  ura_applied_rules.add(window);
-  for (const { rule } of rules.values())
-    if (!rule_is_native(rule)) apply_rule(ura, window, rule);
+function apply_rules_for_window(ura, window, geometryOnly = false) {
+  if (!geometryOnly) {
+    if (ura_applied_rules.has(window.id)) return;
+    ura_applied_rules.add(window.id);
+  }
+  for (const { rule } of rules.values()) {
+    const mode = geometryOnly
+      ? "geometry"
+      : rule_has_string_patterns(rule) ? "js" : "full";
+    apply_rule(ura, window, rule, mode);
+  }
 }
 
 function syncRules() {
-  // Only native rules reach the compositor. Pattern rules and rules with
-  // opacity/border_color are evaluated in the realm on window.pre_map, ahead
-  // of user handlers, so RegExp support never needs the C++ regex engine.
+  // String-pattern rules also reach the compositor (stripped to the
+  // native fields) so state fields apply synchronously at window.open;
+  // RegExp-pattern rules stay realm-only, evaluated on window.pre_map
+  // ahead of user handlers, so RegExp support never needs a C++ engine.
   const native = [];
   for (const { rule } of rules.values()) {
-    if (!rule_is_native(rule)) continue;
-    const native_rule = { ...rule };
-    delete native_rule.opacity;
-    delete native_rule.border_color;
-    native.push(native_rule);
+    const native_rule = native_rule_copy(rule);
+    if (native_rule)
+      native.push(native_rule);
   }
   raw.replaceRules(JSON.stringify(native));
 }
@@ -887,6 +956,12 @@ function dispatchEvent(event, dataJson) {
     const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
     if (window) apply_rules_for_window(ura, window);
   }
+  if (name === "window.map" && data && typeof data === "object") {
+    // Clients may override pre_map geometry with their initial commit
+    // size; re-assert rule geometry once the window is mapped.
+    const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
+    if (window) apply_rules_for_window(ura, window, true);
+  }
   if (name === "idle.timeout" && data && typeof data === "object") {
     const stage = idle_stages.get(data.name);
     if (stage) {
@@ -923,6 +998,8 @@ function dispatchEvent(event, dataJson) {
       data = { ...data, output: ura.output.get(data.id) };
   }
   deliverEvent(name, data);
+  if (name === "window.close" && data && typeof data.id === "number")
+    ura_applied_rules.delete(data.id);
 }
 
 function registerCommand(scope, name, spec = {}) {
