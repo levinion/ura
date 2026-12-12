@@ -345,11 +345,12 @@ export default function layouts(ura, options = {}) {
         retileAll();
     }
     const controller = {
-        set: (name) => switchLayout(focusedOutput(), name, true),
-        next: () => cycleLayout(focusedOutput(), 1),
-        prev: () => cycleLayout(focusedOutput(), -1),
-        toggle: toggleLayout,
-        current: () => currentFor(focusedOutput()),
+        setLayout: (name) => switchLayout(focusedOutput(), name, true),
+        shiftLayout: (delta) => cycleLayout(focusedOutput(), delta),
+        nextLayout: () => cycleLayout(focusedOutput(), 1),
+        prevLayout: () => cycleLayout(focusedOutput(), -1),
+        toggleLayout: toggleLayout,
+        currentLayout: () => currentFor(focusedOutput()),
         expand: (step) => resizeFocused("expand", step === undefined ? undefined : { step }),
         shrink: (step) => resizeFocused("shrink", step === undefined ? undefined : { step }),
         focus: focusInDirection,
@@ -402,15 +403,15 @@ export default function layouts(ura, options = {}) {
     // with `focusCommand` are only registered when focus_commands is on.
     const actionTable = [
         { command: "layout.set", description: "Switch the active layout",
-          run: (ctl, args) => { const name = nameArg(args); if (name) ctl.set(name); } },
+          run: (ctl, args) => { const name = nameArg(args); if (name) ctl.setLayout(name); } },
         { action: "next", command: "layout.next", description: "Cycle to the next layout",
-          run: (ctl) => ctl.next() },
+          run: (ctl) => ctl.nextLayout() },
         { action: "prev", command: "layout.prev", description: "Cycle to the previous layout",
-          run: (ctl) => ctl.prev() },
+          run: (ctl) => ctl.prevLayout() },
         { command: "layout.toggle", description: "Toggle a layout and restore the previous one",
-          run: (ctl, args) => { const name = nameArg(args); if (name) ctl.toggle(name); } },
+          run: (ctl, args) => { const name = nameArg(args); if (name) ctl.toggleLayout(name); } },
         { command: "layout.current", description: "Report the active layout for the focused output",
-          run: (ctl) => ctl.current() },
+          run: (ctl) => ctl.currentLayout() },
         { action: "expand", command: "layout.expand", description: "Give the focused window more space",
           run: (_ctl, args) => resizeFocused("expand", args) },
         { action: "shrink", command: "layout.shrink", description: "Give the focused window less space",

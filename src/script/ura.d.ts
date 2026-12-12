@@ -96,8 +96,10 @@ declare module "ura" {
     addTag(tag: string): void;
     removeTag(tag: string): void;
     toggleTag(tag: string): void;
-    selectIndex(index: number, options?: Pick<WindowTagOptions, "follow">): void;
+    setIndex(index: number, options?: Pick<WindowTagOptions, "follow">): void;
     shiftIndex(delta: number, options?: WindowTagOptions): void;
+    nextIndex(options?: WindowTagOptions): void;
+    prevIndex(options?: WindowTagOptions): void;
     setFloating(flag: boolean): void;
     setFullscreen(flag: boolean): void;
     toggleFloating(): void;
@@ -128,13 +130,15 @@ declare module "ura" {
   export interface OutputHandle extends Readonly<OutputData> {
     readonly usable: Rect;
     setDpms(enabled: boolean): void;
-    select(tags: string[]): void;
+    setTags(tags: string[]): void;
     toggleTag(tag: string): void;
-    selectPrevious(): void;
-    selectNamespace(namespace: string, index?: number): void;
-    selectIndex(index: number): void;
-    nextIndex(step?: number, options?: TagStepOptions): void;
-    prevIndex(step?: number, options?: TagStepOptions): void;
+    restoreTags(): void;
+    setNamespace(namespace: string, index?: number): void;
+    setIndex(index: number): void;
+    shiftIndex(delta: number, options?: TagStepOptions): void;
+    nextIndex(options?: TagStepOptions): void;
+    prevIndex(options?: TagStepOptions): void;
+    shiftNamespace(delta: number): void;
     nextNamespace(): void;
     prevNamespace(): void;
     windows(): WindowHandle[];
@@ -312,7 +316,20 @@ declare module "ura" {
     once?: boolean;
   }
 
+  export interface LayerConstants {
+    readonly background: number;
+    readonly bottom: number;
+    readonly normal: number;
+    readonly top: number;
+    readonly floating: number;
+    readonly fullscreen: number;
+    readonly popup: number;
+    readonly overlay: number;
+    readonly lock_screen: number;
+  }
+
   export interface UraApi {
+    readonly layer: LayerConstants;
     window: {
       all(): WindowHandle[];
       focused(): WindowHandle | null;
@@ -393,6 +410,7 @@ declare module "ura" {
   export const window: UraApi["window"];
   export const output: UraApi["output"];
   export const tag: UraApi["tag"];
+  export const layer: UraApi["layer"];
   export const input: UraApi["input"];
   export const cursor: UraApi["cursor"];
   export const env: UraApi["env"];

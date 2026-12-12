@@ -383,7 +383,7 @@ class WindowHandle {
     if (this.tags.includes(wanted)) this.removeTag(wanted);
     else this.addTag(wanted);
   }
-  selectIndex(index, options) {
+  setIndex(index, options) {
     const target = Number(index);
     if (!Number.isFinite(target)) return;
     const parsed = tag_parts(this.tags[0] ?? ":1");
@@ -392,7 +392,7 @@ class WindowHandle {
     this.setTags([tag]);
     if (options?.follow === true) {
       const output = ura.output.get(this.output) ?? ura.output.focused();
-      output?.select([tag]);
+      output?.setTags([tag]);
     }
   }
   shiftIndex(delta, options) {
@@ -408,7 +408,7 @@ class WindowHandle {
     this.setTags([tag]);
     if (options?.follow === true) {
       const output = ura.output.get(this.output) ?? ura.output.focused();
-      output?.select([tag]);
+      output?.setTags([tag]);
     }
   }
   setFloating(flag) {
@@ -436,6 +436,12 @@ class WindowHandle {
       output.usable_y + (output.usable_height - this.height) / 2
     );
     this.setGeometry(x, y, this.width, this.height, options);
+  }
+  nextIndex(options) {
+    this.shiftIndex(1, options);
+  }
+  prevIndex(options) {
+    this.shiftIndex(-1, options);
   }
   beginMove() {
     raw.windowBeginMove(this.id);
@@ -502,7 +508,7 @@ class OutputHandle {
   setDpms(enabled) {
     raw.outputSetDpms(this.id, Boolean(enabled));
   }
-  select(tags) {
+  setTags(tags) {
     const next = canonical_tags(tags);
     save_previous_tags(this, next);
     raw.outputSelectTags(this.id, next);
@@ -513,17 +519,17 @@ class OutputHandle {
     const tags = this.tags;
     if (tags.includes(wanted)) {
       if (tags.length <= 1) return;
-      this.select(tags.filter((item) => item !== wanted));
+      this.setTags(tags.filter((item) => item !== wanted));
       return;
     }
-    this.select([...tags, wanted]);
+    this.setTags([...tags, wanted]);
   }
-  selectPrevious() {
+  restoreTags() {
     const previous = previousTags.get(this.id);
     if (!previous || previous.length === 0) return;
-    this.select(previous);
+    this.setTags(previous);
   }
-  selectNamespace(namespace, index) {
+  setNamespace(namespace, index) {
     const ns = String(namespace ?? "");
     const indexes = lastIndexes.get(this.id);
     let target = Number(index);
@@ -536,15 +542,15 @@ class OutputHandle {
       const lowest = active.length > 0 ? tag_parts(active[0]).index : 1;
       target = lowest;
     }
-    this.select([format_tag(ns, target)]);
+    this.setTags([format_tag(ns, target)]);
   }
-  nextIndex(step = 1, options) {
-    this.step_index(Number(step), options);
+  nextIndex(options) {
+    this.shiftIndex(1, options);
   }
-  prevIndex(step = 1, options) {
-    this.step_index(-Number(step), options);
+  prevIndex(options) {
+    this.shiftIndex(-1, options);
   }
-  step_index(step, options) {
+  shiftIndex(step, options) {
     const primary = canonical_tag(this.tags[0] ?? ":1");
     if (!primary || !Number.isFinite(step) || step === 0) return;
     const parts = tag_parts(primary);
@@ -552,29 +558,29 @@ class OutputHandle {
     const wrap = options?.wrap;
     if (Number.isInteger(wrap) && wrap >= 1)
       index = ((((index - 1) % wrap) + wrap) % wrap) + 1;
-    this.select([format_tag(parts.namespace, index)]);
+    this.setTags([format_tag(parts.namespace, index)]);
   }
-  selectIndex(index) {
+  setIndex(index) {
     const target = Number(index);
     if (!Number.isFinite(target)) return;
     const parts = tag_parts(this.tags[0] ?? ":1");
     const ns = parts?.namespace ?? "";
-    this.select([format_tag(ns, Math.trunc(target))]);
+    this.setTags([format_tag(ns, Math.trunc(target))]);
   }
   nextNamespace() {
-    this.step_namespace(1);
+    this.shiftNamespace(1);
   }
   prevNamespace() {
-    this.step_namespace(-1);
+    this.shiftNamespace(-1);
   }
-  step_namespace(step) {
+  shiftNamespace(step) {
     const namespaces = tag_api.namespaces();
     if (namespaces.length === 0) return;
     const primary = tag_parts(this.tags[0] ?? ":1");
     const current = namespaces.indexOf(primary?.namespace ?? "");
     const next = ((current < 0 ? 0 : current) + step + namespaces.length)
       % namespaces.length;
-    this.selectNamespace(namespaces[next]);
+    this.setNamespace(namespaces[next]);
   }
   windows() {
     const tags = this.tags;
@@ -711,6 +717,7 @@ const ura = {
     },
   },
   tag: tag_api,
+  layer: Object.freeze({ ...raw.layers }),
   input: {
     setKeyboard(config = {}) {
       raw.inputSetKeyboard(config ?? {});
@@ -1379,6 +1386,7 @@ function createExtensionApi(scopeId) {
     window: ura.window,
     output: ura.output,
     tag: ura.tag,
+    layer: ura.layer,
     input: ura.input,
     cursor: ura.cursor,
     env: ura.env,
@@ -1467,6 +1475,7 @@ globalThis.__ura_run_command = invokeCommand;
 export const window = ura.window;
 export const output = ura.output;
 export const tag = ura.tag;
+export const layer = ura.layer;
 export const input = ura.input;
 export const cursor = ura.cursor;
 export const env = ura.env;

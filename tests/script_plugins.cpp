@@ -342,7 +342,7 @@ globalThis.__ura_eval_result = "ok";
         engine,
         R"JS(import ura from 'ura';
 const output = ura.output.get(1);
-output.selectPrevious();
+output.restoreTags();
 globalThis.__ura_eval_result = "ok";
 )JS",
         "ok"
@@ -851,7 +851,7 @@ bool test_layout_dispatch_register() {
         "    bump(ctx) { ctx.config.step += 10; return true; },\n"
         "  },\n"
         "}), { step: 40 });\n"
-        "globalThis.__ctl.set('diag2');\n"
+        "globalThis.__ctl.setLayout('diag2');\n"
         "globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
@@ -1270,22 +1270,22 @@ bool test_layout_controller() {
   };
   // set/current/next through the typed controller.
   if (!ctl(
-        "globalThis.__ctl.set('columns');\n"
+        "globalThis.__ctl.setLayout('columns');\n"
         "globalThis.__ura_eval_result ="
-        " JSON.stringify(globalThis.__ctl.current());",
+        " JSON.stringify(globalThis.__ctl.currentLayout());",
         "{\"layout\":\"columns\",\"scope\":\"tag:1::1\"}"
       ))
     return false;
   (void)drain_commands(engine, 500);
   if (!ctl(
-        "globalThis.__ctl.next();\n"
-        "globalThis.__ura_eval_result = globalThis.__ctl.current().layout;",
+        "globalThis.__ctl.nextLayout();\n"
+        "globalThis.__ura_eval_result = globalThis.__ctl.currentLayout().layout;",
         "master_stack"
       ))
     return false;
   (void)drain_commands(engine, 500);
   if (!ctl(
-        "globalThis.__ctl.set('columns');"
+        "globalThis.__ctl.setLayout('columns');"
         " globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
@@ -1324,7 +1324,7 @@ bool test_layout_controller() {
     return false;
 
   // monocle directional focus steps through the order list.
-  if (!ctl("globalThis.__ctl.set('monocle'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (!ctl("globalThis.__ctl.setLayout('monocle'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
   (void)drain_commands(engine, 500);
   auto focused_id = [&](const std::vector<CompositorCommand>& commands) {
@@ -1347,7 +1347,7 @@ bool test_layout_controller() {
     return false;
 
   // scrolling: pan follows focus, clamps at the right edge after close.
-  if (!ctl("globalThis.__ctl.set('scrolling'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (!ctl("globalThis.__ctl.setLayout('scrolling'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
   (void)drain_commands(engine, 500);
   {

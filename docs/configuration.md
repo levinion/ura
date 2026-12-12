@@ -100,7 +100,7 @@ Keys are XKB keysym names (`Return`, `space`, `left`, `bracketleft`, `XF86AudioR
 
 ```js
 ura.registerKeybind("super+wheel_up", () =>
-  ura.output.focused()?.select(["1"])
+  ura.output.focused()?.setTags(["1"])
 );
 ```
 
@@ -155,14 +155,14 @@ Viewing and stepping:
 ```js
 const output = ura.output.focused();
 
-output?.select(["1"]);            // show the default tag 1
+output?.setTags(["1"]);            // show the default tag 1
 output?.toggleTag("scratch");     // dwm toggleview: add or remove a tag
-output?.selectPrevious();         // back to the tag set selected before
+output?.restoreTags();         // back to the tag set selected before
 output?.nextIndex();              // step the primary tag index forward
 output?.prevIndex();              // step back, clamped at index 1
 output?.nextNamespace();          // cycle to the next namespace in use
 output?.prevNamespace();          // cycle to the previous namespace
-output?.selectNamespace("web");   // select the last index seen in a namespace
+output?.setNamespace("web");   // select the last index seen in a namespace
 ```
 
 Marks with tags:
@@ -586,7 +586,7 @@ export default function (ura) {
   // Tags: view, toggle view, move, mark, step, namespaces, previous.
   for (let index = 1; index <= 5; index++) {
     ura.registerKeybind(`super+${index}`, () =>
-      output()?.select([String(index)])
+      output()?.setTags([String(index)])
     );
     ura.registerKeybind(`super+ctrl+${index}`, () =>
       output()?.toggleTag(String(index))
@@ -598,7 +598,7 @@ export default function (ura) {
       focused()?.toggleTag(String(index))
     );
   }
-  ura.registerKeybind("super+tab", () => output()?.selectPrevious());
+  ura.registerKeybind("super+tab", () => output()?.restoreTags());
   ura.registerKeybind("super+bracketleft", () => output()?.prevIndex());
   ura.registerKeybind("super+bracketright", () => output()?.nextIndex());
   ura.registerKeybind("super+ctrl+left", () => output()?.prevNamespace());

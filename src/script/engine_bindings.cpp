@@ -22,6 +22,7 @@
 #include "script/commands.hpp"
 #include "script/js_value.hpp"
 #include "script/snapshot.hpp"
+#include "scene/components.hpp"
 #include "util/keybinding.hpp"
 
 namespace ura::script {
@@ -1136,6 +1137,22 @@ void install_raw_api(JSContext* ctx) {
   add("replaceRules", &raw_replace_rules, 1);
   add("subscribeEvent", &raw_subscribe_event, 1);
   add("unsubscribeEvent", &raw_unsubscribe_event, 1);
+  {
+    auto layers = JsValue(ctx, JS_NewObject(ctx));
+    auto set_layer = [&](const char* name, int32_t value) {
+      JS_SetPropertyStr(ctx, layers.get(), name, JS_NewInt32(ctx, value));
+    };
+    set_layer("background", SceneLayer::Background);
+    set_layer("bottom", SceneLayer::Bottom);
+    set_layer("normal", SceneLayer::Normal);
+    set_layer("top", SceneLayer::Top);
+    set_layer("floating", SceneLayer::Floating);
+    set_layer("fullscreen", SceneLayer::Fullscreen);
+    set_layer("popup", SceneLayer::PopupLayer);
+    set_layer("overlay", SceneLayer::Overlay);
+    set_layer("lock_screen", SceneLayer::LockScreen);
+    JS_SetPropertyStr(ctx, raw.get(), "layers", JS_DupValue(ctx, layers.get()));
+  }
   JS_SetPropertyStr(
     ctx,
     global_object.get(),

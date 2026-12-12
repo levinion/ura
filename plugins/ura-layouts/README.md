@@ -27,14 +27,14 @@ export default function (ura) {
     },
   });
 
-  ura.registerKeybind("super+m", () => layout.toggle("monocle"));
+  ura.registerKeybind("super+m", () => layout.toggleLayout("monocle"));
   ura.registerKeybind("super+h", () => layout.focus("left"));
   ura.registerKeybind("super+shift+h", () => layout.swap("left"));
   ura.registerKeybind("super+return", () => layout.promote());
 }
 ```
 
-`ura.use()` returns the `LayoutsController` (`set`, `next`, `prev`, `toggle`, `current`, `expand`, `shrink`, `focus`, `swap`, `promote`, `cycleColumnWidth`, `centerColumn`, `dispatch`, `register`). The same operations are registered as `layout.*` commands (`layout.set`, `layout.next`, `layout.prev`, `layout.toggle`, `layout.current`, `layout.expand`, `layout.shrink`, `layout.focus_{left,right,up,down}`, `layout.swap_{left,right,up,down,next,prev}`, `layout.promote`, `layout.cycle_column_width`, `layout.center_column`, `layout.dispatch`) for `ura cmd`, bars, and other plugins. `dispatch(action, args?)` invokes a named action on the active layout's strategy; `register(strategy, config?)` adds or replaces a strategy at runtime.
+`ura.use()` returns the `LayoutsController` (`setLayout`, `shiftLayout`, `nextLayout`, `prevLayout`, `toggleLayout`, `currentLayout`, `expand`, `shrink`, `focus`, `swap`, `promote`, `cycleColumnWidth`, `centerColumn`, `dispatch`, `register`). The same operations are registered as `layout.*` commands (`layout.set`, `layout.next`, `layout.prev`, `layout.toggle`, `layout.current`, `layout.expand`, `layout.shrink`, `layout.focus_{left,right,up,down}`, `layout.swap_{left,right,up,down,next,prev}`, `layout.promote`, `layout.cycle_column_width`, `layout.center_column`, `layout.dispatch`) for `ura cmd`, bars, and other plugins. `dispatch(action, args?)` invokes a named action on the active layout's strategy; `register(strategy, config?)` adds or replaces a strategy at runtime.
 
 Declarative keybinds: the global `options.keybinds` maps a `LayoutAction` (`next`, `prev`, `expand`, `shrink`, `promote`, `focus_left`, ..., `swap_*`, `cycle_column_width`, `center_column`) to one chord or an array of chords. Each layout's own config block may also carry `keybinds` mapping action names (a strategy action such as scrolling's `cycle_column_width`, or a global action such as `promote`) to chords; those fire only while that layout is active on the focused output, so different layouts can reuse the same chord. One registration per unique chord covers every layout binding it, with all mappings listed in its `ura.keybinds()` description. All keybinds register with descriptions, appear in `ura.keybinds()`, and unregister with the plugin scope.
 

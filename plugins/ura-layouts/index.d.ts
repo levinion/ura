@@ -193,11 +193,12 @@ export interface LayoutStrategy<Opts = Record<string, unknown>> {
  * mirroring the `layout.*` commands for use from `init.js`.
  */
 export interface LayoutsController {
-  set(name: string): void;
-  next(): void;
-  prev(): void;
-  toggle(name: string): void;
-  current(): { layout: string; scope: string };
+  setLayout(name: string): void;
+  shiftLayout(delta: number): void;
+  nextLayout(): void;
+  prevLayout(): void;
+  toggleLayout(name: string): void;
+  currentLayout(): { layout: string; scope: string };
   expand(step?: number): void;
   shrink(step?: number): void;
   focus(direction: FocusDirection): void;

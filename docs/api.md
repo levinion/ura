@@ -30,8 +30,10 @@ The `"ura"` module exposes a `UraApi`. The default export of `init.js`, and of e
 
 | Interface | Provides |
 | --- | --- |
-| `UraApi` | `window`, `output`, `tag`, `input`, `cursor`, `env`, `idle`, `spawn`, `notify`, `emit`, `quit`, `reload`, `runCommand`, `log`, `use` |
+| `UraApi` | `window`, `output`, `tag`, `layer`, `input`, `cursor`, `env`, `idle`, `spawn`, `shell`, `notify`, `emit`, `quit`, `reload`, `runCommand`, `log`, `use`, `keybinds`, `registerKeybinds` |
 | `ExtensionAPI` | Everything in `UraApi`, plus `on`, `registerCommand`, `registerKeybind`, `registerRule`, `registerTransition`, `timer`, and `dispose` |
+
+`ura.layer` is a frozen constants object mirroring the compositor's scene layers (`background`, `bottom`, `normal`, `top`, `floating`, `fullscreen`, `popup`, `overlay`, `lock_screen`), for use anywhere a layer/z-index value is needed — for example `ura.registerRule({ app_id: "menu", z_index: ura.layer.overlay })` or `window.setZIndex(ura.layer.top)`. `ura.shell(command)` spawns `sh -c` with the given command string.
 
 Subscriptions, commands, keybindings, rules, and timers registered through an `ExtensionAPI` belong to that scope. The root `UraApi` has no scope of its own, so `ura.use()` is the way to create one.
 
@@ -57,7 +59,7 @@ export default function (ura) {
 
 ## Scope lifecycle and Disposable
 
-`ura.use(plugin, options)` creates a child scope, calls `plugin(childApi, options)`, and returns the plugin's return value merged with `Disposable` when the plugin returns an object, otherwise a plain `Disposable`. A plugin that returns a controller object (typed methods such as `layout.next()`) makes those methods directly available to the caller; a plugin-supplied `dispose()` method, if present, is invoked when the scope is disposed.
+`ura.use(plugin, options)` creates a child scope, calls `plugin(childApi, options)`, and returns the plugin's return value merged with `Disposable` when the plugin returns an object, otherwise a plain `Disposable`. A plugin that returns a controller object (typed methods such as `layout.nextLayout()`) makes those methods directly available to the caller; a plugin-supplied `dispose()` method, if present, is invoked when the scope is disposed.
 
 Disposing a scope performs these steps in order:
 
@@ -116,22 +118,25 @@ window?.setTags(["1"]);
 
 | Method | Effect |
 | --- | --- |
-| `select(tags)` | Replace the selected tag set |
+| `setTags(tags)` | Replace the selected tag set |
 | `toggleTag(tag)` | Add or remove one tag from the selected set |
-| `selectPrevious()` | Restore the tag set selected before the last change |
-| `selectNamespace(namespace, index?)` | Select a namespace at `index`, the last index seen, or the lowest active index |
-| `nextIndex(step?)` | Step the primary tag index forward (default `1`) |
-| `prevIndex(step?)` | Step the primary tag index backward, clamped at `1` |
+| `restoreTags()` | Restore the tag set selected before the last change |
+| `setNamespace(namespace, index?)` | Select a namespace at `index`, the last index seen, or the lowest active index |
+| `setIndex(index)` | Select `index` in the current primary namespace |
+| `shiftIndex(delta, options?)` | Shift the primary tag index by `delta`; `options.wrap` wraps into `1..wrap` |
+| `nextIndex(options?)` | Step the primary tag index forward by one (sugar over `shiftIndex(1, ...)`) |
+| `prevIndex(options?)` | Step the primary tag index backward by one (sugar over `shiftIndex(-1, ...)`) |
+| `shiftNamespace(delta)` | Cycle namespaces by `delta` |
 | `nextNamespace()` / `prevNamespace()` | Cycle through the namespaces in use |
 | `windows()` | Mapped windows visible on the selected tags |
 
 ```js
 const output = ura.output.focused();
-output?.select(["1"]);
+output?.setTags(["1"]);
 output?.toggleTag("scratch");
 output?.nextIndex();
 output?.prevIndex();
-output?.selectPrevious();
+output?.restoreTags();
 output?.nextNamespace();
 ```
 
@@ -187,6 +192,9 @@ output?.nextNamespace();
 | `addTag(tag)` | Add a tag mark |
 | `removeTag(tag)` | Remove a tag mark, never leaving the window untagged |
 | `toggleTag(tag)` | Add or remove a tag mark |
+| `setIndex(index, options?)` | Move the window to `index` in its primary tag's namespace; `options.follow` also selects it on the window's output |
+| `shiftIndex(delta, options?)` | Shift the window's primary tag index by `delta` (`options.wrap`, `options.follow` as above) |
+| `nextIndex(options?)` / `prevIndex(options?)` | Step the window's tag index by one (sugar over `shiftIndex`) |
 | `setFloating(flag)` / `toggleFloating()` | Set floating state / toggle floating |
 | `setFullscreen(flag)` / `toggleFullscreen()` | Set fullscreen state / toggle fullscreen |
 | `setBorderColor(color)` | Set the border color |
@@ -203,7 +211,7 @@ for (const win of ura.window.all()) {
 }
 ```
 
-Window rules (`ura.registerRule(rule)`) apply at `window.pre_map` when `app_id`/`title`/`output` patterns match (strings or RegExps). Rules may set `tags`, `floating`, `fullscreen`, `opacity`, and `border_color`. Rules using `width`, `height`, `center`, `z_index`, or `focus` are applied by the JS runtime on `window.pre_map`: `width`/`height` are pixels when greater than 1, or fractions in `(0, 1]` of the output's usable dimension; `center` centers the result in the usable area (clamped inside it), `z_index` sets the stacking layer, and `focus: true` focuses the window. Rule geometry is re-asserted on `window.map` because clients can override it with their initial commit size.
+Window rules (`ura.registerRule(rule)`, or an array of rules removed by one `Disposable`) apply at `window.pre_map` when `app_id`/`title`/`output` patterns match (strings or RegExps). Rules may set `tags`, `floating`, `fullscreen`, `opacity`, and `border_color`. Rules using `width`, `height`, `center`, `z_index`, or `focus` are applied by the JS runtime on `window.pre_map`: `width`/`height` are pixels when greater than 1, or fractions in `(0, 1]` of the output's usable dimension; `center` centers the result in the usable area (clamped inside it), `z_index` sets the stacking layer, and `focus: true` focuses the window. Rule geometry is re-asserted on `window.map` because clients can override it with their initial commit size.
 
 ## Outputs
 
@@ -233,13 +241,13 @@ Window rules (`ura.registerRule(rule)`) apply at `window.pre_map` when `app_id`/
 
 `OutputHandle.usable` returns the usable area as a rect (`{ x, y, width, height }`), mirroring the `usable_x`/`usable_y`/`usable_width`/`usable_height` fields.
 
-`OutputHandle.setDpms(enabled)` powers the output on or off. `OutputHandle.select(tags)` replaces the output's selected tags. The handle also exposes `toggleTag`, `selectPrevious`, `selectNamespace`, `nextIndex`, `prevIndex`, `nextNamespace`, `prevNamespace`, and `windows`; see [Tags](#tags).
+`OutputHandle.setDpms(enabled)` powers the output on or off. `OutputHandle.setTags(tags)` replaces the output's selected tags. The handle also exposes `toggleTag`, `restoreTags`, `setNamespace`, `setIndex`, `shiftIndex`, `nextIndex`, `prevIndex`, `shiftNamespace`, `nextNamespace`, `prevNamespace`, and `windows`; see [Tags](#tags).
 
 A practical use of the usable area is centering a floating window without overlapping bars:
 
 ```js
-ura.output.focused()?.select(["1"]);
-ura.output.focused()?.select(["web:2"]);
+ura.output.focused()?.setTags(["1"]);
+ura.output.focused()?.setTags(["web:2"]);
 
 const output = ura.output.focused();
 const win = ura.window.focused();
@@ -386,6 +394,8 @@ Custom events stay inside the JavaScript realm: they are not sent over IPC and d
 ## Keybindings
 
 `ura.registerKeybind(combo, handler, options?)` registers one chord or several. Chords are `modifier+...+key`; modifiers accept `super` / `mod4` / `logo`, `alt` / `mod1`, `ctrl` / `control`, `shift`, `caps`, `mod2`, `mod3`, and `mod5`. Keys are XKB keysym names with the aliases `enter`, `esc`, `bs` / `backspace`, `del`, `pgup` / `pageup`, and `pgdn` / `pagedown`. Pointer and wheel keys are `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_side`, `mouse_extra`, `wheel_up`, `wheel_down`, `wheel_left`, and `wheel_right`.
+
+`ura.registerKeybinds(bindings, options?)` registers a whole map of chords to handlers in one call; keys may list several chords separated by commas (whitespace trimmed, empties skipped). It returns one `Disposable` covering the batch.
 
 Invalid chords throw at registration time with the chord name in the message.
 

@@ -1801,6 +1801,19 @@ globalThis.__ura_eval_result = [
       ))
     return false;
 
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__ura_eval_result = [
+  ura.layer.background, ura.layer.bottom, ura.layer.normal, ura.layer.top,
+  ura.layer.floating, ura.layer.fullscreen, ura.layer.popup,
+  ura.layer.overlay, ura.layer.lock_screen, Object.isFrozen(ura.layer),
+].join('/');
+)JS",
+        "0/50/100/150/200/250/300/350/400/true"
+      ))
+    return false;
+
   // setRotation / setDpms emit typed commands.
   if (!expect(
         engine,
@@ -2182,31 +2195,49 @@ globalThis.__ura_eval_result = 'ok';
   // OutputHandle tag navigation.
   if (last_select_tags(
         "import ura from 'ura';"
-        " ura.output.focused().nextIndex(1, { wrap: 10 });"
+        " ura.output.focused().nextIndex({ wrap: 10 });"
         " globalThis.__ura_eval_result = 'ok';"
       ) != "web:2")
     return false;
   if (last_select_tags(
         "import ura from 'ura';"
-        " ura.output.focused().selectIndex(5);"
+        " ura.output.focused().setIndex(5);"
         " globalThis.__ura_eval_result = 'ok';"
       ) != "web:5")
     return false;
-  engine.update_snapshot(make_snapshot("web:10", "web:2"));
   if (last_select_tags(
         "import ura from 'ura';"
-        " ura.output.focused().nextIndex(1, { wrap: 10 });"
+        " ura.output.focused().setTags(['web:4']);"
+        " globalThis.__ura_eval_result = 'ok';"
+      ) != "web:4")
+    return false;
+  if (last_select_tags(
+        "import ura from 'ura';"
+        " ura.output.focused().restoreTags();"
         " globalThis.__ura_eval_result = 'ok';"
       ) != "web:1")
     return false;
   if (last_select_tags(
         "import ura from 'ura';"
-        " ura.output.focused().prevIndex(1);"
+        " ura.output.focused().shiftIndex(2, { wrap: 10 });"
+        " globalThis.__ura_eval_result = 'ok';"
+      ) != "web:3")
+    return false;
+  engine.update_snapshot(make_snapshot("web:10", "web:2"));
+  if (last_select_tags(
+        "import ura from 'ura';"
+        " ura.output.focused().nextIndex({ wrap: 10 });"
+        " globalThis.__ura_eval_result = 'ok';"
+      ) != "web:1")
+    return false;
+  if (last_select_tags(
+        "import ura from 'ura';"
+        " ura.output.focused().prevIndex();"
         " globalThis.__ura_eval_result = 'ok';"
       ) != "web:9"
       && last_select_tags(
            "import ura from 'ura';"
-           " ura.output.focused().prevIndex(1, { wrap: 10 });"
+           " ura.output.focused().prevIndex({ wrap: 10 });"
            " globalThis.__ura_eval_result = 'ok';"
          ) != "web:9")
     return false;
@@ -2239,7 +2270,7 @@ globalThis.__ura_eval_result = 'ok';
   if (!expect(
         engine,
         "import ura from 'ura';"
-        " ura.window.get(7).selectIndex(7, { follow: true });"
+        " ura.window.get(7).setIndex(7, { follow: true });"
         " globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
@@ -2257,6 +2288,47 @@ globalThis.__ura_eval_result = 'ok';
       saw_follow_select = tags->tags.size() == 1 && tags->tags[0] == "web:7";
   }
   if (!saw_window_tag || !saw_follow_select)
+    return false;
+
+  // nextIndex/prevIndex sugars on WindowHandle (snapshot still web:2).
+  engine.update_snapshot(make_snapshot("web:2", "web:2"));
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.window.get(7).nextIndex({ wrap: 10 });"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto nexted = drain_commands(engine, 500);
+  if (!nexted)
+    return false;
+  bool saw_next = false;
+  for (auto& command : *nexted) {
+    if (auto* tags = std::get_if<WindowSetTags>(&command))
+      saw_next = tags->id == 7 && tags->tags.size() == 1
+        && tags->tags[0] == "web:3";
+  }
+  if (!saw_next)
+    return false;
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.window.get(7).prevIndex();"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto preved = drain_commands(engine, 500);
+  if (!preved)
+    return false;
+  bool saw_prev = false;
+  for (auto& command : *preved) {
+    if (auto* tags = std::get_if<WindowSetTags>(&command))
+      saw_prev = tags->id == 7 && tags->tags.size() == 1
+        && tags->tags[0] == "web:1";
+  }
+  if (!saw_prev)
     return false;
 
   // Wrap on shiftIndex: web:1 - 1 wraps to web:10.
@@ -2318,11 +2390,11 @@ bool test_window_rule_geometry() {
   ));
   if (!expect(
         engine,
-        R"JS(import { createExtensionApi } from 'ura';
+        R"JS(import ura, { createExtensionApi } from 'ura';
 const api = createExtensionApi('rule-geo');
 api.registerRule({
   app_id: 'app', floating: true, width: 0.5, height: 120,
-  center: true, z_index: 42, focus: true,
+  center: true, z_index: ura.layer.overlay, focus: true,
 });
 globalThis.__ura_eval_result = "ok";
 )JS",
@@ -2361,7 +2433,7 @@ globalThis.__ura_eval_result = "ok";
       saw_geometry = g->id == 5 && g->x == 250 && g->y == 240
         && g->width == 500 && g->height == 120;
     else if (auto* z = std::get_if<WindowSetZIndex>(&command))
-      saw_zindex = z->id == 5 && z->z_index == 42;
+      saw_zindex = z->id == 5 && z->z_index == 350;
     else if (auto* f = std::get_if<WindowFocus>(&command))
       saw_focus = f->id == 5;
   }
