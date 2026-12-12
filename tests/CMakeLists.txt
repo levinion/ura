@@ -76,6 +76,7 @@ add_test(NAME ura-script-toggle-helpers COMMAND ura-script-engine-tests toggle-h
 add_test(NAME ura-script-use-passthrough COMMAND ura-script-engine-tests use-passthrough)
 add_test(NAME ura-script-keybinds-introspection COMMAND ura-script-engine-tests keybinds-introspection)
 add_test(NAME ura-script-state-events COMMAND ura-script-engine-tests state-events)
+add_test(NAME ura-script-api-parity COMMAND ura-script-engine-tests api-parity)
 set_tests_properties(ura-script-interrupt PROPERTIES TIMEOUT 10)
 
 ura_add_test_executable(ura-script-plugins-tests

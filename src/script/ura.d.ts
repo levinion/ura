@@ -55,6 +55,9 @@ declare module "ura" {
     floating: boolean;
     mapped: boolean;
     opacity: number;
+    pid: number;
+    lru: number;
+    rotation: number;
     border_color: string;
     z_index: number;
     tags: string[];
@@ -75,6 +78,7 @@ declare module "ura" {
     ): void;
     setGeometry(rect: Rect, options?: AnimationOptions): void;
     setOpacity(value: number, options?: AnimationOptions): void;
+    setRotation(degrees: number, options?: AnimationOptions): void;
     setZIndex(z: number): void;
     setTags(tags: string[]): void;
     addTag(tag: string): void;
@@ -103,11 +107,13 @@ declare module "ura" {
     usable_height: number;
     scale: number;
     focused: boolean;
+    dpms: boolean;
     tags: string[];
   }
 
   export interface OutputHandle extends Readonly<OutputData> {
     readonly usable: Rect;
+    setDpms(enabled: boolean): void;
     select(tags: string[]): void;
     toggleTag(tag: string): void;
     selectPrevious(): void;
@@ -168,6 +174,7 @@ declare module "ura" {
 
   export interface CursorApi {
     pos(): { x: number; y: number };
+    isVisible(): boolean;
     setTheme(name: string, size: number): void;
     setVisible(visible: boolean): void;
     setShape(name: string): void;
@@ -189,6 +196,15 @@ declare module "ura" {
   export interface IdleApi {
     setInhibitor(enabled: boolean): void;
     notifyActivity(): void;
+    isIdle(): boolean;
+    addTimeout(
+      name: string,
+      seconds: number,
+      onIdle?: (event: { name: string; timeout: number }) => void,
+      onResume?: (event: { idle: number }) => void
+    ): Disposable;
+    removeTimeout(name: string): void;
+    clearTimeouts(): void;
   }
 
   export interface CommandSpec {
@@ -203,48 +219,51 @@ declare module "ura" {
   }
 
   export interface UraEventMap {
-    "window.open": { id: number; pid?: number };
-    "window.close": { id: number };
-    "window.focus": { id: number };
-    "window.unfocus": { id: number };
-    "window.pre_activate": { id: number };
-    "window.activate": { id: number };
-    "window.pre_map": { id: number; initial?: boolean; pid?: number };
-    "window.map": { id: number; initial?: boolean; pid?: number };
-    "window.pre_unmap": { id: number };
-    "window.unmap": { id: number };
-    "window.move": { id: number };
-    "window.resize": { id: number };
-    "window.title": { id: number };
-    "window.app_id": { id: number };
-    "window.icon": { id: number };
-    "window.tags": { id: number; from: string[]; to: string[] };
-    "window.floating": { id: number; floating: boolean };
-    "window.fullscreen": { id: number; fullscreen: boolean };
+    "window.open": { id: number; pid?: number; window: WindowHandle | null };
+    "window.close": { id: number; window: WindowHandle | null };
+    "window.focus": { id: number; window: WindowHandle | null };
+    "window.unfocus": { id: number; window: WindowHandle | null };
+    "window.pre_activate": { id: number; window: WindowHandle | null };
+    "window.activate": { id: number; window: WindowHandle | null };
+    "window.pre_map": { id: number; initial?: boolean; pid?: number; window: WindowHandle | null };
+    "window.map": { id: number; initial?: boolean; pid?: number; window: WindowHandle | null };
+    "window.pre_unmap": { id: number; window: WindowHandle | null };
+    "window.unmap": { id: number; window: WindowHandle | null };
+    "window.move": { id: number; window: WindowHandle | null };
+    "window.resize": { id: number; window: WindowHandle | null };
+    "window.title": { id: number; window: WindowHandle | null };
+    "window.app_id": { id: number; window: WindowHandle | null };
+    "window.icon": { id: number; window: WindowHandle | null };
+    "window.tags": { id: number; from: string[]; to: string[]; window: WindowHandle | null };
+    "window.floating": { id: number; floating: boolean; window: WindowHandle | null };
+    "window.fullscreen": { id: number; fullscreen: boolean; window: WindowHandle | null };
     "window.request_fullscreen": {
       id: number;
       requested_fullscreen?: boolean;
       fullscreen?: boolean;
       output_id?: number;
+      window: WindowHandle | null;
     };
-    "window.request_maximize": { id: number; maximized?: boolean };
-    "window.request_minimize": { id: number; minimized: boolean };
+    "window.request_maximize": { id: number; maximized?: boolean; window: WindowHandle | null };
+    "window.request_minimize": { id: number; minimized: boolean; window: WindowHandle | null };
     "window.drag_start": {
       id: number;
       kind: "move" | "resize";
       x: number;
       y: number;
+      window: WindowHandle | null;
     };
     "window.drag_end": {
       id: number;
       kind: "move" | "resize";
       x: number;
       y: number;
+      window: WindowHandle | null;
     };
-    "output.add": { id: number };
-    "output.resume": { id: number };
-    "output.tags": { id: number; from: string[]; to: string[] };
-    "output.usable_geometry": { id: number };
+    "output.add": { id: number; output: OutputHandle | null };
+    "output.resume": { id: number; output: OutputHandle | null };
+    "output.tags": { id: number; from: string[]; to: string[]; output: OutputHandle | null };
+    "output.usable_geometry": { id: number; output: OutputHandle | null };
     "seat.input_add": { name: string };
     "seat.key": { id: number; state: "pressed" | "released" };
     "seat.mouse_button": { id: number; state: "pressed" | "released" };
@@ -277,6 +296,7 @@ declare module "ura" {
       all(): OutputHandle[];
       focused(): OutputHandle | null;
       get(id: number): OutputHandle | null;
+      byName(name: string): OutputHandle | null;
     };
     tag: TagApi;
     input: InputApi;
@@ -294,6 +314,7 @@ declare module "ura" {
       plugin: (ura: ExtensionAPI, options: Options) => Result,
       options?: Options,
     ): Result extends object ? Omit<Result, "dispose"> & Disposable : Disposable;
+    keybinds(): KeybindInfo[];
   }
 
   export interface ExtensionAPI extends UraApi {
@@ -324,7 +345,6 @@ declare module "ura" {
       handler: (args: unknown) => unknown,
       options?: KeybindOptions
     ): Disposable;
-    keybinds(): KeybindInfo[];
     registerRule(rule: WindowRule): Disposable;
     registerTransition(
       resolver: (ctx: TransitionContext) => AnimationOptions | null | undefined

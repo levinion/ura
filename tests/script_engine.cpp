@@ -41,7 +41,10 @@ using ura::CursorSetTheme;
 using ura::CursorSetVisible;
 using ura::EnvSet;
 using ura::EnvUnset;
+using ura::IdleAddTimeout;
+using ura::IdleClearTimeouts;
 using ura::IdleNotifyActivity;
+using ura::IdleRemoveTimeout;
 using ura::IdleSetInhibitor;
 using ura::InputSetKeyboard;
 using ura::InputSetPointer;
@@ -54,9 +57,11 @@ using ura::WindowSetFloating;
 using ura::WindowSetFullscreen;
 using ura::WindowSetGeometry;
 using ura::WindowSetOpacity;
+using ura::WindowSetRotation;
 using ura::WindowSetTags;
 using ura::WindowSetZIndex;
 using ura::OutputSelectTags;
+using ura::OutputSetDpms;
 using ura::WindowSnapshot;
 using ura::WorldSnapshot;
 
@@ -1741,6 +1746,254 @@ globalThis.__ura_eval_result = "ok";
   return fullscreen_off && floating_off;
 }
 
+bool test_script_api_parity() {
+  ScriptEngine engine;
+  auto make_snapshot = [](bool idle, bool cursor_visible) {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->windows = { WindowSnapshot {
+      .id = 7,
+      .app_id = "app",
+      .title = "t",
+      .output = 1,
+      .x = 10,
+      .y = 20,
+      .width = 300,
+      .height = 200,
+      .focused = true,
+      .mapped = true,
+      .opacity = 1.0,
+      .pid = 4242,
+      .lru = 99,
+      .rotation = 30.0,
+      .tags = { ":1" },
+    } };
+    snapshot->outputs = { OutputSnapshot {
+      .id = 1,
+      .name = "OUT-1",
+      .width = 1280,
+      .height = 800,
+      .usable_width = 1280,
+      .usable_height = 762,
+      .focused = true,
+      .dpms = false,
+      .tags = { ":1" },
+    } };
+    snapshot->focused_window_id = 7;
+    snapshot->focused_output_id = 1;
+    snapshot->idle = idle;
+    snapshot->cursor_visible = cursor_visible;
+    return snapshot;
+  };
+  engine.update_snapshot(make_snapshot(true, false));
+
+  // Field reads: pid/lru/rotation, dpms/byName, cursor visibility, idle.
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const w = ura.window.get(7);
+const o = ura.output.focused();
+globalThis.__ura_eval_result = [
+  w.pid, w.lru, w.rotation, o.dpms, ura.output.byName('OUT-1')?.id,
+  ura.output.byName('NOPE') === null, ura.cursor.isVisible(), ura.idle.isIdle(),
+].join('/');
+)JS",
+        "4242/99/30/false/1/true/false/true"
+      ))
+    return false;
+
+  // setRotation / setDpms emit typed commands.
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.window.get(7).setRotation(45, { duration: 120 });
+ura.output.focused().setDpms(true);
+globalThis.__ura_eval_result = "ok";
+)JS",
+        "ok"
+      ))
+    return false;
+  auto acted = drain_commands(engine, 500);
+  if (!acted)
+    return false;
+  bool saw_rotation = false;
+  bool saw_dpms = false;
+  for (auto& command : *acted) {
+    if (auto* c = std::get_if<WindowSetRotation>(&command))
+      saw_rotation = c->id == 7 && c->rotation == 45.0 && c->duration == 120.0;
+    if (auto* c = std::get_if<OutputSetDpms>(&command))
+      saw_dpms = c->id == 1 && c->enabled;
+  }
+  if (!saw_rotation || !saw_dpms)
+    return false;
+
+  // Idle stages: validation, add/remove/clear commands, scoped cleanup.
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('idle-parity');
+globalThis.__idle_hits = [];
+globalThis.__idle_api = api;
+api.idle.addTimeout('alpha', 5,
+  () => globalThis.__idle_hits.push('alpha-idle'),
+  () => globalThis.__idle_hits.push('alpha-resume'));
+api.idle.addTimeout('beta', 5,
+  () => globalThis.__idle_hits.push('beta-idle'),
+  () => globalThis.__idle_hits.push('beta-resume'));
+globalThis.__ura_eval_result = 'ok';
+)JS",
+        "ok"
+      ))
+    return false;
+  auto added = drain_commands(engine, 500);
+  if (!added)
+    return false;
+  int add_count = 0;
+  for (auto& command : *added)
+    if (std::get_if<IdleAddTimeout>(&command))
+      add_count++;
+  if (add_count != 2)
+    return false;
+
+  auto hits = [&]() {
+    return evaluate(
+      engine,
+      "globalThis.__ura_eval_result = globalThis.__idle_hits.join(',');"
+    );
+  };
+  engine.emit_event("idle.timeout",
+    glz::generic { { "name", "alpha" }, { "timeout", 5.0 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  if (hits() != "alpha-idle")
+    return false;
+  engine.emit_event("idle.resume", glz::generic { { "idle", 5.0 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  // beta never fired, so its onResume must not run.
+  if (hits() != "alpha-idle,alpha-resume")
+    return false;
+
+  if (!expect(
+        engine,
+        "globalThis.__idle_api.idle.removeTimeout('beta');"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  engine.emit_event("idle.timeout",
+    glz::generic { { "name", "beta" }, { "timeout", 5.0 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  if (hits() != "alpha-idle,alpha-resume")
+    return false;
+
+  // Scope disposal removes that scope's stages.
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api2 = createExtensionApi('idle-scope');
+globalThis.__idle_scope_handle = api2.use((ura) => {
+  ura.idle.addTimeout('scoped', 5,
+    () => globalThis.__idle_hits.push('scoped-idle'));
+});
+globalThis.__ura_eval_result = 'ok';
+)JS",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  if (!expect(
+        engine,
+        "globalThis.__idle_scope_handle.dispose();"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  engine.emit_event("idle.timeout",
+    glz::generic { { "name", "scoped" }, { "timeout", 5.0 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  if (hits() != "alpha-idle,alpha-resume")
+    return false;
+
+  // Validation errors name the problem.
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " try { ura.idle.addTimeout('', 5);"
+        " globalThis.__ura_eval_result = 'no-throw'; }"
+        " catch (e) { globalThis.__ura_eval_result = String(e); }",
+        "TypeError: idle timeout name must be a non-empty string"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " try { ura.idle.addTimeout('x', 0);"
+        " globalThis.__ura_eval_result = 'no-throw'; }"
+        " catch (e) { globalThis.__ura_eval_result = String(e); }",
+        "RangeError: idle timeout seconds must be a finite number > 0"
+      ))
+    return false;
+
+  // clearTimeouts emits the clear command and drops tracked stages.
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.idle.clearTimeouts();"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto cleared = drain_commands(engine, 500);
+  if (!cleared)
+    return false;
+  bool saw_clear = false;
+  for (auto& command : *cleared)
+    if (std::get_if<IdleClearTimeouts>(&command))
+      saw_clear = true;
+  if (!saw_clear)
+    return false;
+  engine.emit_event("idle.timeout",
+    glz::generic { { "name", "alpha" }, { "timeout", 5.0 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  if (hits() != "alpha-idle,alpha-resume")
+    return false;
+
+  // Event enrichment: window.*/output.* payloads gain typed handles
+  // while keeping their original fields.
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('enrich');
+globalThis.__enriched = [];
+api.on('window.focus', (data) => {
+  globalThis.__enriched.push(
+    ['w', data.id, data.window?.id, data.window?.title].join(':'));
+});
+api.on('output.tags', (data) => {
+  globalThis.__enriched.push(
+    ['o', data.id, data.output?.name].join(':'));
+});
+globalThis.__ura_eval_result = 'ok';
+)JS",
+        "ok"
+      ))
+    return false;
+  engine.emit_event("window.focus", glz::generic { { "id", 7 } });
+  engine.emit_event("output.tags",
+    glz::generic { { "id", 1 }, { "from", glz::generic::array_t {} },
+                   { "to", glz::generic::array_t {} } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  return evaluate(
+           engine,
+           "globalThis.__ura_eval_result = globalThis.__enriched.join('|');"
+         )
+    == "w:7:7:t|o:1:OUT-1";
+}
+
 bool test_state_events() {
   ScriptEngine engine;
   if (!expect(
@@ -1839,6 +2092,8 @@ int main(int argc, char** argv) {
     passed = test_keybinds_introspection();
   else if (name == "state-events")
     passed = test_state_events();
+  else if (name == "api-parity")
+    passed = test_script_api_parity();
   else if (name == "command-dispose")
     passed = test_command_dispose();
   else if (name == "use-scope")

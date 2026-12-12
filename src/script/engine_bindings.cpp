@@ -112,6 +112,9 @@ namespace {
       item["floating"] = window.floating;
       item["mapped"] = window.mapped;
       item["opacity"] = window.opacity;
+      item["pid"] = window.pid;
+      item["lru"] = window.lru;
+      item["rotation"] = window.rotation;
       item["border_color"] = window.border_color;
       item["z_index"] = window.z_index;
       Json::array_t tags;
@@ -136,12 +139,15 @@ namespace {
       item["usable_height"] = output.usable_height;
       item["scale"] = output.scale;
       item["focused"] = output.focused;
+      item["dpms"] = output.dpms;
       Json::array_t tags;
       for (const auto& tag : output.tags) tags.emplace_back(tag);
       item["tags"] = Json(std::move(tags));
       outputs.push_back(std::move(item));
     }
     root["outputs"] = Json(std::move(outputs));
+    root["idle"] = snapshot->idle;
+    root["cursor_visible"] = snapshot->cursor_visible;
     root["cursor_x"] = snapshot->cursor_x;
     root["cursor_y"] = snapshot->cursor_y;
 
@@ -1005,6 +1011,77 @@ namespace {
 
 } // namespace
 
+  static JSValue raw_window_set_rotation(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 4)
+      return JS_UNDEFINED;
+    WindowSetRotation command;
+    command.id = arg_u64(ctx, argv[0]);
+    command.rotation = arg_double(ctx, argv[1]);
+    command.duration = arg_double(ctx, argv[2]);
+    command.easing = easing_arg(ctx, argv[3]);
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_idle_add_timeout(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 2)
+      return JS_UNDEFINED;
+    IdleAddTimeout command;
+    command.name = arg_string(ctx, argv[0]);
+    command.timeout_ms = static_cast<int64_t>(arg_double(ctx, argv[1]));
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_idle_remove_timeout(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    IdleRemoveTimeout command;
+    command.name = arg_string(ctx, argv[0]);
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_idle_clear_timeouts(
+    JSContext* ctx,
+    JSValueConst,
+    int,
+    JSValueConst*
+  ) {
+    push_command(self(ctx), IdleClearTimeouts {});
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_output_set_dpms(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 2)
+      return JS_UNDEFINED;
+    OutputSetDpms command;
+    command.id = arg_u64(ctx, argv[0]);
+    command.enabled = JS_ToBool(ctx, argv[1]) > 0;
+    push_command(self(ctx), std::move(command));
+    return JS_UNDEFINED;
+  }
+
 void install_raw_api(JSContext* ctx) {
   auto global_object = JsValue(ctx, JS_GetGlobalObject(ctx));
   auto raw = JsValue(ctx, JS_NewObject(ctx));
@@ -1022,6 +1099,7 @@ void install_raw_api(JSContext* ctx) {
   add("windowMove", &raw_window_move, 5);
   add("windowResize", &raw_window_resize, 5);
   add("windowSetOpacity", &raw_window_opacity, 4);
+  add("windowSetRotation", &raw_window_set_rotation, 4);
   add("windowSetGeometry", &raw_window_geometry, 7);
   add("windowSetZIndex", &raw_window_zindex, 2);
   add("windowSetTags", &raw_window_tags, 2);
@@ -1042,7 +1120,11 @@ void install_raw_api(JSContext* ctx) {
   add("envUnset", &raw_env_unset, 1);
   add("idleSetInhibitor", &raw_idle_set_inhibitor, 1);
   add("idleNotifyActivity", &raw_idle_notify_activity, 0);
+  add("idleAddTimeout", &raw_idle_add_timeout, 2);
+  add("idleRemoveTimeout", &raw_idle_remove_timeout, 1);
+  add("idleClearTimeouts", &raw_idle_clear_timeouts, 0);
   add("outputSelectTags", &raw_output_tags, 2);
+  add("outputSetDpms", &raw_output_set_dpms, 2);
   add("spawn", &raw_spawn, 1);
   add("notify", &raw_notify, 2);
   add("quit", &raw_quit, 0);

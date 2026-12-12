@@ -144,6 +144,7 @@ output?.nextNamespace();
 | `all()` | `WindowHandle[]` for every known window |
 | `focused()` | The focused `WindowHandle`, or `null` |
 | `get(id)` | The handle for `id`, or `null` |
+| `byName(name)` | The handle for the connector `name`, or `null` |
 | `atCursor()` | The topmost mapped `WindowHandle` under the cursor, or `null` |
 
 `WindowData` fields:
@@ -162,6 +163,9 @@ output?.nextNamespace();
 | `floating` | `boolean` | Floating state |
 | `mapped` | `boolean` | Whether the window is mapped |
 | `opacity` | `number` | Opacity in `[0, 1]` |
+| `pid` | `number` | Client process id, or `0` when unavailable |
+| `lru` | `number` | Focus-recency stamp (larger means more recently focused) |
+| `rotation` | `number` | Current rotation in degrees |
 | `border_color` | `string` | Border color, such as `#ff0000` |
 | `z_index` | `number` | Stacking layer |
 | `tags` | `string[]` | Selected tags |
@@ -178,6 +182,7 @@ output?.nextNamespace();
 | `setGeometry(rect, options?)` | Move and resize from a `{ x, y, width, height }` rect |
 | `rect` (getter) | Current `{ x, y, width, height }` |
 | `setOpacity(value, options?)` | Set opacity, optionally animated |
+| `setRotation(degrees, options?)` | Set rotation in degrees, optionally animated |
 | `setZIndex(z)` | Set the stacking layer |
 | `setTags(tags)` | Replace the window tags |
 | `addTag(tag)` | Add a tag mark |
@@ -221,11 +226,12 @@ for (const win of ura.window.all()) {
 | `usable_width`, `usable_height` | `number` | Usable area size |
 | `scale` | `number` | Output scale |
 | `focused` | `boolean` | Focus state |
+| `dpms` | `boolean` | Whether the output is powered on |
 | `tags` | `string[]` | Selected tags |
 
 `OutputHandle.usable` returns the usable area as a rect (`{ x, y, width, height }`), mirroring the `usable_x`/`usable_y`/`usable_width`/`usable_height` fields.
 
-`OutputHandle.select(tags)` replaces the output's selected tags. The handle also exposes `toggleTag`, `selectPrevious`, `selectNamespace`, `nextIndex`, `prevIndex`, `nextNamespace`, `prevNamespace`, and `windows`; see [Tags](#tags).
+`OutputHandle.setDpms(enabled)` powers the output on or off. `OutputHandle.select(tags)` replaces the output's selected tags. The handle also exposes `toggleTag`, `selectPrevious`, `selectNamespace`, `nextIndex`, `prevIndex`, `nextNamespace`, `prevNamespace`, and `windows`; see [Tags](#tags).
 
 A practical use of the usable area is centering a floating window without overlapping bars:
 
@@ -293,6 +299,8 @@ Disposing the returned handle, or disposing the scope that registered it, remove
 ## Events
 
 `ura.on(event, handler, options?)` subscribes and returns a `Disposable`. With `{ once: true }` the subscription is removed before the handler runs. Event names accept an exact name or `"*"` to receive every event. Passing an array of event names subscribes to all of them with a single `Disposable`. Handlers are called as `handler(data, eventName)`.
+
+`window.*` event payloads carry the affected handle as `data.window`, and `output.*` payloads as `data.output` (`null` when the window/output is already gone); the original `id` and other fields are unchanged.
 
 `ura.onDispose(fn)` registers a cleanup callback on the current scope. It runs when the scope is disposed (including `ura.reload()`), throwing callbacks are caught and logged like other disposables, and the returned `Disposable` unregisters the callback early. Plugins returned from `ura.use()` may return a controller object, a `Disposable`, or nothing.
 
@@ -398,6 +406,7 @@ Invalid chords throw at registration time with the chord name in the message.
 | `cursor.pos()` | Current cursor position `{ x, y }` |
 | `cursor.setTheme(name, size)` | XCursor theme and size |
 | `cursor.setVisible(visible)` | Show or hide the cursor |
+| `cursor.isVisible()` | Whether the cursor is currently visible |
 | `cursor.setShape(name)` | Cursor shape, such as `pointer` or `crosshair` |
 | `env.get(name)` | Environment value or `null` |
 | `env.set(name, value)` | Set one variable |
@@ -405,6 +414,12 @@ Invalid chords throw at registration time with the chord name in the message.
 | `env.unset(name)` | Remove a variable |
 | `idle.setInhibitor(enabled)` | Inhibit or allow idle timeouts |
 | `idle.notifyActivity()` | Reset the idle clock |
+| `idle.isIdle()` | Whether the idle state is currently active |
+| `idle.addTimeout(name, seconds, onIdle?, onResume?)` | Register a named idle stage; returns a `Disposable` that removes it |
+| `idle.removeTimeout(name)` | Remove a named idle stage registered in this scope |
+| `idle.clearTimeouts()` | Remove idle stages (all stages from the root API, this scope's stages from an `ExtensionAPI`) |
+
+Named idle stages fire the `idle.timeout` event with `{ name, timeout }` after `seconds` of inactivity. The stage's `onIdle({ name, timeout })` runs then; when activity resumes, `onResume({ idle })` runs only for stages that actually fired. Re-adding an existing name replaces its callbacks. Disposing the returned `Disposable` or the owning scope removes the stage, so `ura reload` never leaks idle timeouts.
 
 ## Timers
 

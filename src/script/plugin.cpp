@@ -1,6 +1,7 @@
 #include "script/plugin.hpp"
 
 #include <algorithm>
+#include <numbers>
 #include <cmath>
 #include "script/events.hpp"
 #include "script/init.hpp"
@@ -25,6 +26,7 @@
 #include "scene/animation.hpp"
 #include "util/paths.hpp"
 #include "scene/components.hpp"
+#include "scene/scene.hpp"
 #include "seat/seat.hpp"
 #include "seat/keyboard.hpp"
 #include "seat/pointer.hpp"
@@ -135,6 +137,9 @@ namespace {
       if (auto* script = world.try_resource<ScriptState>())
         item.floating = script->floating_windows.contains(item.id);
       item.opacity = toplevel->opacity().value;
+      item.pid = toplevel->pid();
+      item.lru = toplevel->lru;
+      item.rotation = toplevel->node().rotation * 180.0 / std::numbers::pi;
       item.border_color = toplevel->border_color;
       item.z_index = toplevel->z_order().layer;
       for (const auto& tag : toplevel->tags().values)
@@ -146,7 +151,9 @@ namespace {
       auto [cx, cy] = cursor->position();
       snapshot->cursor_x = cx;
       snapshot->cursor_y = cy;
+      snapshot->cursor_visible = cursor->visible;
     }
+    snapshot->idle = seat::is_idle(world);
 
     auto output_view = world.view<Output, OutputTags>();
     for (auto entity : output_view) {
@@ -166,6 +173,7 @@ namespace {
       item.usable_height = output->usable_area.height;
       item.scale = output::scale(world, entity);
       item.focused = entity == focused_output;
+      item.dpms = !output->dpms_off;
       for (const auto& tag : tags->values) item.tags.push_back(tag.name());
       snapshot->outputs.push_back(std::move(item));
     }
@@ -301,6 +309,34 @@ namespace {
           toplevel->set_opacity(static_cast<float>(opacity->opacity));
         }
       }
+    } else if (auto* rotation = std::get_if<WindowSetRotation>(&command)) {
+      if (
+        auto* toplevel = toplevel::from_id(world, rotation->id);
+        toplevel && std::isfinite(rotation->rotation)
+      ) {
+        const float radians = static_cast<float>(
+          rotation->rotation * std::numbers::pi / 180.0
+        );
+        if (rotation->duration > 0) {
+          auto options =
+            animation_options(rotation->duration, rotation->easing);
+          options.animate_rotation = true;
+          options.rotation = radians;
+          const auto bounds = toplevel->node().bounds;
+          const Rect<int> rect {
+            static_cast<int>(std::lround(bounds.x)),
+            static_cast<int>(std::lround(bounds.y)),
+            static_cast<int>(std::lround(bounds.width)),
+            static_cast<int>(std::lround(bounds.height)),
+          };
+          toplevel->set_geometry_from(rect, rect, options);
+        } else {
+          world.resource<Scene>().set_node_rotation(
+            toplevel->entity,
+            radians
+          );
+        }
+      }
     } else if (auto* geometry = std::get_if<WindowSetGeometry>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, geometry->id)) {
         auto options = visual_options(
@@ -364,6 +400,10 @@ namespace {
           parsed.push_back(std::move(*tag));
       }
       output::set_tags(world, from_id(output_tags->id), std::move(parsed));
+    } else if (auto* dpms = std::get_if<OutputSetDpms>(&command)) {
+      if (auto entity = output::find_by_id(world, dpms->id);
+          entity != entt::null)
+        output::set_dpms_mode(world, entity, dpms->enabled);
     } else if (auto* spawn = std::get_if<SpawnProcess>(&command)) {
       if (!spawn->argv.empty())
         spawn_detached(spawn->argv);
@@ -472,6 +512,15 @@ namespace {
       seat::set_idle_inhibitor(world, idle->enabled);
     } else if (std::get_if<IdleNotifyActivity>(&command)) {
       seat::notify_idle_activity(world);
+    } else if (auto* idle = std::get_if<IdleAddTimeout>(&command)) {
+      world.resource<SeatState>().add_idle_timeout(
+        idle->name,
+        std::chrono::milliseconds(idle->timeout_ms)
+      );
+    } else if (auto* idle = std::get_if<IdleRemoveTimeout>(&command)) {
+      seat::remove_idle_timeout(world, idle->name);
+    } else if (std::get_if<IdleClearTimeouts>(&command)) {
+      seat::clear_idle_timeouts(world);
     }
   }
 
@@ -486,6 +535,7 @@ namespace {
             std::is_same_v<T, WindowMove> || std::is_same_v<T, WindowResize>
             || std::is_same_v<T, WindowSetOpacity>
             || std::is_same_v<T, WindowSetGeometry>
+            || std::is_same_v<T, WindowSetRotation>
           )
             return value.id;
           return {};
@@ -505,6 +555,7 @@ namespace {
                 std::is_same_v<T, WindowMove> || std::is_same_v<T, WindowResize>
                 || std::is_same_v<T, WindowSetOpacity>
                 || std::is_same_v<T, WindowSetGeometry>
+            || std::is_same_v<T, WindowSetRotation>
               )
                 return candidate.index() == command.index() && value.id == *id;
               return false;

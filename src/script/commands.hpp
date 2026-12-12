@@ -192,6 +192,29 @@ struct IdleSetInhibitor {
 
 struct IdleNotifyActivity {};
 
+struct IdleAddTimeout {
+  std::string name;
+  int64_t timeout_ms = 0;
+};
+
+struct IdleRemoveTimeout {
+  std::string name;
+};
+
+struct IdleClearTimeouts {};
+
+struct WindowSetRotation {
+  uint64_t id = 0;
+  double rotation = 0.0;
+  double duration = 0.0;
+  EasingParam easing;
+};
+
+struct OutputSetDpms {
+  uint64_t id = 0;
+  bool enabled = true;
+};
+
 struct RegisterRuleTable {
   std::vector<WindowRuleSpec> rules;
 };
@@ -203,6 +226,8 @@ using CompositorCommand = std::variant<
   WindowResize,
   WindowSetOpacity,
   WindowSetGeometry,
+  WindowSetRotation,
+  OutputSetDpms,
   WindowSetZIndex,
   WindowSetTags,
   WindowSetFloating,
@@ -226,6 +251,9 @@ using CompositorCommand = std::variant<
   EnvSet,
   EnvUnset,
   IdleSetInhibitor,
-  IdleNotifyActivity>;
+  IdleNotifyActivity,
+  IdleAddTimeout,
+  IdleRemoveTimeout,
+  IdleClearTimeouts>;
 
 } // namespace ura

@@ -236,6 +236,15 @@ class WindowHandle {
   get opacity() {
     return this._data.opacity;
   }
+  get pid() {
+    return this._data.pid ?? 0;
+  }
+  get lru() {
+    return this._data.lru ?? 0;
+  }
+  get rotation() {
+    return this._data.rotation ?? 0;
+  }
   get border_color() {
     return this._data.border_color ?? "";
   }
@@ -327,6 +336,14 @@ class WindowHandle {
       Number(value.duration ?? 0),
       easingJson(value.easing),
       animation_extras(value)
+    );
+  }
+  setRotation(degrees, opts = {}) {
+    raw.windowSetRotation(
+      this.id,
+      Number(degrees),
+      Number(opts.duration ?? 0),
+      easingJson(opts.easing)
     );
   }
   setOpacity(value, opts = {}) {
@@ -450,7 +467,13 @@ class OutputHandle {
   get tags() {
     return [...this._data.tags];
   }
+  get dpms() {
+    return this._data.dpms ?? true;
+  }
 
+  setDpms(enabled) {
+    raw.outputSetDpms(this.id, Boolean(enabled));
+  }
   select(tags) {
     const next = canonical_tags(tags);
     save_previous_tags(this, next);
@@ -540,6 +563,53 @@ function resolve_transition(context) {
   return undefined;
 }
 
+// Multi-stage idle timeouts: C++ owns the timers (by name); JS owns the
+// per-stage callbacks and fired state. Stages are scoped: disposing an
+// ExtensionAPI scope removes exactly its stages.
+const idle_stages = new Map();
+
+function add_idle_timeout(scope, name, seconds, onIdle, onResume) {
+  if (typeof name !== "string" || name.length === 0)
+    throw new TypeError("idle timeout name must be a non-empty string");
+  const secs = Number(seconds);
+  if (!Number.isFinite(secs) || secs <= 0)
+    throw new RangeError("idle timeout seconds must be a finite number > 0");
+  idle_stages.set(name, {
+    scope: String(scope),
+    onIdle: typeof onIdle === "function" ? onIdle : null,
+    onResume: typeof onResume === "function" ? onResume : null,
+    fired: false,
+  });
+  raw.idleAddTimeout(name, Math.round(secs * 1000));
+  return {
+    dispose() {
+      remove_idle_timeout(scope, name);
+    },
+  };
+}
+
+function remove_idle_timeout(scope, name) {
+  const stage = idle_stages.get(name);
+  if (!stage || stage.scope !== String(scope))
+    return;
+  idle_stages.delete(name);
+  raw.idleRemoveTimeout(name);
+}
+
+function clear_idle_timeouts(scope) {
+  if (scope === null) {
+    idle_stages.clear();
+    raw.idleClearTimeouts();
+    return;
+  }
+  for (const [name, stage] of [...idle_stages]) {
+    if (stage.scope !== String(scope))
+      continue;
+    idle_stages.delete(name);
+    raw.idleRemoveTimeout(name);
+  }
+}
+
 const ura = {
   window: {
     all() {
@@ -594,6 +664,12 @@ const ura = {
       );
       return found ? outputFrom(found) : null;
     },
+    byName(name) {
+      const found = snapshot().outputs.find(
+        (item) => item.name === String(name)
+      );
+      return found ? outputFrom(found) : null;
+    },
   },
   tag: tag_api,
   input: {
@@ -617,6 +693,9 @@ const ura = {
     },
     setVisible(visible) {
       raw.cursorSetVisible(Boolean(visible));
+    },
+    isVisible() {
+      return snapshot().cursor_visible ?? true;
     },
     setShape(name) {
       raw.cursorSetShape(String(name));
@@ -645,6 +724,18 @@ const ura = {
     },
     notifyActivity() {
       raw.idleNotifyActivity();
+    },
+    isIdle() {
+      return Boolean(snapshot().idle);
+    },
+    addTimeout(name, seconds, onIdle, onResume) {
+      return add_idle_timeout("global", name, seconds, onIdle, onResume);
+    },
+    removeTimeout(name) {
+      remove_idle_timeout("global", name);
+    },
+    clearTimeouts() {
+      clear_idle_timeouts(null);
     },
   },
   spawn(argv) {
@@ -789,12 +880,47 @@ function deliverEvent(name, data) {
 
 function dispatchEvent(event, dataJson) {
   const name = String(event);
-  const data = JSON.parse(dataJson);
+  let data = JSON.parse(dataJson);
   // Rules (including RegExp ones) run before user window.pre_map handlers so
   // handlers observe the final tags, floating, opacity, and border color.
   if (name === "window.pre_map" && data && typeof data === "object") {
     const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
     if (window) apply_rules_for_window(ura, window);
+  }
+  if (name === "idle.timeout" && data && typeof data === "object") {
+    const stage = idle_stages.get(data.name);
+    if (stage) {
+      stage.fired = true;
+      if (stage.onIdle) {
+        try {
+          stage.onIdle({ name: data.name, timeout: data.timeout });
+        } catch (error) {
+          raw.log(
+            `idle onIdle handler failed: ${error && error.stack ? error.stack : error}`
+          );
+        }
+      }
+    }
+  } else if (name === "idle.resume") {
+    for (const stage of idle_stages.values()) {
+      if (!stage.fired) continue;
+      stage.fired = false;
+      if (stage.onResume) {
+        try {
+          stage.onResume({ idle: data && typeof data === "object" ? data.idle : undefined });
+        } catch (error) {
+          raw.log(
+            `idle onResume handler failed: ${error && error.stack ? error.stack : error}`
+          );
+        }
+      }
+    }
+  }
+  if (data && typeof data === "object" && typeof data.id === "number") {
+    if (name.startsWith("window."))
+      data = { ...data, window: ura.window.get(data.id) };
+    else if (name.startsWith("output."))
+      data = { ...data, output: ura.output.get(data.id) };
   }
   deliverEvent(name, data);
 }
@@ -1050,6 +1176,12 @@ function disposeScope(scopeId) {
   for (let i = transitions.length - 1; i >= 0; i--) {
     if (transitions[i].scope === scope) transitions.splice(i, 1);
   }
+  for (const [name, stage] of [...idle_stages]) {
+    if (stage.scope === scope) {
+      idle_stages.delete(name);
+      raw.idleRemoveTimeout(name);
+    }
+  }
 }
 
 function usePlugin(parentScope, plugin, options) {
@@ -1091,7 +1223,20 @@ function createExtensionApi(scopeId) {
     input: ura.input,
     cursor: ura.cursor,
     env: ura.env,
-    idle: ura.idle,
+    idle: {
+      setInhibitor: ura.idle.setInhibitor,
+      notifyActivity: ura.idle.notifyActivity,
+      isIdle: ura.idle.isIdle,
+      addTimeout(name, seconds, onIdle, onResume) {
+        return add_idle_timeout(scope, name, seconds, onIdle, onResume);
+      },
+      removeTimeout(name) {
+        remove_idle_timeout(scope, name);
+      },
+      clearTimeouts() {
+        clear_idle_timeouts(scope);
+      },
+    },
     spawn: ura.spawn,
     notify: ura.notify,
     emit: ura.emit,
