@@ -122,4 +122,6 @@ export default function (ura) {
 
 Typed helpers keep custom strategies and styles boilerplate-free: wrap a layout strategy in `defineLayout` (from `ura/layouts`) to get merged per-layout config typing on `ctx.config`, expose named actions in its `actions` map for `layout.dispatch`, and register strategies at runtime with `controller.register(strategy, config?)`. Transition styles get the same treatment via `defineStyle` (from `ura/animations`) and `controller.registerStyle(name, style)`.
 
+Layout strategies can also return `{ rect, animation }` entries for per-window animation control, receive the active layout name as `ctx.layout`, and intercept retile application through `options.apply(window, rect, ctx, animation)`. Animation categories accept function resolvers (`window_open`/`window_move`/`window_close` receiving typed contexts), style `move(ctx)` hooks via `window_move.style`, and the `window` handle as a fourth argument to style `open`/`close`.
+
 For `close`, the returned options' `from` field carries the destination rect to animate to; `opacity` and `rotation` are animation targets. See [`../plugins/ura-layouts/README.md`](../plugins/ura-layouts/README.md) and [`../plugins/ura-animations/README.md`](../plugins/ura-animations/README.md) for the full strategy contracts.

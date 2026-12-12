@@ -7,6 +7,7 @@ import type {
   EasingSpec,
   ExtensionAPI,
   Rect,
+  WindowHandle,
 } from "ura";
 
 export type { EasingSpec, Rect } from "ura";
@@ -27,11 +28,21 @@ export type TransitionStyleName = "popin" | "slide" | "fade" | "none";
 
 export type SlideDirection = "bottom" | "top" | "left" | "right";
 
+export interface WindowMoveContext {
+  window: WindowHandle;
+  from: Rect;
+  to: Rect;
+  kind: "geometry" | "move" | "resize";
+  settings: WindowMoveConfig;
+  base: BaseTransitionOptions;
+}
+
 export interface TransitionStyleStrategy {
   open(
     to: Rect,
     settings: WindowTransitionConfig,
     base: BaseTransitionOptions,
+    window: WindowHandle,
   ): AnimationOptions | undefined;
   /**
    * Animation for closing. The returned options' `from` field carries the
@@ -41,7 +52,10 @@ export interface TransitionStyleStrategy {
     from: Rect,
     settings: WindowTransitionConfig,
     base: BaseTransitionOptions,
+    window: WindowHandle,
   ): AnimationOptions | undefined;
+  /** Optional move/resize animation hook (window_move styles). */
+  move?(ctx: WindowMoveContext): AnimationOptions | null | undefined;
 }
 
 export interface WindowTransitionConfig {
@@ -58,6 +72,7 @@ export interface WindowTransitionConfig {
 
 export interface WindowMoveConfig {
   enabled?: boolean;
+  style?: TransitionStyleName | TransitionStyleStrategy | string;
   duration?: number;
   easing?: EasingSpec;
 }
@@ -67,9 +82,38 @@ export interface AnimationsOptions {
   slowdown?: number;
   duration?: number;
   easing?: EasingSpec;
-  window_open?: WindowTransitionConfig | false;
-  window_move?: WindowMoveConfig | false;
-  window_close?: WindowTransitionConfig | false;
+  window_open?:
+    | WindowTransitionConfig
+    | ((
+        ctx: {
+          window: WindowHandle;
+          to: Rect;
+          base: BaseTransitionOptions;
+        },
+      ) => AnimationOptions | null | undefined)
+    | false;
+  window_move?:
+    | WindowMoveConfig
+    | ((
+        ctx: {
+          window: WindowHandle;
+          from: Rect;
+          to: Rect;
+          kind: "geometry" | "move" | "resize";
+          base: BaseTransitionOptions;
+        },
+      ) => AnimationOptions | null | undefined)
+    | false;
+  window_close?:
+    | WindowTransitionConfig
+    | ((
+        ctx: {
+          window: WindowHandle;
+          from: Rect;
+          base: BaseTransitionOptions;
+        },
+      ) => AnimationOptions | null | undefined)
+    | false;
   styles?: Record<string, TransitionStyleStrategy>;
   /** Declarative keybinds: `toggle` flips the enabled state. */
   keybinds?: { toggle?: string | string[] };

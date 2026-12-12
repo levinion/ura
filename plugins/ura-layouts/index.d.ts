@@ -3,6 +3,7 @@
 // init.js keeps full editor completion through jsconfig.json.
 
 import type {
+  AnimationOptions,
   Disposable,
   ExtensionAPI,
   OutputHandle,
@@ -115,6 +116,18 @@ export interface LayoutsOptions {
   scrolling?: ScrollingBlock;
   /** Per-layout config blocks for any other (custom) layout by name. */
   layouts?: Record<string, LayoutBlockOptions>;
+  /**
+   * Intercept every retile geometry application. When provided, it is
+   * called instead of `window.setGeometry(...)` for each changed
+   * window; `animation` is the per-entry animation from a
+   * `{ rect, animation }` arrange result, if any.
+   */
+  apply?: (
+    window: WindowHandle,
+    rect: Rect,
+    ctx: LayoutContext,
+    animation?: AnimationOptions,
+  ) => void;
 }
 
 export interface LayoutContext<Opts = Record<string, unknown>> {
@@ -130,6 +143,8 @@ export interface LayoutContext<Opts = Record<string, unknown>> {
   focused: WindowHandle | null;
   /** Scope-tracking key (`tag:<output>:<tag>` or `output:<id>`). */
   key: string;
+  /** Active layout name for this retile. */
+  layout: string;
   /** Merged per-layout config (strategy defaults + user block). */
   config: Opts;
   /**
@@ -153,7 +168,9 @@ export interface LayoutStrategy<Opts = Record<string, unknown>> {
   name: string;
   /** Default per-layout config, merged under the user's config block. */
   defaults?: Opts;
-  arrange(ctx: LayoutContext<Opts>): Map<number, Rect>;
+  arrange(
+    ctx: LayoutContext<Opts>,
+  ): Map<number, Rect | { rect: Rect; animation?: AnimationOptions }>;
   /** Adjust the focused window by `delta` (fraction units). */
   resize?(ctx: LayoutContext<Opts>, delta: number): boolean;
   /** When true, window focus changes also retile (scrolling viewport). */

@@ -80,4 +80,6 @@ export default function (ura) {
 }
 ```
 
+Each of `window_open`, `window_move`, and `window_close` may also be a resolver function receiving a typed context (`{ window, to, base }`, `{ window, from, to, kind, base }`, and `{ window, from, base }` respectively) and returning animation options (or `null`/`undefined` to fall through to the default handling). Style strategies receive the `window` as a fourth argument to `open`/`close`, and may implement `move(ctx)` for move/resize transitions when selected via `window_move.style`.
+
 See `index.d.ts` in this directory for the full contracts (`TransitionStyleStrategy`, `WindowTransitionConfig`, `AnimationsOptions`).

@@ -101,4 +101,14 @@ export default function (ura) {
 }
 ```
 
+Arrange entries may also be `{ rect, animation }` to control that window's transition individually, and the `apply(window, rect, ctx, animation)` option intercepts every geometry application instead of calling `window.setGeometry(...)` directly (`ctx.layout` names the active layout) — for example to route tiles through your own animation system:
+
+```js
+ura.use(layouts, {
+  apply(window, rect, ctx, animation) {
+    window.setGeometry(rect, animation ?? { duration: 120 });
+  },
+});
+```
+
 Strategies receive a `LayoutContext` (`ura`, `output`, `area`, `usable`, `inner`, ordered `windows`, `focused`, `key`, merged per-layout `config`, per-instance `state`, global `options`) and return a `Map<windowId, Rect>`. Optional hooks: `resize(ctx, delta)`, `focus(ctx, direction)`, `focus_tracks_viewport`, and an `actions` map of named handlers invoked through `layout.dispatch` / `controller.dispatch(action, args?)`. Wrap a strategy in the typed `defineLayout` helper for config inference, and register it at runtime with `controller.register(strategy, config?)`. See `index.d.ts` in this directory for the full contract.

@@ -78,8 +78,11 @@ namespace {
       options.opacity = static_cast<float>(std::clamp(*opacity, 0.0, 1.0));
     }
     if (rotation && std::isfinite(*rotation)) {
+      // JS-facing rotation is in degrees (like window.rotation and
+      // setRotation); AnimationOptions carries radians.
       options.animate_rotation = true;
-      options.rotation = static_cast<float>(*rotation);
+      options.rotation =
+        static_cast<float>(*rotation * std::numbers::pi / 180.0);
     }
     return options;
   }

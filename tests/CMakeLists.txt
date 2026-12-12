@@ -109,6 +109,8 @@ add_test(NAME ura-script-layout-keybind-routing COMMAND ura-script-plugins-tests
 add_test(NAME ura-script-layout-dispatch-register COMMAND ura-script-plugins-tests layout-dispatch-register)
 add_test(NAME ura-script-scrolling-width-keys COMMAND ura-script-plugins-tests scrolling-width-keys)
 add_test(NAME ura-script-animation-dynamic-style COMMAND ura-script-plugins-tests animation-dynamic-style)
+add_test(NAME ura-script-layout-animation-hooks COMMAND ura-script-plugins-tests layout-animation-hooks)
+add_test(NAME ura-script-animation-hooks COMMAND ura-script-plugins-tests animation-hooks)
 add_test(NAME ura-script-layout-keybinds COMMAND ura-script-plugins-tests layout-keybinds)
 add_test(NAME ura-script-animation-styles COMMAND ura-script-plugins-tests animation-styles)
 

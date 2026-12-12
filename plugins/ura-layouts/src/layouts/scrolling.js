@@ -6,6 +6,11 @@ import { strategyState } from "./shared.js";
  * a window keeps its chosen width when it moves between tags, and
  * entries are pruned once a window stops being mapped anywhere.
  */
+function presetsFor(ctx) {
+    const widths = (ctx.config.column_widths ?? []).filter((width) => typeof width === "number" && Number.isFinite(width) && width > 0);
+    return widths.length > 0 ? widths : [1 / 3, 0.5, 2 / 3, 1];
+}
+
 function widthsFor(ctx) {
     return strategyState(ctx, "scrolling-widths", () => new Map());
 }
@@ -99,7 +104,7 @@ export const scrolling = {
         cycle_column_width(ctx) {
             if (!ctx.focused)
                 return false;
-            const presets = ctx.config.column_widths;
+            const presets = presetsFor(ctx);
             if (presets.length === 0)
                 return false;
             const widths = widthsFor(ctx);

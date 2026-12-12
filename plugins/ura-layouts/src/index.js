@@ -97,11 +97,6 @@ export default function layouts(ura, options = {}) {
         for (const [key, value] of Object.entries(layoutBlock(name)))
             if (key !== "keybinds")
                 merged[key] = value;
-        if (Array.isArray(merged.column_widths)) {
-            const widths = merged.column_widths.filter((width) => typeof width === "number" && Number.isFinite(width) && width > 0);
-            merged.column_widths =
-                widths.length > 0 ? widths : [1 / 3, 0.5, 2 / 3, 1];
-        }
         layoutConfigs.set(name, merged);
         return merged;
     }
@@ -149,6 +144,7 @@ export default function layouts(ura, options = {}) {
             windows: visibleWindows(output),
             focused: ura.window.focused(),
             key: scopeKey(output),
+            layout: name,
             config: layoutConfigFor(name, strategy),
             state: strategyStateBag,
             options: config,
@@ -159,7 +155,12 @@ export default function layouts(ura, options = {}) {
             return;
         const strategy = resolveLayout(layoutFor(output), registry);
         const ctx = buildCtx(output);
-        for (const [id, rect] of strategy.arrange(ctx)) {
+        for (const [id, entry] of strategy.arrange(ctx)) {
+            // Entries are either a plain Rect or { rect, animation } for
+            // per-window animation control.
+            const wrapped = entry !== null && typeof entry === "object" && "rect" in entry;
+            const rect = wrapped ? entry.rect : entry;
+            const animation = wrapped ? entry.animation : undefined;
             const window = ctx.windows.find((item) => item.id === id);
             if (!window)
                 continue;
@@ -169,7 +170,12 @@ export default function layouts(ura, options = {}) {
                 current.width === rect.width &&
                 current.height === rect.height)
                 continue;
-            window.setGeometry(rect);
+            if (options.apply)
+                options.apply(window, rect, ctx, animation);
+            else if (animation)
+                window.setGeometry(rect, animation);
+            else
+                window.setGeometry(rect);
         }
     }
     function retileAll() {
@@ -389,112 +395,70 @@ export default function layouts(ura, options = {}) {
         }
         retileAll();
     });
-    ura.registerCommand("layout.set", {
-        description: "Switch the active layout",
-        handler: (args) => {
-            const name = nameArg(args);
-            if (name)
-                controller.set(name);
-        },
-    });
-    ura.registerCommand("layout.next", {
-        description: "Cycle to the next layout",
-        handler: () => controller.next(),
-    });
-    ura.registerCommand("layout.prev", {
-        description: "Cycle to the previous layout",
-        handler: () => controller.prev(),
-    });
-    ura.registerCommand("layout.toggle", {
-        description: "Toggle a layout and restore the previous one",
-        handler: (args) => {
-            const name = nameArg(args);
-            if (name)
-                controller.toggle(name);
-        },
-    });
-    ura.registerCommand("layout.current", {
-        description: "Report the active layout for the focused output",
-        handler: () => controller.current(),
-    });
-    ura.registerCommand("layout.expand", {
-        description: "Give the focused window more space",
-        handler: (args) => resizeFocused("expand", args),
-    });
-    ura.registerCommand("layout.shrink", {
-        description: "Give the focused window less space",
-        handler: (args) => resizeFocused("shrink", args),
-    });
-    ura.registerCommand("layout.swap_left", {
-        description: "Swap the focused window with the window to its left",
-        handler: () => controller.swap("left"),
-    });
-    ura.registerCommand("layout.swap_right", {
-        description: "Swap the focused window with the window to its right",
-        handler: () => controller.swap("right"),
-    });
-    ura.registerCommand("layout.swap_up", {
-        description: "Swap the focused window with the window above it",
-        handler: () => controller.swap("up"),
-    });
-    ura.registerCommand("layout.swap_down", {
-        description: "Swap the focused window with the window below it",
-        handler: () => controller.swap("down"),
-    });
-    ura.registerCommand("layout.swap_next", {
-        description: "Swap the focused window with the next window in order",
-        handler: () => controller.swap("next"),
-    });
-    ura.registerCommand("layout.swap_prev", {
-        description: "Swap the focused window with the previous window in order",
-        handler: () => controller.swap("prev"),
-    });
-    ura.registerCommand("layout.promote", {
-        description: "Move the focused window to the master slot",
-        handler: () => controller.promote(),
-    });
-    ura.registerCommand("layout.cycle_column_width", {
-        description: "Cycle the focused column width through the presets",
-        handler: () => controller.dispatch("cycle_column_width"),
-    });
-    ura.registerCommand("layout.center_column", {
-        description: "Center the focused column in the viewport",
-        handler: () => controller.dispatch("center_column"),
-    });
-    ura.registerCommand("layout.dispatch", {
-        description: "Invoke a named action on the active layout strategy",
-        handler: (args) => {
-            const parsed = dispatchArg(args);
-            return parsed ? controller.dispatch(parsed.action, parsed.args) : false;
-        },
-    });
-    if (config.focus_commands) {
-        for (const direction of ["left", "right", "up", "down"]) {
-            ura.registerCommand(`layout.focus_${direction}`, {
-                description: `Focus the nearest window to the ${direction}`,
-                handler: () => controller.focus(direction),
-            });
-        }
-    }
-    const globalActions = [
-        { action: "next", run: () => controller.next(), description: "Cycle to the next layout" },
-        { action: "prev", run: () => controller.prev(), description: "Cycle to the previous layout" },
-        { action: "expand", run: () => controller.expand(), description: "Give the focused window more space" },
-        { action: "shrink", run: () => controller.shrink(), description: "Give the focused window less space" },
-        { action: "promote", run: () => controller.promote(), description: "Move the focused window to the master slot" },
-        { action: "focus_left", run: () => controller.focus("left"), description: "Focus the nearest window to the left" },
-        { action: "focus_right", run: () => controller.focus("right"), description: "Focus the nearest window to the right" },
-        { action: "focus_up", run: () => controller.focus("up"), description: "Focus the nearest window above" },
-        { action: "focus_down", run: () => controller.focus("down"), description: "Focus the nearest window below" },
-        { action: "swap_left", run: () => controller.swap("left"), description: "Swap the focused window with the window to its left" },
-        { action: "swap_right", run: () => controller.swap("right"), description: "Swap the focused window with the window to its right" },
-        { action: "swap_up", run: () => controller.swap("up"), description: "Swap the focused window with the window above it" },
-        { action: "swap_down", run: () => controller.swap("down"), description: "Swap the focused window with the window below it" },
-        { action: "swap_next", run: () => controller.swap("next"), description: "Swap the focused window with the next window in order" },
-        { action: "swap_prev", run: () => controller.swap("prev"), description: "Swap the focused window with the previous window in order" },
-        { action: "cycle_column_width", run: () => controller.dispatch("cycle_column_width"), description: "Cycle the focused column width through the presets" },
-        { action: "center_column", run: () => controller.dispatch("center_column"), description: "Center the focused column in the viewport" },
+    // Single declarative table behind the layout.* commands and the
+    // global-action keybinds: one entry per action with its command
+    // name, description, and controller invocation. Entries without an
+    // `action` are command-only (set/toggle/current/dispatch); entries
+    // with `focusCommand` are only registered when focus_commands is on.
+    const actionTable = [
+        { command: "layout.set", description: "Switch the active layout",
+          run: (ctl, args) => { const name = nameArg(args); if (name) ctl.set(name); } },
+        { action: "next", command: "layout.next", description: "Cycle to the next layout",
+          run: (ctl) => ctl.next() },
+        { action: "prev", command: "layout.prev", description: "Cycle to the previous layout",
+          run: (ctl) => ctl.prev() },
+        { command: "layout.toggle", description: "Toggle a layout and restore the previous one",
+          run: (ctl, args) => { const name = nameArg(args); if (name) ctl.toggle(name); } },
+        { command: "layout.current", description: "Report the active layout for the focused output",
+          run: (ctl) => ctl.current() },
+        { action: "expand", command: "layout.expand", description: "Give the focused window more space",
+          run: (_ctl, args) => resizeFocused("expand", args) },
+        { action: "shrink", command: "layout.shrink", description: "Give the focused window less space",
+          run: (_ctl, args) => resizeFocused("shrink", args) },
+        { action: "promote", command: "layout.promote", description: "Move the focused window to the master slot",
+          run: (ctl) => ctl.promote() },
+        { action: "focus_left", command: "layout.focus_left", description: "Focus the nearest window to the left",
+          run: (ctl) => ctl.focus("left"), focusCommand: true },
+        { action: "focus_right", command: "layout.focus_right", description: "Focus the nearest window to the right",
+          run: (ctl) => ctl.focus("right"), focusCommand: true },
+        { action: "focus_up", command: "layout.focus_up", description: "Focus the nearest window above",
+          run: (ctl) => ctl.focus("up"), focusCommand: true },
+        { action: "focus_down", command: "layout.focus_down", description: "Focus the nearest window below",
+          run: (ctl) => ctl.focus("down"), focusCommand: true },
+        { action: "swap_left", command: "layout.swap_left", description: "Swap the focused window with the window to its left",
+          run: (ctl) => ctl.swap("left") },
+        { action: "swap_right", command: "layout.swap_right", description: "Swap the focused window with the window to its right",
+          run: (ctl) => ctl.swap("right") },
+        { action: "swap_up", command: "layout.swap_up", description: "Swap the focused window with the window above it",
+          run: (ctl) => ctl.swap("up") },
+        { action: "swap_down", command: "layout.swap_down", description: "Swap the focused window with the window below it",
+          run: (ctl) => ctl.swap("down") },
+        { action: "swap_next", command: "layout.swap_next", description: "Swap the focused window with the next window in order",
+          run: (ctl) => ctl.swap("next") },
+        { action: "swap_prev", command: "layout.swap_prev", description: "Swap the focused window with the previous window in order",
+          run: (ctl) => ctl.swap("prev") },
+        { action: "cycle_column_width", command: "layout.cycle_column_width", description: "Cycle the focused column width through the presets",
+          run: (ctl) => ctl.dispatch("cycle_column_width") },
+        { action: "center_column", command: "layout.center_column", description: "Center the focused column in the viewport",
+          run: (ctl) => ctl.dispatch("center_column") },
+        { command: "layout.dispatch", description: "Invoke a named action on the active layout strategy",
+          run: (ctl, args) => { const parsed = dispatchArg(args); return parsed ? ctl.dispatch(parsed.action, parsed.args) : false; } },
     ];
+    for (const entry of actionTable) {
+        if (entry.focusCommand && !config.focus_commands)
+            continue;
+        ura.registerCommand(entry.command, {
+            description: entry.description,
+            handler: (args) => entry.run(controller, args),
+        });
+    }
+    const globalActions = actionTable
+        .filter((entry) => entry.action)
+        .map((entry) => ({
+            action: entry.action,
+            run: () => entry.run(controller),
+            description: entry.description,
+        }));
     if (options.keybinds) {
         for (const { action, run, description } of globalActions) {
             const combos = options.keybinds[action];

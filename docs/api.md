@@ -144,7 +144,6 @@ output?.nextNamespace();
 | `all()` | `WindowHandle[]` for every known window |
 | `focused()` | The focused `WindowHandle`, or `null` |
 | `get(id)` | The handle for `id`, or `null` |
-| `byName(name)` | The handle for the connector `name`, or `null` |
 | `atCursor()` | The topmost mapped `WindowHandle` under the cursor, or `null` |
 
 `WindowData` fields:
@@ -213,6 +212,7 @@ for (const win of ura.window.all()) {
 | `all()` | `OutputHandle[]` |
 | `focused()` | The focused `OutputHandle`, or `null` |
 | `get(id)` | The handle for `id`, or `null` |
+| `byName(name)` | The handle for the connector `name`, or `null` |
 
 `OutputData` fields:
 
@@ -262,7 +262,7 @@ if (output && win) {
 | `from` | `Rect` | none | Start geometry; the transition begins from this rect |
 | `from_opacity` | `number` | none | Snap the starting opacity before the transition |
 | `opacity` | `number` | none | Target opacity |
-| `rotation` | `number` | none | Target rotation in radians around the window center |
+| `rotation` | `number` | none | Target rotation in degrees around the window center |
 
 `Rect` is `{ x, y, width, height }` in logical pixels.
 

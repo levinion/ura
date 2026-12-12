@@ -1012,6 +1012,243 @@ globalThis.__ura_eval_result = "ok";
   );
 }
 
+bool test_layout_animation_hooks() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  const char* strategy_js =
+    "custom: { diagx: {"
+    " name: 'diagx',"
+    " arrange(ctx) {"
+    "  const rects = new Map();"
+    "  ctx.windows.forEach((window, index) => rects.set(window.id, {"
+    "   rect: { x: ctx.area.x + index * 50, y: ctx.area.y,"
+    "           width: 111, height: 222 },"
+    "   animation: { duration: 777 },"
+    "  }));"
+    "  return rects;"
+    " } } }";
+
+  // With options.apply, retile routes through the hook (with ctx.layout
+  // and the per-entry animation) instead of setGeometry.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    if (!expect(
+          engine,
+          "import layouts from \"" + plugin + "\";\n"
+          "import { createExtensionApi } from 'ura';\n"
+          "globalThis.__applied = [];\n"
+          "createExtensionApi('hook').use(layouts, {"
+          " default: 'diagx', " + std::string(strategy_js) + ","
+          " apply(window, rect, ctx, animation) {"
+          "  globalThis.__applied.push([window.id, rect.width, ctx.layout,"
+          "   animation ? animation.duration : null].join(':'));"
+          " } });\n"
+          "globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    if (!expect(
+          engine,
+          "globalThis.__ura_eval_result = globalThis.__applied.join('|');",
+          "7:111:diagx:777|8:111:diagx:777"
+        ))
+      return false;
+    auto intercepted = drain_commands(engine, 400);
+    if (intercepted && !intercepted->empty())
+      return false;
+  }
+
+  // Without apply, { rect, animation } entries reach setGeometry as-is.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    if (!expect(
+          engine,
+          "import layouts from \"" + plugin + "\";\n"
+          "import { createExtensionApi } from 'ura';\n"
+          "createExtensionApi('hook2').use(layouts, {"
+          " default: 'diagx', " + std::string(strategy_js) + " });\n"
+          "globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    auto rects = drain_commands(engine, 500);
+    if (!rects)
+      return false;
+    auto g7 = geometry_for(*rects, 7);
+    if (!g7 || g7->width != 111 || g7->duration != 777.0)
+      return false;
+  }
+  return true;
+}
+
+bool test_animation_hooks() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
+  const char* style_def =
+    "anim.registerStyle('mv', defineStyle({"
+    " open(to, settings, base, window) {"
+    "  globalThis.__hits.push('style-open:' + window.id);"
+    "  return { duration: 111, from: { ...to, width: 33 } }; },"
+    " close(from, settings, base, window) {"
+    "  globalThis.__hits.push('style-close:' + window.id);"
+    "  return { from: { ...from, width: 77 } }; },"
+    " move(ctx) {"
+    "  globalThis.__hits.push('style-move:' + ctx.window.id + ':' + ctx.kind);"
+    "  return { duration: 999, from: { ...ctx.to, width: 61 } }; },"
+    "}));\n";
+
+  // Function resolvers for open/move/close receive typed contexts.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7 }));
+    if (!expect(
+          engine,
+          "import animations from \"" + plugin + "\";\n"
+          "import { createExtensionApi } from 'ura';\n"
+          "globalThis.__hits = [];\n"
+          "createExtensionApi('animfn').use(animations, {"
+          " window_open: (ctx) => {"
+          "  globalThis.__hits.push('open:' + ctx.window.id + ':' + ctx.to.width);"
+          "  return { duration: 321, from: { ...ctx.to, width: 44 } }; },"
+          " window_move: (ctx) => {"
+          "  globalThis.__hits.push(['move', ctx.window.id, ctx.kind,"
+          "   ctx.from.width, ctx.to.width, ctx.base.duration].join(':'));"
+          "  return { duration: 654, from: { ...ctx.to, width: 66 } }; },"
+          " window_close: (ctx) => {"
+          "  globalThis.__hits.push('close:' + ctx.window.id + ':' + ctx.from.width);"
+          "  return { from: { ...ctx.from, width: 55 } }; },"
+          "});\n"
+          "globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    engine.update_snapshot(layout_snapshot({ 7, 11 }));
+    if (!expect(
+          engine,
+          R"JS(import ura from 'ura';
+ura.window.get(11).setGeometry(10, 10, 100, 100);
+globalThis.__ura_eval_result = "ok";
+)JS",
+          "ok"
+        ))
+      return false;
+    auto opened = drain_commands(engine, 500);
+    if (!opened)
+      return false;
+    auto g11 = geometry_for(*opened, 11);
+    if (!g11 || !g11->from || g11->from->width != 44 || g11->duration != 321.0)
+      return false;
+    if (!expect(
+          engine,
+          R"JS(import ura from 'ura';
+ura.window.get(11).move(50, 60);
+globalThis.__ura_eval_result = "ok";
+)JS",
+          "ok"
+        ))
+      return false;
+    auto moved = drain_commands(engine, 500);
+    if (!moved)
+      return false;
+    bool move_ok = false;
+    for (auto& command : *moved) {
+      if (auto* mv = std::get_if<ura::WindowMove>(&command))
+        move_ok = mv->id == 11 && mv->from && mv->from->width == 66
+          && mv->duration == 654.0;
+    }
+    if (!move_ok)
+      return false;
+    engine.emit_event("window.pre_unmap", glz::generic { { "id", 11 } });
+    if (!engine.wait_until_idle(1000ms))
+      return false;
+    auto closed = drain_commands(engine, 500);
+    if (!closed)
+      return false;
+    auto c11 = geometry_for(*closed, 11);
+    if (!c11 || c11->width != 55)
+      return false;
+    if (!expect(
+          engine,
+          "globalThis.__ura_eval_result = globalThis.__hits.join('|');",
+          "open:11:100|move:11:move:100:100:200|close:11:100"
+        ))
+      return false;
+  }
+
+  // Custom strategy: window arg in open/close, move(ctx) via window_move.style.
+  {
+    ScriptEngine engine;
+    engine.update_snapshot(layout_snapshot({ 7 }));
+    if (!expect(
+          engine,
+          "import animations, { defineStyle } from \"" + plugin + "\";\n"
+          "import { createExtensionApi } from 'ura';\n"
+          "globalThis.__hits = [];\n"
+          "const anim = createExtensionApi('animstyle').use(animations, {"
+          " window_open: { style: 'mv' },"
+          " window_move: { style: 'mv' },"
+          " window_close: { style: 'mv' },"
+          "});\n"
+          + std::string(style_def) +
+          "globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    engine.update_snapshot(layout_snapshot({ 7, 11 }));
+    if (!expect(
+          engine,
+          R"JS(import ura from 'ura';
+ura.window.get(11).setGeometry(10, 10, 100, 100);
+globalThis.__ura_eval_result = "ok";
+)JS",
+          "ok"
+        ))
+      return false;
+    auto opened = drain_commands(engine, 500);
+    if (!opened)
+      return false;
+    auto g11 = geometry_for(*opened, 11);
+    if (!g11 || !g11->from || g11->from->width != 33 || g11->duration != 111.0)
+      return false;
+    if (!expect(
+          engine,
+          R"JS(import ura from 'ura';
+ura.window.get(11).move(50, 60);
+globalThis.__ura_eval_result = "ok";
+)JS",
+          "ok"
+        ))
+      return false;
+    auto moved = drain_commands(engine, 500);
+    if (!moved)
+      return false;
+    bool move_ok = false;
+    for (auto& command : *moved) {
+      if (auto* mv = std::get_if<ura::WindowMove>(&command))
+        move_ok = mv->id == 11 && mv->from && mv->from->width == 61
+          && mv->duration == 999.0;
+    }
+    if (!move_ok)
+      return false;
+    engine.emit_event("window.pre_unmap", glz::generic { { "id", 11 } });
+    if (!engine.wait_until_idle(1000ms))
+      return false;
+    auto closed = drain_commands(engine, 500);
+    if (!closed)
+      return false;
+    auto c11 = geometry_for(*closed, 11);
+    if (!c11 || c11->width != 77)
+      return false;
+    return expect(
+      engine,
+      "globalThis.__ura_eval_result = globalThis.__hits.join('|');",
+      "style-open:11|style-move:11:move|style-close:11"
+    );
+  }
+}
+
 bool test_layout_controller() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
@@ -2057,6 +2294,10 @@ int main(int argc, char** argv) {
     passed = test_layout_remount();
   else if (name == "layout-controller")
     passed = test_layout_controller();
+  else if (name == "layout-animation-hooks")
+    passed = test_layout_animation_hooks();
+  else if (name == "animation-hooks")
+    passed = test_animation_hooks();
   else if (name == "layout-pure-tiling")
     passed = test_layout_pure_tiling();
   else if (name == "layout-config-blocks")

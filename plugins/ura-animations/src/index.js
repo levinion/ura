@@ -24,9 +24,14 @@ export default function animations(ura, options = {}) {
         duration: Math.max(0, options.duration ?? 200),
         easing: (options.easing ?? easings.easeOutCubic),
     };
-    const open = resolveCategory({ enabled: true, style: "popin", scale: 0.88, fade: true }, options.window_open, global.enabled);
-    const move = resolveCategory({ enabled: true }, options.window_move, global.enabled);
-    const close = resolveCategory({ enabled: true, style: "fade", fade: true }, options.window_close, global.enabled);
+    // A category may also be a resolver function called with a typed
+    // context on every transition; config resolution then uses defaults.
+    const openResolver = typeof options.window_open === "function" ? options.window_open : null;
+    const moveResolver = typeof options.window_move === "function" ? options.window_move : null;
+    const closeResolver = typeof options.window_close === "function" ? options.window_close : null;
+    const open = resolveCategory({ enabled: true, style: "popin", scale: 0.88, fade: true }, openResolver ? undefined : options.window_open, global.enabled);
+    const move = resolveCategory({ enabled: true }, moveResolver ? undefined : options.window_move, global.enabled);
+    const close = resolveCategory({ enabled: true, style: "fade", fade: true }, closeResolver ? undefined : options.window_close, global.enabled);
     const styles = {
         ...options.styles,
     };
@@ -49,11 +54,26 @@ export default function animations(ura, options = {}) {
         const window = context.window;
         if (!seen.has(window.id)) {
             seen.add(window.id);
-            if (open.enabled) {
-                const opened = resolveStyle(open.style, styles).open(context.to, open, baseFor(open));
+            if (openResolver) {
+                const opened = openResolver({ window, to: context.to, base: baseFor(open) });
                 if (opened)
                     return opened;
             }
+            else if (open.enabled) {
+                const opened = resolveStyle(open.style, styles).open(context.to, open, baseFor(open), window);
+                if (opened)
+                    return opened;
+            }
+        }
+        if (moveResolver) {
+            const moved = moveResolver({ window, from: window.rect, to: context.to, kind: context.kind, base: baseFor(move) });
+            if (moved)
+                return moved;
+        }
+        else if (move.enabled && move.style) {
+            const moved = resolveStyle(move.style, styles).move?.({ window, from: window.rect, to: context.to, kind: context.kind, settings: move, base: baseFor(move) });
+            if (moved)
+                return moved;
         }
         if (!move.enabled)
             return undefined;
@@ -64,27 +84,31 @@ export default function animations(ura, options = {}) {
         if (seen.has(id))
             return;
         seen.add(id);
-        if (!global.enabled || !open.enabled)
+        if (!global.enabled || (!openResolver && !open.enabled))
             return;
         const window = ura.window.get(id);
         if (!window)
             return;
         const to = window.rect;
-        const opened = resolveStyle(open.style, styles).open(to, open, baseFor(open));
+        const opened = openResolver
+            ? openResolver({ window, to, base: baseFor(open) })
+            : resolveStyle(open.style, styles).open(to, open, baseFor(open), window);
         if (opened)
             window.setGeometry(to, opened);
     });
     ura.on("window.pre_unmap", (event) => {
         const id = event.id;
         seen.delete(id);
-        if (!global.enabled || !close.enabled)
+        if (!global.enabled || (!closeResolver && !close.enabled))
             return;
         const window = ura.window.get(id);
         if (!window)
             return;
         const from = window.rect;
         const base = baseFor(close);
-        const closed = resolveStyle(close.style, styles).close(from, close, base);
+        const closed = closeResolver
+            ? closeResolver({ window, from, base })
+            : resolveStyle(close.style, styles).close(from, close, base, window);
         if (!closed?.from)
             return;
         const dest = closed.from;
