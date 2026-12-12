@@ -131,7 +131,7 @@ Actions:
                      source is omitted
   upgrade [name]     git pull --ff-only once per repository
   remove <name>      Remove the declaration and prune the unused repository
-  init [dir]         Scaffold a JavaScript plugin in dir (default: .);
+  init [dir]         Scaffold a plain-JavaScript plugin in dir (default: .);
                      existing files are kept unless --force is given
 
 Sources accept https://github.com/<owner>/<repo>/tree/<ref>[/<subdir>] and

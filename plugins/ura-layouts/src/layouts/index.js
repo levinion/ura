@@ -10,7 +10,6 @@ import { scrolling } from "./scrolling.js";
 import { spiral } from "./spiral.js";
 export const builtinLayouts = {
     columns,
-    tiling: columns,
     rows,
     master_stack: masterStack,
     halves,

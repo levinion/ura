@@ -9,5 +9,3 @@
 /compile_commands.json
 /CMakeUserPresets.json
 /.cache
-.ruff_cache/
-/plugins/*/dist/

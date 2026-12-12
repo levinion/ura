@@ -14,7 +14,6 @@ export type { Rect } from "ura";
 
 export type BuiltinLayoutName =
   | "columns"
-  | "tiling"
   | "rows"
   | "master_stack"
   | "halves"
@@ -116,18 +115,6 @@ export interface LayoutsOptions {
   scrolling?: ScrollingBlock;
   /** Per-layout config blocks for any other (custom) layout by name. */
   layouts?: Record<string, LayoutBlockOptions>;
-  /**
-   * Legacy top-level fallbacks, honored when the per-layout block
-   * omits the setting. Prefer the per-layout blocks above.
-   * @deprecated use `master_stack: { ratio }`
-   */
-  master_ratio?: number;
-  /** @deprecated use `scrolling: { column_width }` */
-  column_width?: number;
-  /** @deprecated use `scrolling: { column_widths }` */
-  column_widths?: number[];
-  /** @deprecated use `scrolling: { center_focused }` */
-  center_focused?: boolean;
 }
 
 export interface LayoutContext<Opts = Record<string, unknown>> {

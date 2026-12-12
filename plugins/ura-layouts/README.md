@@ -17,7 +17,7 @@ import layouts from "ura/layouts";
 
 export default function (ura) {
   const layout = ura.use(layouts, {
-    default: "tiling",
+    default: "columns",
     inner: 10,
     outer: 10,
     keybinds: {
@@ -42,7 +42,7 @@ Declarative keybinds: the global `options.keybinds` maps a `LayoutAction` (`next
 
 | Name | Behavior |
 | --- | --- |
-| `columns` (alias `tiling`) | Weighted vertical columns; expand/shrink transfer width fractions |
+| `columns` | Weighted vertical columns; expand/shrink transfer width fractions |
 | `rows` | Horizontal rows; expand/shrink transfer height fractions |
 | `master_stack` | First window is the left master; the rest stack right. Expand/shrink adjust the master ratio |
 | `halves` | One window full-width; otherwise left half plus a right stack |
@@ -57,8 +57,8 @@ Windows tile in a per-scope order list. `swap` exchanges the focused window with
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `default` | `"tiling"` | Layout used before any explicit switch |
-| `order` | `["tiling", "master_stack", "monocle"]` | Cycle order for next/prev |
+| `default` | `"columns"` | Layout used before any explicit switch |
+| `order` | `["columns", "master_stack", "monocle"]` | Cycle order for next/prev |
 | `scope` | `"tag"` | Track the active layout per output tag (`"tag"`) or per output (`"output"`) |
 | `inner` | `10` | Gap between windows |
 | `outer` | `10` | Gap between the tiling area and the usable area (number or per-edge object) |
@@ -101,4 +101,4 @@ export default function (ura) {
 }
 ```
 
-Strategies receive a `LayoutContext` (`ura`, `output`, `area`, `usable`, `inner`, ordered `windows`, `focused`, `key`, merged per-layout `config`, per-instance `state`, global `options`) and return a `Map<windowId, Rect>`. Optional hooks: `resize(ctx, delta)`, `focus(ctx, direction)`, `focus_tracks_viewport`, and an `actions` map of named handlers invoked through `layout.dispatch` / `controller.dispatch(action, args?)`. Wrap a strategy in the typed `defineLayout` helper for config inference, and register it at runtime with `controller.register(strategy, config?)`. Legacy top-level `master_ratio`, `column_width`, `column_widths`, and `center_focused` options still work as fallbacks when a block omits them. See `index.d.ts` in this directory for the full contract.
+Strategies receive a `LayoutContext` (`ura`, `output`, `area`, `usable`, `inner`, ordered `windows`, `focused`, `key`, merged per-layout `config`, per-instance `state`, global `options`) and return a `Map<windowId, Rect>`. Optional hooks: `resize(ctx, delta)`, `focus(ctx, direction)`, `focus_tracks_viewport`, and an `actions` map of named handlers invoked through `layout.dispatch` / `controller.dispatch(action, args?)`. Wrap a strategy in the typed `defineLayout` helper for config inference, and register it at runtime with `controller.register(strategy, config?)`. See `index.d.ts` in this directory for the full contract.

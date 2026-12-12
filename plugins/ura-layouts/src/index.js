@@ -17,7 +17,7 @@ const RETILE_EVENTS = [
     "output.resume",
     "window.focus",
 ];
-const DEFAULT_ORDER = ["tiling", "master_stack", "monocle"];
+const DEFAULT_ORDER = ["columns", "master_stack", "monocle"];
 function nameArg(args) {
     if (typeof args === "string")
         return args;
@@ -64,7 +64,7 @@ export default function layouts(ura, options = {}) {
     };
     const known = (name) => name !== undefined && registry[name] !== undefined;
     const config = {
-        default: known(options.default) ? options.default : "tiling",
+        default: known(options.default) ? options.default : "columns",
         order: options.order?.filter((name) => registry[name] !== undefined).length
             ? options.order.filter((name) => registry[name] !== undefined)
             : [...DEFAULT_ORDER],
@@ -86,24 +86,14 @@ export default function layouts(ura, options = {}) {
             ? candidate
             : {};
     }
-    // Merged per-layout config: strategy defaults, then legacy top-level
-    // fallbacks, then the layout's own block (keybinds excluded: they are
-    // routing, not strategy config). Cached per layout name.
+    // Merged per-layout config: strategy defaults, then the layout's
+    // own block (keybinds excluded: they are routing, not strategy
+    // config). Cached per layout name.
     function layoutConfigFor(name, strategy) {
         const cached = layoutConfigs.get(name);
         if (cached)
             return cached;
         const merged = { ...(strategy.defaults ?? {}) };
-        if (name === "master_stack" && options.master_ratio !== undefined)
-            merged.ratio = options.master_ratio;
-        if (name === "scrolling") {
-            if (options.column_width !== undefined)
-                merged.column_width = options.column_width;
-            if (options.column_widths !== undefined)
-                merged.column_widths = options.column_widths;
-            if (options.center_focused !== undefined)
-                merged.center_focused = options.center_focused;
-        }
         for (const [key, value] of Object.entries(layoutBlock(name)))
             if (key !== "keybinds")
                 merged[key] = value;

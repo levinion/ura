@@ -605,10 +605,10 @@ globalThis.__ura_eval_result = "listening";
   (void)run_command(engine, "layout.toggle", glz::generic { { "name", "monocle" } });
   (void)run_command(engine, "layout.prev");
   return evaluate(engine, "globalThis.__layout_changes.join('|')")
-    == "tiling>master_stack@tag:1::1|"
+    == "columns>master_stack@tag:1::1|"
        "master_stack>monocle@tag:1::1|"
        "monocle>master_stack@tag:1::1|"
-       "master_stack>tiling@tag:1::1";
+       "master_stack>columns@tag:1::1";
 }
 bool test_layout_keybinds() {
   auto plugin =
@@ -680,7 +680,7 @@ bool test_layout_pure_tiling() {
       ))
     return false;
   (void)drain_commands(engine, 500);
-  for (const char* name : { "tiling", "columns", "rows", "master_stack",
+  for (const char* name : { "columns", "rows", "master_stack",
                             "halves", "grid", "spiral", "monocle",
                             "scrolling" }) {
     (void)run_command(engine, "layout.set", glz::generic { { "name", name } });
@@ -722,20 +722,6 @@ bool test_layout_config_blocks() {
     ScriptEngine engine;
     engine.update_snapshot(layout_snapshot({ 7, 8 }));
     if (!mount(engine, "{ master_stack: { ratio: 0.7 } }"))
-      return false;
-    (void)drain_commands(engine, 500);
-    (void)run_command(engine, "layout.set",
-      glz::generic { { "name", "master_stack" } });
-    auto rects = drain_commands(engine, 500);
-    auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
-    if (!g7 || g7->width != 679)
-      return false;
-  }
-  // Legacy top-level master_ratio still works as a fallback.
-  {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
-    if (!mount(engine, "{ master_ratio: 0.7 }"))
       return false;
     (void)drain_commands(engine, 500);
     (void)run_command(engine, "layout.set",
@@ -1047,10 +1033,10 @@ bool test_layout_controller() {
   };
   // set/current/next through the typed controller.
   if (!ctl(
-        "globalThis.__ctl.set('tiling');\n"
+        "globalThis.__ctl.set('columns');\n"
         "globalThis.__ura_eval_result ="
         " JSON.stringify(globalThis.__ctl.current());",
-        "{\"layout\":\"tiling\",\"scope\":\"tag:1::1\"}"
+        "{\"layout\":\"columns\",\"scope\":\"tag:1::1\"}"
       ))
     return false;
   (void)drain_commands(engine, 500);
@@ -1791,14 +1777,14 @@ ura.runCommand("layout.next");
 const next = ura.runCommand("layout.current").layout;
 ura.runCommand("layout.prev");
 const previous = ura.runCommand("layout.current").layout;
-ura.runCommand("layout.set", { name: "tiling" });
+ura.runCommand("layout.set", { name: "columns" });
 ura.runCommand("layout.toggle", { name: "monocle" });
 const toggled = ura.runCommand("layout.current").layout;
 ura.runCommand("layout.toggle", { name: "monocle" });
 const restored = ura.runCommand("layout.current").layout;
 globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
 )JS");
-    if (seq != "tiling|monocle|monocle|tiling")
+    if (seq != "columns|monocle|monocle|columns")
       return false;
   }
 
@@ -1815,11 +1801,11 @@ globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
   engine.update_snapshot(floating_snapshot);
   (void)run_command(engine, "layout.set", glz::generic { { "name", "floating" } });
   drain_commands(engine, 200);
-  auto still_tiling = evaluate(engine,
+  auto still_columns = evaluate(engine,
       R"JS(import ura from 'ura';
 globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
 )JS");
-  if (still_tiling != "tiling")
+  if (still_columns != "columns")
     return false;
   engine.emit_event("window.map", glz::generic { { "id", 11 } });
   if (!engine.wait_until_idle(1000ms))
@@ -1837,7 +1823,7 @@ globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
   focus_snapshot->windows[1].x = 505;
   focus_snapshot->windows[1].width = 485;
   engine.update_snapshot(focus_snapshot);
-  (void)run_command(engine, "layout.set", glz::generic { { "name", "tiling" } });
+  (void)run_command(engine, "layout.set", glz::generic { { "name", "columns" } });
   drain_commands(engine, 200);
   (void)run_command(engine, "layout.focus_right");
   auto focused = drain_commands(engine, 500);

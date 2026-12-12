@@ -315,8 +315,8 @@ import layouts from "ura/layouts";
 
 export default function (ura) {
   ura.use(layouts, {
-    default: "tiling",
-    order: ["tiling", "master_stack", "monocle"],
+    default: "columns",
+    order: ["columns", "master_stack", "monocle"],
     scope: "tag",
     inner: 10,
     outer: 10,
@@ -326,7 +326,7 @@ export default function (ura) {
 
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `default` | layout name (built-in or from `custom`) | `"tiling"` | Layout used before any explicit switch |
+| `default` | layout name (built-in or from `custom`) | `"columns"` | Layout used before any explicit switch |
 | `order` | layout name array | all four | Cycle order for `layout.next` and `layout.prev` |
 | `scope` | `"tag" \| "output"` | `"tag"` | Track the active layout per output tag or per output |
 | `inner` | `number` | `10` | Gap between columns and stacked windows |
@@ -343,7 +343,7 @@ Strategies:
 
 | Layout | Behavior |
 | --- | --- |
-| `columns` (alias `tiling`) | Weighted vertical columns. Every column owns a normalized width fraction; `layout.expand` and `layout.shrink` move a fixed fraction of the screen width between the focused column and its neighbor, so the step stays constant with any window count. |
+| `columns` | Weighted vertical columns. Every column owns a normalized width fraction; `layout.expand` and `layout.shrink` move a fixed fraction of the screen width between the focused column and its neighbor, so the step stays constant with any window count. |
 | `rows` | Horizontal rows with per-window height fractions; expand/shrink adjust the focused row height. |
 | `master_stack` | The first window occupies the left master column, the rest stack vertically on the right. `layout.expand` and `layout.shrink` adjust the master ratio instead of column fractions. |
 | `halves` | One window fills the area; with two or more, the first takes the left half and the rest stack on the right. |
@@ -374,7 +374,7 @@ Commands:
 | `layout.center_column` | none | Scrolling: center the focused column in the viewport |
 | `layout.dispatch` | `{ action, args? }` or `[action, args?]` | Invoke a named action on the active layout strategy (for example `center_column` or a custom action) |
 
-`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Windows tile in a per-scope order list shown in `layout.current` order; `layout.swap_*` and `layout.promote` rearrange it, and every strategy (including `master_stack` and `monocle`) respects the reordered sequence. In `monocle`, directional focus steps through that order instead of searching geometrically. Retiling runs on window map, unmap, close, tag changes, floating/fullscreen changes, output tag changes, usable-geometry changes, output add, and output resume. Additional strategies can be registered with `options.custom`, `layout.register(...)`, or the typed `defineLayout` helper without forking the plugin; see [`plugins.md`](plugins.md). Floating and fullscreen are orthogonal per-window states rather than layouts: every strategy skips floating/fullscreen windows, and they are toggled with `toggleFloating()` / `toggleFullscreen()` or rules. Legacy top-level `master_ratio`, `column_width`, `column_widths`, and `center_focused` options are still honored as fallbacks when a per-layout block omits the setting.
+`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Windows tile in a per-scope order list shown in `layout.current` order; `layout.swap_*` and `layout.promote` rearrange it, and every strategy (including `master_stack` and `monocle`) respects the reordered sequence. In `monocle`, directional focus steps through that order instead of searching geometrically. Retiling runs on window map, unmap, close, tag changes, floating/fullscreen changes, output tag changes, usable-geometry changes, output add, and output resume. Additional strategies can be registered with `options.custom`, `layout.register(...)`, or the typed `defineLayout` helper without forking the plugin; see [`plugins.md`](plugins.md). Floating and fullscreen are orthogonal per-window states rather than layouts: every strategy skips floating/fullscreen windows, and they are toggled with `toggleFloating()` / `toggleFullscreen()` or rules.
 
 When the active layout actually changes, the plugin emits `layout.change` through `ura.emit()`:
 
@@ -522,7 +522,7 @@ import animations, { easings } from "ura/animations";
 
 export default function (ura) {
   ura.use(layouts, {
-    default: "tiling",
+    default: "columns",
     scope: "tag",
     inner: 10,
     outer: 10,
