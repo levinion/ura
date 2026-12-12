@@ -23,7 +23,7 @@ The C++ core owns the event loop, renderer, scene graph, damage tracking, and pr
 | [`docs/configuration.md`](docs/configuration.md) | `init.js`, tags, keybindings, window rules, `plugins.json`, `ura/layouts`, `ura/animations` |
 | [`docs/api.md`](docs/api.md) | JavaScript runtime, `ExtensionAPI`, tags, windows and outputs, transitions, events |
 | [`docs/cli-and-ipc.md`](docs/cli-and-ipc.md) | CLI subcommands, environment variables, Unix-socket IPC protocol |
-| [`docs/plugins.md`](docs/plugins.md) | Write plugins: TypeScript authoring compiled on `ura plugin install`, zero-build JavaScript plugins, custom layout and animation strategies |
+| [`docs/plugins.md`](docs/plugins.md) | Write plugins: zero-build ES module JavaScript plugins, JSDoc/`index.d.ts` typing, custom layout and animation strategies |
 
 Each page is self-contained; start with the quickstart and follow the links when a task needs more depth.
 

@@ -18,7 +18,7 @@ The quickstart also covers pairing the compositor with external desktop tools: b
 | --- | --- |
 | [`configuration.md`](configuration.md) | You want to change shortcuts, autostart commands, tag navigation, window rules, or layout and animation behavior through `ura/layouts`, `ura/animations`, and `plugins.json`. |
 | [`api.md`](api.md) | You need the semantics behind the API: scopes, `Disposable`, tags, events, animation curves, window and output handles, timers, and lifecycle. |
-| [`plugins.md`](plugins.md) | You are writing a plugin: TypeScript authoring compiled on `ura plugin install`, zero-build JavaScript plugins, and extending the official plugins with custom strategies. |
+| [`plugins.md`](plugins.md) | You are writing a plugin: zero-build ES module JavaScript plugins, JSDoc/`index.d.ts` typing, and extending the official plugins with custom strategies. |
 
 Configuration is loaded from `init.js` in the Ura configuration directory. Declared plugins live in `plugins.json`, and the API page documents runtime behavior while the TypeScript declarations describe exact signatures.
 

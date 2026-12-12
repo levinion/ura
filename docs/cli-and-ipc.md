@@ -154,7 +154,7 @@ ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
 ura plugin install            # restore every declared plugin on a new machine
 ura plugin upgrade            # pull each repository once
 ura plugin remove ura/layouts
-ura plugin init ./my-plugin   # scaffold a new TypeScript plugin
+ura plugin init ./my-plugin   # scaffold a new JavaScript plugin
 ```
 
 `install` writes the source string into `plugins.json` and refreshes `jsconfig.json` when the configuration directory already exists. `remove` accepts the plugin name or the exact source string.
