@@ -506,6 +506,7 @@ namespace {
       cursor::set_xcursor(world, shape->name);
     } else if (auto* visible = std::get_if<CursorSetVisible>(&command)) {
       cursor::set_visible(world, visible->visible);
+      mark_script_snapshot_dirty(world);
     } else if (auto* env_set = std::get_if<EnvSet>(&command)) {
       if (env_set->name.find('=') == std::string::npos)
         setenv(env_set->name.c_str(), env_set->value.c_str(), 1);
