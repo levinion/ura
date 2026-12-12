@@ -2014,6 +2014,272 @@ globalThis.__ura_eval_result = 'ok';
     == "w:7:7:t|o:1:OUT-1";
 }
 
+bool test_config_ergonomics() {
+  ScriptEngine engine;
+  auto make_snapshot = [](const char* output_tag, const char* window_tag) {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->windows = { WindowSnapshot {
+      .id = 7,
+      .app_id = "app",
+      .title = "t",
+      .output = 1,
+      .x = 10,
+      .y = 20,
+      .width = 300,
+      .height = 200,
+      .focused = true,
+      .mapped = true,
+      .opacity = 1.0,
+      .tags = { window_tag },
+    } };
+    snapshot->outputs = { OutputSnapshot {
+      .id = 1,
+      .name = "OUT-1",
+      .width = 1280,
+      .height = 800,
+      .usable_width = 1280,
+      .usable_height = 762,
+      .focused = true,
+      .tags = { output_tag },
+    } };
+    snapshot->focused_window_id = 7;
+    snapshot->focused_output_id = 1;
+    return snapshot;
+  };
+  engine.update_snapshot(make_snapshot("web:1", "web:2"));
+
+  // ura.shell(command) == spawn(["sh", "-c", command])
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.shell('echo hi');"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto spawned = drain_commands(engine, 500);
+  if (!spawned || spawned->size() != 1)
+    return false;
+  auto* spawn = std::get_if<SpawnProcess>(&spawned->front());
+  if (
+    !spawn || spawn->argv.size() != 3 || spawn->argv[0] != "sh"
+    || spawn->argv[1] != "-c" || spawn->argv[2] != "echo hi"
+  )
+    return false;
+
+  // registerKeybinds: comma lists fan out, empties skipped, one dispose.
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('ergonomics');
+globalThis.__kb_batch = api.registerKeybinds({
+  'super+a, super+b': () => {},
+  ' super+c ': () => {},
+  ' ,': () => {},
+});
+globalThis.__ura_eval_result = 'ok';
+)JS",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__ura_eval_result = ura.keybinds().map((e) => e.combo).join(',');
+)JS",
+        "super+a,super+b,super+c"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__kb_batch.dispose();"
+        " import ura from 'ura';"
+        " globalThis.__ura_eval_result = String(ura.keybinds().length);",
+        "0"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+
+  // registerRule accepts an array; pure-JS rules produce no native entry.
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('rule-array');
+globalThis.__rule_batch = api.registerRule([
+  { app_id: 'n1', floating: true },
+  { app_id: 'n2', opacity: 0.5 },
+]);
+globalThis.__ura_eval_result = 'ok';
+)JS",
+        "ok"
+      ))
+    return false;
+  auto registered = drain_commands(engine, 500);
+  if (!registered)
+    return false;
+  bool saw_native = false;
+  for (auto& command : *registered) {
+    if (auto* table = std::get_if<RegisterRuleTable>(&command)) {
+      saw_native = table->rules.size() == 1
+        && table->rules[0].app_id == "n1"
+        && table->rules[0].floating && *table->rules[0].floating;
+    }
+  }
+  if (!saw_native)
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__rule_batch.dispose();"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto unregistered = drain_commands(engine, 500);
+  if (!unregistered)
+    return false;
+  bool saw_empty = false;
+  for (auto& command : *unregistered) {
+    if (auto* table = std::get_if<RegisterRuleTable>(&command))
+      saw_empty = table->rules.empty();
+  }
+  if (!saw_empty)
+    return false;
+
+  // env.set(object) fans out to per-variable EnvSet commands.
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.env.set({ ERG_A: '1', ERG_B: '2' });"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto envs = drain_commands(engine, 500);
+  if (!envs)
+    return false;
+  int env_count = 0;
+  for (auto& command : *envs)
+    if (std::get_if<EnvSet>(&command))
+      env_count++;
+  if (env_count != 2)
+    return false;
+
+  auto last_select_tags = [&](const char* code) -> std::string {
+    if (!expect(engine, code, "ok"))
+      return "";
+    auto commands = drain_commands(engine, 500);
+    if (!commands)
+      return "";
+    std::string result;
+    for (auto& command : *commands) {
+      if (auto* tags = std::get_if<OutputSelectTags>(&command))
+        result = tags->tags.empty() ? "" : tags->tags[0];
+    }
+    return result;
+  };
+
+  // OutputHandle tag navigation.
+  if (last_select_tags(
+        "import ura from 'ura';"
+        " ura.output.focused().nextIndex(1, { wrap: 10 });"
+        " globalThis.__ura_eval_result = 'ok';"
+      ) != "web:2")
+    return false;
+  if (last_select_tags(
+        "import ura from 'ura';"
+        " ura.output.focused().selectIndex(5);"
+        " globalThis.__ura_eval_result = 'ok';"
+      ) != "web:5")
+    return false;
+  engine.update_snapshot(make_snapshot("web:10", "web:2"));
+  if (last_select_tags(
+        "import ura from 'ura';"
+        " ura.output.focused().nextIndex(1, { wrap: 10 });"
+        " globalThis.__ura_eval_result = 'ok';"
+      ) != "web:1")
+    return false;
+  if (last_select_tags(
+        "import ura from 'ura';"
+        " ura.output.focused().prevIndex(1);"
+        " globalThis.__ura_eval_result = 'ok';"
+      ) != "web:9"
+      && last_select_tags(
+           "import ura from 'ura';"
+           " ura.output.focused().prevIndex(1, { wrap: 10 });"
+           " globalThis.__ura_eval_result = 'ok';"
+         ) != "web:9")
+    return false;
+
+  // WindowHandle tag navigation with wrap + follow.
+  engine.update_snapshot(make_snapshot("web:2", "web:2"));
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.window.get(7).shiftIndex(1, { wrap: 10, follow: true });"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto shifted = drain_commands(engine, 500);
+  if (!shifted)
+    return false;
+  bool saw_window_tag = false;
+  bool saw_follow_select = false;
+  for (auto& command : *shifted) {
+    if (auto* tags = std::get_if<WindowSetTags>(&command))
+      saw_window_tag = tags->id == 7 && tags->tags.size() == 1
+        && tags->tags[0] == "web:3";
+    if (auto* tags = std::get_if<OutputSelectTags>(&command))
+      saw_follow_select = tags->tags.size() == 1 && tags->tags[0] == "web:3";
+  }
+  if (!saw_window_tag || !saw_follow_select)
+    return false;
+
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.window.get(7).selectIndex(7, { follow: true });"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto selected = drain_commands(engine, 500);
+  if (!selected)
+    return false;
+  saw_window_tag = false;
+  saw_follow_select = false;
+  for (auto& command : *selected) {
+    if (auto* tags = std::get_if<WindowSetTags>(&command))
+      saw_window_tag = tags->id == 7 && tags->tags.size() == 1
+        && tags->tags[0] == "web:7";
+    if (auto* tags = std::get_if<OutputSelectTags>(&command))
+      saw_follow_select = tags->tags.size() == 1 && tags->tags[0] == "web:7";
+  }
+  if (!saw_window_tag || !saw_follow_select)
+    return false;
+
+  // Wrap on shiftIndex: web:1 - 1 wraps to web:10.
+  engine.update_snapshot(make_snapshot("web:1", "web:1"));
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.window.get(7).shiftIndex(-1, { wrap: 10 });"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto wrapped = drain_commands(engine, 500);
+  if (!wrapped)
+    return false;
+  for (auto& command : *wrapped) {
+    if (auto* tags = std::get_if<WindowSetTags>(&command))
+      return tags->id == 7 && tags->tags.size() == 1
+        && tags->tags[0] == "web:10";
+  }
+  return false;
+}
+
 bool test_window_rule_geometry() {
   ScriptEngine engine;
   engine.update_snapshot(std::shared_ptr<const WorldSnapshot>(
@@ -2239,6 +2505,8 @@ int main(int argc, char** argv) {
     passed = test_script_api_parity();
   else if (name == "window-rule-geometry")
     passed = test_window_rule_geometry();
+  else if (name == "config-ergonomics")
+    passed = test_config_ergonomics();
   else if (name == "command-dispose")
     passed = test_command_dispose();
   else if (name == "use-scope")

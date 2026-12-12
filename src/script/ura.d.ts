@@ -40,6 +40,18 @@ declare module "ura" {
     windows(tag: string): WindowHandle[];
   }
 
+  export interface TagStepOptions {
+    /** Wrap the index into 1..wrap instead of stepping unbounded. */
+    wrap?: number;
+  }
+
+  export interface WindowTagOptions {
+    /** Wrap the index into 1..wrap instead of stepping unbounded. */
+    wrap?: number;
+    /** Also select the target tag on the window's output. */
+    follow?: boolean;
+  }
+
   export interface WindowData {
     id: number;
     app_id: string;
@@ -84,6 +96,8 @@ declare module "ura" {
     addTag(tag: string): void;
     removeTag(tag: string): void;
     toggleTag(tag: string): void;
+    selectIndex(index: number, options?: Pick<WindowTagOptions, "follow">): void;
+    shiftIndex(delta: number, options?: WindowTagOptions): void;
     setFloating(flag: boolean): void;
     setFullscreen(flag: boolean): void;
     toggleFloating(): void;
@@ -118,8 +132,9 @@ declare module "ura" {
     toggleTag(tag: string): void;
     selectPrevious(): void;
     selectNamespace(namespace: string, index?: number): void;
-    nextIndex(step?: number): void;
-    prevIndex(step?: number): void;
+    selectIndex(index: number): void;
+    nextIndex(step?: number, options?: TagStepOptions): void;
+    prevIndex(step?: number, options?: TagStepOptions): void;
     nextNamespace(): void;
     prevNamespace(): void;
     windows(): WindowHandle[];
@@ -327,6 +342,11 @@ declare module "ura" {
       options?: Options,
     ): Result extends object ? Omit<Result, "dispose"> & Disposable : Disposable;
     keybinds(): KeybindInfo[];
+    shell(command: string): void;
+    registerKeybinds(
+      bindings: Record<string, (args: unknown) => unknown>,
+      options?: KeybindOptions
+    ): Disposable;
   }
 
   export interface ExtensionAPI extends UraApi {
@@ -357,7 +377,7 @@ declare module "ura" {
       handler: (args: unknown) => unknown,
       options?: KeybindOptions
     ): Disposable;
-    registerRule(rule: WindowRule): Disposable;
+    registerRule(rule: WindowRule | WindowRule[]): Disposable;
     registerTransition(
       resolver: (ctx: TransitionContext) => AnimationOptions | null | undefined
     ): Disposable;
@@ -378,6 +398,7 @@ declare module "ura" {
   export const env: UraApi["env"];
   export const idle: UraApi["idle"];
   export const spawn: UraApi["spawn"];
+  export const shell: UraApi["shell"];
   export const notify: UraApi["notify"];
   export const quit: UraApi["quit"];
   export const reload: UraApi["reload"];

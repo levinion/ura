@@ -383,6 +383,34 @@ class WindowHandle {
     if (this.tags.includes(wanted)) this.removeTag(wanted);
     else this.addTag(wanted);
   }
+  selectIndex(index, options) {
+    const target = Number(index);
+    if (!Number.isFinite(target)) return;
+    const parsed = tag_parts(this.tags[0] ?? ":1");
+    const ns = parsed?.namespace ?? "";
+    const tag = format_tag(ns, Math.trunc(target));
+    this.setTags([tag]);
+    if (options?.follow === true) {
+      const output = ura.output.get(this.output) ?? ura.output.focused();
+      output?.select([tag]);
+    }
+  }
+  shiftIndex(delta, options) {
+    const step = Number(delta);
+    if (!Number.isFinite(step) || step === 0) return;
+    const parsed = tag_parts(this.tags[0] ?? ":1");
+    const ns = parsed?.namespace ?? "";
+    let index = (parsed?.index ?? 1) + step;
+    const wrap = options?.wrap;
+    if (Number.isInteger(wrap) && wrap >= 1)
+      index = ((((index - 1) % wrap) + wrap) % wrap) + 1;
+    const tag = format_tag(ns, index);
+    this.setTags([tag]);
+    if (options?.follow === true) {
+      const output = ura.output.get(this.output) ?? ura.output.focused();
+      output?.select([tag]);
+    }
+  }
   setFloating(flag) {
     raw.windowSetFloating(this.id, Boolean(flag));
   }
@@ -510,17 +538,28 @@ class OutputHandle {
     }
     this.select([format_tag(ns, target)]);
   }
-  nextIndex(step = 1) {
-    this.step_index(Number(step));
+  nextIndex(step = 1, options) {
+    this.step_index(Number(step), options);
   }
-  prevIndex(step = 1) {
-    this.step_index(-Number(step));
+  prevIndex(step = 1, options) {
+    this.step_index(-Number(step), options);
   }
-  step_index(step) {
+  step_index(step, options) {
     const primary = canonical_tag(this.tags[0] ?? ":1");
     if (!primary || !Number.isFinite(step) || step === 0) return;
     const parts = tag_parts(primary);
-    this.select([format_tag(parts.namespace, parts.index + step)]);
+    let index = parts.index + step;
+    const wrap = options?.wrap;
+    if (Number.isInteger(wrap) && wrap >= 1)
+      index = ((((index - 1) % wrap) + wrap) % wrap) + 1;
+    this.select([format_tag(parts.namespace, index)]);
+  }
+  selectIndex(index) {
+    const target = Number(index);
+    if (!Number.isFinite(target)) return;
+    const parts = tag_parts(this.tags[0] ?? ":1");
+    const ns = parts?.namespace ?? "";
+    this.select([format_tag(ns, Math.trunc(target))]);
   }
   nextNamespace() {
     this.step_namespace(1);
@@ -742,6 +781,9 @@ const ura = {
     const list = Array.isArray(argv) ? argv : [argv];
     raw.spawn(list.map(String));
   },
+  shell(command) {
+    raw.spawn(["sh", "-c", String(command)]);
+  },
   notify(summary, body) {
     raw.notify(String(summary), String(body));
   },
@@ -756,6 +798,9 @@ const ura = {
   },
   runCommand(name, args = {}) {
     return invokeCommand(String(name), JSON.stringify(args ?? {}));
+  },
+  registerKeybinds(bindings, options) {
+    return registerKeybinds("global", bindings, options);
   },
   keybinds() {
     return [...keybindMap.values()].map((entry) => ({
@@ -815,6 +860,13 @@ function rule_has_string_patterns(rule) {
 // are stripped from the native copy and applied in the realm instead.
 function native_rule_copy(rule) {
   if (!rule_has_string_patterns(rule))
+    return null;
+  // Pure-JS rules (only opacity/border/geometry/z_index/focus) must not
+  // push no-op entries into the native table.
+  if (
+    rule.tags === undefined && rule.floating === undefined
+    && rule.fullscreen === undefined
+  )
     return null;
   const copy = { ...rule };
   delete copy.opacity;
@@ -956,7 +1008,10 @@ function dispatchEvent(event, dataJson) {
     const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
     if (window) apply_rules_for_window(ura, window);
   }
-  if (name === "window.map" && data && typeof data === "object") {
+  if (
+    name === "window.map" && data && typeof data === "object"
+    && data.initial !== false
+  ) {
     // Clients may override pre_map geometry with their initial commit
     // size; re-assert rule geometry once the window is mapped.
     const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
@@ -1102,14 +1157,41 @@ function removeKeybind(id, sync = true) {
   if (sync) syncKeybinds();
 }
 
+function registerKeybinds(scope, bindings, options = {}) {
+  const disposables = [];
+  for (const [comboList, handler] of Object.entries(bindings ?? {})) {
+    const chords = String(comboList)
+      .split(",")
+      .map((chord) => chord.trim())
+      .filter((chord) => chord.length > 0);
+    if (chords.length === 0)
+      continue;
+    disposables.push(registerKeybind(scope, chords, handler, options));
+  }
+  return {
+    dispose() {
+      for (const disposable of disposables) disposable.dispose();
+    },
+  };
+}
+
 function registerRule(scope, rule) {
-  const id = nextRule++;
-  const normalized = { ...rule };
-  if (Array.isArray(normalized.tags))
-    normalized.tags = canonical_tags(normalized.tags);
-  rules.set(id, { scope, rule: normalized });
+  const list = Array.isArray(rule) ? rule : [rule];
+  const ids = [];
+  for (const entry of list) {
+    const id = nextRule++;
+    ids.push(id);
+    const normalized = { ...entry };
+    if (Array.isArray(normalized.tags))
+      normalized.tags = canonical_tags(normalized.tags);
+    rules.set(id, { scope, rule: normalized });
+  }
   syncRules();
-  return { dispose: () => removeRule(id) };
+  return {
+    dispose() {
+      for (const id of ids) removeRule(id);
+    },
+  };
 }
 
 function removeRule(id) {
@@ -1345,6 +1427,9 @@ function createExtensionApi(scopeId) {
     registerKeybind(combo, handler, options) {
       return registerKeybind(scope, combo, handler, options);
     },
+    registerKeybinds(bindings, options) {
+      return registerKeybinds(scope, bindings, options);
+    },
     registerRule(rule) {
       return registerRule(scope, rule);
     },
@@ -1387,6 +1472,7 @@ export const cursor = ura.cursor;
 export const env = ura.env;
 export const idle = ura.idle;
 export const spawn = ura.spawn;
+export const shell = ura.shell;
 export const notify = ura.notify;
 export const quit = ura.quit;
 export const reload = ura.reload;
