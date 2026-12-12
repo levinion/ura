@@ -943,10 +943,10 @@ function apply_rule(ura, window, rule, mode = "full") {
     }
     window.setGeometry({ x, y, width, height });
   }
-  if (mode !== "geometry") {
-    if (rule.z_index !== undefined) window.setZIndex(Number(rule.z_index));
-    if (rule.focus === true) window.focus();
-  }
+  // z_index is re-asserted in every mode: mapping a window resets its
+  // scene ZOrder to Normal, which would drop a pre_map-only value.
+  if (rule.z_index !== undefined) window.setZIndex(Number(rule.z_index));
+  if (mode !== "geometry" && rule.focus === true) window.focus();
 }
 
 const ura_applied_rules = new Set();
@@ -1020,7 +1020,8 @@ function dispatchEvent(event, dataJson) {
     && data.initial !== false
   ) {
     // Clients may override pre_map geometry with their initial commit
-    // size; re-assert rule geometry once the window is mapped.
+    // size, and mapping resets the scene ZOrder; re-assert rule
+    // geometry and z_index once the window is mapped.
     const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
     if (window) apply_rules_for_window(ura, window, true);
   }

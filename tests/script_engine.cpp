@@ -2456,12 +2456,15 @@ globalThis.__ura_eval_result = "ok";
   }
   if (!remap_geometry)
     return false;
-  for (auto& command : *remapped)
-    if (
-      std::get_if<WindowSetFloating>(&command)
-      || std::get_if<WindowSetZIndex>(&command)
-    )
+  bool remap_zindex = false;
+  for (auto& command : *remapped) {
+    if (std::get_if<WindowSetFloating>(&command))
       return false;
+    if (auto* z = std::get_if<WindowSetZIndex>(&command))
+      remap_zindex = z->id == 5 && z->z_index == 350;
+  }
+  if (!remap_zindex)
+    return false;
 
   // Applied once per window id until window.close cleans the record.
   auto reapplied = apply_and_collect();
