@@ -199,6 +199,7 @@ export interface LayoutsController {
   prevLayout(): void;
   toggleLayout(name: string): void;
   currentLayout(): { layout: string; scope: string };
+  listLayouts(): string[];
   expand(step?: number): void;
   shrink(step?: number): void;
   focus(direction: FocusDirection): void;

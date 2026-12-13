@@ -1283,6 +1283,14 @@ bool test_layout_controller() {
     return false;
   (void)drain_commands(engine, 500);
   if (!ctl(
+        "globalThis.__ura_eval_result = globalThis.__ctl.listLayouts().join(',');",
+        "columns,master_stack,monocle"
+      ))
+    return false;
+  if (run_command(engine, "layout.list")
+      != "[\"columns\",\"master_stack\",\"monocle\"]")
+    return false;
+  if (!ctl(
         "globalThis.__ctl.nextLayout();\n"
         "globalThis.__ura_eval_result = globalThis.__ctl.currentLayout().layout;",
         "master_stack"

@@ -39,7 +39,9 @@ namespace {
   using Json = IpcJson;
 
   void print_json(const Json& value) {
-    auto text = util::stringify_generic_json(value);
+    auto text = isatty(STDOUT_FILENO)
+      ? util::stringify_generic_json_pretty(value)
+      : util::stringify_generic_json(value);
     if (!text.empty())
       std::println("{}", text);
   }
@@ -197,7 +199,7 @@ namespace {
       auto event = client->read_event();
       if (!event)
         return 0;
-      print_json(*event);
+      std::println("{}", util::stringify_generic_json(*event));
       std::fflush(stdout);
     }
   }
