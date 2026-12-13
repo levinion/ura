@@ -98,16 +98,6 @@ namespace {
     );
   }
 
-  std::optional<uint64_t> event_id(const glz::generic& data) {
-    auto* object = data.get_if<glz::generic::object_t>();
-    if (!object)
-      return {};
-    auto it = object->find("id");
-    if (it == object->end() || !it->second.is_number())
-      return {};
-    return static_cast<uint64_t>(it->second.get<double>());
-  }
-
   std::shared_ptr<const WorldSnapshot> build_snapshot(hierro::World& world) {
     auto snapshot = std::make_shared<WorldSnapshot>();
     auto* seat = world.try_resource<SeatState>();
@@ -137,8 +127,6 @@ namespace {
       item.fullscreen = toplevel->is_fullscreen();
       item.maximized = toplevel->is_maximized();
       item.mapped = toplevel->mapped();
-      if (auto* script = world.try_resource<ScriptState>())
-        item.floating = script->floating_windows.contains(item.id);
       item.opacity = toplevel->opacity().value;
       item.pid = toplevel->pid();
       item.lru = toplevel->lru;
@@ -189,59 +177,6 @@ namespace {
       return;
     state->engine->update_snapshot(build_snapshot(world));
     state->snapshot_dirty = false;
-  }
-
-  void apply_window_rules(hierro::World& world, uint64_t id) {
-    auto* state = world.try_resource<ScriptState>();
-    if (!state || state->rules.empty())
-      return;
-    auto* toplevel = toplevel::from_id(world, id);
-    if (!toplevel)
-      return;
-    const bool was_floating = state->floating_windows.contains(id);
-    for (const auto& rule : state->rules) {
-      if (!rule.app_id.empty() && rule.app_id != toplevel->app_id())
-        continue;
-      if (!rule.title.empty() && rule.title != toplevel->title())
-        continue;
-      if (!rule.output.empty()) {
-        auto output_entity = toplevel->output_entity();
-        if (output_entity == entt::null)
-          continue;
-        auto* output = world.try_get_mut<Output>(output_entity);
-        if (!output || output->name != rule.output)
-          continue;
-      }
-      if (!rule.tags.empty()) {
-        std::vector<Tag> tags;
-        for (const auto& value : rule.tags) {
-          if (auto tag = Tag::parse_or_default(value))
-            tags.push_back(std::move(*tag));
-        }
-        toplevel->set_tags(std::move(tags));
-      }
-      if (rule.floating) {
-        if (*rule.floating)
-          state->floating_windows.insert(id);
-        else
-          state->floating_windows.erase(id);
-      }
-      if (rule.fullscreen)
-        toplevel->set_fullscreen(*rule.fullscreen);
-      if (rule.opacity)
-        toplevel->set_opacity(static_cast<float>(*rule.opacity));
-      if (rule.border_color && !rule.border_color->empty())
-        toplevel->set_border_color(*rule.border_color);
-    }
-    const bool is_floating = state->floating_windows.contains(id);
-    if (is_floating != was_floating) {
-      mark_script_snapshot_dirty(world);
-      emit_compositor_event(
-        world,
-        "window.floating",
-        glz::generic { { "id", id }, { "floating", is_floating } }
-      );
-    }
   }
 
   void run_command(hierro::World& world, const CompositorCommand& command) {
@@ -378,25 +313,6 @@ namespace {
     } else if (auto* fullscreen = std::get_if<WindowSetFullscreen>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, fullscreen->id))
         toplevel->set_fullscreen(fullscreen->fullscreen);
-    } else if (auto* floating = std::get_if<WindowSetFloating>(&command)) {
-      if (auto* state = world.try_resource<ScriptState>()) {
-        const bool was_floating =
-          state->floating_windows.contains(floating->id);
-        if (floating->floating)
-          state->floating_windows.insert(floating->id);
-        else
-          state->floating_windows.erase(floating->id);
-        if (was_floating != floating->floating) {
-          mark_script_snapshot_dirty(world);
-          emit_compositor_event(
-            world,
-            "window.floating",
-            glz::generic {
-              { "id", floating->id }, { "floating", floating->floating }
-            }
-          );
-        }
-      }
     } else if (auto* output_tags = std::get_if<OutputSelectTags>(&command)) {
       std::vector<Tag> parsed;
       for (const auto& value : output_tags->tags) {
@@ -447,9 +363,6 @@ namespace {
           }
         }
       }
-    } else if (auto* table = std::get_if<RegisterRuleTable>(&command)) {
-      if (auto* state = world.try_resource<ScriptState>())
-        state->rules = table->rules;
     } else if (auto* border = std::get_if<WindowSetBorderColor>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, border->id))
         toplevel->set_border_color(border->color);
@@ -843,11 +756,6 @@ void emit_compositor_event(
   auto* state = world.try_resource<ScriptState>();
   if (!state || !state->engine)
     return;
-
-  if (event_name == "window.open") {
-    if (auto id = event_id(data))
-      apply_window_rules(world, *id);
-  }
 
   if (event_name == "cursor.move") {
     if (state->engine->has_event_subscribers(event_name))

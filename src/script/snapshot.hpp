@@ -19,13 +19,12 @@ struct WindowSnapshot {
   bool focused = false;
   bool fullscreen = false;
   bool maximized = false;
-  bool floating = false;
   bool mapped = false;
   double opacity = 1.0;
   int64_t pid = 0;
   uint64_t lru = 0;
   double rotation = 0.0;
-  std::string border_color;
+  std::string border_color = "";
   int z_index = 0;
   std::vector<std::string> tags;
 };

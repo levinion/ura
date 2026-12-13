@@ -18,6 +18,7 @@ ura_add_test_executable(ura-cli-tests
   ${PROJECT_SOURCE_DIR}/src/cli/plugin_cmd.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc_client.cpp
+  ${PROJECT_SOURCE_DIR}/src/util/json.cpp
   ${PROJECT_SOURCE_DIR}/src/core/process.cpp
   ${PROJECT_SOURCE_DIR}/src/script/module_loader.cpp
 )
@@ -121,6 +122,7 @@ ura_add_test_executable(ura-ipc-tests
   ${URA_TEST_SOURCE_DIR}/ipc.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc_client.cpp
+  ${PROJECT_SOURCE_DIR}/src/util/json.cpp
 )
 add_test(NAME ura-ipc-ping-methods COMMAND ura-ipc-tests ping-methods)
 add_test(NAME ura-ipc-unknown-method COMMAND ura-ipc-tests unknown-method)

@@ -29,6 +29,7 @@
 #include "core/process.hpp"
 #include "script/module_loader.hpp"
 #include "script/runtime.hpp"
+#include "util/json.hpp"
 #include "util/paths.hpp"
 
 namespace ura::cli {
@@ -37,15 +38,8 @@ namespace {
 
   using Json = IpcJson;
 
-  std::string json_text(const Json& value) {
-    std::string result;
-    if (glz::write_json(value, result))
-      return {};
-    return result;
-  }
-
   void print_json(const Json& value) {
-    auto text = json_text(value);
+    auto text = util::stringify_generic_json(value);
     if (!text.empty())
       std::println("{}", text);
   }
@@ -228,11 +222,6 @@ namespace {
   }
 
   int run_script(const Invocation& invocation, const ScriptCmd& command) {
-    auto client = connect_for(invocation);
-    if (!client) {
-      std::println(stderr, "ura: {}", client.error().message);
-      return 1;
-    }
     if (command.action == "status")
       return call_and_print(invocation, "script.status");
     if (command.action == "cancel")
@@ -327,7 +316,7 @@ namespace {
     );
     std::println(
       "active extensions: {}",
-      extensions != script_object->end() ? json_text(extensions->second) : "0"
+      extensions != script_object->end() ? util::stringify_generic_json(extensions->second) : "0"
     );
     std::println(
       "commands:          {}",
@@ -337,7 +326,7 @@ namespace {
     );
     std::println(
       "memory usage:      {} bytes",
-      memory != script_object->end() ? json_text(memory->second) : "0"
+      memory != script_object->end() ? util::stringify_generic_json(memory->second) : "0"
     );
     return 0;
   }

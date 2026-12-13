@@ -8,6 +8,7 @@
 #include "core/ipc.hpp"
 #include "script/module_loader.hpp"
 #include "script/runtime.hpp"
+#include "util/json.hpp"
 #include "util/paths.hpp"
 
 namespace ura::cli {
@@ -15,13 +16,6 @@ namespace ura::cli {
 namespace {
 
   using Json = IpcJson;
-
-  std::string json_text(const Json& value) {
-    std::string result;
-    if (glz::write_json(value, result))
-      return {};
-    return result;
-  }
 
 } // namespace
 
@@ -108,7 +102,7 @@ void write_jsconfig(const std::filesystem::path& path) {
     { "compilerOptions", std::move(compiler) },
     { "include", Json::array_t { "**/*.js", "ura.d.ts" } },
   };
-  auto text = json_text(config_file);
+  auto text = util::stringify_generic_json(config_file);
   if (text.empty())
     return;
 

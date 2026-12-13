@@ -5,7 +5,6 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 #include <glaze/json/generic.hpp>
 #include <wayland-server-core.h>
@@ -34,8 +33,6 @@ struct ScriptState {
     bool release = false;
   };
   std::unordered_map<uint64_t, KeybindBinding> keybinds;
-  std::vector<WindowRuleSpec> rules;
-  std::unordered_set<uint64_t> floating_windows;
   std::optional<glz::generic> pending_cursor_move;
   bool snapshot_dirty = true;
   // Rebuilds the JS snapshot when dirty. Set by ScriptPlugin in the

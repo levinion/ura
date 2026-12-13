@@ -6,25 +6,11 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <glaze/json/generic.hpp>
+#include "util/json.hpp"
 
 namespace ura {
 
 namespace {
-
-  struct ipc_json_opts: glz::opts {
-    bool validate_trailing_whitespace = true;
-  };
-
-  bool parse_json(std::string_view input, IpcJson& value) {
-    return !glz::read<ipc_json_opts {}>(value, input);
-  }
-
-  std::string stringify_json(const IpcJson& value) {
-    std::string result;
-    if (glz::write_json(value, result))
-      return {};
-    return result;
-  }
 
   constexpr std::size_t max_line_size = 1024 * 1024;
 
@@ -209,7 +195,7 @@ IpcClient::call(std::string_view method, const IpcJson& params) {
   request["method"] = std::string(method);
   request["params"] = params;
 
-  auto line = stringify_json(request);
+  auto line = util::stringify_generic_json(request);
   if (line.empty())
     return hierro::Internal("failed to serialize IPC request");
   line.push_back('\n');
@@ -222,7 +208,7 @@ IpcClient::call(std::string_view method, const IpcJson& params) {
       return std::unexpected(response_line.error());
 
     IpcJson response;
-    if (!parse_json(*response_line, response))
+    if (!util::parse_generic_json(*response_line, response))
       return hierro::IoError("invalid JSON from IPC server");
 
     if (const auto* event = object_member(response, "event")) {
@@ -271,7 +257,7 @@ hierro::StatusOr<IpcJson> IpcClient::read_event() {
     return std::unexpected(line.error());
 
   IpcJson event;
-  if (!parse_json(*line, event))
+  if (!util::parse_generic_json(*line, event))
     return hierro::IoError("invalid JSON from IPC server");
   if (!object_member(event, "event"))
     return hierro::IoError("IPC message is not an event");

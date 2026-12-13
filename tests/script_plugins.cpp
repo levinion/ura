@@ -48,8 +48,6 @@ using ura::InputSetTouchpad;
 using ura::WindowBeginMove;
 using ura::WindowBeginResize;
 using ura::WindowSetBorderColor;
-using ura::RegisterRuleTable;
-using ura::WindowSetFloating;
 using ura::WindowSetGeometry;
 using ura::WindowSetOpacity;
 using ura::WindowSetTags;
@@ -666,9 +664,7 @@ bool test_layout_pure_tiling() {
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   ScriptEngine engine;
   auto snapshot = layout_snapshot({ 7, 8, 9 });
-  snapshot->windows[1].floating = true;
   snapshot->windows[2].fullscreen = true;
-  snapshot->windows[2].floating = true; // fullscreen is orthogonal
   engine.update_snapshot(snapshot);
   if (!expect(
         engine,
@@ -678,6 +674,15 @@ bool test_layout_pure_tiling() {
         "globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
+    return false;
+  (void)drain_commands(engine, 500);
+  engine.emit_event(
+    "window.floating", glz::generic { { "id", 8 }, { "floating", true } }
+  );
+  engine.emit_event(
+    "window.floating", glz::generic { { "id", 9 }, { "floating", true } }
+  );
+  if (!engine.wait_until_idle(1000ms))
     return false;
   (void)drain_commands(engine, 500);
   for (const char* name : { "columns", "rows", "master_stack",
@@ -1688,9 +1693,7 @@ bool test_layout_strategies() {
       return false;
     (void)drain_commands(engine, 500);
     auto snapshot = layout_snapshot({ 7, 8 });
-    if (mode == 0)
-      snapshot->windows[0].floating = true;
-    else
+    if (mode == 1)
       snapshot->windows[0].fullscreen = true;
     engine.update_snapshot(snapshot);
     engine.emit_event(

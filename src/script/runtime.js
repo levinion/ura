@@ -228,7 +228,7 @@ class WindowHandle {
     return this._data.maximized;
   }
   get floating() {
-    return this._data.floating;
+    return floatingWindows.has(this.id);
   }
   get mapped() {
     return this._data.mapped;
@@ -412,7 +412,16 @@ class WindowHandle {
     }
   }
   setFloating(flag) {
-    raw.windowSetFloating(this.id, Boolean(flag));
+    const next = !!flag;
+    const prev = floatingWindows.has(this.id);
+    if (next) floatingWindows.add(this.id);
+    else floatingWindows.delete(this.id);
+    if (next !== prev)
+      deliverEvent("window.floating", {
+        id: this.id,
+        floating: next,
+        window: this,
+      });
   }
   setFullscreen(flag) {
     raw.windowSetFullscreen(this.id, Boolean(flag));
@@ -858,40 +867,6 @@ function rule_matches(pattern, value) {
   return String(pattern) === String(value ?? "");
 }
 
-function rule_has_string_patterns(rule) {
-  return (
-    typeof rule.app_id !== "object"
-    && typeof rule.title !== "object"
-    && typeof rule.output !== "object"
-  );
-}
-
-// The native (C++) side applies string-pattern rules synchronously at
-// window.open, so state fields (tags/floating/fullscreen) are already in
-// effect before window.map -- layout engines must be able to rely on
-// that. JS-only fields (opacity/border_color/geometry/z_index/focus)
-// are stripped from the native copy and applied in the realm instead.
-function native_rule_copy(rule) {
-  if (!rule_has_string_patterns(rule))
-    return null;
-  // Pure-JS rules (only opacity/border/geometry/z_index/focus) must not
-  // push no-op entries into the native table.
-  if (
-    rule.tags === undefined && rule.floating === undefined
-    && rule.fullscreen === undefined
-  )
-    return null;
-  const copy = { ...rule };
-  delete copy.opacity;
-  delete copy.border_color;
-  delete copy.width;
-  delete copy.height;
-  delete copy.center;
-  delete copy.z_index;
-  delete copy.focus;
-  return copy;
-}
-
 function rule_dimension(value, usable) {
   const size = Number(value);
   if (!Number.isFinite(size) || size <= 0)
@@ -901,18 +876,16 @@ function rule_dimension(value, usable) {
   return Math.round(size <= 1 ? usable * size : size);
 }
 
-function apply_rule(ura, window, rule, mode = "full") {
+function apply_rule(ura, window, rule, geometryOnly = false) {
   if (!rule_matches(rule.app_id, window.app_id)) return;
   if (!rule_matches(rule.title, window.title)) return;
   const output = ura.output.get(window.output);
   if (!rule_matches(rule.output, output ? output.name : "")) return;
-  if (mode === "full") {
+  if (!geometryOnly) {
     if (Array.isArray(rule.tags))
       window.setTags(rule.tags);
     if (rule.floating !== undefined) window.setFloating(!!rule.floating);
     if (rule.fullscreen !== undefined) window.setFullscreen(!!rule.fullscreen);
-  }
-  if (mode === "full" || mode === "js") {
     if (rule.opacity !== undefined) window.setOpacity(Number(rule.opacity));
     if (rule.border_color !== undefined)
       window.setBorderColor(String(rule.border_color));
@@ -949,39 +922,26 @@ function apply_rule(ura, window, rule, mode = "full") {
     }
     window.setGeometry({ x, y, width, height });
   }
-  // z_index is re-asserted in every mode: mapping a window resets its
-  // scene ZOrder to Normal, which would drop a pre_map-only value.
+  // z_index is re-asserted in both passes: mapping a window resets
+  // its scene ZOrder to Normal, which would drop a pre_map-only value.
   if (rule.z_index !== undefined) window.setZIndex(Number(rule.z_index));
-  if (mode !== "geometry" && rule.focus === true) window.focus();
+  if (!geometryOnly && rule.focus === true) window.focus();
 }
 
 const ura_applied_rules = new Set();
+
+// Floating is pure JS state: the compositor no longer tracks it, and
+// snapshot items carry no floating field. setFloating updates this set
+// and fires window.floating; external window.floating events sync it.
+const floatingWindows = new Set();
 
 function apply_rules_for_window(ura, window, geometryOnly = false) {
   if (!geometryOnly) {
     if (ura_applied_rules.has(window.id)) return;
     ura_applied_rules.add(window.id);
   }
-  for (const { rule } of rules.values()) {
-    const mode = geometryOnly
-      ? "geometry"
-      : rule_has_string_patterns(rule) ? "js" : "full";
-    apply_rule(ura, window, rule, mode);
-  }
-}
-
-function syncRules() {
-  // String-pattern rules also reach the compositor (stripped to the
-  // native fields) so state fields apply synchronously at window.open;
-  // RegExp-pattern rules stay realm-only, evaluated on window.pre_map
-  // ahead of user handlers, so RegExp support never needs a C++ engine.
-  const native = [];
-  for (const { rule } of rules.values()) {
-    const native_rule = native_rule_copy(rule);
-    if (native_rule)
-      native.push(native_rule);
-  }
-  raw.replaceRules(JSON.stringify(native));
+  for (const { rule } of rules.values())
+    apply_rule(ura, window, rule, geometryOnly);
 }
 
 function addListener(scope, event, handler, once) {
@@ -1027,9 +987,12 @@ function dispatchEvent(event, dataJson) {
   ) {
     // Clients may override pre_map geometry with their initial commit
     // size, and mapping resets the scene ZOrder; re-assert rule
-    // geometry and z_index once the window is mapped.
+    // geometry and z_index once the window is mapped. If the pre_map
+    // pass could not see the window in the snapshot yet (first window
+    // after startup), apply the full rule here instead.
     const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
-    if (window) apply_rules_for_window(ura, window, true);
+    if (window)
+      apply_rules_for_window(ura, window, ura_applied_rules.has(window.id));
   }
   if (name === "idle.timeout" && data && typeof data === "object") {
     const stage = idle_stages.get(data.name);
@@ -1060,6 +1023,13 @@ function dispatchEvent(event, dataJson) {
       }
     }
   }
+  if (
+    name === "window.floating" && data && typeof data === "object"
+    && typeof data.id === "number"
+  ) {
+    if (data.floating) floatingWindows.add(data.id);
+    else floatingWindows.delete(data.id);
+  }
   if (data && typeof data === "object" && typeof data.id === "number") {
     if (name.startsWith("window."))
       data = { ...data, window: ura.window.get(data.id) };
@@ -1067,8 +1037,10 @@ function dispatchEvent(event, dataJson) {
       data = { ...data, output: ura.output.get(data.id) };
   }
   deliverEvent(name, data);
-  if (name === "window.close" && data && typeof data.id === "number")
+  if (name === "window.close" && data && typeof data.id === "number") {
     ura_applied_rules.delete(data.id);
+    floatingWindows.delete(data.id);
+  }
 }
 
 function registerCommand(scope, name, specOrHandler = {}) {
@@ -1215,7 +1187,6 @@ function registerRule(scope, rule) {
       normalized.tags = canonical_tags(normalized.tags);
     rules.set(id, { scope, rule: normalized });
   }
-  syncRules();
   return {
     dispose() {
       for (const id of ids) removeRule(id);
@@ -1224,7 +1195,7 @@ function registerRule(scope, rule) {
 }
 
 function removeRule(id) {
-  if (rules.delete(id)) syncRules();
+  rules.delete(id);
 }
 
 function registerTransition(scope, resolver) {

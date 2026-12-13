@@ -52,8 +52,6 @@ using ura::InputSetTouchpad;
 using ura::WindowBeginMove;
 using ura::WindowBeginResize;
 using ura::WindowSetBorderColor;
-using ura::RegisterRuleTable;
-using ura::WindowSetFloating;
 using ura::WindowSetFullscreen;
 using ura::WindowSetGeometry;
 using ura::WindowSetOpacity;
@@ -1408,41 +1406,34 @@ globalThis.__ura_eval_result = "rules";
       ))
     return false;
 
-  // Native rules table must carry only the string rule.
-  auto commands = drain_commands(engine, 500);
-  if (!commands || commands->size() != 2)
-    return false;
-  // Each registerRule call replaces the whole native table. The first call
-  // ships an empty table (the RegExp rule is JS-side only); the second ships
-  // its string rule.
-  auto* first = std::get_if<RegisterRuleTable>(&commands->at(0));
-  auto* table = std::get_if<RegisterRuleTable>(&commands->at(1));
-  if (!first || !first->rules.empty())
-    return false;
-  if (!table || table->rules.size() != 1 || table->rules[0].app_id != "other")
-    return false;
-  if (table->rules[0].opacity || table->rules[0].border_color)
-    return false;
+  // Rules are evaluated fully in JS now: registration pushes no
+  // commands, and the RegExp rule's floating field lands in JS state
+  // while opacity/border still round-trip as commands.
+  (void)drain_commands(engine, 500);
 
   engine.emit_event("window.pre_map", glz::generic { { "id", 5 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
   auto applied = drain_commands(engine, 500);
-  if (!applied || applied->size() != 3)
+  if (!applied || applied->size() != 2)
     return false;
-  bool saw_floating = false;
   bool saw_opacity = false;
   bool saw_border = false;
   for (auto& command : *applied) {
-    if (auto* floating = std::get_if<WindowSetFloating>(&command)) {
-      saw_floating = floating->floating && floating->id == 5;
-    } else if (auto* opacity = std::get_if<WindowSetOpacity>(&command)) {
+    if (auto* opacity = std::get_if<WindowSetOpacity>(&command)) {
       saw_opacity = opacity->opacity == 0.75 && opacity->id == 5;
     } else if (auto* border = std::get_if<WindowSetBorderColor>(&command)) {
       saw_border = border->color == "#112233" && border->id == 5;
     }
   }
-  return saw_floating && saw_opacity && saw_border;
+  if (!saw_opacity || !saw_border)
+    return false;
+  return evaluate(
+           engine,
+           "import ura from 'ura';"
+           " globalThis.__ura_eval_result = String(ura.window.get(5).floating);"
+         )
+    == "true";
 }
 bool test_timer_validation() {
   ScriptEngine engine;
@@ -1733,7 +1724,7 @@ globalThis.__ura_eval_result = 'ok';
 
 bool test_toggle_helpers() {
   ScriptEngine engine;
-  auto make_snapshot = [](bool floating, bool fullscreen) {
+  auto make_snapshot = [](bool fullscreen) {
     auto snapshot = std::make_shared<WorldSnapshot>();
     snapshot->windows = { WindowSnapshot {
       .id = 7,
@@ -1742,7 +1733,6 @@ bool test_toggle_helpers() {
       .output = 1,
       .focused = true,
       .fullscreen = fullscreen,
-      .floating = floating,
       .mapped = true,
       .tags = { ":1" },
     } };
@@ -1760,44 +1750,90 @@ bool test_toggle_helpers() {
     snapshot->focused_output_id = 1;
     return snapshot;
   };
-  auto toggles = R"JS(import ura from 'ura';
-ura.window.get(7).toggleFullscreen();
-ura.window.get(7).toggleFloating();
-globalThis.__ura_eval_result = "ok";
-)JS";
 
-  engine.update_snapshot(make_snapshot(false, false));
-  if (!expect(engine, toggles, "ok"))
+  // Floating is pure JS state: toggling updates the getter
+  // synchronously and fires window.floating once per actual change
+  // (the redundant setFloating(true) below must not re-fire).
+  engine.update_snapshot(make_snapshot(false));
+  if (!expect(
+        engine,
+        R"JS(import ura, { createExtensionApi } from 'ura';
+const api = createExtensionApi('toggle-helpers');
+globalThis.__float_events = [];
+api.on('window.floating', (data) => {
+  globalThis.__float_events.push(String(data.floating));
+});
+const win = ura.window.get(7);
+win.toggleFullscreen();
+win.toggleFloating();
+win.setFloating(true);
+globalThis.__ura_eval_result = win.floating + '/' + globalThis.__float_events.join(',');
+)JS",
+        "true/true"
+      ))
     return false;
   auto on = drain_commands(engine, 500);
   if (!on)
     return false;
   bool fullscreen_on = false;
-  bool floating_on = false;
   for (auto& command : *on) {
     if (auto* c = std::get_if<WindowSetFullscreen>(&command))
       fullscreen_on = c->id == 7 && c->fullscreen;
-    if (auto* c = std::get_if<WindowSetFloating>(&command))
-      floating_on = c->id == 7 && c->floating;
   }
-  if (!fullscreen_on || !floating_on)
+  if (!fullscreen_on)
     return false;
 
-  engine.update_snapshot(make_snapshot(true, true));
-  if (!expect(engine, toggles, "ok"))
+  // window.close clears the floating state.
+  engine.emit_event("window.close", glz::generic { { "id", 7 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " globalThis.__ura_eval_result = String(ura.window.get(7).floating);",
+        "false"
+      ))
+    return false;
+
+  // Toggling back off: fullscreen follows the snapshot, floating the
+  // JS set (cleared above, so toggle turns it on again, one event).
+  engine.update_snapshot(make_snapshot(true));
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const win = ura.window.get(7);
+win.toggleFullscreen();
+win.toggleFloating();
+win.setFloating(true);
+globalThis.__ura_eval_result = win.floating + '/' + globalThis.__float_events.join(',');
+)JS",
+        "true/true,true"
+      ))
     return false;
   auto off = drain_commands(engine, 500);
   if (!off)
     return false;
   bool fullscreen_off = false;
-  bool floating_off = false;
   for (auto& command : *off) {
     if (auto* c = std::get_if<WindowSetFullscreen>(&command))
       fullscreen_off = c->id == 7 && !c->fullscreen;
-    if (auto* c = std::get_if<WindowSetFloating>(&command))
-      floating_off = c->id == 7 && !c->floating;
   }
-  return fullscreen_off && floating_off;
+  if (!fullscreen_off)
+    return false;
+
+  // Explicit setFloating(false) clears state and fires once more.
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const win = ura.window.get(7);
+win.setFloating(false);
+win.setFloating(false);
+globalThis.__ura_eval_result = win.floating + '/' + globalThis.__float_events.join(',');
+)JS",
+        "false/true,true,false"
+      ))
+    return false;
+  return true;
 }
 
 bool test_script_api_parity() {
@@ -2183,17 +2219,7 @@ globalThis.__ura_eval_result = 'ok';
       ))
     return false;
   auto registered = drain_commands(engine, 500);
-  if (!registered)
-    return false;
-  bool saw_native = false;
-  for (auto& command : *registered) {
-    if (auto* table = std::get_if<RegisterRuleTable>(&command)) {
-      saw_native = table->rules.size() == 1
-        && table->rules[0].app_id == "n1"
-        && table->rules[0].floating && *table->rules[0].floating;
-    }
-  }
-  if (!saw_native)
+  if (registered && !registered->empty())
     return false;
   if (!expect(
         engine,
@@ -2203,14 +2229,7 @@ globalThis.__ura_eval_result = 'ok';
       ))
     return false;
   auto unregistered = drain_commands(engine, 500);
-  if (!unregistered)
-    return false;
-  bool saw_empty = false;
-  for (auto& command : *unregistered) {
-    if (auto* table = std::get_if<RegisterRuleTable>(&command))
-      saw_empty = table->rules.empty();
-  }
-  if (!saw_empty)
+  if (unregistered && !unregistered->empty())
     return false;
 
   // env.set(object) fans out to per-variable EnvSet commands.
@@ -2455,21 +2474,9 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  // The native table carries the stripped copy (state fields only);
-  // geometry/z_index/focus stay JS-side.
-  auto registered = drain_commands(engine, 500);
-  if (!registered)
-    return false;
-  bool saw_native_copy = false;
-  for (auto& command : *registered) {
-    if (auto* table = std::get_if<RegisterRuleTable>(&command)) {
-      for (const auto& spec : table->rules)
-        saw_native_copy = spec.app_id == "app"
-          && spec.floating && *spec.floating;
-    }
-  }
-  if (!saw_native_copy)
-    return false;
+  // Registration is JS-side only now; nothing is shipped to the
+  // compositor until pre_map applies the rule.
+  (void)drain_commands(engine, 500);
 
   auto apply_and_collect = [&]() {
     engine.emit_event("window.pre_map", glz::generic { { "id", 5 } });
@@ -2493,6 +2500,13 @@ globalThis.__ura_eval_result = "ok";
   }
   if (!saw_geometry || !saw_zindex || !saw_focus)
     return false;
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " globalThis.__ura_eval_result = String(ura.window.get(5).floating);",
+        "true"
+      ))
+    return false;
 
   // window.map re-asserts rule geometry (clients may override the
   // pre_map size with their initial commit), without re-applying the
@@ -2512,12 +2526,18 @@ globalThis.__ura_eval_result = "ok";
     return false;
   bool remap_zindex = false;
   for (auto& command : *remapped) {
-    if (std::get_if<WindowSetFloating>(&command))
-      return false;
     if (auto* z = std::get_if<WindowSetZIndex>(&command))
       remap_zindex = z->id == 5 && z->z_index == 350;
   }
   if (!remap_zindex)
+    return false;
+  // The geometry-only pass leaves the floating state untouched.
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " globalThis.__ura_eval_result = String(ura.window.get(5).floating);",
+        "true"
+      ))
     return false;
 
   // Applied once per window id until window.close cleans the record.
@@ -2529,7 +2549,79 @@ globalThis.__ura_eval_result = "ok";
     return false;
   (void)drain_commands(engine, 500);
   auto after_close = apply_and_collect();
-  return !after_close.empty();
+  if (after_close.empty())
+    return false;
+
+  // Deferred application: pre_map fires before the window reaches the
+  // snapshot (first window after startup); the full rule then applies
+  // at window.map instead of the geometry-only pass.
+  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->outputs = {
+      OutputSnapshot {
+        .id = 1,
+        .name = "eDP-1",
+        .width = 1000,
+        .height = 600,
+        .usable_width = 1000,
+        .usable_height = 600,
+        .focused = true,
+        .tags = { ":1" },
+      },
+    };
+    snapshot->focused_output_id = 1;
+    return snapshot;
+  }()));
+  engine.emit_event("window.pre_map", glz::generic { { "id", 5 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  (void)drain_commands(engine, 500);
+  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->windows = {
+      WindowSnapshot {
+        .id = 5,
+        .app_id = "app",
+        .title = "t",
+        .output = 1,
+        .x = 0,
+        .y = 0,
+        .width = 100,
+        .height = 100,
+        .focused = true,
+        .mapped = true,
+        .opacity = 1.0,
+        .tags = { ":1" },
+      },
+    };
+    snapshot->outputs = {
+      OutputSnapshot {
+        .id = 1,
+        .name = "eDP-1",
+        .width = 1000,
+        .height = 600,
+        .usable_width = 1000,
+        .usable_height = 600,
+        .focused = true,
+        .tags = { ":1" },
+      },
+    };
+    snapshot->focused_window_id = 5;
+    snapshot->focused_output_id = 1;
+    return snapshot;
+  }()));
+  engine.emit_event(
+    "window.map", glz::generic { { "id", 5 }, { "initial", true } }
+  );
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  (void)drain_commands(engine, 500);
+  return expect(
+    engine,
+    "import ura from 'ura';"
+    " globalThis.__ura_eval_result = String(ura.window.get(5).floating);",
+    "true"
+  );
 }
 
 bool test_state_events() {

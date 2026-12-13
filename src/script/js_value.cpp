@@ -95,6 +95,11 @@ std::string value_text(JSContext* ctx, JSValueConst value) {
 
 std::string exception_text(JSContext* ctx) {
   auto exception = JsValue(ctx, JS_GetException(ctx));
+  // QuickJS signals allocation failure with a null exception value
+  // (the error object itself could not be allocated); surface that as
+  // "out of memory" instead of the literal text "null".
+  if (JS_IsNull(exception.get()))
+    return "out of memory";
   return value_text(ctx, exception.get());
 }
 

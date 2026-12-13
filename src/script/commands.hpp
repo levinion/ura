@@ -78,11 +78,6 @@ struct WindowSetTags {
   std::vector<std::string> tags;
 };
 
-struct WindowSetFloating {
-  uint64_t id = 0;
-  bool floating = false;
-};
-
 struct WindowSetFullscreen {
   uint64_t id = 0;
   bool fullscreen = false;
@@ -117,17 +112,6 @@ struct KeybindSpec {
 
 struct RegisterKeybindTable {
   std::vector<KeybindSpec> keybinds;
-};
-
-struct WindowRuleSpec {
-  std::string app_id;
-  std::string title;
-  std::string output;
-  std::vector<std::string> tags;
-  std::optional<bool> floating;
-  std::optional<bool> fullscreen;
-  std::optional<double> opacity;
-  std::optional<std::string> border_color;
 };
 
 struct WindowSetBorderColor {
@@ -215,10 +199,6 @@ struct OutputSetDpms {
   bool enabled = true;
 };
 
-struct RegisterRuleTable {
-  std::vector<WindowRuleSpec> rules;
-};
-
 using CompositorCommand = std::variant<
   WindowClose,
   WindowFocus,
@@ -230,7 +210,6 @@ using CompositorCommand = std::variant<
   OutputSetDpms,
   WindowSetZIndex,
   WindowSetTags,
-  WindowSetFloating,
   WindowSetFullscreen,
   OutputSelectTags,
   SpawnProcess,
@@ -238,7 +217,6 @@ using CompositorCommand = std::variant<
   CompositorQuit,
   CompositorReload,
   RegisterKeybindTable,
-  RegisterRuleTable,
   WindowSetBorderColor,
   WindowBeginMove,
   WindowBeginResize,

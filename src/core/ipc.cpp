@@ -12,25 +12,11 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <glaze/json/generic.hpp>
+#include "util/json.hpp"
 
 namespace ura {
 
 namespace {
-
-  struct ipc_json_opts: glz::opts {
-    bool validate_trailing_whitespace = true;
-  };
-
-  bool parse_json(std::string_view input, IpcJson& value) {
-    return !glz::read<ipc_json_opts {}>(value, input);
-  }
-
-  std::string stringify_json(const IpcJson& value) {
-    std::string result;
-    if (glz::write_json(value, result))
-      return {};
-    return result;
-  }
 
   constexpr std::size_t max_line_size = 1024 * 1024;
 
@@ -333,7 +319,7 @@ void IpcServer::queue_response(
   for (auto& [_, client] : this->clients_) {
     if (client.id != client_id)
       continue;
-    auto line = stringify_json(ok_response(IpcJson(request_id), result));
+    auto line = util::stringify_generic_json(ok_response(IpcJson(request_id), result));
     if (!line.empty())
       this->queue_line(client, std::move(line));
     return;
@@ -349,7 +335,7 @@ void IpcServer::queue_error(
   for (auto& [_, client] : this->clients_) {
     if (client.id != client_id)
       continue;
-    auto line = stringify_json(error_response(IpcJson(request_id), message));
+    auto line = util::stringify_generic_json(error_response(IpcJson(request_id), message));
     if (!line.empty())
       this->queue_line(client, std::move(line));
     return;
@@ -358,9 +344,9 @@ void IpcServer::queue_error(
 
 void IpcServer::dispatch_line(Client& client, std::string_view line) {
   IpcJson request;
-  if (!parse_json(line, request) || !request.is_object()) {
+  if (!util::parse_generic_json(line, request) || !request.is_object()) {
     IpcJson id(uint64_t { 0 });
-    auto response = stringify_json(error_response(id, "invalid JSON request"));
+    auto response = util::stringify_generic_json(error_response(id, "invalid JSON request"));
     if (!response.empty())
       this->queue_line(client, std::move(response));
     return;
@@ -370,7 +356,7 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
   const auto* method = object_member(request, "method");
   if (!method || !method->is_string()) {
     auto response =
-      stringify_json(error_response(IpcJson(id), "missing method"));
+      util::stringify_generic_json(error_response(IpcJson(id), "missing method"));
     if (!response.empty())
       this->queue_line(client, std::move(response));
     return;
@@ -382,7 +368,7 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
   auto method_name = method->get<std::string>();
   auto it = this->methods_.find(method_name);
   if (it == this->methods_.end()) {
-    auto response = stringify_json(
+    auto response = util::stringify_generic_json(
       error_response(IpcJson(id), "unknown method: " + method_name)
     );
     if (!response.empty())
@@ -413,7 +399,7 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
 
   this->active_client_id_ = 0;
   auto response =
-    stringify_json(error_response(IpcJson(id), "method has no handler"));
+    util::stringify_generic_json(error_response(IpcJson(id), "method has no handler"));
   if (!response.empty())
     this->queue_line(client, std::move(response));
 }
@@ -456,7 +442,7 @@ void IpcServer::read_client(Client& client) {
     auto newline = client.input.find('\n');
     if (newline == std::string::npos) {
       if (client.input.size() > max_line_size) {
-        auto response = stringify_json(
+        auto response = util::stringify_generic_json(
           error_response(IpcJson(uint64_t { 0 }), "request line too large")
         );
         if (!response.empty() && !this->queue_line(client, std::move(response)))
@@ -470,7 +456,7 @@ void IpcServer::read_client(Client& client) {
     auto line = client.input.substr(0, newline);
     client.input.erase(0, newline + 1);
     if (line.size() > max_line_size) {
-      auto response = stringify_json(
+      auto response = util::stringify_generic_json(
         error_response(IpcJson(uint64_t { 0 }), "request line too large")
       );
       if (!response.empty() && !this->queue_line(client, std::move(response)))
@@ -556,7 +542,7 @@ void IpcServer::publish_event(
   std::string_view event_name,
   const IpcJson& data
 ) {
-  auto line = stringify_json(
+  auto line = util::stringify_generic_json(
     IpcJson {
       { "event", std::string(event_name) },
       { "data", data },

@@ -110,7 +110,6 @@ namespace {
       item["focused"] = window.focused;
       item["fullscreen"] = window.fullscreen;
       item["maximized"] = window.maximized;
-      item["floating"] = window.floating;
       item["mapped"] = window.mapped;
       item["opacity"] = window.opacity;
       item["pid"] = window.pid;
@@ -391,21 +390,6 @@ namespace {
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_window_floating(
-    JSContext* ctx,
-    JSValueConst,
-    int argc,
-    JSValueConst* argv
-  ) {
-    if (argc < 2)
-      return JS_UNDEFINED;
-    WindowSetFloating command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.floating = JS_ToBool(ctx, argv[1]) > 0;
-    push_command(self(ctx), command);
-    return JS_UNDEFINED;
-  }
-
   static JSValue raw_window_fullscreen(
     JSContext* ctx,
     JSValueConst,
@@ -578,70 +562,6 @@ namespace {
     push_command(self(ctx), std::move(table));
     return JS_UNDEFINED;
   }
-
-  static JSValue raw_replace_rules(
-    JSContext* ctx,
-    JSValueConst,
-    int argc,
-    JSValueConst* argv
-  ) {
-    if (argc < 1)
-      return JS_UNDEFINED;
-    auto text = arg_string(ctx, argv[0]);
-    Json value;
-    RegisterRuleTable table;
-    if (!glz::read_json(value, text) && value.is_array()) {
-      for (auto& item : value.get<Json::array_t>()) {
-        if (!item.is_object())
-          continue;
-        auto* object = item.get_if<Json::object_t>();
-        if (!object)
-          continue;
-        WindowRuleSpec spec;
-        auto string_field = [&](std::string_view key) -> std::string {
-          auto it = object->find(key);
-          return it != object->end() && it->second.is_string()
-            ? it->second.get<std::string>()
-            : std::string {};
-        };
-        spec.app_id = string_field("app_id");
-        spec.title = string_field("title");
-        spec.output = string_field("output");
-        if (
-          auto it = object->find("tags");
-          it != object->end() && it->second.is_array()
-        ) {
-          for (auto& tag : it->second.get<Json::array_t>())
-            if (tag.is_string())
-              spec.tags.push_back(tag.get<std::string>());
-        }
-        if (
-          auto it = object->find("floating");
-          it != object->end() && it->second.is_boolean()
-        )
-          spec.floating = it->second.get<bool>();
-        if (
-          auto it = object->find("fullscreen");
-          it != object->end() && it->second.is_boolean()
-        )
-          spec.fullscreen = it->second.get<bool>();
-        if (
-          auto it = object->find("opacity");
-          it != object->end() && it->second.is_number()
-        )
-          spec.opacity = it->second.get<double>();
-        if (
-          auto it = object->find("border_color");
-          it != object->end() && it->second.is_string()
-        )
-          spec.border_color = it->second.get<std::string>();
-        table.rules.push_back(std::move(spec));
-      }
-    }
-    push_command(self(ctx), std::move(table));
-    return JS_UNDEFINED;
-  }
-
 
   static std::optional<int> int_field(const Json& value, std::string_view key) {
     auto* object = value.get_if<Json::object_t>();
@@ -1104,7 +1024,6 @@ void install_raw_api(JSContext* ctx) {
   add("windowSetGeometry", &raw_window_geometry, 7);
   add("windowSetZIndex", &raw_window_zindex, 2);
   add("windowSetTags", &raw_window_tags, 2);
-  add("windowSetFloating", &raw_window_floating, 2);
   add("windowSetFullscreen", &raw_window_fullscreen, 2);
   add("windowSetBorderColor", &raw_window_border_color, 2);
   add("windowBeginMove", &raw_window_begin_move, 1);
@@ -1134,7 +1053,6 @@ void install_raw_api(JSContext* ctx) {
   add("registerCommand", &raw_register_command, 1);
   add("unregisterCommand", &raw_unregister_command, 1);
   add("replaceKeybinds", &raw_replace_keybinds, 1);
-  add("replaceRules", &raw_replace_rules, 1);
   add("subscribeEvent", &raw_subscribe_event, 1);
   add("unsubscribeEvent", &raw_unsubscribe_event, 1);
   {

@@ -13,7 +13,18 @@ bool parse_json(std::string_view input, json& value) {
   return !glz::read<strict_json_opts {}>(value, input);
 }
 
+bool parse_generic_json(std::string_view input, generic& value) {
+  return !glz::read<strict_json_opts {}>(value, input);
+}
+
 std::string stringify_json(const json& value) {
+  std::string result;
+  if (glz::write_json(value, result))
+    return {};
+  return result;
+}
+
+std::string stringify_generic_json(const generic& value) {
   std::string result;
   if (glz::write_json(value, result))
     return {};
