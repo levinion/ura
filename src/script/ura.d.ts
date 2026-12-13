@@ -238,9 +238,11 @@ declare module "ura" {
     clearTimeouts(): void;
   }
 
+  export type CommandHandler = (args: unknown) => unknown;
+
   export interface CommandSpec {
     description?: string;
-    handler: (args: unknown) => unknown;
+    handler: CommandHandler;
   }
 
   export interface TransitionContext {
@@ -364,6 +366,13 @@ declare module "ura" {
       bindings: Record<string, (args: unknown) => unknown>,
       options?: KeybindOptions
     ): Disposable;
+    registerCommand(
+      name: string,
+      spec: CommandSpec | CommandHandler
+    ): Disposable;
+    registerCommands(
+      commands: Record<string, CommandSpec | CommandHandler>
+    ): Disposable;
   }
 
   export interface ExtensionAPI extends UraApi {
@@ -388,7 +397,13 @@ declare module "ura" {
       options?: ListenerOptions
     ): Disposable;
     onDispose(fn: () => void): Disposable;
-    registerCommand(name: string, spec: CommandSpec): Disposable;
+    registerCommand(
+      name: string,
+      spec: CommandSpec | CommandHandler
+    ): Disposable;
+    registerCommands(
+      commands: Record<string, CommandSpec | CommandHandler>
+    ): Disposable;
     registerKeybind(
       combo: string | string[],
       handler: (args: unknown) => unknown,

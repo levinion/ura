@@ -62,20 +62,22 @@ registered command count, and script memory usage.
 Examples:
   ura status)TEXT";
   if (name == "cmd")
-    return R"TEXT(Usage: ura cmd [--json] <command> [args...]
+    return R"TEXT(Usage: ura cmd [--json] [--list] <command> [args...]
 
-Query or control a running compositor. Built-in commands: ping, methods,
-windows, outputs, focused, close [id], focus <id>, quit. Any other name is
-dispatched as a registered script command.
+Dispatch a registered script command through command.run. There are no
+built-in commands: every name is forwarded with its arguments to a
+handler registered in init.js with ura.registerCommand or
+ura.registerCommands. With --list, prints the registered command names
+instead of running one.
 
 Options:
   --json    Print the raw JSON result
+  --list    List registered commands, one per line
 
 Examples:
-  ura cmd windows
-  ura cmd --json outputs
-  ura cmd close 12
-  ura cmd layout.toggle_monocle)TEXT";
+  ura cmd --list
+  ura cmd layout.toggle_monocle
+  ura cmd --json windows)TEXT";
   if (name == "eval")
     return R"TEXT(Usage: ura eval [-c|--code <code> | <file>]
 

@@ -30,8 +30,8 @@ The `"ura"` module exposes a `UraApi`. The default export of `init.js`, and of e
 
 | Interface | Provides |
 | --- | --- |
-| `UraApi` | `window`, `output`, `tag`, `layer`, `input`, `cursor`, `env`, `idle`, `spawn`, `shell`, `notify`, `emit`, `quit`, `reload`, `runCommand`, `log`, `use`, `keybinds`, `registerKeybinds` |
-| `ExtensionAPI` | Everything in `UraApi`, plus `on`, `registerCommand`, `registerKeybind`, `registerRule`, `registerTransition`, `timer`, and `dispose` |
+| `UraApi` | `window`, `output`, `tag`, `layer`, `input`, `cursor`, `env`, `idle`, `spawn`, `shell`, `notify`, `emit`, `quit`, `reload`, `runCommand`, `log`, `use`, `keybinds`, `registerKeybinds`, `registerCommand`, `registerCommands` |
+| `ExtensionAPI` | Everything in `UraApi`, plus `on`, `registerCommand`, `registerCommands`, `registerKeybind`, `registerRule`, `registerTransition`, `timer`, and `dispose` |
 
 `ura.layer` is a frozen constants object mirroring the compositor's scene layers (`background`, `bottom`, `normal`, `top`, `floating`, `fullscreen`, `popup`, `overlay`, `lock_screen`), for use anywhere a layer/z-index value is needed — for example `ura.registerRule({ app_id: "menu", z_index: ura.layer.overlay })` or `window.setZIndex(ura.layer.top)`. `ura.shell(command)` spawns `sh -c` with the given command string.
 
@@ -396,6 +396,8 @@ Custom events stay inside the JavaScript realm: they are not sent over IPC and d
 `ura.registerKeybind(combo, handler, options?)` registers one chord or several. Chords are `modifier+...+key`; modifiers accept `super` / `mod4` / `logo`, `alt` / `mod1`, `ctrl` / `control`, `shift`, `caps`, `mod2`, `mod3`, and `mod5`. Keys are XKB keysym names with the aliases `enter`, `esc`, `bs` / `backspace`, `del`, `pgup` / `pageup`, and `pgdn` / `pagedown`. Pointer and wheel keys are `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_side`, `mouse_extra`, `wheel_up`, `wheel_down`, `wheel_left`, and `wheel_right`.
 
 `ura.registerKeybinds(bindings, options?)` registers a whole map of chords to handlers in one call; keys may list several chords separated by commas (whitespace trimmed, empties skipped). It returns one `Disposable` covering the batch.
+
+`ura.registerCommand(name, handler)` registers a command directly from a handler function, or `ura.registerCommand(name, { description?, handler })` with a description. `ura.registerCommands(map)` registers a whole map of names to handlers or specs in one call and returns a single `Disposable` that unregisters every entry. Commands registered this way are invoked with `ura cmd <name>` and listed with `ura cmd --list`.
 
 Invalid chords throw at registration time with the chord name in the message.
 

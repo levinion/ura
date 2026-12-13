@@ -59,7 +59,7 @@ Three common starting points:
 | Restore declared plugins on a new machine | `ura plugin install` |
 | Refresh declarations only | `ura types` |
 | Inspect a running session | `ura status` |
-| List windows or outputs | `ura cmd windows`, `ura cmd outputs` |
+| List windows or outputs | `ura eval` with `ura.window.all()` / `ura.output.all()` |
 | Evaluate JavaScript in the session | `ura eval -c "<code>"` |
 | Stream events | `ura watch '*'` |
 | Reload configuration | `ura reload` |

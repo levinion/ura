@@ -1,9 +1,7 @@
 #include "core/app.hpp"
 #include <cstdlib>
-#include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 #include <glaze/json/generic.hpp>
 #include "core/ipc.hpp"
@@ -11,11 +9,6 @@
 #include "core/process.hpp"
 #include "core/wlr_headers.hpp"
 #include "script/plugin.hpp"
-#include "scene/components.hpp"
-#include "seat/seat.hpp"
-#include "util/tag.hpp"
-#include "view/output.hpp"
-#include "view/toplevel.hpp"
 
 namespace ura {
 
@@ -27,21 +20,6 @@ namespace {
       return nullptr;
     auto it = object->find(key);
     return it == object->end() ? nullptr : &it->second;
-  }
-
-  std::optional<uint64_t> json_id(const IpcJson& value) {
-    if (value.is_number()) {
-      auto id = value.get<double>();
-      if (id >= 0)
-        return static_cast<uint64_t>(id);
-    }
-    return {};
-  }
-
-  std::optional<uint64_t> param_id(const IpcJson& params) {
-    if (const auto* id = object_member(params, "id"))
-      return json_id(*id);
-    return {};
   }
 
   std::vector<std::string> event_names(const IpcJson& params) {
@@ -58,82 +36,6 @@ namespace {
         result.push_back(event.get<std::string>());
     }
     return result;
-  }
-
-  template<typename T>
-  IpcJson rect_json(const Rect<T>& rect) {
-    return IpcJson {
-      { "x", rect.x },
-      { "y", rect.y },
-      { "width", rect.width },
-      { "height", rect.height },
-    };
-  }
-
-  IpcJson tags_json(const std::vector<Tag>& tags) {
-    IpcJson::array_t result;
-    result.reserve(tags.size());
-    for (const auto& tag : tags) result.emplace_back(tag.name());
-    return IpcJson(std::move(result));
-  }
-
-  IpcJson window_json(Toplevel& toplevel) {
-    auto output = toplevel.output_entity();
-    return IpcJson {
-      { "id", toplevel.id() },
-      { "app_id", toplevel.app_id() },
-      { "title", toplevel.title() },
-      { "output", output == entt::null ? 0 : to_id(output) },
-      { "geometry", rect_json(toplevel.node().bounds) },
-      { "focused", toplevel.is_focused() },
-      { "fullscreen", toplevel.is_fullscreen() },
-      { "maximized", toplevel.is_maximized() },
-      { "floating", false },
-      { "tags", tags_json(toplevel.tags().values) },
-      { "opacity", toplevel.opacity().value },
-      { "z_index", toplevel.z_order().layer },
-    };
-  }
-
-  IpcJson window_list(hierro::World& world) {
-    IpcJson::array_t windows;
-    auto toplevels = toplevel::all(world);
-    windows.reserve(toplevels.size());
-    for (auto* toplevel : toplevels) {
-      if (toplevel)
-        windows.push_back(window_json(*toplevel));
-    }
-    return IpcJson(std::move(windows));
-  }
-
-  Toplevel* focused_toplevel(hierro::World& world) {
-    for (auto* toplevel : toplevel::all(world)) {
-      if (toplevel && toplevel->is_focused())
-        return toplevel;
-    }
-    return nullptr;
-  }
-
-  IpcJson output_list(hierro::World& world) {
-    IpcJson::array_t outputs;
-    auto view = world.view<Output, OutputTags>();
-    outputs.reserve(view.size_hint());
-    for (auto entity : view) {
-      auto* output = &view.get<Output>(entity);
-      auto* tags = &view.get<OutputTags>(entity);
-      outputs.push_back(
-        IpcJson {
-          { "id", output::id(world, entity) },
-          { "name", output->name },
-          { "logical_geometry",
-            rect_json(output::logical_geometry(world, entity)) },
-          { "usable_geometry", rect_json(output->usable_area) },
-          { "scale", output::scale(world, entity) },
-          { "tags", tags_json(tags->values) },
-        }
-      );
-    }
-    return IpcJson(std::move(outputs));
   }
 
   void register_native_methods(IpcServer& server, hierro::World& world) {
@@ -164,55 +66,6 @@ namespace {
         return IpcJson { { "subscribed", IpcJson(std::move(subscribed)) } };
       }
     );
-
-    server.register_method("window.list", [&world](const IpcJson&) {
-      return window_list(world);
-    });
-
-    server.register_method("window.focused", [&world](const IpcJson&) {
-      if (auto* toplevel = focused_toplevel(world))
-        return window_json(*toplevel);
-      return IpcJson(nullptr);
-    });
-
-    server.register_method(
-      "window.close",
-      [&world](const IpcJson& params) -> hierro::StatusOr<IpcJson> {
-        Toplevel* toplevel = nullptr;
-        if (auto id = param_id(params))
-          toplevel = toplevel::from_id(world, *id);
-        else
-          toplevel = focused_toplevel(world);
-        if (!toplevel)
-          return hierro::StatusOr<IpcJson>(
-            hierro::NotFound("window not found")
-          );
-        toplevel->close();
-        return IpcJson { { "closed", true } };
-      }
-    );
-
-    server.register_method(
-      "window.focus",
-      [&world](const IpcJson& params) -> hierro::StatusOr<IpcJson> {
-        auto id = param_id(params);
-        if (!id)
-          return hierro::StatusOr<IpcJson>(
-            hierro::InvalidArgument("missing window id")
-          );
-        auto* toplevel = toplevel::from_id(world, *id);
-        if (!toplevel)
-          return hierro::StatusOr<IpcJson>(
-            hierro::NotFound("window not found")
-          );
-        seat::focus_toplevel(world, toplevel->entity);
-        return IpcJson { { "focused", *id } };
-      }
-    );
-
-    server.register_method("output.list", [&world](const IpcJson&) {
-      return output_list(world);
-    });
 
     server.register_method(
       "compositor.quit",

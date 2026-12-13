@@ -806,6 +806,12 @@ const ura = {
   runCommand(name, args = {}) {
     return invokeCommand(String(name), JSON.stringify(args ?? {}));
   },
+  registerCommand(name, spec) {
+    return registerCommand("global", name, spec);
+  },
+  registerCommands(bindings) {
+    return registerCommands("global", bindings);
+  },
   registerKeybinds(bindings, options) {
     return registerKeybinds("global", bindings, options);
   },
@@ -1065,8 +1071,12 @@ function dispatchEvent(event, dataJson) {
     ura_applied_rules.delete(data.id);
 }
 
-function registerCommand(scope, name, spec = {}) {
+function registerCommand(scope, name, specOrHandler = {}) {
   const command = String(name);
+  const spec =
+    typeof specOrHandler === "function"
+      ? { handler: specOrHandler }
+      : specOrHandler;
   const handler = spec.handler;
   if (typeof handler !== "function") {
     throw new TypeError(`command ${command} requires a handler`);
@@ -1080,6 +1090,17 @@ function registerCommand(scope, name, spec = {}) {
   });
   raw.registerCommand(command);
   return { dispose: () => unregisterCommand(scope, command, token) };
+}
+
+function registerCommands(scope, bindings) {
+  const disposables = [];
+  for (const [name, spec] of Object.entries(bindings ?? {}))
+    disposables.push(registerCommand(scope, name, spec));
+  return {
+    dispose() {
+      for (const disposable of disposables) disposable.dispose();
+    },
+  };
 }
 
 function unregisterCommand(scope, name, token) {
@@ -1431,6 +1452,9 @@ function createExtensionApi(scopeId) {
     },
     registerCommand(name, spec) {
       return registerCommand(scope, name, spec);
+    },
+    registerCommands(bindings) {
+      return registerCommands(scope, bindings);
     },
     keybinds: ura.keybinds,
     registerKeybind(combo, handler, options) {

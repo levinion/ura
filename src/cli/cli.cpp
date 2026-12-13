@@ -50,16 +50,6 @@ namespace {
       std::println("{}", text);
   }
 
-  std::optional<uint64_t> parse_id(const std::string& value) {
-    if (value.empty())
-      return {};
-    char* end = nullptr;
-    auto id = std::strtoull(value.c_str(), &end, 10);
-    if (!end || *end != '\0')
-      return {};
-    return id;
-  }
-
   hierro::StatusOr<IpcClient> connect_for(const Invocation& invocation) {
     if (invocation.socket.empty())
       return IpcClient::connect();
@@ -126,63 +116,11 @@ namespace {
     return 0;
   }
 
-  void print_windows(const Json& result) {
-    if (!result.is_array()) {
-      print_json(result);
-      return;
-    }
-    for (const auto& window : result.get<Json::array_t>()) {
-      if (!window.is_object())
-        continue;
-      auto* object = window.get_if<Json::object_t>();
-      auto id = object->find("id");
-      auto app = object->find("app_id");
-      auto title = object->find("title");
-      std::println(
-        "{}\t{}\t{}",
-        id != object->end() ? json_text(id->second) : "",
-        app != object->end() && app->second.is_string()
-          ? app->second.get<std::string>()
-          : "",
-        title != object->end() && title->second.is_string()
-          ? title->second.get<std::string>()
-          : ""
-      );
-    }
-  }
-
-  void print_outputs(const Json& result) {
-    if (!result.is_array()) {
-      print_json(result);
-      return;
-    }
-    for (const auto& output : result.get<Json::array_t>()) {
-      if (!output.is_object())
-        continue;
-      auto* object = output.get_if<Json::object_t>();
-      auto id = object->find("id");
-      auto name = object->find("name");
-      auto geometry = object->find("logical_geometry");
-      std::string size;
-      if (geometry != object->end() && geometry->second.is_object()) {
-        auto* geo = geometry->second.get_if<Json::object_t>();
-        auto width = geo->find("width");
-        auto height = geo->find("height");
-        if (width != geo->end() && height != geo->end())
-          size = json_text(width->second) + "x" + json_text(height->second);
-      }
-      std::println(
-        "{}\t{}\t{}",
-        id != object->end() ? json_text(id->second) : "",
-        name != object->end() && name->second.is_string()
-          ? name->second.get<std::string>()
-          : "",
-        size
-      );
-    }
-  }
-
   int run_cmd(const Invocation& invocation, const CmdCmd& command) {
+    if (!command.list && command.name.empty()) {
+      std::println(stderr, "ura cmd: missing command");
+      return 1;
+    }
     auto client = connect_for(invocation);
     if (!client) {
       std::println(stderr, "ura: {}", client.error().message);
@@ -195,110 +133,30 @@ namespace {
       return 1;
     }
 
-    if (name == "ping")
-      return ([](auto& client, bool json) {
-        auto result = client.call("ping");
-        if (!result) {
-          std::println(stderr, "ura: {}", result.error().message);
-          return 1;
-        }
-        if (json) {
-          print_json(*result);
-        } else {
-          auto* object = result->template get_if<Json::object_t>();
-          auto version = object ? object->find("version") : object->end();
-          std::println(
-            "Ura {}",
-            version != object->end() && version->second.is_string()
-              ? version->second.template get<std::string>()
-              : ""
-          );
-        }
-        return 0;
-      })(*client, command.json);
-
-    auto call = [&](std::string_view method, const Json& params = {}) {
-      return client->call(method, params);
-    };
-
-    if (name == "methods") {
-      auto result = call("methods");
-      if (!result)
+    if (command.list) {
+      auto result = client->call("script.status");
+      if (!result) {
+        std::println(stderr, "ura: {}", result.error().message);
         return 1;
+      }
+      const Json* commands_member = nullptr;
+      if (auto* object = result->template get_if<Json::object_t>()) {
+        if (auto it = object->find("commands"); it != object->end())
+          commands_member = &it->second;
+      }
       if (command.json) {
-        print_json(*result);
-      } else if (result->is_array()) {
-        for (const auto& value : result->get<Json::array_t>())
+        print_json(commands_member ? *commands_member : *result);
+      } else if (commands_member && commands_member->is_array()) {
+        for (const auto& value : commands_member->get<Json::array_t>())
           if (value.is_string())
             std::println("{}", value.get<std::string>());
       }
       return 0;
     }
-    if (name == "windows") {
-      auto result = call("window.list");
-      if (!result)
-        return 1;
-      command.json ? print_json(*result) : print_windows(*result);
-      return 0;
-    }
-    if (name == "outputs") {
-      auto result = call("output.list");
-      if (!result)
-        return 1;
-      command.json ? print_json(*result) : print_outputs(*result);
-      return 0;
-    }
-    if (name == "focused") {
-      auto result = call("window.focused");
-      if (!result)
-        return 1;
-      print_json(*result);
-      return 0;
-    }
-    if (name == "quit") {
-      auto result = call("compositor.quit");
-      if (!result)
-        return 1;
-      print_json(*result);
-      return 0;
-    }
-    if (name == "close") {
-      std::optional<Json> params;
-      if (!command.args.empty()) {
-        auto id = parse_id(command.args[0]);
-        if (!id) {
-          std::println(stderr, "ura cmd close: invalid id");
-          return 1;
-        }
-        params = Json { { "id", *id } };
-      }
-      auto result =
-        params ? call("window.close", *params) : call("window.close");
-      if (!result)
-        return 1;
-      print_json(*result);
-      return 0;
-    }
-    if (name == "focus") {
-      if (command.args.empty()) {
-        std::println(stderr, "ura cmd focus: missing id");
-        return 1;
-      }
-      auto id = parse_id(command.args[0]);
-      if (!id) {
-        std::println(stderr, "ura cmd focus: invalid id");
-        return 1;
-      }
-      auto result = call("window.focus", Json { { "id", *id } });
-      if (!result)
-        return 1;
-      print_json(*result);
-      return 0;
-    }
 
     Json::array_t forwarded;
     for (const auto& value : command.args) forwarded.emplace_back(value);
-    auto result = call(
+    auto result = client->call(
       "command.run",
       Json {
         { "name", name },
@@ -522,6 +380,7 @@ Invocation parse(int argc, char** argv) {
   std::string cmd_name;
   std::vector<std::string> cmd_args;
   bool cmd_json = false;
+  bool cmd_list = false;
   std::vector<std::string> watch_events;
   std::string script_action;
   std::string types_path;
@@ -542,10 +401,11 @@ Invocation parse(int argc, char** argv) {
 
   auto cmd_command = lyra::command("cmd", [&](const lyra::group&) {
                        invocation.command =
-                         CmdCmd { cmd_name, cmd_args, cmd_json };
+                         CmdCmd { cmd_name, cmd_args, cmd_json, cmd_list };
                      }).help("Query or control the compositor.");
   cmd_command.add_argument(lyra::opt(cmd_json).name("--json").optional());
-  cmd_command.add_argument(lyra::arg(cmd_name, "command").required());
+  cmd_command.add_argument(lyra::opt(cmd_list).name("--list").optional());
+  cmd_command.add_argument(lyra::arg(cmd_name, "command").optional());
   cmd_command.add_argument(lyra::arg(cmd_args, "args"));
 
   auto watch_command = lyra::command("watch", [&](const lyra::group&) {

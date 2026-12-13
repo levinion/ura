@@ -17,6 +17,7 @@ struct CmdCmd {
   std::string name;
   std::vector<std::string> args;
   bool json = false;
+  bool list = false;
 };
 
 struct WatchCmd {

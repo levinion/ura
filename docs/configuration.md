@@ -487,7 +487,19 @@ ura cmd window.close_focused
 ura cmd --json layout.current
 ```
 
-The handler receives the parsed argument object. `runCommand` returns the handler's return value; `ura cmd` prints the JSON `result` field. Registered commands are listed by `ura script status` and can be invoked through `ura cmd <name>`.
+The handler receives the parsed argument object. `runCommand` returns the handler's return value; `ura cmd` prints the JSON `result` field. Registered commands are listed by `ura script status`, `ura cmd --list`, and can be invoked through `ura cmd <name>`.
+
+A bare function can be passed instead of a spec object, and `ura.registerCommands({ ... })` registers a whole map in one call, returning a single `Disposable` that unregisters every entry:
+
+```js
+ura.registerCommand("window.close_focused", () =>
+  ura.window.focused()?.close(),
+);
+ura.registerCommands({
+  "layout.next": () => layouts.nextLayout(),
+  "layout.prev": { description: "Previous layout", handler: () => layouts.prevLayout() },
+});
+```
 
 ## Scoped extensions
 

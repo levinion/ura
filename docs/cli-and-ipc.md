@@ -57,27 +57,16 @@ Prints the socket path, compositor version, script state, active extension count
 ura status
 ```
 
-### `ura cmd [--json] <name> [args...]`
+### `ura cmd [--json] [--list] <name> [args...]`
 
-Queries or controls a running compositor. Built-in names map to IPC methods; any other name is dispatched as a registered script command through `command.run`.
+Pure dispatcher: there are no built-in commands. Every invocation forwards `<name>` and its arguments to the `command.run` IPC method, which runs a handler registered in `init.js` with `ura.registerCommand` or `ura.registerCommands`. Window and output queries and actions are likewise script-side: use `ura eval` (for example `ura.window.all()` or `ura.output.focused()`) or register commands and invoke them with `ura cmd <name>`.
 
-| Name | Arguments | Output |
-| --- | --- | --- |
-| `ping` | none | `Ura <version>` |
-| `methods` | none | One IPC method name per line |
-| `windows` | none | `id`, `app_id`, `title` per line |
-| `outputs` | none | `id`, `name`, `widthxheight` per line |
-| `focused` | none | Window JSON or `null` |
-| `close` | `[id]` | `{"closed":true}`; defaults to the focused window |
-| `focus` | `<id>` | `{"focused":<id>}` |
-| `quit` | none | `{"quit":true}` |
+`--list` queries `script.status` and prints the registered command names, one per line; combined with `--json` it prints the raw commands array. Without `--list`, a command name is required.
 
-`--json` prints the raw JSON result for every built-in and for script commands.
+`--json` prints the raw JSON result instead of the handler's formatted result.
 
 ```sh
-ura cmd windows
-ura cmd --json windows | jq '.[].app_id'
-ura cmd focus 12
+ura cmd --list
 ura cmd layout.expand
 ura cmd --json layout.current
 ura cmd window.close_focused
@@ -216,11 +205,6 @@ The protocol is newline-delimited JSON: one JSON object per line, terminated by 
 | `ping` | none | `{"pong":true,"version":"<version>"}` |
 | `methods` | none | Array of method names |
 | `subscribe` | `{"events":["window.map","*"]}` | `{"subscribed":[...]}` |
-| `window.list` | none | Array of window objects |
-| `window.focused` | none | Window object or `null` |
-| `window.close` | `{"id":<number>}` (optional) | `{"closed":true}`; defaults to the focused window |
-| `window.focus` | `{"id":<number>}` | `{"focused":<id>}` |
-| `output.list` | none | Array of output objects |
 | `compositor.quit` | none | `{"quit":true}` |
 | `script.status` | none | `{"running","active_extensions","commands","last_error","memory_usage"}` |
 | `script.cancel` | none | `{"cancelled":true}` |
@@ -228,7 +212,7 @@ The protocol is newline-delimited JSON: one JSON object per line, terminated by 
 | `script.eval` | `{"code":"<javascript>"}` | `{"output":"<string>"}` |
 | `command.run` | `{"name":"<command>","args":<value>}` | `{"result":"<string>"}` |
 
-Window objects contain `id`, `app_id`, `title`, `output`, `geometry` (`x`, `y`, `width`, `height`), `focused`, `fullscreen`, `maximized`, `floating`, `tags`, `opacity`, and `z_index`. Output objects contain `id`, `name`, `logical_geometry`, `usable_geometry`, `scale`, and `tags`.
+Window and output data is exposed through the script API instead: snapshots (`ura.window.all()`, `ura.output.all()`) via `ura eval`, and actions via commands registered with `ura.registerCommand` and invoked through `command.run` (see [configuration.md](configuration.md)).
 
 ### Example
 

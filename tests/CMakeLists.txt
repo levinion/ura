@@ -23,6 +23,7 @@ ura_add_test_executable(ura-cli-tests
 )
 add_test(NAME ura-cli-types COMMAND ura-cli-tests types)
 add_test(NAME ura-cli-eval-cmd COMMAND ura-cli-tests eval-cmd)
+add_test(NAME ura-cli-cmd-dispatch COMMAND ura-cli-tests cmd-dispatch)
 add_test(NAME ura-cli-plugin-source COMMAND ura-cli-tests plugin-source)
 add_test(NAME ura-cli-plugins-json COMMAND ura-cli-tests plugins-json)
 add_test(NAME ura-cli-plugins-json-malformed COMMAND ura-cli-tests plugins-json-malformed)

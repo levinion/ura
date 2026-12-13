@@ -172,6 +172,11 @@ set_source_files_properties(
     "${PROJECT_SOURCE_DIR}/src/script/runtime.js;${PROJECT_SOURCE_DIR}/src/script/ura.d.ts;${PROJECT_SOURCE_DIR}/assets/init.js"
 )
 set_source_files_properties(
+  ${PROJECT_SOURCE_DIR}/src/cli/cli.cpp
+  PROPERTIES OBJECT_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/cli/completions/ura.zsh;${PROJECT_SOURCE_DIR}/src/cli/completions/ura.bash;${PROJECT_SOURCE_DIR}/src/cli/completions/ura.fish"
+)
+set_source_files_properties(
   ${PROJECT_SOURCE_DIR}/src/render/compositor.cpp
   PROPERTIES OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/assets/logo.alpha"
 )

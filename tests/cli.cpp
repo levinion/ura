@@ -99,6 +99,10 @@ bool test_eval_cmd() {
       { "memory_usage", 0 },
     };
   });
+  // ura cmd is a pure command.run dispatcher now, including "ping".
+  server.register_method("command.run", [](const ura::IpcJson&) {
+    return ura::IpcJson { { "result", "pong" } };
+  });
   Driver driver(server);
 
   Invocation ping;
@@ -117,6 +121,82 @@ bool test_eval_cmd() {
   status.socket = path;
   status.command = StatusCmd {};
   return run(status) == 0;
+}
+
+bool test_cmd_dispatch() {
+  auto path = "/tmp/ura-cli-dispatch-" + std::to_string(getpid()) + ".sock";
+  ura::IpcServer server;
+  if (!server.listen(path))
+    return false;
+  std::string last_command;
+  std::vector<std::string> last_args;
+  std::atomic<int> status_calls { 0 };
+  server.register_method(
+    "command.run",
+    [&last_command, &last_args](const ura::IpcJson& params) -> ura::IpcJson {
+      last_args.clear();
+      if (auto* object = params.get_if<ura::IpcJson::object_t>()) {
+        if (auto it = object->find("name");
+            it != object->end() && it->second.is_string())
+          last_command = it->second.get<std::string>();
+        if (auto it = object->find("args");
+            it != object->end() && it->second.is_array()) {
+          for (const auto& value : it->second.get<ura::IpcJson::array_t>())
+            if (value.is_string())
+              last_args.push_back(value.get<std::string>());
+        }
+      }
+      return ura::IpcJson { { "result", "ran" } };
+    }
+  );
+  server.register_method("script.status", [&status_calls](const ura::IpcJson&) {
+    status_calls.fetch_add(1);
+    return ura::IpcJson {
+      { "running", true },
+      { "active_extensions", 0 },
+      { "commands", ura::IpcJson::array_t { "alpha", "beta" } },
+      { "last_error", "" },
+      { "memory_usage", 0 },
+    };
+  });
+  Driver driver(server);
+
+  auto run_cmd = [&](
+                   const char* name,
+                   std::vector<std::string> args = {},
+                   bool json = false,
+                   bool list = false
+                 ) {
+    Invocation invocation;
+    invocation.socket = path;
+    invocation.command =
+      CmdCmd { name, std::move(args), json, list };
+    return run(invocation);
+  };
+
+  // No command and no --list fails before any IPC is issued.
+  if (run_cmd("") == 0 || status_calls.load() != 0)
+    return false;
+  // Every name forwards to command.run, including the former built-in
+  // shortcuts (ping/methods/quit are no longer intercepted by the CLI).
+  if (run_cmd("ping") != 0 || last_command != "ping")
+    return false;
+  if (run_cmd("windows") != 0 || last_command != "windows")
+    return false;
+  if (run_cmd("focus", { "12" }) != 0 || last_command != "focus"
+      || last_args != std::vector<std::string> { "12" })
+    return false;
+  if (run_cmd("quit") != 0 || last_command != "quit")
+    return false;
+  if (run_cmd("layout.toggle_monocle") != 0
+      || last_command != "layout.toggle_monocle")
+    return false;
+  // --list queries script.status (plain and --json forms).
+  if (run_cmd("", {}, false, true) != 0 || status_calls.load() != 1)
+    return false;
+  if (run_cmd("", {}, true, true) != 0 || status_calls.load() != 2)
+    return false;
+  return true;
 }
 
 bool test_plugin_source() {
@@ -566,6 +646,7 @@ bool test_help() {
   if (
     subcommand_help_text("plugin").find("upgrade") == std::string_view::npos
     || subcommand_help_text("cmd").find("--json") == std::string_view::npos
+    || subcommand_help_text("cmd").find("outputs") != std::string_view::npos
   )
     return false;
 
@@ -593,6 +674,12 @@ bool test_completions_and_init() {
     || fish.find("complete -c ura") == std::string_view::npos
   )
     return false;
+  for (const auto& text : { zsh, bash, fish }) {
+    for (const auto* removed : { "windows", "outputs", "focused", "close", "focus" }) {
+      if (text.find(removed) != std::string::npos)
+        return false;
+    }
+  }
 
   for (const auto* shell : { "zsh", "bash", "fish" }) {
     Invocation completion;
@@ -639,6 +726,8 @@ int main(int argc, char** argv) {
   bool passed = false;
   if (name == "types")
     passed = test_types();
+  else if (name == "cmd-dispatch")
+    passed = test_cmd_dispatch();
   else if (name == "eval-cmd")
     passed = test_eval_cmd();
   else if (name == "plugin-source")

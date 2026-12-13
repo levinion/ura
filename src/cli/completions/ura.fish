@@ -1,5 +1,7 @@
 complete -c ura -f -n '__fish_use_subcommand' -a 'eval cmd watch script reload types init status plugin completions help'
-complete -c ura -n '__fish_seen_subcommand_from cmd' -a 'ping methods windows focused close focus outputs quit'
+complete -c ura -f -n '__fish_seen_subcommand_from cmd' -a '(ura cmd --list 2>/dev/null)'
+complete -c ura -n '__fish_seen_subcommand_from cmd' -l list -d 'List registered commands'
+complete -c ura -n '__fish_seen_subcommand_from cmd' -l json -d 'Print the raw JSON result'
 complete -c ura -n '__fish_seen_subcommand_from script' -a 'status cancel reload'
 complete -c ura -n '__fish_seen_subcommand_from plugin' -a 'list install upgrade remove init'
 complete -c ura -n '__fish_seen_subcommand_from help' -a 'eval cmd watch script reload types init status plugin completions help'

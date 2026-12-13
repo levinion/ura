@@ -25,7 +25,7 @@ _ura() {
     command) _describe 'command' commands ;;
     args)
       case "${words[1]}" in
-        cmd) _values 'compositor command' ping methods windows focused close focus outputs quit ;;
+        cmd) local -a registered; registered=(${(f)"$(ura cmd --list 2>/dev/null)"}); _values 'registered command' $registered --json --list ;;
         script) _values 'script action' status cancel reload ;;
         plugin) _values 'plugin action' list install upgrade remove init ;;
         help) _values 'subcommand' eval cmd watch script reload types init status plugin completions help ;;

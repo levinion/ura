@@ -769,7 +769,61 @@ globalThis.__ura_eval_result = 'disposed';)JS",
     return false;
 
   status = engine.status();
-  return std::find(status.commands.begin(), status.commands.end(), "temporary")
+  if (std::find(status.commands.begin(), status.commands.end(), "temporary")
+      != status.commands.end())
+    return false;
+
+  // Shorthand handler form, batch registration, and single-dispose
+  // unregistration of the whole batch (global scope).
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const single = ura.registerCommand('short.ping', () => 'pong');
+const batch = ura.registerCommands({
+  'batch.a': () => 'A',
+  'batch.b': { description: 'bee', handler: () => 'B' },
+});
+let out = [
+  ura.runCommand('short.ping'),
+  ura.runCommand('batch.a'),
+  ura.runCommand('batch.b'),
+].join('/');
+batch.dispose();
+let after = 'still-registered';
+try {
+  ura.runCommand('batch.a');
+} catch {
+  after = 'disposed';
+}
+single.dispose();
+globalThis.__ura_eval_result = out + '/' + after;)JS",
+        "pong/A/B/disposed"
+      ))
+    return false;
+
+  // Scoped batch registration through a plugin handle.
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const api = ura.use((u) => {
+  u.registerCommands({ 'scoped.batch': () => 'S' });
+  return {};
+});
+const scoped = ura.runCommand('scoped.batch');
+api.dispose();
+let after = 'still-registered';
+try {
+  ura.runCommand('scoped.batch');
+} catch {
+  after = 'disposed';
+}
+globalThis.__ura_eval_result = scoped + '/' + after;)JS",
+        "S/disposed"
+      ))
+    return false;
+
+  status = engine.status();
+  return std::find(status.commands.begin(), status.commands.end(), "batch.a")
     == status.commands.end();
 }
 bool test_use_scope() {
