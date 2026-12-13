@@ -71,6 +71,7 @@ declare module "ura" {
     lru: number;
     rotation: number;
     border_color: string;
+    corner_radius: number;
     z_index: number;
     tags: string[];
   }
@@ -105,6 +106,7 @@ declare module "ura" {
     toggleFloating(): void;
     toggleFullscreen(): void;
     setBorderColor(color: string): void;
+    setCornerRadius(radius: number): void;
     center(options?: AnimationOptions): void;
     beginMove(): void;
     beginResize(): void;
@@ -153,6 +155,7 @@ declare module "ura" {
     fullscreen?: boolean;
     opacity?: number;
     border_color?: string;
+    corner_radius?: number;
     /**
      * Target width in pixels, or a fraction in (0, 1] of the output's
      * usable width. Values > 1 are pixels; values <= 1 are fractions.

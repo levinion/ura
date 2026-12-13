@@ -426,6 +426,64 @@ bool test_unlocked_background_and_plan_flag() {
   return !plan.locked && plan.background_color == default_background;
 }
 
+bool test_corner_radius_damage_and_scanout() {
+  auto output = fake_output(0xA000);
+  ura::OutputCompositorState state;
+  ura::OutputFrameState output_state {
+    .output = output,
+    .enabled = true,
+    .name = "OUT-1",
+    .logical_box = { 0, 0, 100, 100 },
+  };
+
+  ura::FrameScene world;
+  auto surface = surface_at(0x2000, 10, 10, 40, 40, 1);
+  surface.allow_direct_scanout = true;
+  surface.corner_radius = 8.f;
+  world.surfaces.push_back(surface);
+  world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
+  world.rects.push_back(ura::FrameRect {
+    .dst_box = { 10, 10, 40, 40 },
+    .corner_radius = 9.f,
+    .border_width = 2.f,
+    .owner = 7,
+    .index = 0,
+  });
+  world.operations.push_back({ ura::FrameOperationKind::Rect, 0 });
+
+  auto first = ura::build_frame_plan(output_state, state, world);
+  // A rounded surface is never scanout-eligible, at either level.
+  if (first.allow_direct_scanout || first.surfaces.size() != 1
+      || first.surfaces[0].allow_direct_scanout
+      || first.surfaces[0].corner_radius != 8.f)
+    return false;
+  if (first.rects.size() != 1 || first.rects[0].border_width != 2.f)
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  auto idle = ura::build_frame_plan(output_state, state, world);
+  if (idle.full_redraw || !idle.damage.empty())
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // Radius change damages the surface even with identical geometry/seq.
+  world.surfaces[0].corner_radius = 12.f;
+  auto changed = ura::build_frame_plan(output_state, state, world);
+  if (changed.damage.empty())
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // Hollow-ring shape change damages the rect the same way.
+  world.rects[0].border_width = 3.f;
+  auto ring_changed = ura::build_frame_plan(output_state, state, world);
+  if (ring_changed.damage.empty())
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  auto settled = ura::build_frame_plan(output_state, state, world);
+  return settled.damage.empty();
+}
+
 // Regression: the per-surface damage check compared the OUTPUT transform
 // against the surface transform, forcing damage (and a full repaint) on
 // every surface every frame on rotated outputs. A steady surface on a
@@ -498,6 +556,10 @@ int main() {
   }
   if (!test_rotated_output_steady_surface()) {
     std::cerr << "rotated output steady surface test failed\n";
+    return 1;
+  }
+  if (!test_corner_radius_damage_and_scanout()) {
+    std::cerr << "corner radius damage/scanout test failed\n";
     return 1;
   }
   return 0;

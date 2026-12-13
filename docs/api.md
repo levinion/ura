@@ -171,6 +171,7 @@ output?.nextNamespace();
 | `lru` | `number` | Focus-recency stamp (larger means more recently focused) |
 | `rotation` | `number` | Current rotation in degrees |
 | `border_color` | `string` | Border color, such as `#ff0000` |
+| `corner_radius` | `number` | Corner radius in logical pixels (`0` = square corners) |
 | `z_index` | `number` | Stacking layer |
 | `tags` | `string[]` | Selected tags |
 
@@ -198,6 +199,7 @@ output?.nextNamespace();
 | `setFloating(flag)` / `toggleFloating()` | Set floating state / toggle floating |
 | `setFullscreen(flag)` / `toggleFullscreen()` | Set fullscreen state / toggle fullscreen |
 | `setBorderColor(color)` | Set the border color |
+| `setCornerRadius(radius)` | Set the corner radius in logical pixels; corners are anti-aliased by the renderer, and fullscreen windows always render square |
 | `center(options?)` | Center in the output usable area |
 | `beginMove()` | Start an interactive move grab with the held pointer button |
 | `beginResize()` | Start an interactive resize grab with the held pointer button |
@@ -211,7 +213,7 @@ for (const win of ura.window.all()) {
 }
 ```
 
-Window rules (`ura.registerRule(rule)`, or an array of rules removed by one `Disposable`) apply at `window.pre_map` when `app_id`/`title`/`output` patterns match (strings or RegExps). Rules may set `tags`, `floating`, `fullscreen`, `opacity`, and `border_color`. Rules using `width`, `height`, `center`, `z_index`, or `focus` are applied by the JS runtime on `window.pre_map`: `width`/`height` are pixels when greater than 1, or fractions in `(0, 1]` of the output's usable dimension; `center` centers the result in the usable area (clamped inside it), `z_index` sets the stacking layer, and `focus: true` focuses the window. Rule geometry is re-asserted on `window.map` because clients can override it with their initial commit size.
+Window rules (`ura.registerRule(rule)`, or an array of rules removed by one `Disposable`) apply at `window.pre_map` when `app_id`/`title`/`output` patterns match (strings or RegExps). Rules may set `tags`, `floating`, `fullscreen`, `opacity`, `border_color`, and `corner_radius`. Rules using `width`, `height`, `center`, `z_index`, or `focus` are applied by the JS runtime on `window.pre_map`: `width`/`height` are pixels when greater than 1, or fractions in `(0, 1]` of the output's usable dimension; `center` centers the result in the usable area (clamped inside it), `z_index` sets the stacking layer, and `focus: true` focuses the window. Rule geometry is re-asserted on `window.map` because clients can override it with their initial commit size.
 
 ## Outputs
 

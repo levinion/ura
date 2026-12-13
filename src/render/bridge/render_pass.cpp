@@ -479,13 +479,19 @@ void RenderPass::add_rect_rotated(
   const wlr_render_rect_options* options,
   float rotation,
   double center_x,
-  double center_y
+  double center_y,
+  float corner_radius,
+  float border_width
 ) {
   auto size = this->commands.size();
   this->add_rect(options);
-  if (rotation == 0.f || this->commands.size() == size)
+  if (this->commands.size() == size)
     return;
   auto& command = this->commands.back();
+  command.instance.shape[0] = corner_radius;
+  command.instance.shape[1] = border_width;
+  if (rotation == 0.f)
+    return;
   wlr_box box {};
   wlr_render_rect_options_get_box(options, this->buffer, &box);
   auto bounds = rotated_box(box, rotation, center_x, center_y);
@@ -619,13 +625,19 @@ void RenderPass::add_texture_rotated(
   const wlr_render_texture_options* options,
   float rotation,
   double center_x,
-  double center_y
+  double center_y,
+  float corner_radius,
+  float border_width
 ) {
   auto size = this->commands.size();
   this->add_texture(options);
-  if (rotation == 0.f || this->commands.size() == size)
+  if (this->commands.size() == size)
     return;
   auto& command = this->commands.back();
+  command.instance.shape[0] = corner_radius;
+  command.instance.shape[1] = border_width;
+  if (rotation == 0.f)
+    return;
   wlr_box box {};
   wlr_render_texture_options_get_dst_box(options, &box);
   auto bounds = rotated_box(box, rotation, center_x, center_y);

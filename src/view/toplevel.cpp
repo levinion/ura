@@ -1,5 +1,6 @@
 #include "view/protocols.hpp"
 #include "view/toplevel.hpp"
+#include <algorithm>
 #include <cmath>
 #include "scene/animator.hpp"
 #include "scene/scene.hpp"
@@ -1527,6 +1528,19 @@ void Toplevel::set_border_color(std::string_view color) {
   if (!util::hex2rgba(color))
     return;
   this->border_color = color;
+  request_all_output_frames(*this->world, true);
+}
+
+float Toplevel::corner_radius() const {
+  return this->corner_radius_;
+}
+
+void Toplevel::set_corner_radius(float radius) {
+  radius = std::max(0.f, radius);
+  if (radius == this->corner_radius_)
+    return;
+  this->corner_radius_ = radius;
+  mark_script_snapshot_dirty(*this->world);
   request_all_output_frames(*this->world, true);
 }
 

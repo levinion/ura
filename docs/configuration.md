@@ -190,8 +190,9 @@ Tags are canonicalized by the API, so `"1"` and `":1"` address the same tag. Rem
 | `fullscreen` | `boolean` | Sets the fullscreen state |
 | `opacity` | `number` | Sets the window opacity |
 | `border_color` | `string` | Sets the window border color |
+| `corner_radius` | `number` | Corner radius in logical pixels |
 
-Every provided field must match for the rule to apply; absent fields are ignored. All matching rules are applied in registration order. Rules with plain string matchers are applied natively; rules with `RegExp` matchers (or `opacity` / `border_color`) are evaluated in the configuration realm on `window.pre_map`, ahead of user handlers, so there is a single observable order either way.
+Every provided field must match for the rule to apply; absent fields are ignored. All matching rules are applied in registration order in the configuration realm on `window.pre_map`, ahead of user handlers.
 
 ```js
 ura.registerRule({ app_id: "mpv", floating: true });

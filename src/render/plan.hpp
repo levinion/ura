@@ -52,11 +52,18 @@ struct FrameSurface {
   bool lock_surface = false;
   // Eligible for direct scanout when the whole frame consists of this surface.
   bool allow_direct_scanout = false;
+  // Logical-pixel corner radius; > 0 disables direct scanout and makes
+  // the surface non-opaque for occlusion purposes.
+  float corner_radius = 0.f;
 };
 
 struct FrameRect {
   wlr_box dst_box {};
   std::array<float, 4> color { { 0.f, 0.f, 0.f, 1.f } };
+  // Logical-pixel rounded shape: corner_radius is the outer radius and
+  // border_width > 0 renders a hollow ring of that width.
+  float corner_radius = 0.f;
+  float border_width = 0.f;
   uint64_t owner = 0;
   int index = 0;
   float rotation = 0.f;
@@ -165,6 +172,7 @@ struct PreviousSurface {
   wlr_box dst_box {};
   enum wl_output_transform transform = WL_OUTPUT_TRANSFORM_NORMAL;
   float opacity = 1.f;
+  float corner_radius = 0.f;
   uint32_t seq = 0;
   std::size_t order = 0;
   float rotation = 0.f;
@@ -175,6 +183,8 @@ struct PreviousSurface {
 struct PreviousRect {
   wlr_box dst_box {};
   std::array<float, 4> color { { 0.f, 0.f, 0.f, 1.f } };
+  float corner_radius = 0.f;
+  float border_width = 0.f;
   uint64_t owner = 0;
   int index = 0;
   std::size_t order = 0;

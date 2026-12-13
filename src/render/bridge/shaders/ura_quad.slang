@@ -11,7 +11,7 @@ struct QuadInstance {
   uint tex_index;
   uint samp_index;
   uint flags;
-  uint pad0;
+  float4 shape; // corner_radius, border_width (physical pixels)
 };
 
 struct Push {
@@ -31,6 +31,9 @@ struct VSOut {
   nointerpolation uint tex_index : TEXCOORD3;
   nointerpolation uint samp_index : TEXCOORD4;
   nointerpolation uint flags : TEXCOORD5;
+  nointerpolation float2 local_pos : TEXCOORD6;
+  nointerpolation float2 half_size : TEXCOORD7;
+  nointerpolation float2 shape : TEXCOORD8;
 };
 
 [shader("vertex")] VSOut vertMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
@@ -69,16 +72,42 @@ struct VSOut {
   output.tex_index = inst.tex_index;
   output.samp_index = inst.samp_index;
   output.flags = inst.flags;
+  // Pixel-space offset from the quad center, computed from the
+  // unrotated local position so rounded corners rotate with the quad.
+  output.local_pos = (local - 0.5) * inst.dst.zw;
+  output.half_size = 0.5 * inst.dst.zw;
+  output.shape = inst.shape.xy;
   return output;
 }
 
 [shader("fragment")] float4 fragMain(VSOut input) : SV_Target {
-  if ((input.flags & 1u) != 0u) {
+  float corner_radius = input.shape.x;
+  float border_width = input.shape.y;
+  bool shaped = corner_radius > 0.0 || border_width > 0.0;
+  if ((input.flags & 1u) != 0u && !shaped) {
     return input.color;
   }
   float4 texel = hierro_texture(input.tex_index).Sample(hierro_sampler(input.samp_index), input.uv);
   if ((input.flags & 2u) != 0u) {
     texel.a = 1.0;
   }
-  return float4(texel.rgb * input.color.a, texel.a * input.color.a);
+  float4 result = float4(texel.rgb * input.color.a, texel.a * input.color.a);
+  if (shaped) {
+    // Rounded-box SDF (Inigo Quilez), 1px anti-aliased edge. With a
+    // border width the quad becomes a hollow ring: the inner edge
+    // cuts out everything deeper than border_width inside the outer
+    // rounded box.
+    float r = min(corner_radius, min(input.half_size.x, input.half_size.y));
+    float2 q = abs(input.local_pos) - input.half_size + float2(r, r);
+    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    float mask = 1.0 - smoothstep(-0.5, 0.5, dist);
+    if (border_width > 0.0) {
+      mask *= smoothstep(-0.5, 0.5, dist + border_width);
+    }
+    if (mask <= 0.0) {
+      discard;
+    }
+    result *= mask;
+  }
+  return result;
 }

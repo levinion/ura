@@ -55,7 +55,8 @@ private:
   void emit_toplevel_borders(
     FrameScene& out,
     const Toplevel& toplevel,
-    const SceneNode& node
+    const SceneNode& node,
+    float corner_radius
   );
   void emit_layer_shell(
     hierro::World& world,

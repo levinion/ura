@@ -116,6 +116,7 @@ namespace {
       item["lru"] = window.lru;
       item["rotation"] = window.rotation;
       item["border_color"] = window.border_color;
+      item["corner_radius"] = window.corner_radius;
       item["z_index"] = window.z_index;
       Json::array_t tags;
       for (const auto& tag : window.tags) tags.emplace_back(tag);
@@ -401,6 +402,21 @@ namespace {
     WindowSetFullscreen command;
     command.id = arg_u64(ctx, argv[0]);
     command.fullscreen = JS_ToBool(ctx, argv[1]) > 0;
+    push_command(self(ctx), command);
+    return JS_UNDEFINED;
+  }
+
+  static JSValue raw_window_corner_radius(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 2)
+      return JS_UNDEFINED;
+    WindowSetCornerRadius command;
+    command.id = arg_u64(ctx, argv[0]);
+    command.radius = static_cast<float>(arg_double(ctx, argv[1]));
     push_command(self(ctx), command);
     return JS_UNDEFINED;
   }
@@ -1025,6 +1041,7 @@ void install_raw_api(JSContext* ctx) {
   add("windowSetZIndex", &raw_window_zindex, 2);
   add("windowSetTags", &raw_window_tags, 2);
   add("windowSetFullscreen", &raw_window_fullscreen, 2);
+  add("windowSetCornerRadius", &raw_window_corner_radius, 2);
   add("windowSetBorderColor", &raw_window_border_color, 2);
   add("windowBeginMove", &raw_window_begin_move, 1);
   add("windowBeginResize", &raw_window_begin_resize, 1);

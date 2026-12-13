@@ -134,6 +134,9 @@ public:
   std::string border_color = "#00000000";
   void set_border_color(std::string_view color);
 
+  float corner_radius() const;
+  void set_corner_radius(float radius);
+
 private:
   Scene& scene_model();
   void dismiss_popups();
@@ -167,6 +170,7 @@ private:
   Rect<double> pending_close_bounds;
   float pending_close_scale = 1.f;
   float pending_close_opacity = 0.f;
+  float corner_radius_ = 0.f;
 };
 
 namespace toplevel {

@@ -248,6 +248,9 @@ class WindowHandle {
   get border_color() {
     return this._data.border_color ?? "";
   }
+  get corner_radius() {
+    return this._data.corner_radius ?? 0;
+  }
   get z_index() {
     return this._data.z_index;
   }
@@ -434,6 +437,13 @@ class WindowHandle {
   }
   setBorderColor(color) {
     raw.windowSetBorderColor(this.id, String(color));
+  }
+  setCornerRadius(radius) {
+    const value = Number(radius);
+    raw.windowSetCornerRadius(
+      this.id,
+      Number.isFinite(value) ? Math.max(0, value) : 0
+    );
   }
   center(options) {
     const output = ura.output.get(this.output) ?? ura.output.focused();
@@ -889,6 +899,8 @@ function apply_rule(ura, window, rule, geometryOnly = false) {
     if (rule.opacity !== undefined) window.setOpacity(Number(rule.opacity));
     if (rule.border_color !== undefined)
       window.setBorderColor(String(rule.border_color));
+    if (rule.corner_radius !== undefined)
+      window.setCornerRadius(Number(rule.corner_radius));
   }
   if (
     rule.width !== undefined || rule.height !== undefined || rule.center

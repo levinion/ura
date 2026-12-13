@@ -54,6 +54,7 @@ using ura::WindowBeginResize;
 using ura::WindowSetBorderColor;
 using ura::WindowSetFullscreen;
 using ura::WindowSetGeometry;
+using ura::WindowSetCornerRadius;
 using ura::WindowSetOpacity;
 using ura::WindowSetRotation;
 using ura::WindowSetTags;
@@ -2443,6 +2444,7 @@ bool test_window_rule_geometry() {
           .focused = true,
           .mapped = true,
           .opacity = 1.0,
+          .corner_radius = 6.f,
           .tags = { ":1" },
         },
       };
@@ -2468,6 +2470,7 @@ const api = createExtensionApi('rule-geo');
 api.registerRule({
   app_id: 'app', floating: true, width: 0.5, height: 120,
   center: true, z_index: ura.layer.overlay, focus: true,
+  corner_radius: 12,
 });
 globalThis.__ura_eval_result = "ok";
 )JS",
@@ -2489,6 +2492,7 @@ globalThis.__ura_eval_result = "ok";
   bool saw_geometry = false;
   bool saw_zindex = false;
   bool saw_focus = false;
+  bool saw_corner = false;
   for (auto& command : applied) {
     if (auto* g = std::get_if<WindowSetGeometry>(&command))
       saw_geometry = g->id == 5 && g->x == 250 && g->y == 240
@@ -2497,8 +2501,19 @@ globalThis.__ura_eval_result = "ok";
       saw_zindex = z->id == 5 && z->z_index == 350;
     else if (auto* f = std::get_if<WindowFocus>(&command))
       saw_focus = f->id == 5;
+    else if (auto* c = std::get_if<WindowSetCornerRadius>(&command))
+      saw_corner = c->id == 5 && c->radius == 12.f;
   }
-  if (!saw_geometry || !saw_zindex || !saw_focus)
+  if (!saw_geometry || !saw_zindex || !saw_focus || !saw_corner)
+    return false;
+  // The getter reads the snapshot value (6) until the compositor
+  // applies the drained command.
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " globalThis.__ura_eval_result = String(ura.window.get(5).corner_radius);",
+        "6"
+      ))
     return false;
   if (!expect(
         engine,

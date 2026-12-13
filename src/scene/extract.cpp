@@ -97,7 +97,8 @@ void RenderSceneExtractor::collect_surface_cb(
 void RenderSceneExtractor::emit_toplevel_borders(
   FrameScene& out,
   const Toplevel& toplevel,
-  const SceneNode& node
+  const SceneNode& node,
+  float radius
 ) {
   auto color = util::hex2rgba(toplevel.border_color);
   if (!color || (*color)[3] <= 0.f)
@@ -112,6 +113,25 @@ void RenderSceneExtractor::emit_toplevel_borders(
   auto w = static_cast<int>(std::lround(node.bounds.width));
   auto h = static_cast<int>(std::lround(node.bounds.height));
   auto owner = toplevel.id();
+  if (radius > 0.f) {
+    // One hollow rounded rect instead of four square strips: a solid
+    // backing rect would show through semi-transparent windows, and a
+    // single quad keeps rotated borders crisp.
+    out.append_rect(
+      FrameRect {
+        .dst_box = { x - width, y - width, w + 2 * width, h + 2 * width },
+        .color = *color,
+        .corner_radius = radius + static_cast<float>(width),
+        .border_width = static_cast<float>(width),
+        .owner = owner,
+        .index = 0,
+        .rotation = node.rotation,
+        .rotation_center_x = node.bounds.x + node.bounds.width / 2.0,
+        .rotation_center_y = node.bounds.y + node.bounds.height / 2.0,
+      }
+    );
+    return;
+  }
   auto add = [&](int bx, int by, int bw, int bh, int index) {
     out.append_rect(
       FrameRect {
@@ -171,8 +191,11 @@ void RenderSceneExtractor::emit_toplevel(
     collect_surface_cb,
     &context
   );
+  const float corner_radius = toplevel->is_fullscreen()
+    ? 0.f
+    : std::max(0.f, toplevel->corner_radius());
   auto rect_start = out.rects.size();
-  emit_toplevel_borders(out, *toplevel, node);
+  emit_toplevel_borders(out, *toplevel, node, corner_radius);
   wlr_xdg_surface_for_each_popup_surface(
     toplevel->handle->base,
     collect_surface_cb,
@@ -205,6 +228,12 @@ void RenderSceneExtractor::emit_toplevel(
   auto fullscreen = toplevel->is_fullscreen();
   for (std::size_t i = surface_start; i < out.surfaces.size(); ++i)
     out.surfaces[i].allow_direct_scanout = fullscreen;
+
+  if (corner_radius > 0.f && surface_start < out.surfaces.size()) {
+    // Only the root surface is rounded; popups keep square corners.
+    out.surfaces[surface_start].corner_radius = corner_radius;
+    out.surfaces[surface_start].allow_direct_scanout = false;
+  }
 
   // Pin this toplevel to its single visible output when its tags are
   // selected on exactly one output, so a window scrolled past that

@@ -87,7 +87,9 @@ enum QuadFlags : uint32_t {
 };
 
 // Must stay in sync with src/render/bridge/shaders/ura_quad.slang.
-struct alignas(16) QuadInstance {
+// Slang lays this struct out with scalar packing (natural offsets, no
+// trailing padding), so the C++ side must not add alignment padding.
+struct QuadInstance {
   float dst[4] = {};
   float color[4] = {};
   float transform[4] = { 0.f, 0.f, 1.f, 0.f }; // center x/y, cos, sin
@@ -98,7 +100,9 @@ struct alignas(16) QuadInstance {
   uint32_t tex_index = UINT32_MAX;
   uint32_t samp_index = UINT32_MAX;
   uint32_t flags = 0;
-  uint32_t pad = 0;
+  // Rounded-shape parameters in physical pixels: xy = corner_radius,
+  // border_width. Scalar-packed at offset 92 to match the Slang layout.
+  float shape[4] = {};
 };
 
 // Must stay in sync with the Push struct in ura_quad.slang.
@@ -109,7 +113,8 @@ struct QuadPush {
   uint32_t first = 0;
 };
 
-static_assert(sizeof(QuadInstance) == 96);
+static_assert(sizeof(QuadInstance) == 108);
+static_assert(offsetof(QuadInstance, shape) == 92);
 static_assert(offsetof(QuadInstance, transform) == 32);
 static_assert(offsetof(QuadInstance, uv0) == 48);
 static_assert(offsetof(QuadInstance, tex_index) == 80);
@@ -275,13 +280,17 @@ struct RenderPass {
     const wlr_render_texture_options* options,
     float rotation,
     double center_x,
-    double center_y
+    double center_y,
+    float corner_radius = 0.f,
+    float border_width = 0.f
   );
   void add_rect_rotated(
     const wlr_render_rect_options* options,
     float rotation,
     double center_x,
-    double center_y
+    double center_y,
+    float corner_radius = 0.f,
+    float border_width = 0.f
   );
   bool submit();
 

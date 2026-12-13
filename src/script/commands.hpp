@@ -83,6 +83,11 @@ struct WindowSetFullscreen {
   bool fullscreen = false;
 };
 
+struct WindowSetCornerRadius {
+  uint64_t id = 0;
+  float radius = 0.f;
+};
+
 struct OutputSelectTags {
   uint64_t id = 0;
   std::vector<std::string> tags;
@@ -211,6 +216,7 @@ using CompositorCommand = std::variant<
   WindowSetZIndex,
   WindowSetTags,
   WindowSetFullscreen,
+  WindowSetCornerRadius,
   OutputSelectTags,
   SpawnProcess,
   Notify,

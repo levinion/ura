@@ -132,6 +132,7 @@ namespace {
       item.lru = toplevel->lru;
       item.rotation = toplevel->node().rotation * 180.0 / std::numbers::pi;
       item.border_color = toplevel->border_color;
+      item.corner_radius = toplevel->corner_radius();
       item.z_index = toplevel->z_order().layer;
       for (const auto& tag : toplevel->tags().values)
         item.tags.push_back(tag.name());
@@ -313,6 +314,9 @@ namespace {
     } else if (auto* fullscreen = std::get_if<WindowSetFullscreen>(&command)) {
       if (auto* toplevel = toplevel::from_id(world, fullscreen->id))
         toplevel->set_fullscreen(fullscreen->fullscreen);
+    } else if (auto* corner = std::get_if<WindowSetCornerRadius>(&command)) {
+      if (auto* toplevel = toplevel::from_id(world, corner->id))
+        toplevel->set_corner_radius(corner->radius);
     } else if (auto* output_tags = std::get_if<OutputSelectTags>(&command)) {
       std::vector<Tag> parsed;
       for (const auto& value : output_tags->tags) {

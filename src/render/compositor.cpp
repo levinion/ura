@@ -509,7 +509,12 @@ namespace {
         if (operation.kind == FrameOperationKind::Rect) {
           auto& rect = plan.rects[operation.index];
           auto options = this->make_rect_options(rect);
-          if (rect.rotation != 0.f && pass) {
+          const float rect_radius = rect.corner_radius * this->output->scale;
+          const float rect_border = rect.border_width * this->output->scale;
+          if (
+            (rect.rotation != 0.f || rect_radius > 0.f || rect_border > 0.f)
+            && pass
+          ) {
             wlr_box center {
               .x = static_cast<int>(std::lround(rect.rotation_center_x)),
               .y = static_cast<int>(std::lround(rect.rotation_center_y)),
@@ -518,7 +523,9 @@ namespace {
             };
             this
               ->output_box(this->buffer->width, this->buffer->height, &center);
-            pass->add_rect_rotated(&options, rect.rotation, center.x, center.y);
+            pass->add_rect_rotated(
+              &options, rect.rotation, center.x, center.y, rect_radius, rect_border
+            );
           } else {
             wlr_render_pass_add_rect(this->pass, &options);
           }
@@ -528,7 +535,8 @@ namespace {
         auto& item = plan.surfaces[operation.index];
         auto options = this->make_texture_options(item);
         if (options) {
-          if (item.rotation != 0.f && pass) {
+          const float surface_radius = item.corner_radius * this->output->scale;
+          if ((item.rotation != 0.f || surface_radius > 0.f) && pass) {
             wlr_box center {
               .x = static_cast<int>(std::lround(item.rotation_center_x)),
               .y = static_cast<int>(std::lround(item.rotation_center_y)),
@@ -541,7 +549,9 @@ namespace {
               &*options,
               item.rotation,
               center.x,
-              center.y
+              center.y,
+              surface_radius,
+              0.f
             );
           } else {
             wlr_render_pass_add_texture(this->pass, &*options);

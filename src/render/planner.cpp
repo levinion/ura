@@ -157,8 +157,12 @@ FramePlan build_frame_plan(
       if (!wlr_box_intersection(&intersection, &cull_box, &plan.logical_box))
         continue;
 
-      plan.allow_direct_scanout |= source.allow_direct_scanout;
       auto surface = source;
+      // A rounded surface can never be scanout-eligible: its corners
+      // are transparent, so content behind them must stay composited.
+      if (surface.corner_radius > 0.f)
+        surface.allow_direct_scanout = false;
+      plan.allow_direct_scanout |= surface.allow_direct_scanout;
       surface.primary_output = false;
       append_surface(plan, std::move(surface));
     } else {
@@ -195,6 +199,7 @@ FramePlan build_frame_plan(
         .dst_box = surface.dst_box,
         .transform = surface.transform,
         .opacity = surface.opacity,
+        .corner_radius = surface.corner_radius,
         .seq = surface.seq,
         .order = i,
         .rotation = surface.rotation,
@@ -217,6 +222,8 @@ FramePlan build_frame_plan(
       PreviousRect {
         .dst_box = rect.dst_box,
         .color = rect.color,
+        .corner_radius = rect.corner_radius,
+        .border_width = rect.border_width,
         .owner = rect.owner,
         .index = rect.index,
         .order = i,
@@ -252,7 +259,9 @@ FramePlan build_frame_plan(
       if (
         !same_box(previous.dst_box, surface->dst_box)
         || previous.transform != surface->transform
-        || previous.opacity != surface->opacity || previous.order != order
+        || previous.opacity != surface->opacity
+        || previous.corner_radius != surface->corner_radius
+        || previous.order != order
         || previous.rotation != surface->rotation
         || previous.rotation_center_x != surface->rotation_center_x
         || previous.rotation_center_y != surface->rotation_center_y
@@ -312,6 +321,8 @@ FramePlan build_frame_plan(
       if (
         !same_box(previous.dst_box, current_it->dst_box)
         || previous.color != current_it->color
+        || previous.corner_radius != current_it->corner_radius
+        || previous.border_width != current_it->border_width
         || previous.order != current_it->order
         || previous.rotation != current_it->rotation
         || previous.rotation_center_x != current_it->rotation_center_x

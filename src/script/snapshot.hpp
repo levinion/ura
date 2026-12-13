@@ -25,6 +25,7 @@ struct WindowSnapshot {
   uint64_t lru = 0;
   double rotation = 0.0;
   std::string border_color = "";
+  float corner_radius = 0.f;
   int z_index = 0;
   std::vector<std::string> tags;
 };
