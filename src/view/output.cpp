@@ -896,16 +896,24 @@ namespace output {
     world.get_mut<OutputTags>(entity).values = std::move(next_tags);
     if (world.resource<WaylandState>().ext_workspace)
       world.resource<WaylandState>().ext_workspace->refresh();
+    // Two passes so batch tag switches never stomp historical LRU:
+    // unmaps suppress mid-loop refocus and maps suppress focus (the
+    // single focus_lru below restores the true most-recent window).
+    for (auto* toplevel :
+         toplevel::all(world) | std::views::filter([entity](auto* value) {
+           return value->output_entity() == entity;
+         })) {
+      if (!toplevel->is_tag_matched())
+        toplevel->unmap(/*refocus_on_unmap=*/false, /*tag_switch=*/true);
+    }
     for (auto* toplevel :
          toplevel::all(world) | std::views::filter([entity](auto* value) {
            return value->output_entity() == entity;
          })) {
       if (toplevel->is_tag_matched())
-        toplevel->map();
-      else
-        toplevel->unmap();
+        toplevel->map(/*focus_on_map=*/false);
     }
-    world.resource<SeatState>().focus_lru();
+    world.resource<SeatState>().focus_lru(entity);
 
     auto tag_names = [](const std::vector<Tag>& values) {
       glz::generic::array_t names;

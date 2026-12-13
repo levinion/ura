@@ -128,17 +128,27 @@ void SeatState::focus_layer_shell(entt::entity layer_shell) {
   this->focus(Client::from(*this->world, shell->surface->surface));
 }
 
-void SeatState::focus_lru() {
+void SeatState::focus_lru(entt::entity preferred_output) {
   auto mapped_toplevels = toplevel::all(*this->world)
     | std::views::filter([](auto v) { return v->mapped(); })
     | std::ranges::to<std::vector<Toplevel*>>();
-  auto toplevel = std::max_element(
-    mapped_toplevels.begin(),
-    mapped_toplevels.end(),
-    [](auto a, auto b) { return a->lru < b->lru; }
-  );
-  if (toplevel != mapped_toplevels.end())
-    this->world->resource<SeatState>().focus_toplevel((*toplevel)->entity);
+
+  Toplevel* best = nullptr;
+  auto consider = [&best](Toplevel* candidate) {
+    if (!best || candidate->lru > best->lru)
+      best = candidate;
+  };
+  if (preferred_output != entt::null) {
+    for (auto* candidate : mapped_toplevels)
+      if (candidate->output_entity() == preferred_output)
+        consider(candidate);
+  }
+  if (!best) {
+    for (auto* candidate : mapped_toplevels) consider(candidate);
+  }
+
+  if (best)
+    this->world->resource<SeatState>().focus_toplevel(best->entity);
   else
     this->logical_focused = entt::null;
 }

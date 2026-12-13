@@ -95,8 +95,8 @@ public:
   void center();
   void close();
   bool mapped();
-  void map();
-  void unmap();
+  void map(bool focus_on_map = true);
+  void unmap(bool refocus_on_unmap = true, bool tag_switch = false);
   std::string title();
   std::string app_id();
   void set_title(std::string title); // inner api

@@ -942,7 +942,7 @@ void Toplevel::close() {
   this->set_output(entt::null);
 }
 
-void Toplevel::map() {
+void Toplevel::map(bool focus_on_map) {
   if (
     this->mapped() || !this->handle->base->surface->mapped
     || !this->is_tag_matched()
@@ -971,7 +971,7 @@ void Toplevel::map() {
   // Newly mapped windows take logical + keyboard focus immediately;
   // without this they stay unfocused until pointer motion or a script
   // focus call, dropping typed input on the floor.
-  if (!this->world->resource<SeatState>().locked)
+  if (focus_on_map && !this->world->resource<SeatState>().locked)
     this->world->resource<SeatState>().focus_toplevel(this->entity);
 
   emit_compositor_event(*this->world, "window.map", std::move(args));
@@ -979,7 +979,7 @@ void Toplevel::map() {
   this->initial_map = false;
 }
 
-void Toplevel::unmap() {
+void Toplevel::unmap(bool refocus_on_unmap, bool tag_switch) {
   // Keep the foreign-toplevel state in sync even if the scene visibility was
   // already cleared by another path.
   wlr_foreign_toplevel_handle_v1_set_activated(this->foreign_handle, false);
@@ -989,12 +989,16 @@ void Toplevel::unmap() {
   if (!this->visibility().visible) {
     if (this->world->resource<SeatState>().focused_toplevel() == this) {
       this->world->resource<SeatState>().unfocus();
-      this->world->resource<SeatState>().focus_lru();
+      if (refocus_on_unmap)
+        this->world->resource<SeatState>().focus_lru();
     }
     return;
   }
 
-  auto args = glz::generic { { "id", this->id() } };
+  auto args = glz::generic {
+    { "id", this->id() },
+    { "tag_switch", tag_switch },
+  };
   emit_compositor_event(*this->world, "window.pre_unmap", args);
 
   // Hidden windows must not keep a pending commit transition or a running
@@ -1017,7 +1021,8 @@ void Toplevel::unmap() {
     // The client may unmap as part of surface destruction before the
     // xdg_toplevel destroy event. Move keyboard focus immediately so a
     // closing/hidden window does not leave the seat without a focus.
-    this->world->resource<SeatState>().focus_lru();
+    if (refocus_on_unmap)
+      this->world->resource<SeatState>().focus_lru();
   }
 
   emit_compositor_event(*this->world, "window.unmap", std::move(args));

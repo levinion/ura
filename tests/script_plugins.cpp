@@ -2083,6 +2083,60 @@ globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
   }
   return false;
 }
+bool test_animation_tag_switch() {
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
+  ScriptEngine engine;
+  engine.update_snapshot(layout_snapshot({ 7, 11 }));
+  if (auto status = engine.load_extension_file(plugin); !status)
+    return false;
+  (void)drain_commands(engine, 500);
+
+  auto no_geometry_for = [&engine](uint64_t id) {
+    auto drained = drain_commands(engine, 500);
+    return !drained || !geometry_for(*drained, id);
+  };
+
+  // Tag-switch hide/show must not replay the close or popin open
+  // animations.
+  engine.emit_event(
+    "window.pre_unmap",
+    glz::generic { { "id", 11 }, { "tag_switch", true } }
+  );
+  if (!engine.wait_until_idle(1000ms) || !no_geometry_for(11))
+    return false;
+  engine.emit_event(
+    "window.unmap",
+    glz::generic { { "id", 11 }, { "tag_switch", true } }
+  );
+  if (!engine.wait_until_idle(1000ms) || !no_geometry_for(11))
+    return false;
+  engine.emit_event(
+    "window.map",
+    glz::generic { { "id", 11 }, { "initial", false } }
+  );
+  if (!engine.wait_until_idle(1000ms) || !no_geometry_for(11))
+    return false;
+
+  // A genuinely new window still gets its popin.
+  engine.update_snapshot(layout_snapshot({ 7, 11, 12 }));
+  engine.emit_event(
+    "window.map",
+    glz::generic { { "id", 12 }, { "initial", true } }
+  );
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  auto opened = drain_commands(engine, 500);
+  if (!opened || !geometry_for(*opened, 12))
+    return false;
+
+  // And a non-tag-switch unmap still plays the close animation.
+  engine.emit_event("window.pre_unmap", glz::generic { { "id", 11 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  auto closed = drain_commands(engine, 500);
+  return closed && geometry_for(*closed, 11);
+}
+
 bool test_official_animations() {
   auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
   auto layouts = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
@@ -2323,6 +2377,8 @@ int main(int argc, char** argv) {
     passed = test_animation_dynamic_style();
   else if (name == "layout-keybinds")
     passed = test_layout_keybinds();
+  else if (name == "animation-tag-switch")
+    passed = test_animation_tag_switch();
   else if (name == "animation-controller")
     passed = test_animation_controller();
   else if (name == "animation-styles")

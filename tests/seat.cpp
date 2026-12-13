@@ -30,6 +30,7 @@
 #include "seat/text_input.hpp"
 #include "util/keybinding.hpp"
 #include "view/protocols.hpp"
+#include "view/output.hpp"
 #include "view/toplevel.hpp"
 
 extern "C" {
@@ -746,6 +747,153 @@ bool test_swipe_events() {
     && count("\"cancelled\":false") == 1;
 }
 
+bool test_tag_switch_lru() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& seat = world.resource<ura::SeatState>();
+
+  world.ensure_resource<ura::Animator>(world.resource<ura::Scene>());
+
+  auto out_entity = ura::spawn_entity(world);
+  auto& output = world.emplace<ura::Output>(out_entity);
+  output.handle = fx.output;
+  output.name = "TEST-1";
+  world.emplace<ura::OutputTags>(
+    out_entity,
+    ura::OutputTags { .values = { *ura::Tag::parse_or_default(":1") } }
+  );
+
+  // A real (socketpair) client so wlroots focus calls against the
+  // fake surfaces marshal against a valid wl_client/resource instead
+  // of dereferencing nulls.
+  int client_fds[2] = { -1, -1 };
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, client_fds) != 0)
+    return false;
+  auto* fake_client = wl_client_create(fx.display, client_fds[0]);
+  if (!fake_client)
+    return false;
+
+  auto make_window = [&](uint64_t lru, const char* tag) -> entt::entity {
+    auto* fake_surface =
+      static_cast<wlr_surface*>(std::calloc(1, sizeof(wlr_surface)));
+    fake_surface->mapped = true;
+    fake_surface->resource =
+      wl_resource_create(fake_client, &wl_surface_interface, 4, 0);
+    if (fake_surface->resource)
+      wl_resource_set_user_data(fake_surface->resource, fake_surface);
+    wl_signal_init(&fake_surface->events.destroy);
+    wl_signal_init(&fake_surface->events.commit);
+    wl_signal_init(&fake_surface->events.map);
+    wl_signal_init(&fake_surface->events.unmap);
+    wl_signal_init(&fake_surface->events.new_subsurface);
+    auto* fake_role =
+      static_cast<wlr_xdg_surface*>(std::calloc(1, sizeof(wlr_xdg_surface)));
+    fake_role->surface = fake_surface;
+    fake_role->role = WLR_XDG_SURFACE_ROLE_TOPLEVEL;
+    fake_role->initialized = true;
+    auto* fake_xdg_client = static_cast<wlr_xdg_client*>(
+      std::calloc(1, sizeof(wlr_xdg_client))
+    );
+    fake_xdg_client->client = fake_client;
+    fake_role->client = fake_xdg_client;
+    wl_list_init(&fake_role->popups);
+    wl_list_init(&fake_role->configure_list);
+    // wlroots sends configure events on these resources during
+    // focus; the socketpair peer never reads, so a queued dummy
+    // resource is enough to keep the send paths safe.
+    static uint32_t next_resource_id = 10;
+    fake_role->resource =
+      wl_resource_create(fake_client, &wl_surface_interface, 4, next_resource_id++);
+    if (fake_role->resource)
+      wl_resource_set_user_data(fake_role->resource, fake_role);
+    auto* fake_toplevel = static_cast<wlr_xdg_toplevel*>(
+      std::calloc(1, sizeof(wlr_xdg_toplevel))
+    );
+    fake_toplevel->base = fake_role;
+    fake_toplevel->base->initialized = true;
+    fake_toplevel->resource =
+      wl_resource_create(fake_client, &wl_surface_interface, 4, next_resource_id++);
+    if (fake_toplevel->resource)
+      wl_resource_set_user_data(fake_toplevel->resource, fake_toplevel);
+
+    auto entity = ura::spawn_entity(world);
+    auto& toplevel = world.emplace<ura::Toplevel>(entity);
+    toplevel.entity = entity;
+    toplevel.world = &world;
+    toplevel.handle = fake_toplevel;
+    toplevel.foreign_handle = static_cast<wlr_foreign_toplevel_handle_v1*>(
+      std::calloc(1, sizeof(wlr_foreign_toplevel_handle_v1))
+    );
+    wl_list_init(&toplevel.foreign_handle->resources);
+    wl_list_init(&toplevel.foreign_handle->outputs);
+    wl_list_init(&toplevel.foreign_handle->link);
+    toplevel.foreign_handle->manager =
+      static_cast<wlr_foreign_toplevel_manager_v1*>(
+        std::calloc(1, sizeof(wlr_foreign_toplevel_manager_v1))
+      );
+    toplevel.foreign_handle->manager->event_loop =
+      wl_display_get_event_loop(fx.display);
+    wl_list_init(&toplevel.foreign_handle->manager->resources);
+    wl_list_init(&toplevel.foreign_handle->manager->toplevels);
+    toplevel.decoration = nullptr;
+    toplevel.lru = lru;
+    world.emplace<ura::SceneNode>(entity);
+    world.emplace<ura::SurfaceContent>(entity);
+    world.emplace<ura::Visibility>(entity, ura::Visibility { .visible = true });
+    world.emplace<ura::Opacity>(entity);
+    world.emplace<ura::ZOrder>(
+      entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
+    );
+    auto tags = ura::WindowTags {};
+    tags.values = { *ura::Tag::parse_or_default(tag) };
+    world.emplace<ura::WindowTags>(entity, tags);
+    world.emplace<ura::ToplevelBorder>(entity);
+    world.emplace<ura::ToplevelFullscreen>(entity);
+    world.resource<ura::Scene>().attach_toplevel(
+      entity,
+      ura::Rect<double> { .x = 100, .y = 100, .width = 400, .height = 300 },
+      tags,
+      ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
+    );
+    world.resource<ura::Scene>().set_visible(entity, true);
+    return entity;
+  };
+
+  auto window_a = make_window(100, ":1");
+  auto window_b = make_window(200, ":1");
+  auto& top_a = world.get<ura::Toplevel>(window_a);
+  auto& top_b = world.get<ura::Toplevel>(window_b);
+
+  seat.focus_toplevel(window_b);
+  if (seat.focused_toplevel() != &top_b)
+    return false;
+  const auto lru_a = top_a.lru;
+  const auto lru_b = top_b.lru;
+  if (!(lru_b > lru_a))
+    return false;
+
+  // Switch away: both unmap without mid-loop refocus or LRU stomping.
+  ura::output::set_tags(
+    world, out_entity, { *ura::Tag::parse_or_default(":2") }
+  );
+  if (seat.focused_toplevel() != nullptr)
+    return false;
+  if (top_a.lru != lru_a || top_b.lru != lru_b)
+    return false;
+
+  // Switch back: maps suppress focus (so A's historical lru is not
+  // stomped by a mid-loop map-focus), then one focus_lru(entity)
+  // restores the historical winner (B), whose legit refocus may
+  // re-stamp its own lru.
+  ura::output::set_tags(
+    world, out_entity, { *ura::Tag::parse_or_default(":1") }
+  );
+  return seat.focused_toplevel() == &top_b && top_a.lru == lru_a
+    && top_b.lru >= lru_b;
+}
+
 bool test_input_partial_config() {
   Fixture fx;
   if (!setup(fx))
@@ -1007,6 +1155,8 @@ int main(int argc, char** argv) {
     passed = test_cursor_drag_events();
   else if (name == "seat-swipe-events")
     passed = test_swipe_events();
+  else if (name == "tag-switch-lru")
+    passed = test_tag_switch_lru();
   else if (name == "input-partial-config")
     passed = test_input_partial_config();
   else if (name == "virtual-keyboard-enter")

@@ -81,6 +81,12 @@ export default function animations(ura, options = {}) {
     });
     ura.on("window.map", (event) => {
         const id = event.id;
+        // Re-maps after a tag switch are not fresh opens: mark seen
+        // and skip the open animation.
+        if (event.initial === false) {
+            seen.add(id);
+            return;
+        }
         if (seen.has(id))
             return;
         seen.add(id);
@@ -97,6 +103,10 @@ export default function animations(ura, options = {}) {
             window.setGeometry(to, opened);
     });
     ura.on("window.pre_unmap", (event) => {
+        // Tag switches hide and re-show the window; that is neither a
+        // close nor a fresh open, so keep it seen and stay silent.
+        if (event.tag_switch === true)
+            return;
         const id = event.id;
         seen.delete(id);
         if (!global.enabled || (!closeResolver && !close.enabled))
@@ -121,8 +131,12 @@ export default function animations(ura, options = {}) {
                 : { rotation: closed.rotation }),
         });
     });
-    ura.on(["window.close", "window.unmap"], (data) => {
+    ura.on("window.close", (data) => {
         seen.delete(data.id);
+    });
+    ura.on("window.unmap", (data) => {
+        if (data.tag_switch !== true)
+            seen.delete(data.id);
     });
     ura.onDispose(() => {
         seen.clear();

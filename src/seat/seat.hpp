@@ -35,7 +35,7 @@ struct SeatState {
   void focus(Client client);
   void focus_toplevel(entt::entity toplevel);
   void focus_layer_shell(entt::entity layer_shell);
-  void focus_lru();
+  void focus_lru(entt::entity preferred_output = entt::null);
   void notify_idle_activity();
   void set_idle_inhibitor(bool flag);
   void add_idle_timeout(
