@@ -59,7 +59,28 @@ ura status
 
 ### `ura cmd [--json] [--list] <name> [args...]`
 
-Pure dispatcher: there are no built-in commands. Every invocation forwards `<name>` and its arguments to the `command.run` IPC method, which runs a handler registered in `init.js` with `ura.registerCommand` or `ura.registerCommands`. Window and output queries and actions are likewise script-side: use `ura eval` (for example `ura.window.all()` or `ura.output.focused()`) or register commands and invoke them with `ura cmd <name>`.
+Pure dispatcher: every invocation forwards `<name>` and its arguments to the `command.run` IPC method, which runs a JavaScript handler. Handlers come from `init.js` (`ura.registerCommand` / `ura.registerCommands`) plus a default set registered by the runtime itself, so window/output queries and common actions work out of the box. Any default can be overridden by registering the same name in `init.js`.
+
+Default runtime commands:
+
+| Name | Arguments | Result |
+| --- | --- | --- |
+| `window.list` | none | Array of window summaries (`id`, `app_id`, `title`, `output`, `x`, `y`, `width`, `height`, `focused`, `fullscreen`, `maximized`, `floating`, `tags`, `opacity`, `z_index`, `corner_radius`, `border_color`) |
+| `window.focused` | none | Focused window summary, or `null` |
+| `window.focus` | `<id>` or `{id}` | `{ok:true, id}` |
+| `window.close` | `[<id>]` or `{id}`, defaults to the focused window | `{ok:true, id}` |
+| `window.toggle_fullscreen` | `[<id>]` or `{id}`, defaults to the focused window | `{ok:true, id, fullscreen}` |
+| `window.toggle_floating` | `[<id>]` or `{id}`, defaults to the focused window | `{ok:true, id, floating}` |
+| `window.set_tags` | `<id> <tag>...` or `{id, tags}` | `{ok:true, id, tags}` |
+| `output.list` | none | Array of output summaries (`id`, `name`, `x`, `y`, `width`, `height`, `usable_x`, `usable_y`, `usable_width`, `usable_height`, `scale`, `focused`, `dpms`, `tags`) |
+| `output.focused` | none | Focused output summary, or `null` |
+| `output.set_tags` | `<tag>...` or `{tags}` | `{ok:true, tags}` |
+| `output.restore_tags` | none | `{ok:true}` |
+| `compositor.quit` | none | `{ok:true}` |
+| `compositor.reload` | none | `{ok:true}` |
+| `compositor.keybinds` | none | Registered keybinding list |
+
+Handlers receive the arguments as an array (from `ura cmd`) or a plain object (from `ura.runCommand(name, {...})`). Return values are serialized as structured JSON: objects and arrays arrive as real JSON values, and a handler returning `undefined` produces `{"ok":true}`.
 
 `--list` queries `script.status` and prints the registered command names, one per line; combined with `--json` it prints the raw commands array. Without `--list`, a command name is required.
 
@@ -67,6 +88,8 @@ Pure dispatcher: there are no built-in commands. Every invocation forwards `<nam
 
 ```sh
 ura cmd --list
+ura cmd --json window.list | jq '.[].app_id'
+ura cmd window.focus 12
 ura cmd layout.expand
 ura cmd --json layout.current
 ura cmd window.close_focused
@@ -210,7 +233,7 @@ The protocol is newline-delimited JSON: one JSON object per line, terminated by 
 | `script.cancel` | none | `{"cancelled":true}` |
 | `script.reload` | none | `{"ok":true}` |
 | `script.eval` | `{"code":"<javascript>"}` | `{"output":"<string>"}` |
-| `command.run` | `{"name":"<command>","args":<value>}` | `{"result":"<string>"}` |
+| `command.run` | `{"name":"<command>","args":<value>}` | `{"result":<value>}` with the handler's structured return value; `{"ok":true}` when the handler returns `undefined` |
 
 Window and output data is exposed through the script API instead: snapshots (`ura.window.all()`, `ura.output.all()`) via `ura eval`, and actions via commands registered with `ura.registerCommand` and invoked through `command.run` (see [configuration.md](configuration.md)).
 

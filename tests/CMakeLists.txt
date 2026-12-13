@@ -58,6 +58,7 @@ add_test(NAME ura-script-window-commands COMMAND ura-script-engine-tests window-
 add_test(NAME ura-script-keybind-chords COMMAND ura-script-engine-tests keybind-chords)
 add_test(NAME ura-script-keybind-dispatch COMMAND ura-script-engine-tests keybind-dispatch)
 add_test(NAME ura-script-command-dispose COMMAND ura-script-engine-tests command-dispose)
+add_test(NAME ura-script-runtime-commands COMMAND ura-script-engine-tests runtime-commands)
 add_test(NAME ura-script-use-scope COMMAND ura-script-engine-tests use-scope)
 add_test(NAME ura-script-reload-from-disk COMMAND ura-script-engine-tests reload-from-disk)
 add_test(NAME ura-script-init-lookup COMMAND ura-script-engine-tests init-lookup)

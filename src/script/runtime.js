@@ -1475,10 +1475,179 @@ function invokeCommand(name, argsJson) {
   return entry.handler(JSON.parse(argsJson));
 }
 
+// IPC boundary wrapper: serializes the handler's return value as
+// JSON text so command.run replies carry structured values instead
+// of JS stringification artifacts ("undefined", "[object Object]").
+function invokeCommandJson(name, argsJson) {
+  const value = invokeCommand(name, argsJson);
+  if (value === undefined)
+    return '{"ok":true}';
+  return JSON.stringify(value) ?? '{"ok":true}';
+}
+
+function window_summary(window) {
+  return {
+    id: window.id,
+    app_id: window.app_id,
+    title: window.title,
+    output: window.output,
+    x: window.x,
+    y: window.y,
+    width: window.width,
+    height: window.height,
+    focused: window.focused,
+    fullscreen: window.fullscreen,
+    maximized: window.maximized,
+    floating: window.floating,
+    tags: window.tags,
+    opacity: window.opacity,
+    z_index: window.z_index,
+    corner_radius: window.corner_radius,
+    border_color: window.border_color,
+  };
+}
+
+function output_summary(output) {
+  return {
+    id: output.id,
+    name: output.name,
+    x: output.x,
+    y: output.y,
+    width: output.width,
+    height: output.height,
+    usable_x: output.usable_x,
+    usable_y: output.usable_y,
+    usable_width: output.usable_width,
+    usable_height: output.usable_height,
+    scale: output.scale,
+    focused: output.focused,
+    dpms: output.dpms,
+    tags: output.tags,
+  };
+}
+
+function command_window_id(args) {
+  let raw;
+  if (Array.isArray(args))
+    raw = args[0];
+  else if (args && typeof args === "object")
+    raw = args.id;
+  const id = Number(raw);
+  return Number.isFinite(id) ? id : null;
+}
+
+function command_required_window(name, args) {
+  const id = command_window_id(args);
+  if (id == null)
+    throw new Error(`${name}: missing window id`);
+  const window = ura.window.get(id);
+  if (!window)
+    throw new Error(`${name}: window ${id} not found`);
+  return window;
+}
+
+function command_target_window(name, args) {
+  const id = command_window_id(args);
+  const window = id != null ? ura.window.get(id) : ura.window.focused();
+  if (!window) {
+    throw new Error(
+      id != null
+        ? `${name}: window ${id} not found`
+        : `${name}: no window specified and none focused`
+    );
+  }
+  return window;
+}
+
+// Default out-of-the-box commands, registered under the "runtime"
+// scope so user scripts can override any of them by name with a
+// plain ura.registerCommand() call.
+registerCommands("runtime", {
+  "window.list": () => ura.window.all().map(window_summary),
+  "window.focused": () => {
+    const window = ura.window.focused();
+    return window ? window_summary(window) : null;
+  },
+  "window.focus": (args) => {
+    const window = command_required_window("window.focus", args);
+    window.focus();
+    return { ok: true, id: window.id };
+  },
+  "window.close": (args) => {
+    const window = command_target_window("window.close", args);
+    window.close();
+    return { ok: true, id: window.id };
+  },
+  "window.toggle_fullscreen": (args) => {
+    const window = command_target_window("window.toggle_fullscreen", args);
+    const next = !window.fullscreen;
+    window.toggleFullscreen();
+    return { ok: true, id: window.id, fullscreen: next };
+  },
+  "window.toggle_floating": (args) => {
+    const window = command_target_window("window.toggle_floating", args);
+    window.toggleFloating();
+    return { ok: true, id: window.id, floating: window.floating };
+  },
+  "window.set_tags": (args) => {
+    let id;
+    let tags;
+    if (Array.isArray(args)) {
+      id = Number(args[0]);
+      tags = args.slice(1);
+    } else if (args && typeof args === "object") {
+      id = Number(args.id);
+      tags = args.tags;
+    }
+    if (!Number.isFinite(id))
+      throw new Error("window.set_tags: missing window id");
+    if (!Array.isArray(tags) || tags.length === 0)
+      throw new Error("window.set_tags: no tags given");
+    const window = ura.window.get(id);
+    if (!window)
+      throw new Error(`window.set_tags: window ${id} not found`);
+    const values = tags.map(String);
+    window.setTags(values);
+    return { ok: true, id: window.id, tags: values };
+  },
+  "output.list": () => ura.output.all().map(output_summary),
+  "output.focused": () => {
+    const output = ura.output.focused();
+    return output ? output_summary(output) : null;
+  },
+  "output.set_tags": (args) => {
+    const tags = Array.isArray(args) ? args : args?.tags;
+    if (!Array.isArray(tags) || tags.length === 0)
+      throw new Error("output.set_tags: no tags given");
+    const output = ura.output.focused();
+    if (!output)
+      throw new Error("output.set_tags: no focused output");
+    const values = tags.map(String);
+    output.setTags(values);
+    return { ok: true, tags: values };
+  },
+  "output.restore_tags": () => {
+    const output = ura.output.focused();
+    if (!output)
+      throw new Error("output.restore_tags: no focused output");
+    output.restoreTags();
+    return { ok: true };
+  },
+  "compositor.quit": () => {
+    ura.quit();
+    return { ok: true };
+  },
+  "compositor.reload": () => {
+    ura.reload();
+    return { ok: true };
+  },
+  "compositor.keybinds": () => ura.keybinds(),
+});
+
 globalThis.__ura_create_api = createExtensionApi;
 globalThis.__ura_dispose_scope = disposeScope;
 globalThis.__ura_dispatch_event = dispatchEvent;
-globalThis.__ura_run_command = invokeCommand;
+globalThis.__ura_run_command = invokeCommandJson;
 
 export const window = ura.window;
 export const output = ura.output;

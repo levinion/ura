@@ -365,7 +365,7 @@ bool test_extension_lifecycle() {
     std::unique_lock lock(command->mutex);
     command->cv.wait(lock, [&] { return command->done; });
   }
-  if (!command->ok || command->value != "hello ura")
+  if (!command->ok || command->value != "\"hello ura\"")
     return false;
 
   engine.drain_commands();
@@ -736,6 +736,151 @@ globalThis.__ura_eval_result = 'bound';
   return evaluate(engine, "globalThis.__hits.join(',')")
     == "press,release,locked_press,locked_release";
 }
+bool test_runtime_commands() {
+  ScriptEngine engine;
+  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->windows = {
+      WindowSnapshot {
+        .id = 5,
+        .app_id = "app",
+        .title = "t",
+        .output = 1,
+        .x = 10,
+        .y = 20,
+        .width = 300,
+        .height = 200,
+        .focused = true,
+        .mapped = true,
+        .opacity = 1.0,
+        .corner_radius = 4.f,
+        .tags = { ":1" },
+      },
+    };
+    snapshot->outputs = {
+      OutputSnapshot {
+        .id = 1,
+        .name = "eDP-1",
+        .width = 1000,
+        .height = 600,
+        .usable_width = 1000,
+        .usable_height = 562,
+        .focused = true,
+        .tags = { ":1" },
+      },
+    };
+    snapshot->focused_window_id = 5;
+    snapshot->focused_output_id = 1;
+    return snapshot;
+  }()));
+
+  // All default runtime commands are registered out of the box.
+  auto status = engine.status();
+  for (const auto* name : {
+         "window.list", "window.focused", "window.focus", "window.close",
+         "window.toggle_fullscreen", "window.toggle_floating",
+         "window.set_tags", "output.list", "output.focused",
+         "output.set_tags", "output.restore_tags", "compositor.quit",
+         "compositor.reload", "compositor.keybinds",
+       }) {
+    if (std::find(status.commands.begin(), status.commands.end(), name)
+        == status.commands.end())
+      return false;
+  }
+
+  // Structured returns through the IPC wrapper: objects/arrays are
+  // real JSON, void handlers yield {"ok":true}, strings stay quoted
+  // at the engine boundary (the IPC layer unquotes them).
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.registerCommands({"
+        "  'test.void': () => {},"
+        "  'test.obj': () => ({ a: 1, b: [2, 3] }),"
+        "  'test.str': () => 'hello',"
+        " });"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  if (run_command(engine, "test.void") != "{\"ok\":true}")
+    return false;
+  if (run_command(engine, "test.obj") != "{\"a\":1,\"b\":[2,3]}")
+    return false;
+  if (run_command(engine, "test.str") != "\"hello\"")
+    return false;
+
+  // Default command behavior against the snapshot fixture.
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const list = ura.runCommand('window.list');
+const focused = ura.runCommand('window.focused');
+const outputs = ura.runCommand('output.list');
+const focused_out = ura.runCommand('output.focused');
+globalThis.__ura_eval_result = [
+  list.length, list[0].app_id, list[0].corner_radius,
+  focused.id, focused.focused,
+  outputs.length, outputs[0].name, outputs[0].dpms,
+  focused_out.name,
+].join('/');
+)JS",
+        "1/app/4/5/true/1/eDP-1/true/eDP-1"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+let err = '';
+try { ura.runCommand('window.focus', {}); } catch (e) { err = e.message; }
+let err2 = '';
+try { ura.runCommand('window.focus', { id: 99 }); } catch (e) { err2 = e.message; }
+globalThis.__ura_eval_result = err + '/' + err2;
+)JS",
+        "window.focus: missing window id/window.focus: window 99 not found"
+      ))
+    return false;
+
+  auto focus_cmds = drain_commands(engine, 500);
+  (void)focus_cmds;
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.runCommand('window.focus', { id: 5 });"
+        " ura.runCommand('window.set_tags', [5, 'web:2']);"
+        " ura.runCommand('output.set_tags', { tags: [':2'] });"
+        " ura.runCommand('compositor.keybinds');"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto applied = drain_commands(engine, 500);
+  if (!applied)
+    return false;
+  bool saw_focus = false;
+  bool saw_tags = false;
+  for (auto& command : *applied) {
+    if (auto* focus = std::get_if<WindowFocus>(&command))
+      saw_focus = focus->id == 5;
+    if (auto* tags = std::get_if<WindowSetTags>(&command))
+      saw_tags = tags->id == 5 && tags->tags.size() == 1
+        && tags->tags[0] == "web:2";
+  }
+  if (!saw_focus || !saw_tags)
+    return false;
+
+  // User registration overrides a default runtime command by name.
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.registerCommand('window.list', () => 'custom');"
+        " globalThis.__ura_eval_result = String(ura.runCommand('window.list'));",
+        "custom"
+      ))
+    return false;
+  return true;
+}
+
 bool test_command_dispose() {
   ScriptEngine engine;
   if (!expect(
@@ -854,9 +999,9 @@ globalThis.__ura_eval_result = 'used';)JS",
       ))
     return false;
 
-  if (run_command(engine, "scoped-outer") != "outer")
+  if (run_command(engine, "scoped-outer") != "\"outer\"")
     return false;
-  if (run_command(engine, "scoped-nested") != "nested")
+  if (run_command(engine, "scoped-nested") != "\"nested\"")
     return false;
 
   engine.drain_commands();
@@ -916,7 +1061,7 @@ bool test_reload_from_disk() {
     std::filesystem::remove_all(root);
     return false;
   }
-  if (run_command(engine, "hot") != "one") {
+  if (run_command(engine, "hot") != "\"one\"") {
     std::filesystem::remove_all(root);
     return false;
   }
@@ -929,7 +1074,7 @@ bool test_reload_from_disk() {
   auto info = engine.status();
   auto updated = run_command(engine, "hot");
   std::filesystem::remove_all(root);
-  return info.active_extensions == 1 && updated == "two";
+  return info.active_extensions == 1 && updated == "\"two\"";
 }
 bool test_reload_validation() {
   auto root = std::filesystem::temp_directory_path()
@@ -948,7 +1093,7 @@ bool test_reload_validation() {
     std::filesystem::remove_all(root);
     return false;
   }
-  if (run_command(engine, "probe") != "ok") {
+  if (run_command(engine, "probe") != "\"ok\"") {
     std::filesystem::remove_all(root);
     return false;
   }
@@ -967,7 +1112,7 @@ bool test_reload_validation() {
   auto missing_command = run_command(engine, "probe");
   if (
     missing || after_missing.last_error.empty()
-    || after_missing.active_extensions != 1 || missing_command != "ok"
+    || after_missing.active_extensions != 1 || missing_command != "\"ok\""
   ) {
     std::filesystem::remove_all(root);
     return false;
@@ -980,7 +1125,7 @@ bool test_reload_validation() {
   auto syntax_command = run_command(engine, "probe");
   if (
     syntax || after_syntax.last_error.empty()
-    || after_syntax.active_extensions != 1 || syntax_command != "ok"
+    || after_syntax.active_extensions != 1 || syntax_command != "\"ok\""
   ) {
     std::filesystem::remove_all(root);
     return false;
@@ -1012,7 +1157,7 @@ bool test_reload_validation() {
     exploded
     || after_exploded.last_error.find("init exploded") == std::string::npos
     || after_exploded.active_extensions != 1
-    || exploded_command != "ok" || staged_leaked
+    || exploded_command != "\"ok\"" || staged_leaked
   ) {
     std::filesystem::remove_all(root);
     return false;
@@ -1034,7 +1179,7 @@ bool test_reload_validation() {
   if (
     async_exploded
     || after_async.last_error.find("async init exploded") == std::string::npos
-    || after_async.active_extensions != 1 || async_command != "ok"
+    || after_async.active_extensions != 1 || async_command != "\"ok\""
   ) {
     std::filesystem::remove_all(root);
     return false;
@@ -1050,7 +1195,7 @@ bool test_reload_validation() {
   auto reloaded = engine.reload();
   auto value = run_command(engine, "probe");
   std::filesystem::remove_all(root);
-  return reloaded && value == "updated";
+  return reloaded && value == "\"updated\"";
 }
 bool test_init_lookup() {
   auto root = std::filesystem::temp_directory_path()
@@ -1709,7 +1854,7 @@ globalThis.__ura_eval_result = 'ok';
         "pong/function/function/true"
       ))
     return false;
-  if (run_command(engine, "pass.ping") != "pong")
+  if (run_command(engine, "pass.ping") != "\"pong\"")
     return false;
   if (!expect(
         engine,
@@ -2743,6 +2888,8 @@ int main(int argc, char** argv) {
     passed = test_window_rule_geometry();
   else if (name == "config-ergonomics")
     passed = test_config_ergonomics();
+  else if (name == "runtime-commands")
+    passed = test_runtime_commands();
   else if (name == "command-dispose")
     passed = test_command_dispose();
   else if (name == "use-scope")

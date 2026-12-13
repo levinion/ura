@@ -9,6 +9,7 @@
 #include "core/process.hpp"
 #include "core/wlr_headers.hpp"
 #include "script/plugin.hpp"
+#include "util/json.hpp"
 
 namespace ura {
 
@@ -164,10 +165,18 @@ namespace {
           name->get<std::string>(),
           args ? *args : IpcJson {},
           [reply](hierro::StatusOr<std::string> result) mutable {
-            if (!result)
+            if (!result) {
               reply.error(result.error().message);
-            else
-              reply(IpcJson { { "result", *result } });
+            } else {
+              // The JS side returns a JSON-encoded value; embed it as
+              // structured JSON so clients see real objects/arrays
+              // instead of an escaped string. Plain text falls back.
+              IpcJson parsed;
+              if (util::parse_generic_json(*result, parsed))
+                reply(IpcJson { { "result", std::move(parsed) } });
+              else
+                reply(IpcJson { { "result", *result } });
+            }
           }
         );
       }
