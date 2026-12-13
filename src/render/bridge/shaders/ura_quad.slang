@@ -31,7 +31,7 @@ struct VSOut {
   nointerpolation uint tex_index : TEXCOORD3;
   nointerpolation uint samp_index : TEXCOORD4;
   nointerpolation uint flags : TEXCOORD5;
-  nointerpolation float2 local_pos : TEXCOORD6;
+  float2 local_pos : TEXCOORD6;
   nointerpolation float2 half_size : TEXCOORD7;
   nointerpolation float2 shape : TEXCOORD8;
 };
@@ -84,14 +84,16 @@ struct VSOut {
   float corner_radius = input.shape.x;
   float border_width = input.shape.y;
   bool shaped = corner_radius > 0.0 || border_width > 0.0;
-  if ((input.flags & 1u) != 0u && !shaped) {
-    return input.color;
+  float4 result;
+  if ((input.flags & 1u) != 0u) {
+    result = input.color;
+  } else {
+    float4 texel = hierro_texture(input.tex_index).Sample(hierro_sampler(input.samp_index), input.uv);
+    if ((input.flags & 2u) != 0u) {
+      texel.a = 1.0;
+    }
+    result = float4(texel.rgb * input.color.a, texel.a * input.color.a);
   }
-  float4 texel = hierro_texture(input.tex_index).Sample(hierro_sampler(input.samp_index), input.uv);
-  if ((input.flags & 2u) != 0u) {
-    texel.a = 1.0;
-  }
-  float4 result = float4(texel.rgb * input.color.a, texel.a * input.color.a);
   if (shaped) {
     // Rounded-box SDF (Inigo Quilez), 1px anti-aliased edge. With a
     // border width the quad becomes a hollow ring: the inner edge

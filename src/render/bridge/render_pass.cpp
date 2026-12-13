@@ -490,6 +490,11 @@ void RenderPass::add_rect_rotated(
   auto& command = this->commands.back();
   command.instance.shape[0] = corner_radius;
   command.instance.shape[1] = border_width;
+  // The 1px SDF anti-aliased edge needs premultiplied blending even
+  // for opaque content, or partial-coverage pixels land as dark
+  // premultiplied fringe instead of blending toward the background.
+  if (corner_radius > 0.f || border_width > 0.f)
+    command.blend_none = false;
   if (rotation == 0.f)
     return;
   wlr_box box {};
@@ -636,6 +641,11 @@ void RenderPass::add_texture_rotated(
   auto& command = this->commands.back();
   command.instance.shape[0] = corner_radius;
   command.instance.shape[1] = border_width;
+  // The 1px SDF anti-aliased edge needs premultiplied blending even
+  // for opaque content, or partial-coverage pixels land as dark
+  // premultiplied fringe instead of blending toward the background.
+  if (corner_radius > 0.f || border_width > 0.f)
+    command.blend_none = false;
   if (rotation == 0.f)
     return;
   wlr_box box {};
