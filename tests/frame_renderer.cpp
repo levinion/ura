@@ -1,4 +1,6 @@
+#include <cmath>
 #include <cstdio>
+#include <limits>
 
 #include "render/compositor.hpp"
 #include "render/renderer.hpp"
@@ -10,7 +12,67 @@ extern "C" {
 #include <wlr/render/drm_syncobj.h>
 }
 
+bool check_src_box_clamp() {
+  using ura::clamp_texture_src_box;
+  auto within = [](const wlr_fbox& box, uint32_t w, uint32_t h) {
+    return box.x >= 0.0 && box.y >= 0.0
+      && static_cast<uint32_t>(box.x + box.width) <= w
+      && static_cast<uint32_t>(box.y + box.height) <= h;
+  };
+
+  // Empty box passes through unchanged (full-texture semantics).
+  auto empty = clamp_texture_src_box({}, 1280, 720);
+  if (!empty || empty->width != 0.0 || empty->height != 0.0)
+    return false;
+
+  // Oversized box clamps to the texture extent.
+  auto wide = clamp_texture_src_box({ 0, 0, 1920, 1080 }, 1280, 720);
+  if (!wide || wide->x != 0.0 || wide->y != 0.0 || wide->width != 1280.0
+      || wide->height != 720.0 || !within(*wide, 1280, 720))
+    return false;
+
+  // Floating-point overshoot by an epsilon still satisfies the
+  // uint32 boundary assert wlroots applies.
+  auto eps = clamp_texture_src_box(
+    { 0, 0, 486.00000000000006, 486.0 }, 486, 486
+  );
+  if (!eps || !within(*eps, 486, 486))
+    return false;
+
+  // Negative origin clamps to zero, shrinking the visible extent.
+  auto neg = clamp_texture_src_box({ -10, -5, 100, 100 }, 1280, 720);
+  if (!neg || neg->x != 0.0 || neg->y != 0.0 || neg->width != 90.0
+      || neg->height != 95.0 || !within(*neg, 1280, 720))
+    return false;
+
+  // Normal in-bounds box is preserved.
+  auto normal = clamp_texture_src_box({ 10, 20, 100, 50 }, 1280, 720);
+  if (!normal || normal->x != 10.0 || normal->y != 20.0
+      || normal->width != 100.0 || normal->height != 50.0)
+    return false;
+
+  // Completely out-of-bounds, zero-dimension texture, and
+  // non-finite inputs are rejected.
+  if (clamp_texture_src_box({ 2000, 0, 100, 100 }, 1280, 720))
+    return false;
+  if (clamp_texture_src_box({ 0, 0, 100, 100 }, 0, 720))
+    return false;
+  if (clamp_texture_src_box(
+        { std::nan(""), 0, 100, 100 }, 1280, 720
+      ))
+    return false;
+  if (clamp_texture_src_box(
+        { 0, 0, std::numeric_limits<double>::infinity(), 100 }, 1280, 720
+      ))
+    return false;
+  return true;
+}
+
 int main() {
+  if (!check_src_box_clamp()) {
+    std::fprintf(stderr, "src_box clamp checks failed\n");
+    return 1;
+  }
   wlr_log_init(WLR_INFO, nullptr);
   wl_display* display = wl_display_create();
   if (!display)

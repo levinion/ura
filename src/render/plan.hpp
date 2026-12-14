@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -56,6 +58,45 @@ struct FrameSurface {
   // the surface non-opaque for occlusion purposes.
   float corner_radius = 0.f;
 };
+
+// Clamp a texture source box to the texture bounds so it always
+// satisfies wlroots' render-pass assertion (non-negative origin and
+// x+width / y+height within the texture). An empty input passes
+// through as empty (wlroots treats that as the full texture);
+// degenerate or non-finite boxes yield nullopt (skip the surface).
+inline std::optional<wlr_fbox> clamp_texture_src_box(
+  const wlr_fbox& src,
+  uint32_t tex_width,
+  uint32_t tex_height
+) {
+  if (tex_width == 0 || tex_height == 0)
+    return std::nullopt;
+  if (wlr_fbox_empty(&src))
+    return wlr_fbox {};
+  if (!std::isfinite(src.x) || !std::isfinite(src.y)
+      || !std::isfinite(src.width) || !std::isfinite(src.height))
+    return std::nullopt;
+
+  const double max_w = static_cast<double>(tex_width);
+  const double max_h = static_cast<double>(tex_height);
+  const double x = std::clamp(src.x, 0.0, max_w);
+  const double y = std::clamp(src.y, 0.0, max_h);
+  const double right = std::clamp(src.x + src.width, x, max_w);
+  const double bottom = std::clamp(src.y + src.height, y, max_h);
+  double width = right - x;
+  double height = bottom - y;
+  if (width <= 0.0 || height <= 0.0)
+    return std::nullopt;
+  // Guard against floating-point rounding pushing the far edge just
+  // past the texture bounds (e.g. 486.00000000000006 vs 486).
+  while (static_cast<uint32_t>(x + width) > tex_width)
+    width = std::nextafter(width, 0.0);
+  while (static_cast<uint32_t>(y + height) > tex_height)
+    height = std::nextafter(height, 0.0);
+  if (width <= 0.0 || height <= 0.0)
+    return std::nullopt;
+  return wlr_fbox { .x = x, .y = y, .width = width, .height = height };
+}
 
 struct FrameRect {
   wlr_box dst_box {};

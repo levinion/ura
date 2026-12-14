@@ -567,6 +567,18 @@ namespace {
 
     std::optional<wlr_render_texture_options>
     make_texture_options(const FrameSurface& item) {
+      if (!item.texture)
+        return {};
+      // Clamp the source box to the texture bounds: fractional
+      // scaling / viewporter / buffer mismatches can otherwise push
+      // it epsilon-past the edge and trip wlroots' render-pass
+      // assertion, aborting the compositor.
+      auto src_box = clamp_texture_src_box(
+        item.src_box, item.texture->width, item.texture->height
+      );
+      if (!src_box)
+        return {};
+
       wlr_box dst = item.dst_box;
       this->output_box(this->buffer->width, this->buffer->height, &dst);
 
@@ -594,7 +606,7 @@ namespace {
 
       return wlr_render_texture_options {
         .texture = item.texture,
-        .src_box = item.src_box,
+        .src_box = *src_box,
         .dst_box = dst,
         .alpha = &item.opacity,
         .clip = &this->damage,
