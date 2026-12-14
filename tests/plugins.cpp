@@ -105,7 +105,6 @@ bool test_required_components(hierro::World& world) {
                     ura::Visibility,
                     ura::ZOrder,
                     ura::Opacity,
-                    ura::DirtyState,
                     ura::WindowTags>(window)
     && registry.all_of<
       ura::Toplevel,
@@ -115,11 +114,7 @@ bool test_required_components(hierro::World& world) {
       ura::Visibility,
       ura::ZOrder,
       ura::Opacity,
-      ura::DirtyState,
-      ura::WindowTags,
-      ura::ToplevelMeta,
-      ura::ToplevelBorder,
-      ura::ToplevelFullscreen>(toplevel)
+      ura::WindowTags>(toplevel)
     && registry.all_of<ura::Output, ura::OutputTags, ura::OutputRenderState>(
       output
     )
@@ -317,7 +312,7 @@ public:
             // Phase 2: output is idle (frame_pending == false) and needs_render
             // is false. Request a frame via ECS; drain_output_frame_requests()
             // in PostUpdate must dispatch idle callbacks in this same tick.
-            ura::request_all_output_frames(world, false);
+            ura::request_all_output_frames(world);
             state.drain_idle_requested = true;
           }
           return hierro::Ok();

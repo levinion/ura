@@ -1,6 +1,5 @@
 #pragma once
 
-#include <memory>
 #include <unordered_map>
 #include <hierro/core/world.hpp>
 #include "core/wlr.hpp"
@@ -27,8 +26,7 @@ public:
 
 private:
   hierro::World* world;
-  std::unordered_map<wlr_surface*, std::unique_ptr<wlr::SignalGroup>>
-    surface_listeners;
+  std::unordered_map<wlr_surface*, wlr::SignalGroup> surface_listeners;
 };
 
 } // namespace ura

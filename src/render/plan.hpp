@@ -44,8 +44,6 @@ struct FrameSurface {
   float rotation = 0.f;
   double rotation_center_x = 0.0;
   double rotation_center_y = 0.0;
-  // SceneNode identity used to group multiple surfaces.
-  uint64_t owner = 0;
   // Frame callbacks are completed by a single output only.
   bool primary_output = false;
   // Empty means the surface is visible on every output. Layer-shell and lock
@@ -64,13 +62,48 @@ struct FrameSurface {
   double damage_origin_y = 0.0;
   double damage_scale_x = 1.0;
   double damage_scale_y = 1.0;
-  // Surface damage in output-layout (global logical) coordinates, already
-  // clipped to `dst_box`. `has_surface_damage` distinguishes "the client
-  // committed with no damage" (true with an empty vector) from "damage is
-  // unknown, repaint the whole surface" (false, e.g. rotated surfaces).
+  // True when per-output pending_surface_damage can be mapped directly into
+  // output-layout coordinates (false for rotated surfaces, which fall back to
+  // full-box damage on content changes).
   bool has_surface_damage = false;
-  std::vector<wlr_box> surface_damage {};
 };
+
+inline bool same_box(const wlr_box& lhs, const wlr_box& rhs) {
+  return lhs.x == rhs.x && lhs.y == rhs.y && lhs.width == rhs.width
+    && lhs.height == rhs.height;
+}
+
+inline wlr_box rotated_box(
+  const wlr_box& box,
+  float rotation,
+  double center_x,
+  double center_y
+) {
+  if (rotation == 0.f)
+    return box;
+  const auto c = std::cos(rotation);
+  const auto s = std::sin(rotation);
+  auto rotate = [&](double x, double y) {
+    const auto dx = x - center_x;
+    const auto dy = y - center_y;
+    return std::array<double, 2> {
+      center_x + dx * c - dy * s,
+      center_y + dx * s + dy * c,
+    };
+  };
+  const auto p0 = rotate(box.x, box.y);
+  const auto p1 = rotate(box.x + box.width, box.y);
+  const auto p2 = rotate(box.x + box.width, box.y + box.height);
+  const auto p3 = rotate(box.x, box.y + box.height);
+  const auto left = std::min({ p0[0], p1[0], p2[0], p3[0] });
+  const auto top = std::min({ p0[1], p1[1], p2[1], p3[1] });
+  const auto right = std::max({ p0[0], p1[0], p2[0], p3[0] });
+  const auto bottom = std::max({ p0[1], p1[1], p2[1], p3[1] });
+  const int x = static_cast<int>(std::floor(left));
+  const int y = static_cast<int>(std::floor(top));
+  return { x, y, static_cast<int>(std::ceil(right)) - x,
+           static_cast<int>(std::ceil(bottom)) - y };
+}
 
 // Clamp a texture source box to the texture bounds so it always
 // satisfies wlroots' render-pass assertion (non-negative origin and
@@ -128,7 +161,6 @@ struct FrameRect {
 };
 
 struct OutputFrameState {
-  entt::entity output = entt::null;
   wlr_output* native = nullptr;
   bool enabled = false;
   std::string_view name;
@@ -153,14 +185,12 @@ struct FrameOperation {
 // copied over without a field-by-field mirror.
 struct FrameScene {
   bool locked = false;
-  std::size_t items = 0;
   std::vector<FrameSurface> surfaces;
   std::vector<FrameRect> rects;
   std::vector<FrameOperation> operations;
 
   void clear() {
     this->locked = false;
-    this->items = 0;
     this->surfaces.clear();
     this->rects.clear();
     this->operations.clear();
@@ -215,9 +245,6 @@ struct FramePlan {
   bool allow_direct_scanout = false;
 };
 
-using RenderSurface = FrameSurface;
-using RenderRect = FrameRect;
-using RenderOp = FrameOperation;
 using RenderScene = FrameScene;
 
 // Delivers `now` to every surface that owns its frame callbacks on this
@@ -332,7 +359,6 @@ struct PendingSurfaceDamage {
 struct OutputCompositorState {
   hierro::World* world = nullptr;
   bool needs_render = false;
-  bool damage_dirty = true;
   bool scene_dirty = true;
   bool force_full_redraw = true;
 
@@ -357,6 +383,8 @@ struct OutputCompositorState {
   std::vector<PreviousSurface> scratch_surfaces;
   std::vector<PreviousRect> scratch_rects;
   std::vector<std::pair<uint64_t, std::size_t>> surface_index;
+  std::vector<uint8_t> scratch_matched;
+  std::unordered_set<wlr_surface*> scratch_entered;
   FramePlan spare_plan;
 
   wlr::Timer retry_source;

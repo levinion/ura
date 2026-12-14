@@ -71,21 +71,6 @@ namespace {
   void handle_output_needs_frame(hierro::World& world, entt::entity entity);
   void handle_output_destroy(hierro::World& world, entt::entity entity);
 
-  bool has_software_cursor(wlr_output* output) {
-    bool found = false;
-    wlr::for_each<wlr_output_cursor>(
-      &output->cursors,
-      &wlr_output_cursor::link,
-      [&](wlr_output_cursor& cursor) {
-        if (
-          cursor.enabled && cursor.visible && &cursor != output->hardware_cursor
-        )
-          found = true;
-      }
-    );
-    return found;
-  }
-
   std::optional<OutputFrameState>
   make_output_state(hierro::World& world, entt::entity entity) {
     auto& registry = world;
@@ -97,14 +82,13 @@ namespace {
     if (geometry.width <= 0 || geometry.height <= 0)
       return {};
     return OutputFrameState {
-      .output = entity,
       .native = out->handle,
       .enabled = out->handle->enabled,
       .name = out->name,
       .logical_box = wlr::to_wlr_box(geometry),
       .scale = out->handle->scale,
       .transform = out->handle->transform,
-      .software_cursor = has_software_cursor(out->handle),
+      .software_cursor = ura::has_software_cursor(out->handle),
       .damage_ring = render->damage_ring.get(),
       .background_color = out->background_color,
       .attach_render_locks = out->handle->attach_render_locks,
@@ -123,28 +107,16 @@ namespace {
     return result;
   }
 
-  std::vector<entt::entity> layer_shells_for_layer(
-    hierro::World& world,
-    entt::entity output_entity,
-    LayerShellLayer layer
-  ) {
-    std::vector<entt::entity> result;
-    auto& registry = world;
-    for (auto entity : layer_shells_for_output(world, output_entity)) {
-      if (registry.get_mut<LayerShell>(entity).layer != layer)
-        continue;
-      result.push_back(entity);
+  void set_dpms_flag(hierro::World& world, Output& out, bool off) {
+    if (out.dpms_off == off)
+      return;
+    out.dpms_off = off;
+    if (auto* saved = world.try_resource<SavedOutputConfigs>()) {
+      if (off)
+        saved->dpms_off_count++;
+      else if (saved->dpms_off_count > 0)
+        saved->dpms_off_count--;
     }
-    std::ranges::sort(result, [&](entt::entity lhs, entt::entity rhs) {
-      auto* left = registry.try_get_mut<ZOrder>(lhs);
-      auto* right = registry.try_get_mut<ZOrder>(rhs);
-      auto left_order = left ? left->order : 0;
-      auto right_order = right ? right->order : 0;
-      if (left_order != right_order)
-        return left_order < right_order;
-      return to_id(lhs) < to_id(rhs);
-    });
-    return result;
   }
 
   Output* output_component(hierro::World& world, entt::entity entity) {
@@ -346,9 +318,6 @@ namespace output {
     current.last_geometry_enabled =
       current.usable_area.width > 0 && current.usable_area.height > 0;
 
-    for (auto shell_entity : layer_shells_for_output(world, entity))
-      layer_shell::refresh_visibility(world, shell_entity, true);
-
     refresh_geometry(world, entity);
 
     publish_output_manager_config(world);
@@ -420,6 +389,9 @@ namespace output {
   }
 
   void wake_all(hierro::World& world) {
+    auto* saved = world.try_resource<SavedOutputConfigs>();
+    if (saved && saved->dpms_off_count == 0)
+      return;
     auto view = world.view<Output>();
     for (auto entity : view) {
       auto& out = view.get<Output>(entity);
@@ -474,19 +446,7 @@ namespace output {
     configure_layers(world, entity);
     if (!enabled_geometry)
       reset_output_compositor(world, entity);
-    request_all_output_frames(world, true);
-  }
-
-  void set_scale(hierro::World& world, entt::entity entity, float value) {
-    auto* out = output_component(world, entity);
-    if (!out || !out->handle || out->handle->scale == value)
-      return;
-    out->handle->scale = value;
-    refresh_geometry(world, entity);
-    for (auto* toplevel : toplevel::all(world)) {
-      if (toplevel->output_entity() == entity)
-        toplevel->set_scale(value);
-    }
+    request_all_output_frames(world);
   }
 
   float scale(hierro::World& world, entt::entity entity) {
@@ -494,23 +454,11 @@ namespace output {
     return out && out->handle ? out->handle->scale : 1.f;
   }
 
-  Rect<int> physical_geometry(hierro::World& world, entt::entity entity) {
-    auto* out = output_component(world, entity);
-    if (!out || !out->handle)
-      return {};
-    return { 0, 0, out->handle->width, out->handle->height };
-  }
-
   Rect<int> logical_geometry(hierro::World& world, entt::entity entity) {
     auto* out = output_component(world, entity);
     if (!out || !out->handle)
       return {};
     wlr_box box {};
-    if (!wlr_output_layout_get(
-          world.resource<WaylandState>().output_layout,
-          out->handle
-        ))
-      return {};
     wlr_output_layout_get_box(
       world.resource<WaylandState>().output_layout,
       out->handle,
@@ -525,11 +473,11 @@ namespace output {
       return;
     if (flag) {
       if (out->handle->enabled) {
-        out->dpms_off = false;
+        set_dpms_flag(world, *out, false);
         return;
       }
     } else if (!out->handle->enabled) {
-      out->dpms_off = true;
+      set_dpms_flag(world, *out, true);
       return;
     }
 
@@ -542,10 +490,10 @@ namespace output {
       log::error("Failed to set DPMS {} for output {}", flag, out->name);
       return;
     }
-    out->dpms_off = !flag;
+    set_dpms_flag(world, *out, !flag);
     refresh_geometry(world, entity);
-    reset_output_compositor(world, entity);
-    request_all_output_frames(world, true);
+    if (flag)
+      reset_output_compositor(world, entity);
   }
 
   void configure_layers(hierro::World& world, entt::entity entity) {
@@ -567,24 +515,42 @@ namespace output {
       return;
     }
 
+    struct LayerEntry {
+      entt::entity entity;
+      bool exclusive;
+      int layer;
+      uint64_t order;
+      uint64_t id;
+    };
+    std::vector<LayerEntry> entries;
+    auto view = world.view<LayerShell>();
+    for (auto shell_entity : view) {
+      auto& shell = view.get<LayerShell>(shell_entity);
+      if (shell.output != entity || !shell.surface || !shell.surface->initialized)
+        continue;
+      auto* z = world.try_get_mut<ZOrder>(shell_entity);
+      entries.push_back(LayerEntry {
+        .entity = shell_entity,
+        .exclusive = shell.surface->current.exclusive_zone > 0,
+        .layer = static_cast<int>(shell.layer),
+        .order = z ? z->order : 0,
+        .id = to_id(shell_entity),
+      });
+    }
+    std::ranges::sort(entries, [](const LayerEntry& lhs, const LayerEntry& rhs) {
+      if (lhs.exclusive != rhs.exclusive)
+        return lhs.exclusive > rhs.exclusive;
+      if (lhs.layer != rhs.layer)
+        return lhs.layer > rhs.layer;
+      if (lhs.order != rhs.order)
+        return lhs.order < rhs.order;
+      return lhs.id < rhs.id;
+    });
+
     auto full_area = wlr::to_wlr_box(geometry);
     auto usable_area = full_area;
-    for (auto exclusive : { true, false }) {
-      for (auto layer : { LayerShellLayer::Overlay,
-                          LayerShellLayer::Top,
-                          LayerShellLayer::Bottom,
-                          LayerShellLayer::Background }) {
-        for (auto shell_entity : layer_shells_for_layer(world, entity, layer)) {
-          auto* shell = world.try_get_mut<LayerShell>(shell_entity);
-          if (!shell || !shell->surface || !shell->surface->initialized)
-            continue;
-          bool has_exclusive = shell->surface->current.exclusive_zone > 0;
-          if (has_exclusive != exclusive)
-            continue;
-          layer_shell::configure(world, shell_entity, &full_area, &usable_area);
-        }
-      }
-    }
+    for (const auto& entry : entries)
+      layer_shell::configure(world, entry.entity, &full_area, &usable_area);
     // Layer-shell exclusive-zone handling is performed by each surface's
     // configure() implementation; preserve the existing single pass order.
     if (
@@ -628,10 +594,6 @@ namespace output {
     const auto trace_planned = trace ? std::chrono::steady_clock::now()
                                      : std::chrono::steady_clock::time_point {};
 
-    if (out->handle->attach_render_locks > 0 && !plan.full_redraw) {
-      plan.full_redraw = true;
-      plan.damage.push_back(plan.logical_box);
-    }
     // Holding extra buffers forces a three-buffer rotation, which is only
     // useful for renderers that hand the scanout buffer straight to the GPU
     // (NVIDIA + DSC). The SHM readback path paints every buffer itself, so it
@@ -652,10 +614,6 @@ namespace output {
         wlr_buffer_unlock(buffer);
         buffer = nullptr;
       }
-    }
-    if (render->render_timeline) {
-      plan.render_timeline = render->render_timeline;
-      plan.render_point = ++render->render_point;
     }
     plan.timeline_supported = &render->timeline_supported;
 
@@ -698,6 +656,11 @@ namespace output {
       commit_frame_state(*state, *frame_state);
       state->spare_plan = std::move(plan);
       return;
+    }
+
+    if (render->render_timeline) {
+      plan.render_timeline = render->render_timeline;
+      plan.render_point = ++render->render_point;
     }
 
     FrameTimings timings;
@@ -758,6 +721,7 @@ namespace output {
     auto* out = output_component(world, entity);
     if (!out)
       return;
+    set_dpms_flag(world, *out, false);
     out->listeners = wlr::SignalGroup {};
     if (out->handle)
       out->handle->data = nullptr;
@@ -787,7 +751,7 @@ namespace output {
     save_context(world, entity);
     if (auto* state = world.try_get_mut<OutputRenderState>(entity))
       state->cleanup();
-    remove_output_compositor(world, entity);
+    reset_output_compositor(world, entity);
     if (world.resource<WaylandState>().ext_workspace)
       world.resource<WaylandState>().ext_workspace->refresh();
     destroy_entity(world, entity);
@@ -824,13 +788,8 @@ namespace output {
 
   } // namespace
 
-  void apply(
-    hierro::World& world,
-    entt::entity entity,
-    wlr_output_configuration_v1* config
-  ) {
-    auto* out = output_component(world, entity);
-    if (!out || !out->handle || !config)
+  void apply(hierro::World& world, wlr_output_configuration_v1* config) {
+    if (!config)
       return;
     size_t states_len = 0;
     OutputStates states {
@@ -970,18 +929,20 @@ namespace output {
     // Two passes so batch tag switches never stomp historical LRU:
     // unmaps suppress mid-loop refocus and maps suppress focus (the
     // single focus_lru below restores the true most-recent window).
-    for (auto* toplevel :
-         toplevel::all(world) | std::views::filter([entity](auto* value) {
-           return value->output_entity() == entity;
-         })) {
-      if (!toplevel->is_tag_matched())
+    std::vector<entt::entity> output_toplevels;
+    auto view = world.view<Toplevel>();
+    for (auto toplevel_entity : view) {
+      if (view.get<Toplevel>(toplevel_entity).output_entity() == entity)
+        output_toplevels.push_back(toplevel_entity);
+    }
+    for (auto toplevel_entity : output_toplevels) {
+      if (auto* toplevel = world.try_get_mut<Toplevel>(toplevel_entity);
+          toplevel && !toplevel->is_tag_matched())
         toplevel->unmap(/*refocus_on_unmap=*/false, /*tag_switch=*/true);
     }
-    for (auto* toplevel :
-         toplevel::all(world) | std::views::filter([entity](auto* value) {
-           return value->output_entity() == entity;
-         })) {
-      if (toplevel->is_tag_matched())
+    for (auto toplevel_entity : output_toplevels) {
+      if (auto* toplevel = world.try_get_mut<Toplevel>(toplevel_entity);
+          toplevel && toplevel->is_tag_matched())
         toplevel->map(/*focus_on_map=*/false);
     }
     world.resource<SeatState>().focus_lru(entity);
@@ -1006,11 +967,6 @@ namespace output {
   uint64_t id(hierro::World& world, entt::entity entity) {
     (void)world;
     return to_id(entity);
-  }
-
-  bool enabled(hierro::World& world, entt::entity entity) {
-    auto* out = output_component(world, entity);
-    return out && out->handle && out->handle->enabled;
   }
 
   void save_context(hierro::World& world, entt::entity entity) {
@@ -1073,7 +1029,6 @@ namespace {
         }
       }
       state->needs_render = true;
-      state->damage_dirty = true;
       // A client is reading the output back (screencopy / image copy capture).
       // The whole output has to be re-extracted and repainted, even when the
       // desktop scene did not change since the last frame.
@@ -1109,29 +1064,22 @@ namespace {
       return;
     if (auto* ring = state->damage_ring.get())
       wlr_damage_ring_add(ring, event->damage);
-    if (auto* compositor = registry.try_get_mut<OutputCompositorState>(entity))
-      compositor->damage_dirty = true;
     wlr_output_schedule_frame(out->handle);
   }
 
   void handle_output_needs_frame(hierro::World& world, entt::entity entity) {
-    auto& registry = world;
-    auto* out = registry.try_get_mut<Output>(entity);
+    auto* out = world.try_get_mut<Output>(entity);
     if (!out || !out->handle || !out->handle->enabled)
       return;
-    if (auto* compositor = registry.try_get_mut<OutputCompositorState>(entity))
-      compositor->damage_dirty = true;
     // `needs_frame` fires from wlr_output_schedule_frame() itself (once per
     // frame cycle) as well as from capture clients. Forcing a full redraw
     // here would make every scheduled frame full-screen; captures that
     // actually hold an attach lock already force one via the planner's
     // attach_render_locks check. Scheduling the output frame is enough:
-    // handle_output_frame() sets needs_render/damage_dirty (and, under an
-    // attach lock, scene_dirty + force_full_redraw itself), so calling
+    // handle_output_frame() sets needs_render (and, under an attach lock,
+    // scene_dirty + force_full_redraw itself), so calling
     // request_output_frame() here would only force a redundant
-    // extract_render_scene() pass on every frame. (The skip-present path
-    // in output::commit() clears wlroots' needs_frame flag so capture
-    // requests are never suppressed by an earlier skip.)
+    // extract_render_scene() pass on every frame.
     wlr_output_schedule_frame(out->handle);
   }
 
@@ -1143,9 +1091,8 @@ namespace {
     hierro::World& world,
     wlr_output_configuration_v1* config
   ) {
-    auto view = (world).view<Output>();
-    if (!view.empty()) {
-      output::apply(world, *view.begin(), config);
+    if (!world.view<Output>().empty()) {
+      output::apply(world, config);
       return;
     }
     wlr_output_configuration_v1_send_failed(config);

@@ -31,7 +31,6 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   world.register_required<SceneNode, Visibility>();
   world.register_required<SceneNode, ZOrder>();
   world.register_required<SceneNode, Opacity>();
-  world.register_required<SceneNode, DirtyState>();
   world.register_required<WindowLayout, SceneNode>();
   world.register_required<WindowLayout, SurfaceContent>();
   world.register_required<WindowLayout, WindowTags>();
@@ -40,9 +39,6 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   world.register_required<LayerShell, WindowLayout>();
   world.register_required<SessionLockSurface, SceneNode>();
   world.register_required<Toplevel, WindowLayout>();
-  world.register_required<Toplevel, ToplevelMeta>();
-  world.register_required<Toplevel, ToplevelBorder>();
-  world.register_required<Toplevel, ToplevelFullscreen>();
 
   app.add_event<SceneDirtyEvent>();
   app.add_event<VisualBoundsChangedEvent>();
@@ -57,7 +53,7 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
   world.ensure_resource<SavedOutputConfigs>();
 
   world.observe<SceneDirtyEvent>([](hierro::World& w, const SceneDirtyEvent&) {
-    request_all_output_frames(w, true);
+    request_all_output_frames(w);
   });
   world.observe<VisualBoundsChangedEvent>(
     [](hierro::World& w, const VisualBoundsChangedEvent& event) {
@@ -89,9 +85,25 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
         if (!animations)
           return hierro::NotInitialized("scene plugin is not initialized");
 
+        const bool active = animations->has_active();
+        if (!active && !animations->commit_deadline_armed())
+          return hierro::Ok();
+
         auto now = AnimationClock::now();
-        if (animations->has_active() && animations->tick(now))
-          request_all_output_frames(w, false);
+        if (active && animations->tick(now)) {
+          // Bounds, opacity and rotation updates already emit
+          // VisualBoundsChangedEvent for overlapping outputs; ensure outputs
+          // carrying any still-running animation keep advancing even across
+          // flat easing plateaus without waking unrelated monitors.
+          if (auto* scene = w.try_resource<Scene>()) {
+            for (auto [entity, animation] : w.view<WindowAnimation>().each()) {
+              if (!animation.running)
+                continue;
+              auto bounds = scene->node_bounds(entity);
+              schedule_visual_change(w, bounds, bounds);
+            }
+          }
+        }
         // Wake the main loop at the earliest WindowTransition deadline:
         // otherwise a transition waiting for a client configure sleeps in
         // wl_event_loop_dispatch(-1) until unrelated input arrives.

@@ -16,44 +16,6 @@ namespace {
       : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(surface));
   }
 
-  bool same_box(const wlr_box& lhs, const wlr_box& rhs) {
-    return lhs.x == rhs.x && lhs.y == rhs.y && lhs.width == rhs.width
-      && lhs.height == rhs.height;
-  }
-
-  wlr_box rotated_box(
-    const wlr_box& box,
-    float rotation,
-    double center_x,
-    double center_y
-  ) {
-    if (rotation == 0.f)
-      return box;
-
-    auto c = std::cos(rotation);
-    auto s = std::sin(rotation);
-    auto rotate = [&](double x, double y) {
-      auto dx = x - center_x;
-      auto dy = y - center_y;
-      auto rx = center_x + dx * c - dy * s;
-      auto ry = center_y + dx * s + dy * c;
-      return std::array<double, 2> { rx, ry };
-    };
-    auto p0 = rotate(box.x, box.y);
-    auto p1 = rotate(box.x + box.width, box.y);
-    auto p2 = rotate(box.x + box.width, box.y + box.height);
-    auto p3 = rotate(box.x, box.y + box.height);
-    auto left = std::min({ p0[0], p1[0], p2[0], p3[0] });
-    auto top = std::min({ p0[1], p1[1], p2[1], p3[1] });
-    auto right = std::max({ p0[0], p1[0], p2[0], p3[0] });
-    auto bottom = std::max({ p0[1], p1[1], p2[1], p3[1] });
-    int x = static_cast<int>(std::floor(left));
-    int y = static_cast<int>(std::floor(top));
-    int w = static_cast<int>(std::ceil(right)) - x;
-    int h = static_cast<int>(std::ceil(bottom)) - y;
-    return { x, y, w, h };
-  }
-
   void add_damage(FramePlan& plan, const wlr_box& box) {
     wlr_box clipped;
     if (wlr_box_intersection(&clipped, &box, &plan.logical_box))
@@ -235,6 +197,8 @@ FramePlan build_frame_plan(
   }
 
   if (!full_redraw) {
+    auto& matched = state.scratch_matched;
+    matched.assign(current.size(), 0);
     for (auto& previous : state.previous_surfaces) {
       auto identity = surface_identity(previous.surface, previous.content_id);
       auto current_it =
@@ -254,8 +218,9 @@ FramePlan build_frame_plan(
         continue;
       }
 
-      auto* surface = &plan.surfaces[current_it->second];
       auto order = current_it->second;
+      matched[order] = 1;
+      auto* surface = &plan.surfaces[order];
       if (
         !same_box(previous.dst_box, surface->dst_box)
         || previous.transform != surface->transform
@@ -277,10 +242,8 @@ FramePlan build_frame_plan(
         );
         add_damage(plan, surface_damage_box(*surface));
       } else if (previous.seq != surface->seq) {
-        // Same placement, only new content: repaint just what the client
-        // actually damaged. Prefer the per-output accumulated commit damage
-        // when available so rapid multi-commit bursts (streaming terminals)
-        // never lose earlier commits' rectangles.
+        // Same placement, only new content: repaint just the accumulated
+        // per-output commit damage for this surface.
         if (surface->has_surface_damage) {
           auto pending_it = surface->surface
             ? state.pending_surface_damage.find(surface->surface)
@@ -319,9 +282,6 @@ FramePlan build_frame_plan(
               if (wlr_box_intersection(&clipped, &box, &surface->dst_box))
                 add_damage(plan, clipped);
             }
-          } else {
-            for (const auto& box : surface->surface_damage)
-              add_damage(plan, box);
           }
         } else {
           add_damage(plan, surface_damage_box(*surface));
@@ -329,32 +289,34 @@ FramePlan build_frame_plan(
       }
     }
 
-    for (auto& surface : current) {
-      auto existed = std::ranges::any_of(
-        state.previous_surfaces,
-        [&](const PreviousSurface& previous) {
-          return surface_identity(previous.surface, previous.content_id)
-            == surface_identity(surface.surface, surface.content_id);
-        }
+    for (std::size_t i = 0; i < current.size(); ++i) {
+      if (matched[i])
+        continue;
+      const auto& surface = current[i];
+      add_damage(
+        plan,
+        rotated_box(
+          surface.dst_box,
+          surface.rotation,
+          surface.rotation_center_x,
+          surface.rotation_center_y
+        )
       );
-      if (!existed)
-        add_damage(
-          plan,
-          rotated_box(
-            surface.dst_box,
-            surface.rotation,
-            surface.rotation_center_x,
-            surface.rotation_center_y
-          )
-        );
     }
 
+    matched.assign(current_rects.size(), 0);
     for (auto& previous : state.previous_rects) {
-      auto current_it =
-        std::ranges::find_if(current_rects, [&](const PreviousRect& rect) {
-          return rect.owner == previous.owner && rect.index == previous.index;
-        });
-      if (current_it == current_rects.end()) {
+      std::size_t found = current_rects.size();
+      for (std::size_t i = 0; i < current_rects.size(); ++i) {
+        if (
+          current_rects[i].owner == previous.owner
+          && current_rects[i].index == previous.index
+        ) {
+          found = i;
+          break;
+        }
+      }
+      if (found == current_rects.size()) {
         add_damage(
           plan,
           rotated_box(
@@ -366,15 +328,17 @@ FramePlan build_frame_plan(
         );
         continue;
       }
+      matched[found] = 1;
+      const auto& current_rect = current_rects[found];
       if (
-        !same_box(previous.dst_box, current_it->dst_box)
-        || previous.color != current_it->color
-        || previous.corner_radius != current_it->corner_radius
-        || previous.border_width != current_it->border_width
-        || previous.order != current_it->order
-        || previous.rotation != current_it->rotation
-        || previous.rotation_center_x != current_it->rotation_center_x
-        || previous.rotation_center_y != current_it->rotation_center_y
+        !same_box(previous.dst_box, current_rect.dst_box)
+        || previous.color != current_rect.color
+        || previous.corner_radius != current_rect.corner_radius
+        || previous.border_width != current_rect.border_width
+        || previous.order != current_rect.order
+        || previous.rotation != current_rect.rotation
+        || previous.rotation_center_x != current_rect.rotation_center_x
+        || previous.rotation_center_y != current_rect.rotation_center_y
       ) {
         add_damage(
           plan,
@@ -388,32 +352,28 @@ FramePlan build_frame_plan(
         add_damage(
           plan,
           rotated_box(
-            current_it->dst_box,
-            current_it->rotation,
-            current_it->rotation_center_x,
-            current_it->rotation_center_y
+            current_rect.dst_box,
+            current_rect.rotation,
+            current_rect.rotation_center_x,
+            current_rect.rotation_center_y
           )
         );
       }
     }
 
-    for (auto& rect : current_rects) {
-      auto existed = std::ranges::any_of(
-        state.previous_rects,
-        [&](const PreviousRect& previous) {
-          return previous.owner == rect.owner && previous.index == rect.index;
-        }
+    for (std::size_t i = 0; i < current_rects.size(); ++i) {
+      if (matched[i])
+        continue;
+      const auto& rect = current_rects[i];
+      add_damage(
+        plan,
+        rotated_box(
+          rect.dst_box,
+          rect.rotation,
+          rect.rotation_center_x,
+          rect.rotation_center_y
+        )
       );
-      if (!existed)
-        add_damage(
-          plan,
-          rotated_box(
-            rect.dst_box,
-            rect.rotation,
-            rect.rotation_center_x,
-            rect.rotation_center_y
-          )
-        );
     }
   }
 
@@ -432,7 +392,6 @@ void commit_frame_state(
   state.transform = output.transform;
   state.software_cursor = output.software_cursor;
   state.force_full_redraw = false;
-  state.damage_dirty = false;
   state.orphan_damage.clear();
   state.pending_surface_damage.clear();
 }

@@ -196,8 +196,10 @@ bool test_components_and_dirty_state() {
     ura::ZOrder { ura::SceneLayer::Normal, 0 }
   );
 
-  auto& dirty = scene.get<ura::DirtyState>(entity);
-  dirty.flags = 0;
+  bool dirty_notified = false;
+  world.observe<ura::SceneDirtyEvent>(
+    [&](hierro::World&, const ura::SceneDirtyEvent&) { dirty_notified = true; }
+  );
   scene.set_opacity(entity, 1.5f);
   scene.set_tags(entity, ura::WindowTags { { tag("gamma") } });
   scene.set_layout_target(
@@ -208,13 +210,13 @@ bool test_components_and_dirty_state() {
   auto& opacity = scene.get<ura::Opacity>(entity);
   auto& tags = scene.get<ura::WindowTags>(entity);
   auto& z_order = scene.get<ura::ZOrder>(entity);
+  auto& layout = scene.get<ura::WindowLayout>(entity);
 
-  auto layout_flag =
-    dirty.flags & static_cast<uint32_t>(ura::DirtyFlag::Layout);
   auto& order = scene.ordered_entities();
   return opacity.value == 1.f && tags.contains(tag("gamma"))
     && !tags.contains(tag("alpha")) && z_order.layer == ura::SceneLayer::Top
-    && layout_flag != 0 && order.size() == 1 && order[0] == entity;
+    && layout.target.width == 20.0 && layout.target.height == 30.0
+    && dirty_notified && order.size() == 1 && order[0] == entity;
 }
 
 bool test_rotation_hit_test() {

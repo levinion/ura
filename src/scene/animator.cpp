@@ -75,7 +75,6 @@ void Animator::animate_from(
   auto previous_to_rotation = animation.to_rotation;
   animation.carry_rotation = false;
 
-  animation.generation++;
   animation.from = from;
   animation.to = to;
   animation.start = now;
@@ -139,62 +138,63 @@ void Animator::animate_from(
   this->apply_bounds(entity, from);
 }
 
+double Animator::compute_progress(
+  const WindowAnimation& animation,
+  AnimationTimePoint now
+) const {
+  auto duration =
+    std::chrono::duration_cast<AnimationDuration>(animation.options.duration);
+  if (duration <= AnimationDuration::zero())
+    return 1.0;
+  auto elapsed = now - animation.start;
+  return std::clamp(
+    static_cast<double>(elapsed.count())
+      / static_cast<double>(duration.count()),
+    0.0,
+    1.0
+  );
+}
+
+void Animator::apply_sample(
+  entt::entity entity,
+  const WindowAnimation& animation,
+  double progress
+) {
+  if (progress >= 1.0) {
+    // Snap to the exact targets: sample curves do not necessarily end at
+    // 1.0, so lerping at eased(1) could strand bounds at an arbitrary value.
+    this->apply_bounds(entity, animation.to);
+    if (animation.options.animate_opacity)
+      this->scene.set_opacity(entity, animation.to_opacity);
+    if (animation.options.animate_rotation)
+      this->scene.set_node_rotation(entity, animation.to_rotation);
+    return;
+  }
+  auto eased = static_cast<double>(animation.options.easing.sample(progress));
+  this->apply_bounds(entity, lerp(animation.from, animation.to, eased));
+  if (animation.options.animate_opacity) {
+    auto opacity = animation.from_opacity
+      + (animation.to_opacity - animation.from_opacity)
+        * static_cast<float>(eased);
+    this->scene.set_opacity(entity, opacity);
+  }
+  if (animation.options.animate_rotation) {
+    auto rotation = animation.from_rotation
+      + (animation.to_rotation - animation.from_rotation)
+        * static_cast<float>(eased);
+    this->scene.set_node_rotation(entity, rotation);
+  }
+}
+
 void Animator::settle(entt::entity entity, AnimationTimePoint now) {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   if (!animation || !animation->running)
     return;
 
-  auto duration =
-    std::chrono::duration_cast<AnimationDuration>(animation->options.duration);
-  double progress = 1.0;
-  if (duration > AnimationDuration::zero()) {
-    auto elapsed = now - animation->start;
-    progress = std::clamp(
-      static_cast<double>(elapsed.count())
-        / static_cast<double>(duration.count()),
-      0.0,
-      1.0
-    );
-  }
-
-  if (progress >= 1.0) {
-    // Snap to the exact targets: sample curves do not necessarily end at
-    // 1.0, so lerping at eased(1) could strand bounds at an arbitrary value.
-    this->apply_bounds(entity, animation->to);
-    if (animation->options.animate_opacity)
-      this->scene.set_opacity(entity, animation->to_opacity);
-    if (animation->options.animate_rotation)
-      this->scene.set_node_rotation(entity, animation->to_rotation);
-  } else {
-    auto eased = static_cast<double>(animation->options.easing.sample(progress));
-    this->apply_bounds(entity, lerp(animation->from, animation->to, eased));
-    if (animation->options.animate_opacity) {
-      auto opacity = animation->from_opacity
-        + (animation->to_opacity - animation->from_opacity)
-          * static_cast<float>(eased);
-      this->scene.set_opacity(entity, opacity);
-    }
-    if (animation->options.animate_rotation) {
-      auto rotation = animation->from_rotation
-        + (animation->to_rotation - animation->from_rotation)
-          * static_cast<float>(eased);
-      this->scene.set_node_rotation(entity, rotation);
-    }
-  }
-
+  this->apply_sample(entity, *animation, this->compute_progress(*animation, now));
   animation->carry_opacity = animation->options.animate_opacity;
   animation->carry_rotation = animation->options.animate_rotation;
   animation->running = false;
-  this->finish_transition(entity);
-}
-
-void Animator::snap(entt::entity entity, const Rect<double>& to) {
-  auto* animation = this->scene.try_get<WindowAnimation>(entity);
-  if (animation) {
-    animation->running = false;
-    animation->carry_opacity = false;
-  }
-  this->apply_bounds(entity, to);
   this->finish_transition(entity);
 }
 
@@ -205,20 +205,11 @@ void Animator::cancel(entt::entity entity) {
   animation->running = false;
   animation->carry_opacity = false;
   animation->carry_rotation = false;
-  animation->generation++;
 }
 
 bool Animator::running(entt::entity entity) const {
   auto* animation = this->scene.try_get<WindowAnimation>(entity);
   return animation && animation->running;
-}
-
-bool Animator::active(entt::entity entity) const {
-  if (this->running(entity))
-    return true;
-  auto* transition = this->scene.try_get<WindowTransition>(entity);
-  return transition
-    && transition->phase == WindowTransitionPhase::WaitingForCommit;
 }
 
 Rect<double>
@@ -227,18 +218,7 @@ Animator::sample(entt::entity entity, AnimationTimePoint now) const {
   if (!animation || !animation->running)
     return this->scene.node_bounds(entity);
 
-  auto duration =
-    std::chrono::duration_cast<AnimationDuration>(animation->options.duration);
-  double progress = 1.0;
-  if (duration > AnimationDuration::zero()) {
-    auto elapsed = now - animation->start;
-    progress = std::clamp(
-      static_cast<double>(elapsed.count())
-        / static_cast<double>(duration.count()),
-      0.0,
-      1.0
-    );
-  }
+  const double progress = this->compute_progress(*animation, now);
   if (progress >= 1.0)
     return animation->to;
   auto eased = static_cast<double>(animation->options.easing.sample(progress));
@@ -335,56 +315,13 @@ bool Animator::tick(AnimationTimePoint now) {
     changed = true;
   }
 
-  std::vector<entt::entity> finished;
   auto animations = world.view<WindowAnimation>();
   for (auto [entity, animation] : animations.each()) {
-    if (animation.destroy_pending && !animation.running) {
-      finished.push_back(entity);
-      // Mark it as queued so a second tick before the deferred flush does not
-      // enqueue the same entity again.
-      animation.destroy_pending = false;
-      continue;
-    }
     if (!animation.running)
       continue;
 
-    auto duration =
-      std::chrono::duration_cast<AnimationDuration>(animation.options.duration);
-    double progress = 1.0;
-    if (duration > AnimationDuration::zero()) {
-      auto elapsed = now - animation.start;
-      progress = std::clamp(
-        static_cast<double>(elapsed.count())
-          / static_cast<double>(duration.count()),
-        0.0,
-        1.0
-      );
-    }
-
-    if (progress >= 1.0) {
-      this->apply_bounds(entity, animation.to);
-      if (animation.options.animate_opacity)
-        this->scene.set_opacity(entity, animation.to_opacity);
-      if (animation.options.animate_rotation)
-        this->scene.set_node_rotation(entity, animation.to_rotation);
-    } else {
-      auto eased = static_cast<double>(
-        animation.options.easing.sample(progress)
-      );
-      this->apply_bounds(entity, lerp(animation.from, animation.to, eased));
-      if (animation.options.animate_opacity) {
-        auto opacity = animation.from_opacity
-          + (animation.to_opacity - animation.from_opacity)
-            * static_cast<float>(eased);
-        this->scene.set_opacity(entity, opacity);
-      }
-      if (animation.options.animate_rotation) {
-        auto rotation = animation.from_rotation
-          + (animation.to_rotation - animation.from_rotation)
-            * static_cast<float>(eased);
-        this->scene.set_node_rotation(entity, rotation);
-      }
-    }
+    const double progress = this->compute_progress(animation, now);
+    this->apply_sample(entity, animation, progress);
     changed = true;
 
     if (progress >= 1.0) {
@@ -394,7 +331,6 @@ bool Animator::tick(AnimationTimePoint now) {
       this->finish_transition(entity);
       if (animation.destroy_on_finish) {
         animation.destroy_on_finish = false;
-        animation.destroy_pending = true;
         this->scene.world().send_event(
           CloseAnimationFinishedEvent { .entity = entity }
         );
@@ -402,40 +338,7 @@ bool Animator::tick(AnimationTimePoint now) {
     }
   }
 
-  this->pending_destroy
-    .insert(this->pending_destroy.end(), finished.begin(), finished.end());
-
   return changed;
-}
-
-void Animator::flush_pending_destroys() {
-  if (this->pending_destroy.empty())
-    return;
-
-  auto pending = std::move(this->pending_destroy);
-  this->pending_destroy.clear();
-  for (auto entity : pending) {
-    if (!this->scene.world().valid(entity))
-      continue;
-    if (this->destroy_callback) {
-      this->destroy_callback(entity);
-      continue;
-    }
-    this->scene.world().despawn(entity);
-    this->scene.invalidate();
-  }
-}
-
-std::vector<entt::entity> Animator::take_pending_destroys() {
-  auto pending = std::move(this->pending_destroy);
-  this->pending_destroy.clear();
-  return pending;
-}
-
-void Animator::set_destroy_callback(
-  std::function<void(entt::entity)> callback
-) {
-  this->destroy_callback = std::move(callback);
 }
 
 } // namespace ura

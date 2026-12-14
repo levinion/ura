@@ -83,13 +83,6 @@ void Pointer::apply_config() {
   }
 }
 
-std::optional<std::string> Pointer::name() {
-  auto device = this->device();
-  if (!device)
-    return {};
-  return libinput_device_get_name(device);
-}
-
 libinput_device* Pointer::device() {
   auto device = &this->handle->base;
   if (!wlr_input_device_is_libinput(device))
@@ -98,20 +91,14 @@ libinput_device* Pointer::device() {
 }
 
 namespace pointer {
-  void
-  init(hierro::World& world, entt::entity entity, wlr_input_device* device) {
-    world.get_mut<Pointer>(entity).init(device);
-  }
-
   void apply_config(hierro::World& world, entt::entity entity) {
     world.get_mut<Pointer>(entity).apply_config();
   }
 
-  std::optional<std::string> name(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Pointer>(entity).name();
-  }
-
-  void sync_constraint(hierro::World& world) {
+  void sync_constraint(
+    hierro::World& world,
+    wlr_pointer_constraint_v1* ignoring
+  ) {
     auto* state = world.try_resource<InputProtocolsState>();
     auto* seat = world.try_resource<SeatState>();
     if (!state || !state->pointer_constraints || !seat || !seat->seat)
@@ -127,20 +114,17 @@ namespace pointer {
         )
       : nullptr;
 
-    // A constraint whose destroy signal already fired must never be
-    // posted to again: during client teardown its resource may be
-    // mid-destruction (posting can crash inside wl_resource_post_event)
-    // even though the struct lingers until wlroots frees it. This also
-    // covers the still-linked dying constraint that
-    // constraint_for_surface() can return while its destroy signal is
-    // being emitted.
-    if (next && state->dead_constraints.contains(next))
+    // A constraint whose destroy signal is firing must never be posted to
+    // again: during client teardown its resource may be mid-destruction
+    // even though constraint_for_surface() can still return it while its
+    // destroy signal is being emitted.
+    if (next && next == ignoring)
       next = nullptr;
     if (state->active_constraint == next)
       return;
     if (auto* prev = state->active_constraint;
-        prev && !state->dead_constraints.contains(prev) && prev->resource
-        && prev->surface && prev->surface->mapped)
+        prev && prev != ignoring && prev->resource && prev->surface
+        && prev->surface->mapped)
       wlr_pointer_constraint_v1_send_deactivated(prev);
     state->active_constraint = next;
     if (next)
@@ -166,14 +150,11 @@ namespace {
     signals.connect(&constraint->events.destroy, [&world, constraint] {
       auto* state = world.try_resource<InputProtocolsState>();
       if (state) {
-        state->dead_constraints.insert(constraint);
         if (state->active_constraint == constraint)
           state->active_constraint = nullptr;
         state->constraints.erase(constraint);
       }
-      pointer::sync_constraint(world);
-      if (state)
-        state->dead_constraints.erase(constraint);
+      pointer::sync_constraint(world, constraint);
     });
     pointer::sync_constraint(world);
   }
@@ -187,7 +168,6 @@ namespace {
     auto entity = spawn_entity(world);
     auto& pointer = (world).emplace<Pointer>(entity);
     pointer.entity = entity;
-    pointer.virt = true;
     pointer.world = &world;
     pointer.init(device);
     world.resource<CursorState>().attach_device(device);

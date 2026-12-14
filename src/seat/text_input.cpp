@@ -273,7 +273,7 @@ namespace {
           std::erase_if(popups, [raw](const auto& value) {
             return value.get() == raw;
           });
-          request_all_output_frames(world, true);
+          request_all_output_frames(world);
         });
         raw->signals.connect(
           &popup_surface->surface->events.map,
@@ -283,11 +283,11 @@ namespace {
             if (!active_text_input)
               return;
             raw->constrain(active_text_input);
-            request_all_output_frames(world, true);
+            request_all_output_frames(world);
           }
         );
         raw->signals.connect(&popup_surface->surface->events.unmap, [&world] {
-          request_all_output_frames(world, true);
+          request_all_output_frames(world);
         });
         raw->signals.connect(
           &popup_surface->surface->events.commit,
@@ -299,7 +299,7 @@ namespace {
             if (!active_text_input)
               return;
             raw->constrain(active_text_input);
-            request_all_output_frames(world, true);
+            request_all_output_frames(world);
           }
         );
       }
@@ -351,7 +351,7 @@ void InputMethodPopup::constrain(wlr_text_input_v3* text_input) {
 
   if (this->geometry != popup_rect) {
     this->geometry = popup_rect;
-    request_all_output_frames(*this->world, true);
+    request_all_output_frames(*this->world);
   }
 }
 

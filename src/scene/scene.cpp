@@ -61,10 +61,6 @@ void Scene::attach_toplevel(
     WindowTransition {}
   );
   this->world_.emplace_or_replace<WindowAnimation>(entity, WindowAnimation {});
-  this->world_.emplace_or_replace<DirtyState>(
-    entity,
-    DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
-  );
   this->order_dirty = true;
   this->notify_dirty();
 }
@@ -101,10 +97,6 @@ void Scene::attach_layer_shell(
     WindowTransition {}
   );
   this->world_.emplace_or_replace<WindowAnimation>(entity, WindowAnimation {});
-  this->world_.emplace_or_replace<DirtyState>(
-    entity,
-    DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
-  );
   this->order_dirty = true;
   this->notify_dirty();
 }
@@ -128,10 +120,6 @@ void Scene::attach_session_lock(entt::entity entity, Rect<double> bounds) {
     ZOrder { SceneLayer::LockScreen, this->next_order++ }
   );
   this->world_.emplace_or_replace<Opacity>(entity, Opacity {});
-  this->world_.emplace_or_replace<DirtyState>(
-    entity,
-    DirtyState { .flags = static_cast<uint32_t>(DirtyFlag::All) }
-  );
   this->order_dirty = true;
   this->notify_dirty();
 }
@@ -148,7 +136,7 @@ void Scene::set_layout_target(entt::entity entity, const Rect<double>& target) {
   if (current->target == clamped)
     return;
   current->target = clamped;
-  this->touch(entity, DirtyFlag::Layout);
+  this->notify_dirty();
 }
 
 void Scene::set_surface_content(
@@ -159,7 +147,7 @@ void Scene::set_surface_content(
   if (!current || *current == content)
     return;
   *current = content;
-  this->touch(entity, DirtyFlag::Content);
+  this->notify_dirty();
 }
 
 void Scene::set_node_bounds(entt::entity entity, const Rect<double>& bounds) {
@@ -169,7 +157,6 @@ void Scene::set_node_bounds(entt::entity entity, const Rect<double>& bounds) {
   auto previous = rotated_bounds(current->bounds, current->rotation);
   current->bounds = bounds;
   auto next = rotated_bounds(bounds, current->rotation);
-  this->touch(entity, DirtyFlag::Visual, false);
   this->notify_visual_dirty(entity, previous, next);
 }
 
@@ -180,7 +167,6 @@ void Scene::set_node_rotation(entt::entity entity, float radians) {
   auto previous = rotated_bounds(current->bounds, current->rotation);
   current->rotation = radians;
   auto next = rotated_bounds(current->bounds, current->rotation);
-  this->touch(entity, DirtyFlag::Visual, false);
   this->notify_visual_dirty(entity, previous, next);
 }
 
@@ -190,14 +176,6 @@ void Scene::sync_scene_node(entt::entity entity) {
   if (!layout || !content)
     return;
   this->set_node_bounds(entity, layout->resolve(*content));
-}
-
-Rect<double> Scene::window_bounds(entt::entity entity) const {
-  auto* layout = this->try_get<WindowLayout>(entity);
-  auto* content = this->try_get<SurfaceContent>(entity);
-  if (!layout || !content)
-    return {};
-  return layout->resolve(*content);
 }
 
 Rect<double> Scene::node_bounds(entt::entity entity) const {
@@ -223,7 +201,7 @@ void Scene::set_layer(entt::entity entity, int layer) {
     return;
   current->layer = layer;
   this->order_dirty = true;
-  this->touch(entity, DirtyFlag::ZOrder);
+  this->notify_dirty();
 }
 
 void Scene::set_visible(entt::entity entity, bool visible) {
@@ -231,7 +209,7 @@ void Scene::set_visible(entt::entity entity, bool visible) {
   if (!current || current->visible == visible)
     return;
   current->visible = visible;
-  this->touch(entity, DirtyFlag::Visibility);
+  this->notify_dirty();
 }
 
 void Scene::set_opacity(entt::entity entity, float opacity) {
@@ -245,13 +223,12 @@ void Scene::set_opacity(entt::entity entity, float opacity) {
   auto bounds = node ? node->bounds : Rect<double> {};
   current->value = next;
   if (!node) {
-    this->touch(entity, DirtyFlag::Opacity);
+    this->notify_dirty();
     return;
   }
   // Opacity only affects the node's own rectangle. Treat it like a visual
   // change so animation ticks damage the relevant outputs instead of all
   // outputs.
-  this->touch(entity, DirtyFlag::Opacity, false);
   this->notify_visual_dirty(entity, bounds, bounds);
 }
 
@@ -260,7 +237,7 @@ void Scene::set_tags(entt::entity entity, WindowTags&& tags) {
   if (!current)
     return;
   *current = std::move(tags);
-  this->touch(entity, DirtyFlag::Tags);
+  this->notify_dirty();
 }
 
 void Scene::raise(entt::entity entity) {
@@ -269,11 +246,7 @@ void Scene::raise(entt::entity entity) {
     return;
   current->order = this->next_order++;
   this->order_dirty = true;
-  this->touch(entity, DirtyFlag::ZOrder);
-}
-
-void Scene::mark_dirty(entt::entity entity, DirtyFlag flag) {
-  this->touch(entity, flag);
+  this->notify_dirty();
 }
 
 const std::vector<entt::entity>& Scene::ordered_entities() const {
@@ -289,7 +262,7 @@ const std::vector<entt::entity>& Scene::ordered_entities() const {
     Visibility,
     ZOrder,
     Opacity>();
-  order.reserve(order.size() + view.size_hint());
+  order.reserve(view.size_hint());
   for (auto entity : view) order.push_back(entity);
 
   std::sort(
@@ -326,7 +299,7 @@ std::optional<uint64_t> Scene::topmost_at(int x, int y) const {
   for (auto entity = order.rbegin(); entity != order.rend(); ++entity) {
     auto* visibility = this->world_.try_get_mut<Visibility>(*entity);
     auto* node = this->world_.try_get_mut<SceneNode>(*entity);
-    if (!visibility || !node || !visibility->visible || visibility->occluded)
+    if (!visibility || !node || !visibility->visible)
       continue;
 
     auto& bounds = node->bounds;
@@ -348,19 +321,6 @@ std::optional<uint64_t> Scene::topmost_at(int x, int y) const {
       return to_id(*entity);
   }
   return {};
-}
-
-void Scene::touch(entt::entity entity, DirtyFlag flag, bool notify) {
-  if (!this->world_.valid(entity))
-    return;
-
-  auto* dirty = this->world_.try_get_mut<DirtyState>(entity);
-  if (!dirty) {
-    dirty = &this->world_.emplace<DirtyState>(entity);
-  }
-  dirty->flags |= static_cast<uint32_t>(flag);
-  if (notify)
-    this->notify_dirty();
 }
 
 void Scene::destroy(entt::entity entity) {

@@ -13,16 +13,6 @@
 
 namespace ura {
 
-// Stable reference to client content. It is kept separate from the compositor
-// window so content lifetime and window lifetime can diverge later (for
-// example while a closing animation keeps the last frame alive).
-struct SurfaceHandle {
-  uint64_t id = 0;
-  uint32_t generation = 0;
-
-  bool operator==(const SurfaceHandle&) const = default;
-};
-
 // Immutable description of the content currently committed by the client.
 // x/y is the origin of the xdg window geometry inside the root surface; CSD
 // shadows and subsurfaces live outside this rectangle. The frame world still
@@ -92,8 +82,6 @@ struct RenderTarget {
 struct Visibility {
   // Set once the role-specific map conditions and tags are satisfied.
   bool visible = false;
-  // Filled by the frame planner once occlusion is known.
-  bool occluded = false;
 
   bool operator==(const Visibility&) const = default;
 };
@@ -177,7 +165,6 @@ struct WindowAnimation {
 
   AnimationTimePoint start {};
   AnimationOptions options;
-  uint64_t generation = 0;
 
   float from_opacity = 1.f;
   float to_opacity = 1.f;
@@ -187,26 +174,10 @@ struct WindowAnimation {
   // the opacity part of an opening/closing animation across the pause.
   bool carry_opacity = false;
   bool carry_rotation = false;
-  // Used by detached close-animation nodes. The animation system defers
-  // destruction by one frame so the final visual state is presented first.
+  // Used by detached close-animation nodes. The animation system emits
+  // CloseAnimationFinishedEvent once the final sample is applied so cleanup
+  // destroys the node after that frame is presented.
   bool destroy_on_finish = false;
-  bool destroy_pending = false;
-};
-
-enum class DirtyFlag : uint32_t {
-  None = 0,
-  Layout = 1u << 0,
-  Content = 1u << 1,
-  Visibility = 1u << 2,
-  ZOrder = 1u << 3,
-  Opacity = 1u << 4,
-  Tags = 1u << 5,
-  Visual = 1u << 6,
-  All = (1u << 7) - 1,
-};
-
-struct DirtyState {
-  uint32_t flags = static_cast<uint32_t>(DirtyFlag::None);
 };
 
 // Public mirror of enum zwlr_layer_shell_v1_layer. Keeping the enum local

@@ -166,7 +166,7 @@ namespace session_lock {
         out->session_lock_surface = entt::null;
     }
     destroy_entity(world, entity);
-    request_all_output_frames(world, true);
+    request_all_output_frames(world);
   }
 
   uint64_t id(hierro::World& world, entt::entity entity) {
@@ -194,7 +194,7 @@ namespace {
       if (lock_entity != entt::null)
         world.resource<Scene>().set_visible(lock_entity, false);
     }
-    request_all_output_frames(world, true);
+    request_all_output_frames(world);
     if (was_locked)
       emit_compositor_event(world, "session.unlock");
   }
@@ -235,7 +235,7 @@ namespace {
     world.resource<SeatState>().locked = true;
     world.resource<SeatState>().unfocus();
     world.resource<CursorState>().set_visible(false);
-    request_all_output_frames(world, true);
+    request_all_output_frames(world);
     if (!was_locked)
       emit_compositor_event(world, "session.lock");
     world.resource<SessionLockProtocolState>().locks.push_back(std::move(lock));
@@ -254,7 +254,7 @@ namespace {
     if (world.resource<SeatState>().locked) {
       world.resource<SeatState>().unfocus();
       world.resource<CursorState>().set_visible(false);
-      request_all_output_frames(world, true);
+      request_all_output_frames(world);
     }
   }
 
@@ -276,7 +276,7 @@ namespace {
 
     world.resource<SeatState>().unfocus();
     session_lock::focus(world, entity);
-    request_all_output_frames(world, true);
+    request_all_output_frames(world);
   }
 
   void handle_session_lock_surface_commit(
@@ -314,7 +314,7 @@ namespace {
       ? (world).try_get_mut<Output>(lock->output)
       : nullptr;
     if (!out || !out->handle || !out->handle->enabled) {
-      request_all_output_frames(world, true);
+      request_all_output_frames(world);
       return;
     }
     request_output_frame(world, lock->output);

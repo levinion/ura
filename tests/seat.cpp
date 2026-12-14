@@ -478,8 +478,6 @@ bool test_cursor_drag_and_theme() {
   world.emplace<ura::ZOrder>(
     entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 });
   world.emplace<ura::WindowTags>(entity);
-  world.emplace<ura::ToplevelBorder>(entity);
-  world.emplace<ura::ToplevelFullscreen>(entity);
   auto& scene = world.resource<ura::Scene>();
   scene.attach_toplevel(
     entity,
@@ -524,7 +522,9 @@ bool test_cursor_drag_and_theme() {
   if (cursor.pressed_buttons != 0 || cursor.grab.entity != entt::null)
     return false;
 
-  // Resize path: press again, begin resize, drag right edge.
+  // Resize path: press again, begin resize, drag right edge. During the drag
+  // only the visual SceneNode bounds update (scaling/cropping the existing
+  // surface); the client layout/buffer resize is deferred until release.
   cursor.process_button(&press);
   cursor.cursor->x = 560; // right edge of the 160..560 window
   cursor.cursor->y = 290; // 140 + middle 150
@@ -533,11 +533,15 @@ bool test_cursor_drag_and_theme() {
     return false;
   cursor.cursor->x = 620;
   ura::cursor::process_motion(world, 0, 60, 0, 60, 0);
-  target = toplevel.layout().target;
-  if (target.width != 460)
+  if (scene.node_bounds(entity).width != 460)
+    return false;
+  if (toplevel.layout().target.width != 400)
     return false;
   cursor.process_button(&release);
   if (cursor.grab.entity != entt::null)
+    return false;
+  target = toplevel.layout().target;
+  if (target.width != 460)
     return false;
 
   // Unmap clears an active grab on the next motion.
@@ -583,8 +587,6 @@ entt::entity spawn_fake_toplevel(Fixture& fx) {
   world.emplace<ura::ZOrder>(
     entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 });
   world.emplace<ura::WindowTags>(entity);
-  world.emplace<ura::ToplevelBorder>(entity);
-  world.emplace<ura::ToplevelFullscreen>(entity);
   auto& scene = world.resource<ura::Scene>();
   scene.attach_toplevel(
     entity,
@@ -856,8 +858,6 @@ bool test_tag_switch_lru() {
     auto tags = ura::WindowTags {};
     tags.values = { *ura::Tag::parse_or_default(tag) };
     world.emplace<ura::WindowTags>(entity, tags);
-    world.emplace<ura::ToplevelBorder>(entity);
-    world.emplace<ura::ToplevelFullscreen>(entity);
     world.resource<ura::Scene>().attach_toplevel(
       entity,
       ura::Rect<double> { .x = 100, .y = 100, .width = 400, .height = 300 },
@@ -1042,8 +1042,6 @@ bool test_virtual_keyboard_enter() {
   world.emplace<ura::ZOrder>(
     entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 });
   world.emplace<ura::WindowTags>(entity);
-  world.emplace<ura::ToplevelBorder>(entity);
-  world.emplace<ura::ToplevelFullscreen>(entity);
   auto& scene = world.resource<ura::Scene>();
   scene.attach_toplevel(
     entity,

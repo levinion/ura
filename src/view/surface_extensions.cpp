@@ -21,11 +21,14 @@ SurfaceExtensionsState::~SurfaceExtensionsState() {
 }
 
 void SurfaceExtensionsState::track_surface(wlr_surface* surface) {
-  if (!surface || this->surface_listeners.contains(surface))
+  if (!surface)
+    return;
+  auto [it, inserted] = this->surface_listeners.try_emplace(surface);
+  if (!inserted)
     return;
 
-  auto group = std::make_unique<wlr::SignalGroup>();
-  group->connect(&surface->events.commit, [this, surface] {
+  auto& group = it->second;
+  group.connect(&surface->events.commit, [this, surface] {
     // Bind wp_linux_drm_syncobj_v1 release once per buffer commit on the
     // underlying client buffer (`source`, which Texture and KMS actually lock),
     // never per-frame in output::commit() (which leaked listeners every frame
@@ -73,12 +76,11 @@ void SurfaceExtensionsState::track_surface(wlr_surface* surface) {
 
     this->world->send_event(SurfaceCommittedEvent { .surface = surface });
   });
-  group->connect(&surface->events.destroy, [this, surface] {
+  group.connect(&surface->events.destroy, [this, surface] {
     forget_surface(*this->world, surface);
     this->world->trigger(SceneDirtyEvent {});
     this->surface_listeners.erase(surface);
   });
-  this->surface_listeners[surface] = std::move(group);
 }
 
 void SurfaceExtensionsState::notify_scale(wlr_surface* surface, double scale) {

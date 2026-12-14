@@ -27,11 +27,21 @@ namespace {
     bool want_sampled,
     bool want_color
   ) {
+    for (const auto& entry : renderer.dmabuf_usage_cache) {
+      if (
+        entry.format == format && entry.modifier == modifier
+        && entry.want_sampled == want_sampled && entry.want_color == want_color
+      ) {
+        return entry.usage;
+      }
+    }
+
     auto physical = renderer.physical_device();
     auto supports = [&](vk::ImageUsageFlags usage) {
       return query_external_image_support(physical, format, modifier, usage);
     };
 
+    vk::ImageUsageFlags result = {};
     vk::ImageUsageFlags usage = {};
     if (want_sampled && supports(vk::ImageUsageFlagBits::eSampled))
       usage |= vk::ImageUsageFlagBits::eSampled;
@@ -40,22 +50,25 @@ namespace {
     if (supports(vk::ImageUsageFlagBits::eTransferSrc))
       usage |= vk::ImageUsageFlagBits::eTransferSrc;
     if (usage != vk::ImageUsageFlags {} && supports(usage)) {
-      return usage;
+      result = usage;
+    } else if (want_color && supports(vk::ImageUsageFlagBits::eColorAttachment)) {
+      // Some devices accept the individual usages but reject the combination on
+      // the same image. Prefer the usage required by the current call site.
+      result = vk::ImageUsageFlagBits::eColorAttachment;
+    } else if (want_sampled && supports(vk::ImageUsageFlagBits::eSampled)) {
+      result = vk::ImageUsageFlagBits::eSampled;
     }
 
-    // Some devices accept the individual usages but reject the combination on
-    // the same image. Prefer the usage required by the current call site.
-    if (want_color) {
-      auto color = vk::ImageUsageFlagBits::eColorAttachment;
-      if (supports(color))
-        return color;
-    }
-    if (want_sampled) {
-      auto sampled = vk::ImageUsageFlagBits::eSampled;
-      if (supports(sampled))
-        return sampled;
-    }
-    return {};
+    renderer.dmabuf_usage_cache.push_back(
+      Renderer::DmabufUsageCacheEntry {
+        .format = format,
+        .modifier = modifier,
+        .want_sampled = want_sampled,
+        .want_color = want_color,
+        .usage = result,
+      }
+    );
+    return result;
   }
 
 } // namespace
@@ -106,7 +119,10 @@ Buffer::~Buffer() {
   }
 }
 
-bool Buffer::ensure_dmabuf(wlr_buffer* wlr_buffer) {
+bool Buffer::ensure_dmabuf(
+  wlr_buffer* wlr_buffer,
+  const wlr_dmabuf_attributes* pre_fetched
+) {
   if (this->image)
     return true;
   if (!this->renderer || !this->renderer->engine)
@@ -114,9 +130,14 @@ bool Buffer::ensure_dmabuf(wlr_buffer* wlr_buffer) {
   if (!this->renderer->dmabuf_supported)
     return false;
 
-  wlr_dmabuf_attributes attributes {};
-  if (!wlr_buffer_get_dmabuf(wlr_buffer, &attributes))
-    return false;
+  wlr_dmabuf_attributes fetched {};
+  const wlr_dmabuf_attributes* attrs = pre_fetched;
+  if (!attrs) {
+    if (!wlr_buffer_get_dmabuf(wlr_buffer, &fetched))
+      return false;
+    attrs = &fetched;
+  }
+  const auto& attributes = *attrs;
   if (
     attributes.n_planes != 1 || attributes.fd[0] < 0 || attributes.width <= 0
     || attributes.height <= 0
@@ -132,8 +153,6 @@ bool Buffer::ensure_dmabuf(wlr_buffer* wlr_buffer) {
   uint64_t modifier = attributes.modifier;
   if (modifier == DRM_FORMAT_MOD_INVALID)
     modifier = DRM_FORMAT_MOD_LINEAR;
-  if (modifier == DRM_FORMAT_MOD_INVALID)
-    return false;
 
   const bool supports_sampled = wlr_drm_format_set_has(
     &this->renderer->texture_formats,
@@ -379,36 +398,7 @@ bool Buffer::ensure_sampled() {
   return true;
 }
 
-// Only for CPU readbacks (wlr_texture_read_pixels). The render path records
-// its transitions inside the frame command buffer instead of blocking here.
-bool Buffer::ensure_sampled_layout() {
-  if (!this->renderer || !this->image)
-    return false;
-  if (this->layout == vk::ImageLayout::eShaderReadOnlyOptimal)
-    return true;
-  if (!this->renderer->transition_image(
-        this->image,
-        this->layout,
-        vk::ImageLayout::eShaderReadOnlyOptimal,
-        vk::PipelineStageFlagBits2::eAllCommands,
-        vk::AccessFlagBits2::eMemoryWrite,
-        vk::PipelineStageFlagBits2::eVertexShader
-          | vk::PipelineStageFlagBits2::eFragmentShader,
-        vk::AccessFlagBits2::eShaderRead
-      )) {
-    return false;
-  }
-  this->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
-  return true;
-}
-
-bool Buffer::ensure_shm_target(
-  uint32_t format,
-  size_t stride,
-  const void* data
-) {
-  (void)stride;
-  (void)data;
+bool Buffer::ensure_shm_target(uint32_t format) {
   if (this->imported_dmabuf)
     return false;
   if (this->image)
@@ -469,17 +459,20 @@ bool Buffer::ensure_readback() {
     return true;
   if (this->width <= 0 || this->height <= 0)
     return false;
-  this->readback_size = static_cast<vk::DeviceSize>(this->width)
+  const auto size = static_cast<vk::DeviceSize>(this->width)
     * static_cast<vk::DeviceSize>(this->height) * 4;
   return this->renderer->create_host_buffer(
-    this->readback_size,
+    size,
     this->readback,
     this->readback_memory,
     &this->readback_mapped
   );
 }
 
-Buffer* Renderer::get_or_create_buffer(wlr_buffer* buffer) {
+Buffer* Renderer::get_or_create_buffer(
+  wlr_buffer* buffer,
+  const wlr_dmabuf_attributes* dmabuf_attrs
+) {
   if (!buffer)
     return nullptr;
 
@@ -497,9 +490,12 @@ Buffer* Renderer::get_or_create_buffer(wlr_buffer* buffer) {
   created->width = buffer->width;
   created->height = buffer->height;
 
-  wlr_dmabuf_attributes attributes {};
-  if (this->dmabuf_supported && wlr_buffer_get_dmabuf(buffer, &attributes)) {
-    if (!created->ensure_dmabuf(buffer)) {
+  wlr_dmabuf_attributes fetched {};
+  const wlr_dmabuf_attributes* attrs = dmabuf_attrs;
+  if (this->dmabuf_supported && !attrs && wlr_buffer_get_dmabuf(buffer, &fetched))
+    attrs = &fetched;
+  if (this->dmabuf_supported && attrs) {
+    if (!created->ensure_dmabuf(buffer, attrs)) {
       delete created;
       return nullptr;
     }

@@ -115,6 +115,9 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
   if (!scene)
     return {};
 
+  const bool locked = world.resource<SeatState>().locked;
+  const auto& im_popups = world.resource<TextInputState>().popups;
+
   auto make_client = [&world](wlr_surface* surface, double sx, double sy)
     -> std::optional<Client> {
     if (!surface)
@@ -125,23 +128,73 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
     return client;
   };
 
+  auto make_direct_client = [&world](
+                              entt::entity entity,
+                              SurfaceType type,
+                              wlr_surface* surface,
+                              double sx,
+                              double sy
+                            ) -> std::optional<Client> {
+    Client client;
+    client.world = &world;
+    client.entity = entity;
+    client.type = type;
+    client.surface = surface;
+    client.sx = sx;
+    client.sy = sy;
+    return client;
+  };
+
   auto& order = scene->ordered_entities();
-  for (auto entity = order.rbegin(); entity != order.rend(); ++entity) {
-    auto* visibility = scene->try_get<Visibility>(*entity);
-    if (!visibility || !visibility->visible || visibility->occluded)
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    const auto entity = *it;
+    auto* visibility = scene->try_get<Visibility>(entity);
+    if (!visibility || !visibility->visible)
       continue;
 
-    auto role = scene->role_of(*entity);
-    auto is_lock = role == SceneRole::SessionLock;
-    if (world.resource<SeatState>().locked != is_lock)
+    if (locked) {
+      auto* session_lock = world.try_get_mut<SessionLockSurface>(entity);
+      if (
+        !session_lock || !session_lock->surface
+        || !session_lock->surface->surface->mapped
+      )
+        continue;
+      auto* node = scene->try_get<SceneNode>(entity);
+      auto* content = scene->try_get<SurfaceContent>(entity);
+      if (!node || !content)
+        continue;
+      auto& bounds = node->bounds;
+      if (bounds.width <= 0 || bounds.height <= 0)
+        continue;
+      auto scale_x = content->geometry.width > 0
+        ? bounds.width / static_cast<double>(content->geometry.width)
+        : 1.0;
+      auto scale_y = content->geometry.height > 0
+        ? bounds.height / static_cast<double>(content->geometry.height)
+        : 1.0;
+      double sx, sy;
+      auto* root_surface = session_lock->surface->surface;
+      auto* surface = wlr_surface_surface_at(
+        root_surface,
+        (lx - bounds.x) / scale_x,
+        (ly - bounds.y) / scale_y,
+        &sx,
+        &sy
+      );
+      if (surface) {
+        if (surface == root_surface)
+          return make_direct_client(
+            entity, SurfaceType::SessionLock, surface, sx, sy
+          );
+        return make_client(surface, sx, sy);
+      }
       continue;
+    }
 
-    auto* node = scene->try_get<SceneNode>(*entity);
-    auto* content = scene->try_get<SurfaceContent>(*entity);
+    auto* node = scene->try_get<SceneNode>(entity);
+    auto* content = scene->try_get<SurfaceContent>(entity);
     if (!node || !content)
       continue;
-
-    double sx, sy;
 
     auto& bounds = node->bounds;
     if (bounds.width <= 0 || bounds.height <= 0)
@@ -153,18 +206,16 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
       ? bounds.height / static_cast<double>(content->geometry.height)
       : 1.0;
 
-    if (role == SceneRole::Toplevel) {
-      auto* toplevel = world.try_get_mut<Toplevel>(*entity);
-      if (!toplevel || !toplevel->mapped())
+    double sx, sy;
+    if (auto* toplevel = world.try_get_mut<Toplevel>(entity)) {
+      if (!toplevel->mapped())
         continue;
 
       auto local_x = (lx - bounds.x) / scale_x;
       auto local_y = (ly - bounds.y) / scale_y;
 
       // Input method popups sit above the regular xdg surface tree.
-      auto& text_input = world.resource<TextInputState>();
-      for (auto popup = text_input.popups.rbegin();
-           popup != text_input.popups.rend();
+      for (auto popup = im_popups.rbegin(); popup != im_popups.rend();
            ++popup) {
         if ((*popup)->parent != toplevel->entity)
           continue;
@@ -191,16 +242,18 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
         &sx,
         &sy
       );
-      if (surface)
+      if (surface) {
+        if (surface == xdg_surface->surface)
+          return make_direct_client(
+            entity, SurfaceType::Toplevel, surface, sx, sy
+          );
         return make_client(surface, sx, sy);
-    } else if (role == SceneRole::LayerShell) {
-      auto* layer_shell = world.try_get_mut<LayerShell>(*entity);
-      if (
-        !layer_shell || !layer_shell->surface
-        || !layer_shell->surface->surface->mapped
-      )
+      }
+    } else if (auto* layer_shell = world.try_get_mut<LayerShell>(entity)) {
+      if (!layer_shell->surface || !layer_shell->surface->surface->mapped)
         continue;
 
+      auto* root_surface = layer_shell->surface->surface;
       auto* surface = wlr_layer_surface_v1_surface_at(
         layer_shell->surface,
         (lx - bounds.x) / scale_x,
@@ -208,25 +261,13 @@ std::optional<Client> Client::at(hierro::World& world, double lx, double ly) {
         &sx,
         &sy
       );
-      if (surface)
+      if (surface) {
+        if (surface == root_surface)
+          return make_direct_client(
+            entity, SurfaceType::LayerShell, surface, sx, sy
+          );
         return make_client(surface, sx, sy);
-    } else if (role == SceneRole::SessionLock) {
-      auto* session_lock = world.try_get_mut<SessionLockSurface>(*entity);
-      if (
-        !session_lock || !session_lock->surface
-        || !session_lock->surface->surface->mapped
-      )
-        continue;
-
-      auto* surface = wlr_surface_surface_at(
-        session_lock->surface->surface,
-        (lx - bounds.x) / scale_x,
-        (ly - bounds.y) / scale_y,
-        &sx,
-        &sy
-      );
-      if (surface)
-        return make_client(surface, sx, sy);
+      }
     }
   }
 

@@ -12,14 +12,13 @@
 namespace ura {
 
 void request_output_frame(hierro::World& world, entt::entity output);
-void request_all_output_frames(hierro::World& world, bool invalidate_world);
+void request_all_output_frames(hierro::World& world);
 void schedule_surface(hierro::World& world, wlr_surface* surface);
 void schedule_visual_change(
   hierro::World& world,
   const Rect<double>& previous,
   const Rect<double>& current
 );
-void wake_outputs(hierro::World& world);
 void drain_output_frame_requests(hierro::World& world);
 
 class HierroRenderPlugin final: public hierro::Plugin {

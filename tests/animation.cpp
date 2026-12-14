@@ -387,11 +387,6 @@ bool test_transition_inherits_move_animation() {
 bool test_destroy_on_animation_finish() {
   Fixture fixture;
   auto start = ura::AnimationClock::now();
-  bool destroyed = false;
-  fixture.animations.set_destroy_callback([&](entt::entity entity) {
-    destroyed = true;
-    fixture.scene.destroy(entity);
-  });
 
   auto options = ura::AnimationOptions {
     .duration = std::chrono::milliseconds(20),
@@ -410,22 +405,27 @@ bool test_destroy_on_animation_finish() {
   animation->destroy_on_finish = true;
 
   fixture.animations.tick(start + std::chrono::milliseconds(20));
-  if (destroyed)
+  // Entity must stay alive during the finishing frame so FramePlan can present
+  // its final state; CloseAnimationFinishedEvent carries it for next-tick
+  // cleanup even when no other animation runs.
+  if (!fixture.world.registry().valid(fixture.entity))
+    return false;
+  if (fixture.animations.has_active())
     return false;
 
-  // The next tick only queues the entity. It must stay alive while the current
-  // FramePlan may still reference its render target.
-  fixture.animations.tick(start + std::chrono::milliseconds(21));
-  if (destroyed || !fixture.world.registry().valid(fixture.entity))
+  auto* events =
+    fixture.world.try_resource<hierro::Events<ura::CloseAnimationFinishedEvent>>();
+  if (!events)
     return false;
-
-  fixture.animations.flush_pending_destroys();
-  if (!destroyed || fixture.world.registry().valid(fixture.entity))
-    return false;
-
-  // Flushing again is a no-op.
-  fixture.animations.flush_pending_destroys();
-  return true;
+  events->update();
+  int count = 0;
+  for (const auto& event : events->previous()) {
+    if (event.entity == fixture.entity) {
+      ++count;
+      fixture.scene.destroy(event.entity);
+    }
+  }
+  return count == 1 && !fixture.world.registry().valid(fixture.entity);
 }
 
 } // namespace

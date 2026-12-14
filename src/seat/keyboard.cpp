@@ -59,29 +59,38 @@ void Keyboard::apply_config() {
 void Keyboard::start_keybind_repeat(uint64_t id, int rate, int delay) {
   this->stop_keybind_repeat();
   this->repeated_keybind_id = id;
+  this->keybind_repeat_interval = rate > 0 ? 1000 / rate : 0;
+  if (this->keybind_repeat_interval <= 0)
+    return;
   auto* display = this->world->resource<WaylandState>().display;
   if (!display)
     return;
-  auto* loop = wl_display_get_event_loop(display);
-  auto* world = this->world;
-  auto interval = rate > 0 ? 1000 / rate : 0;
-  // Keyboard is an EnTT component in dense storage: it can relocate when
-  // other keyboards connect/disconnect, so never capture raw `this` in
-  // the timer -- re-fetch by entity on every fire (and again after
-  // dispatch, whose script command may spawn/destroy keyboards).
-  this->keybind_timer.create(loop, [world, entity = this->entity, interval] {
-    auto* self = world->try_get_mut<Keyboard>(entity);
-    if (!self || self->repeated_keybind_id == 0)
+  if (!this->keybind_timer) {
+    auto* loop = wl_display_get_event_loop(display);
+    auto* world = this->world;
+    // Keyboard is an EnTT component in dense storage: it can relocate when
+    // other keyboards connect/disconnect, so never capture raw `this` in
+    // the timer -- re-fetch by entity on every fire (and again after
+    // dispatch, whose script command may spawn/destroy keyboards).
+    if (!this->keybind_timer.create(loop, [world, entity = this->entity] {
+          auto* self = world->try_get_mut<Keyboard>(entity);
+          if (!self || self->repeated_keybind_id == 0)
+            return;
+          (void)dispatch_script_keybinding(*world, self->repeated_keybind_id);
+          self = world->try_get_mut<Keyboard>(entity);
+          if (
+            self && self->repeated_keybind_id != 0
+            && self->keybind_repeat_interval > 0
+          )
+            self->keybind_timer.arm(
+              std::chrono::milliseconds(self->keybind_repeat_interval)
+            );
+        }))
       return;
-    (void)dispatch_script_keybinding(*world, self->repeated_keybind_id);
-    self = world->try_get_mut<Keyboard>(entity);
-    if (self && self->repeated_keybind_id != 0 && interval > 0)
-      self->keybind_timer.arm(std::chrono::milliseconds(interval));
-  });
-  if (interval > 0)
-    this->keybind_timer.arm(std::chrono::milliseconds(
-      static_cast<int64_t>(std::max(0, delay))
-    ));
+  }
+  this->keybind_timer.arm(std::chrono::milliseconds(
+    static_cast<int64_t>(std::max(0, delay))
+  ));
 }
 
 void Keyboard::stop_keybind_repeat() {
@@ -93,19 +102,22 @@ void Keyboard::init(wlr_input_device* device) {
   auto keyboard = wlr_keyboard_from_input_device(device);
   this->handle = keyboard;
   keyboard->data = entity_to_userdata(this->entity);
-  // setup xkb_keymap
-  auto xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-  auto xkb_keymap = xkb_keymap_new_from_names(
-    xkb_context,
-    nullptr,
-    XKB_KEYMAP_COMPILE_NO_FLAGS
-  );
-  wlr_keyboard_set_keymap(keyboard, xkb_keymap);
-  xkb_keymap_unref(xkb_keymap);
-  xkb_context_unref(xkb_context);
-  // set repeat rate (stored configuration wins once one is set)
-  wlr_keyboard_set_repeat_info(keyboard, 40, 300);
+  // Apply configured repeat rate and layout first so we don't compile the
+  // default XKB keymap only to immediately throw it away.
   this->apply_config();
+  if (!keyboard->keymap) {
+    if (auto* xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS)) {
+      if (auto* xkb_keymap = xkb_keymap_new_from_names(
+            xkb_context,
+            nullptr,
+            XKB_KEYMAP_COMPILE_NO_FLAGS
+          )) {
+        wlr_keyboard_set_keymap(keyboard, xkb_keymap);
+        xkb_keymap_unref(xkb_keymap);
+      }
+      xkb_context_unref(xkb_context);
+    }
+  }
   // register callbacks
   auto entity = this->entity;
   auto* world = this->world;
@@ -132,12 +144,12 @@ void Keyboard::init(wlr_input_device* device) {
     }
   );
   // attach this keyboard to seat
-  wlr_seat_set_keyboard(this->world->resource<SeatState>().seat, keyboard);
+  auto& seat = this->world->resource<SeatState>();
+  wlr_seat_set_keyboard(seat.seat, keyboard);
 
   // A window may have been logically focused before any keyboard existed
   // (e.g. it mapped while only a virtual keyboard would later connect).
   // Deliver the missing keyboard enter now so input reaches it at once.
-  auto& seat = this->world->resource<SeatState>();
   if (
     !seat.locked && seat.logical_focused != entt::null
     && !seat.seat->keyboard_state.focused_surface
@@ -165,12 +177,12 @@ void Keyboard::process_modifiers() {
     this->stop_keybind_repeat();
 
   // disable virtual keyboard if seat is locked
-  if (this->world->resource<SeatState>().locked && this->virt)
+  if (seat.locked && this->virt)
     return;
 
-  this->world->resource<SeatState>().notify_idle_activity();
+  seat.notify_idle_activity();
 
-  if (!this->world->resource<SeatState>().locked) {
+  if (!seat.locked) {
     // send modifier to im grab
     auto kb_grab = this->get_im_grab();
     if (kb_grab) {
@@ -183,11 +195,8 @@ void Keyboard::process_modifiers() {
     }
   }
   // send modifier to client
-  wlr_seat_set_keyboard(this->world->resource<SeatState>().seat, this->handle);
-  wlr_seat_keyboard_notify_modifiers(
-    this->world->resource<SeatState>().seat,
-    &this->handle->modifiers
-  );
+  wlr_seat_set_keyboard(seat.seat, this->handle);
+  wlr_seat_keyboard_notify_modifiers(seat.seat, &this->handle->modifiers);
 }
 
 void Keyboard::maybe_start_keybind_repeat(uint64_t id) {
@@ -200,11 +209,12 @@ void Keyboard::maybe_start_keybind_repeat(uint64_t id) {
 }
 
 void Keyboard::process_key(wlr_keyboard_key_event* event) {
+  auto& seat = this->world->resource<SeatState>();
   // ignore virtual keyboard events if seat is locked
-  if (this->world->resource<SeatState>().locked && this->virt)
+  if (seat.locked && this->virt)
     return;
 
-  this->world->resource<SeatState>().notify_idle_activity();
+  seat.notify_idle_activity();
 
   // order: tty > keybinding > input_method > client
   // if seat is locked: tty > client
@@ -212,7 +222,7 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
   // switch tty
   uint32_t keycode = event->keycode + 8; // xkeycode = libinput keycode + 8
   auto sym = xkb_state_key_get_one_sym(this->handle->xkb_state, keycode);
-  auto modifiers = this->world->resource<SeatState>().get_modifiers();
+  auto modifiers = seat.get_modifiers();
   auto id = util::construct_keybinding_id(modifiers, sym);
 
   // With Shift held, xkb reports the shifted keysym (e.g. "#" for Shift+3 on
@@ -246,10 +256,10 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
     };
   });
 
-  if (
-    event->state == WL_KEYBOARD_KEY_STATE_PRESSED
-    && !this->world->resource<SeatState>().keyboard_shortcuts_inhibited
-  ) {
+  const bool pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+  const bool released = event->state == WL_KEYBOARD_KEY_STATE_RELEASED;
+
+  if (pressed && !seat.keyboard_shortcuts_inhibited) {
     if (sym >= XKB_KEY_XF86Switch_VT_1 && sym <= XKB_KEY_XF86Switch_VT_12) {
       auto vt = sym - XKB_KEY_XF86Switch_VT_1 + 1;
       wlr_session_change_vt(this->world->resource<WaylandState>().session, vt);
@@ -258,10 +268,7 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
   }
 
   {
-    auto& seat = this->world->resource<SeatState>();
-    auto locked = seat.locked;
-    auto pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
-    auto released = event->state == WL_KEYBOARD_KEY_STATE_RELEASED;
+    const bool locked = seat.locked;
 
     // A held repeat binding re-fires until the key is released or the seat
     // locks. Focus loss is handled in process_modifiers().
@@ -269,7 +276,8 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
       this->stop_keybind_repeat();
 
     if (!seat.keyboard_shortcuts_inhibited) {
-      if (pressed) this->stop_keybind_repeat();
+      if (pressed)
+        this->stop_keybind_repeat();
 
       if (locked) {
         if (pressed && dispatch_script_keybinding(*this->world, id, true, false))
@@ -289,7 +297,7 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
           && dispatch_script_keybinding(*this->world, unshifted_id, true, true)
         )
           return;
-      } else if (!seat.keyboard_shortcuts_inhibited) {
+      } else {
         // exec keybinding
         if (pressed) {
           if (dispatch_script_keybinding(*this->world, id)) {
@@ -316,8 +324,7 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
     }
   }
 
-  if (!this->world->resource<SeatState>().locked) {
-
+  if (!seat.locked) {
     // handle input method grab
     auto kb_grab = this->get_im_grab();
     if (kb_grab) {
@@ -333,9 +340,9 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
   }
 
   // notify client
-  wlr_seat_set_keyboard(this->world->resource<SeatState>().seat, this->handle);
+  wlr_seat_set_keyboard(seat.seat, this->handle);
   wlr_seat_keyboard_notify_key(
-    this->world->resource<SeatState>().seat,
+    seat.seat,
     event->time_msec,
     event->keycode,
     event->state
@@ -355,30 +362,8 @@ wlr_input_method_keyboard_grab_v2* Keyboard::get_im_grab() {
 }
 
 namespace keyboard {
-  void
-  init(hierro::World& world, entt::entity entity, wlr_input_device* device) {
-    world.get_mut<Keyboard>(entity).init(device);
-  }
-
-  void
-  set_repeat(hierro::World& world, entt::entity entity, int rate, int delay) {
-    world.get_mut<Keyboard>(entity).set_repeat(rate, delay);
-  }
-
   void apply_config(hierro::World& world, entt::entity entity) {
     world.get_mut<Keyboard>(entity).apply_config();
-  }
-
-  void process_modifiers(hierro::World& world, entt::entity entity) {
-    world.get_mut<Keyboard>(entity).process_modifiers();
-  }
-
-  void process_key(
-    hierro::World& world,
-    entt::entity entity,
-    wlr_keyboard_key_event* event
-  ) {
-    world.get_mut<Keyboard>(entity).process_key(event);
   }
 } // namespace keyboard
 

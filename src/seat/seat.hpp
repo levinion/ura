@@ -40,9 +40,7 @@ struct SeatState {
   void set_idle_inhibitor(bool flag);
   void add_idle_timeout(
     std::string name,
-    std::chrono::milliseconds timeout,
-    std::function<void()> on_idle = {},
-    std::function<void()> on_resume = {}
+    std::chrono::milliseconds timeout
   );
   void remove_idle_timeout(const std::string& name);
   void clear_idle_timeouts();
@@ -72,11 +70,10 @@ struct SeatState {
     std::chrono::milliseconds timeout { 0 };
     wlr::Timer timer;
     bool fired = false;
-    std::function<void()> on_idle;
-    std::function<void()> on_resume;
   };
 
   std::vector<IdleTimeout> idle_timeouts;
+  std::chrono::milliseconds idle_reset_interval { 500 };
   std::chrono::steady_clock::time_point idle_since;
   // Last restart_idle_timers() run from notify_idle_activity(); used to
   // throttle timer re-arms on high-frequency input events. Empty means
@@ -84,23 +81,20 @@ struct SeatState {
   std::chrono::steady_clock::time_point last_idle_timer_reset {};
 
 private:
+  void clear_focus_state(const std::optional<Client>& current);
+  void recompute_idle_reset_interval();
   void cancel_idle_timers();
   void restart_idle_timers();
   void handle_idle_stage(const std::string& name);
 };
 
 namespace seat {
-  void init(hierro::World& world);
   void focus_toplevel(hierro::World& world, entt::entity toplevel);
-  void focus_layer_shell(hierro::World& world, entt::entity layer_shell);
-  void unfocus(hierro::World& world);
-  void focus_lru(hierro::World& world);
   void notify_idle_activity(hierro::World& world);
   void set_idle_inhibitor(hierro::World& world, bool flag);
   void remove_idle_timeout(hierro::World& world, const std::string& name);
   void clear_idle_timeouts(hierro::World& world);
   bool is_idle(hierro::World& world);
-  uint32_t get_modifiers(hierro::World& world);
   void install_idle_inhibitor(
     hierro::World& world,
     wlr_idle_inhibit_manager_v1* manager

@@ -36,10 +36,6 @@ public:
   static std::optional<Client> foreground(hierro::World& world);
   static std::optional<Client> at(hierro::World& world, double lx, double ly);
 
-  static Client null() {
-    return Client {};
-  }
-
   inline bool operator==(const Client& rhs) const {
     return this->surface == rhs.surface;
   }

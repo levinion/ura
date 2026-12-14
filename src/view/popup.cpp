@@ -67,7 +67,6 @@ namespace {
       &wlr_xdg_popup::link,
       [](wlr_xdg_popup& child) { wlr_xdg_popup_destroy(&child); }
     );
-    (void)world;
   }
 
 } // namespace
@@ -112,21 +111,6 @@ namespace popup {
                                                             : entt::null;
   }
 
-  entt::entity from_id(hierro::World& world, uint64_t id) {
-    auto entity = ura::from_id(id);
-    return world.valid(entity) && world.has<Popup>(entity) ? entity
-                                                           : entt::null;
-  }
-
-  entt::entity from_xdg_popup(hierro::World& world, wlr_xdg_popup* xdg_popup) {
-    if (!xdg_popup)
-      return entt::null;
-    auto entity = entity_from_userdata(xdg_popup->base->data);
-    if (entity != entt::null && world.has<Popup>(entity))
-      return entity;
-    return from_surface(world, xdg_popup->base->surface);
-  }
-
   void unconstrain(hierro::World& world, entt::entity entity) {
     auto* popup = world.try_get_mut<Popup>(entity);
     if (!popup || !popup->xdg_popup)
@@ -148,12 +132,11 @@ namespace popup {
         box.y -= static_cast<int>(std::lround(bounds.y));
         break;
       }
-      if (auto* shell = registry.try_get_mut<LayerShell>(current)) {
+      if (registry.has<LayerShell>(current)) {
         if (auto* node = registry.try_get_mut<SceneNode>(current)) {
           box.x -= static_cast<int>(std::lround(node->bounds.x));
           box.y -= static_cast<int>(std::lround(node->bounds.y));
         }
-        (void)shell;
         break;
       }
       auto* parent_popup = registry.try_get_mut<Popup>(current);
@@ -215,12 +198,7 @@ namespace popup {
         popup->xdg_popup->base->surface->data = nullptr;
     }
     destroy_entity(world, entity);
-    request_all_output_frames(world, true);
-  }
-
-  uint64_t id(hierro::World& world, entt::entity entity) {
-    (void)world;
-    return to_id(entity);
+    request_all_output_frames(world);
   }
 
 } // namespace popup

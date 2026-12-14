@@ -17,7 +17,7 @@ namespace {
   // would wait for the next rendered frame, which may never come.
   void drain_retired_gpu_resources(hierro::World& world) {
     auto* render = world.try_resource<RenderState>();
-    if (!render || !render->renderer || !has_retired(*render))
+    if (!render || !render->renderer)
       return;
     (void)collect_retired(*render);
   }
@@ -133,7 +133,6 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       }
 
       auto* loop = wl_display_get_event_loop(wayland->display);
-      drain_retired_gpu_resources(world);
       wl_display_flush_clients(wayland->display);
       // Dispatch idle sources (such as wlroots' output idle_frame) before
       // entering epoll_wait: wl_event_loop_dispatch(loop, -1) runs idle

@@ -6,10 +6,6 @@
 
 namespace {
 
-entt::entity fake_output(uintptr_t value) {
-  return static_cast<entt::entity>(value);
-}
-
 ura::FrameSurface
 frozen_at(uint64_t content_id, int x, int y, int width, int height) {
   return ura::FrameSurface {
@@ -40,11 +36,9 @@ ura::FrameSurface surface_at(
 }
 
 bool test_damage_and_commit_state() {
-  auto output = fake_output(0x1000);
   ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 100, 100 },
@@ -84,11 +78,9 @@ bool test_damage_and_commit_state() {
 }
 
 bool test_capture_forces_full_redraw() {
-  auto output = fake_output(0x5000);
   ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 100, 100 },
@@ -114,11 +106,9 @@ bool test_capture_forces_full_redraw() {
 }
 
 bool test_frozen_surface_identity() {
-  auto output = fake_output(0x12000);
   ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 200, 200 },
@@ -150,11 +140,9 @@ bool test_frozen_surface_identity() {
 }
 
 bool test_locked_world_filters_scene_surfaces() {
-  auto output = fake_output(0x15000);
   ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 100, 100 },
@@ -176,11 +164,9 @@ bool test_locked_world_filters_scene_surfaces() {
 }
 
 bool test_rect_damage() {
-  auto output = fake_output(0x5000);
   ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 100, 100 },
@@ -225,11 +211,9 @@ bool damage_covers(
 }
 
 bool test_z_order_damage() {
-  auto output = fake_output(0x1A000);
   ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 200, 200 },
@@ -265,11 +249,9 @@ bool test_z_order_damage() {
 }
 
 bool test_software_cursor_damage() {
-  auto output = fake_output(0x1D000);
   ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 100, 100 },
@@ -310,11 +292,9 @@ bool test_software_cursor_damage() {
 }
 
 bool test_abort_frame_retry() {
-  auto output = fake_output(0x9000);
   ura::OutputCompositorState state;
 
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 100, 100 },
@@ -361,18 +341,14 @@ bool test_abort_frame_retry() {
 // appear in output B's plan even when its geometry extends past A's
 // right edge into B's box; an unpinned surface overlapping B still does.
 bool test_toplevel_output_clipping() {
-  auto output_a = fake_output(0x6000);
-  auto output_b = fake_output(0x7000);
   ura::OutputCompositorState state_a;
   ura::OutputCompositorState state_b;
   ura::OutputFrameState out_a {
-    .output = output_a,
     .enabled = true,
     .name = "OUT-A",
     .logical_box = { 0, 0, 100, 100 },
   };
   ura::OutputFrameState out_b {
-    .output = output_b,
     .enabled = true,
     .name = "OUT-B",
     .logical_box = { 100, 0, 100, 100 },
@@ -409,13 +385,11 @@ bool test_toplevel_output_clipping() {
 }
 
 bool test_unlocked_background_and_plan_flag() {
-  auto output = fake_output(0x18000);
   ura::OutputCompositorState state;
   constexpr std::array<float, 4> default_background {
     { 17.f / 255.f, 27.f / 255.f, 29.f / 255.f, 1.f }
   };
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 100, 100 },
@@ -428,10 +402,8 @@ bool test_unlocked_background_and_plan_flag() {
 }
 
 bool test_corner_radius_damage_and_scanout() {
-  auto output = fake_output(0xA000);
   ura::OutputCompositorState state;
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 100, 100 },
@@ -490,10 +462,8 @@ bool test_corner_radius_damage_and_scanout() {
 // of the whole dst_box. Geometry, opacity and corner-radius changes keep
 // damaging the full box.
 bool test_partial_surface_damage() {
-  auto output = fake_output(0x22000);
   ura::OutputCompositorState state;
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 200, 200 },
@@ -502,6 +472,8 @@ bool test_partial_surface_damage() {
   ura::FrameScene world;
   auto surface = surface_at(0x22100, 20, 30, 100, 100, 1);
   surface.has_surface_damage = true;
+  surface.damage_origin_x = 20.0;
+  surface.damage_origin_y = 30.0;
   world.surfaces.push_back(surface);
   world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
 
@@ -510,12 +482,14 @@ bool test_partial_surface_damage() {
     return false;
   ura::commit_frame_state(state, output_state);
 
-  // A cursor blink: two tiny boxes, same geometry.
+  // A cursor blink: two tiny boxes in surface-local coords, same geometry.
+  auto* surf_ptr = world.surfaces[0].surface;
   world.surfaces[0].seq = 2;
-  world.surfaces[0].surface_damage = {
-    wlr_box { 24, 40, 10, 18 },
-    wlr_box { 40, 40, 10, 18 },
-  };
+  {
+    auto& pending = state.pending_surface_damage[surf_ptr];
+    pixman_region32_union_rect(&pending.region, &pending.region, 4, 10, 10, 18);
+    pixman_region32_union_rect(&pending.region, &pending.region, 20, 10, 10, 18);
+  }
   auto partial = ura::build_frame_plan(output_state, state, world);
   if (partial.full_redraw || partial.damage.size() != 2)
     return false;
@@ -530,7 +504,6 @@ bool test_partial_surface_damage() {
 
   // An empty damage commit repaints nothing at all.
   world.surfaces[0].seq = 3;
-  world.surfaces[0].surface_damage.clear();
   auto empty = ura::build_frame_plan(output_state, state, world);
   if (empty.full_redraw || !empty.damage.empty())
     return false;
@@ -553,8 +526,12 @@ bool test_partial_surface_damage() {
   // sub-box damage the client reported.
   world.surfaces[0].seq = 5;
   world.surfaces[0].has_surface_damage = true;
-  world.surfaces[0].surface_damage = { wlr_box { 24, 40, 10, 18 } };
+  {
+    auto& pending = state.pending_surface_damage[surf_ptr];
+    pixman_region32_union_rect(&pending.region, &pending.region, 4, 10, 10, 18);
+  }
   world.surfaces[0].dst_box = { 40, 30, 100, 100 };
+  world.surfaces[0].damage_origin_x = 40.0;
   auto moved = ura::build_frame_plan(output_state, state, world);
   if (moved.damage.size() != 2)
     return false;
@@ -589,10 +566,8 @@ bool test_partial_surface_damage() {
 // earlier rectangles are never dropped even if the final commit has empty
 // damage, and commit_frame_state() clears the accumulator for that output.
 bool test_accumulated_pending_surface_damage() {
-  auto output = fake_output(0x24000);
   ura::OutputCompositorState state;
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 200, 200 },
@@ -614,12 +589,11 @@ bool test_accumulated_pending_surface_damage() {
   ura::commit_frame_state(state, output_state);
 
   // Commit #2 damaged (4, 10, 12, 16) in surface-local coordinates, then
-  // commit #3 (e.g. a frame-callback-only commit) had empty surface_damage.
+  // commit #3 (e.g. a frame-callback-only commit) had empty damage.
   auto* wlr_surf = world.surfaces[0].surface;
   auto& pending = state.pending_surface_damage[wlr_surf];
   pixman_region32_union_rect(&pending.region, &pending.region, 4, 10, 12, 16);
   world.surfaces[0].seq = 3;
-  world.surfaces[0].surface_damage.clear();
 
   auto plan = ura::build_frame_plan(output_state, state, world);
   if (
@@ -690,10 +664,8 @@ bool test_skip_present_delivers_frame_done() {
 // every surface every frame on rotated outputs. A steady surface on a
 // 90-degree output must produce zero damage on the second frame.
 bool test_rotated_output_steady_surface() {
-  auto output = fake_output(0x1C000);
   ura::OutputCompositorState state;
   ura::OutputFrameState output_state {
-    .output = output,
     .enabled = true,
     .name = "OUT-1",
     .logical_box = { 0, 0, 100, 100 },

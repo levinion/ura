@@ -12,6 +12,8 @@
 #include "script/plugin.hpp"
 #include "core/wlr_headers.hpp"
 #include "render/plugin.hpp"
+#include "scene/animator.hpp"
+#include "scene/scene.hpp"
 #include "view/layer_shell.hpp"
 #include "view/toplevel.hpp"
 
@@ -204,12 +206,15 @@ void CursorState::relative_move(wlr_pointer_motion_event* event) {
             confined_x - sx,
             confined_y - sy
           );
+          client->sx = confined_x;
+          client->sy = confined_y;
           this->process_motion(
             event->time_msec,
             event->delta_x,
             event->delta_y,
             event->unaccel_dx,
-            event->unaccel_dy
+            event->unaccel_dy,
+            &*client
           );
           seat.notify_idle_activity();
           return;
@@ -270,45 +275,30 @@ void CursorState::absolute_move(wlr_pointer_motion_absolute_event* event) {
   this->process_motion(event->time_msec, dx, dy, dx, dy);
 }
 
-void CursorState::set_xcursor(std::string name) {
+void CursorState::set_xcursor(std::string name, bool force) {
   if (name.contains("resize")) {
     name = "left_ptr";
   }
+  if (!force && this->visible && this->xcursor_name == name)
+    return;
   bool was_visible = this->visible;
   wlr_cursor_set_xcursor(this->cursor, this->cursor_mgr, name.data());
-  this->xcursor_name = name;
+  this->xcursor_name = std::move(name);
   this->visible = true;
-  this->idle_hidden = false;
   if (!was_visible)
-    request_all_output_frames(*this->world, true);
+    request_all_output_frames(*this->world);
 }
 
-void CursorState::set_visible(bool flag, bool from_idle) {
-  if (!flag && from_idle) {
-    // swayidle's timeout command is asynchronous. If the user moved the
-    // pointer while the hide command was starting, a stale hide must not
-    // override the activity that already made the cursor visible again.
-    auto now = std::chrono::steady_clock::now();
-    if (now - this->last_activity < std::chrono::seconds(1))
-      return;
-    this->idle_hidden = true;
-  } else if (flag) {
-    this->idle_hidden = false;
-    this->set_xcursor(this->xcursor_name);
+void CursorState::set_visible(bool flag) {
+  if (this->visible == flag)
+    return;
+  if (flag) {
+    this->set_xcursor(this->xcursor_name, true);
   } else {
-    this->idle_hidden = false;
-  }
-
-  if (!flag)
     wlr_cursor_unset_image(this->cursor);
-  this->visible = flag;
-  request_all_output_frames(*this->world, true);
-}
-
-void CursorState::notify_activity() {
-  this->last_activity = std::chrono::steady_clock::now();
-  if (this->idle_hidden)
-    this->set_visible(true);
+    this->visible = false;
+    request_all_output_frames(*this->world);
+  }
 }
 
 // internal method
@@ -318,26 +308,20 @@ void CursorState::process_motion(
   double dx,
   double dy,
   double dx_unaccel,
-  double dy_unaccel
+  double dy_unaccel,
+  const Client* precomputed_client
 ) {
-  // The grab ends when its target unmaps or closes.
-  if (
-    this->grab.entity != entt::null
-    && (!this->world->try_get_mut<Toplevel>(this->grab.entity)
-        || !this->world->get_mut<Toplevel>(this->grab.entity).mapped())
-  ) {
-    emit_drag_event(
-      *this->world, this->grab.window_id, this->grab.resizing, "window.drag_end"
-    );
-    mark_script_snapshot_dirty(*this->world);
-    this->grab = {};
-  }
-
   // Interactive move/resize: the layout position is already up to date
   // because wlr_cursor_move ran before this call.
   if (this->grab.entity != entt::null) {
-    if (auto* toplevel = this->world->try_get_mut<Toplevel>(this->grab.entity);
-        toplevel && toplevel->mapped()) {
+    auto* toplevel = this->world->try_get_mut<Toplevel>(this->grab.entity);
+    if (!toplevel || !toplevel->mapped()) {
+      emit_drag_event(
+        *this->world, this->grab.window_id, this->grab.resizing, "window.drag_end"
+      );
+      mark_script_snapshot_dirty(*this->world);
+      this->grab = {};
+    } else {
       if (this->grab.resizing) {
         int width = static_cast<int>(std::lround(this->grab.start_width));
         int height = static_cast<int>(std::lround(this->grab.start_height));
@@ -361,21 +345,41 @@ void CursorState::process_motion(
           height = static_cast<int>(
             std::lround(this->grab.start_height - (cur_y - this->grab.origin_y))
           );
-        if (width < 64)
-          width = 64;
-        if (height < 64)
-          height = 64;
+        int min_w = 64;
+        int min_h = 64;
+        if (toplevel->handle) {
+          if (toplevel->handle->current.min_width > min_w)
+            min_w = toplevel->handle->current.min_width;
+          if (toplevel->handle->current.min_height > min_h)
+            min_h = toplevel->handle->current.min_height;
+        }
+        if (width < min_w)
+          width = min_w;
+        if (height < min_h)
+          height = min_h;
         auto right = x + static_cast<int>(std::lround(this->grab.start_width));
         auto bottom = y + static_cast<int>(std::lround(this->grab.start_height));
         if (this->grab.edge_left)
           x = right - width;
         if (this->grab.edge_top)
           y = bottom - height;
-        (void)toplevel->resize(width, height, AnimationOptions {});
-        (void)toplevel->move(x, y, AnimationOptions {});
+        this->grab.preview_x = x;
+        this->grab.preview_y = y;
+        this->grab.preview_width = width;
+        this->grab.preview_height = height;
+        // Scale/crop the existing surface visually during the drag and defer
+        // the client buffer resize until button release so the client only
+        // re-renders once at the end.
+        this->world->resource<Scene>().set_node_bounds(
+          this->grab.entity,
+          Rect<double> {
+            .x = static_cast<double>(x),
+            .y = static_cast<double>(y),
+            .width = static_cast<double>(width),
+            .height = static_cast<double>(height),
+          }
+        );
       } else {
-        auto w = static_cast<int>(std::lround(this->grab.start_width));
-        auto h = static_cast<int>(std::lround(this->grab.start_height));
         auto x = static_cast<int>(std::lround(
           this->grab.start_x + this->cursor->x - this->grab.origin_x
         ));
@@ -383,32 +387,26 @@ void CursorState::process_motion(
           this->grab.start_y + this->cursor->y - this->grab.origin_y
         ));
         (void)toplevel->move(x, y, AnimationOptions {});
-        (void)toplevel->set_geometry_from(
-          Rect<int> { x, y, w, h },
-          Rect<int> { x, y, w, h },
-          AnimationOptions {}
-        );
       }
+      // The pointer is captured by the drag: motion and focus-follow must not
+      // leak to the surfaces underneath.
+      return;
     }
-    // The pointer is captured by the drag: motion and focus-follow must not
-    // leak to the surfaces underneath.
-    return;
   }
 
-  auto seat = this->world->resource<SeatState>().seat;
+  auto& seat_state = this->world->resource<SeatState>();
+  auto* seat = seat_state.seat;
 
   // get foreground surface
-  auto client = Client::foreground(*this->world);
+  auto client = precomputed_client ? std::optional<Client>(*precomputed_client)
+                                   : Client::foreground(*this->world);
   auto surface = client ? client.value().surface : nullptr;
 
   // send enter if move to another surface
-  if (
-    surface
-    != this->world->resource<SeatState>().seat->pointer_state.focused_surface
-  ) {
+  if (surface != seat->pointer_state.focused_surface) {
     if (!surface) {
       wlr_seat_pointer_notify_clear_focus(seat);
-      this->world->resource<CursorState>().set_xcursor("left_ptr");
+      this->set_xcursor("left_ptr");
     } else {
       wlr_seat_pointer_notify_enter(
         seat,
@@ -430,7 +428,7 @@ void CursorState::process_motion(
 
     wlr_relative_pointer_manager_v1_send_relative_motion(
       this->world->resource<InputProtocolsState>().relative_pointer_manager,
-      this->world->resource<SeatState>().seat,
+      seat,
       static_cast<uint64_t>(time_msec) * 1000,
       dx,
       dy,
@@ -448,10 +446,7 @@ void CursorState::process_motion(
     };
   });
 
-  if (
-    surface
-    == this->world->resource<SeatState>().seat->keyboard_state.focused_surface
-  )
+  if (surface == seat->keyboard_state.focused_surface)
     return;
 
   auto* script = this->world->try_resource<ScriptState>();
@@ -459,21 +454,25 @@ void CursorState::process_motion(
 
   // focus if move to another surface
   if (focus_follow_mouse) {
+    const bool focusable_hover = surface
+      && (client->type == SurfaceType::Toplevel
+          || client->type == SurfaceType::LayerShell);
+    const bool can_unfocus = !surface && script && script->unfocus_on_leave;
+    if (!focusable_hover && !can_unfocus)
+      return;
+
     auto callback = [this]() {
       auto* script = this->world->try_resource<ScriptState>();
       auto client = Client::foreground(*this->world);
       auto surface = client ? client.value().surface : nullptr;
-      if (
-        surface
-        == this->world->resource<SeatState>()
-             .seat->keyboard_state.focused_surface
-      )
+      auto& seat = this->world->resource<SeatState>();
+      if (surface == seat.seat->keyboard_state.focused_surface)
         return;
       if (!surface) {
         if (script && script->unfocus_on_leave)
-          this->world->resource<SeatState>().unfocus();
+          seat.unfocus();
       } else {
-        this->world->resource<SeatState>().focus(client.value());
+        seat.focus(client.value());
       }
     };
 
@@ -504,6 +503,24 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
   if (this->grab.entity != entt::null
       && event->state == WL_POINTER_BUTTON_STATE_RELEASED
       && this->pressed_buttons == 0) {
+    if (this->grab.resizing) {
+      if (auto* toplevel = this->world->try_get_mut<Toplevel>(this->grab.entity);
+          toplevel && toplevel->mapped()) {
+        // Commit the client buffer resize once at the end of the drag; call
+        // resize() before move() so WaitingForCommit keeps node_bounds pinned
+        // at the preview rect while applying any top/left edge shift.
+        (void)toplevel->resize(
+          this->grab.preview_width,
+          this->grab.preview_height,
+          AnimationOptions {}
+        );
+        (void)toplevel->move(
+          this->grab.preview_x,
+          this->grab.preview_y,
+          AnimationOptions {}
+        );
+      }
+    }
     emit_drag_event(
       *this->world, this->grab.window_id, this->grab.resizing, "window.drag_end"
     );
@@ -614,6 +631,12 @@ void CursorState::begin_resize(entt::entity entity) {
   this->grab.edge_left = !this->grab.edge_right;
   this->grab.edge_bottom = this->cursor->y >= center_y;
   this->grab.edge_top = !this->grab.edge_bottom;
+  this->grab.preview_x = static_cast<int>(std::lround(target.x));
+  this->grab.preview_y = static_cast<int>(std::lround(target.y));
+  this->grab.preview_width = static_cast<int>(std::lround(target.width));
+  this->grab.preview_height = static_cast<int>(std::lround(target.height));
+  if (auto* animations = this->world->try_resource<Animator>())
+    animations->settle(entity);
   emit_drag_event(*this->world, this->grab.window_id, true, "window.drag_start");
 }
 
@@ -686,7 +709,7 @@ void CursorState::set_theme(std::string theme, int size) {
   this->cursor_mgr =
     wlr_xcursor_manager_create(theme.empty() ? "default" : theme.data(), size);
   if (this->visible)
-    this->set_xcursor(this->xcursor_name);
+    this->set_xcursor(this->xcursor_name, true);
 }
 
 void CursorState::attach_device(wlr_input_device* device) {
@@ -740,19 +763,11 @@ void CursorState::process_axis(wlr_pointer_axis_event* event) {
   this->world->resource<SeatState>().notify_idle_activity();
 } // namespace ura
 
-std::string CursorState::get_theme() {
-  return this->cursor_mgr->name ? this->cursor_mgr->name : "";
-}
-
 int CursorState::get_size() {
   return this->cursor_mgr->size;
 }
 
 namespace cursor {
-  void attach_device(hierro::World& world, wlr_input_device* device) {
-    world.resource<CursorState>().attach_device(device);
-  }
-
   void process_motion(
     hierro::World& world,
     uint32_t time_msec,
@@ -777,28 +792,12 @@ namespace cursor {
     world.resource<CursorState>().set_xcursor(std::move(name));
   }
 
-  void set_visible(hierro::World& world, bool flag, bool from_idle) {
-    world.resource<CursorState>().set_visible(flag, from_idle);
-  }
-
-  void notify_activity(hierro::World& world) {
-    world.resource<CursorState>().notify_activity();
+  void set_visible(hierro::World& world, bool flag) {
+    world.resource<CursorState>().set_visible(flag);
   }
 
   void set_theme(hierro::World& world, std::string theme, int size) {
     world.resource<CursorState>().set_theme(std::move(theme), size);
-  }
-
-  std::string get_theme(hierro::World& world) {
-    return world.resource<CursorState>().get_theme();
-  }
-
-  int get_size(hierro::World& world) {
-    return world.resource<CursorState>().get_size();
-  }
-
-  std::pair<double, double> position(hierro::World& world) {
-    return world.resource<CursorState>().position();
   }
 } // namespace cursor
 

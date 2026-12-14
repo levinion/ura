@@ -1,5 +1,6 @@
 #include "core/wlr.hpp"
 #include "render/bridge/internal.hpp"
+#include "render/plan.hpp"
 #include "core/log.hpp"
 #include <algorithm>
 #include <array>
@@ -10,8 +11,6 @@
 extern "C" {
 #include <wlr/util/transform.h>
 }
-
-extern "C" {}
 
 namespace ura::render::hierro_backend {
 
@@ -115,21 +114,20 @@ namespace {
   }
 
   // Union of every command's scissors, clamped to the target. An empty
-  // command list (or only empty scissors) yields an empty box, except
-  // on a fresh target where begin() already queued a full-screen clear.
+  // scissor list yields an empty box, except on a fresh target where begin()
+  // already queued a full-screen clear.
   pixman_box32_t dirty_bounds(
-    const std::vector<DrawCommand>& commands,
+    const std::vector<pixman_box32_t>& scissors,
     int width,
     int height
   ) {
     pixman_box32_t dirty { width, height, 0, 0 };
-    for (const auto& command : commands)
-      for (const auto& scissor : command.scissors) {
-        dirty.x1 = std::min(dirty.x1, scissor.x1);
-        dirty.y1 = std::min(dirty.y1, scissor.y1);
-        dirty.x2 = std::max(dirty.x2, scissor.x2);
-        dirty.y2 = std::max(dirty.y2, scissor.y2);
-      }
+    for (const auto& scissor : scissors) {
+      dirty.x1 = std::min(dirty.x1, scissor.x1);
+      dirty.y1 = std::min(dirty.y1, scissor.y1);
+      dirty.x2 = std::max(dirty.x2, scissor.x2);
+      dirty.y2 = std::max(dirty.y2, scissor.y2);
+    }
     dirty.x1 = std::clamp(dirty.x1, 0, width);
     dirty.y1 = std::clamp(dirty.y1, 0, height);
     dirty.x2 = std::clamp(dirty.x2, 0, width);
@@ -139,6 +137,26 @@ namespace {
     if (dirty.x2 <= dirty.x1 || dirty.y2 <= dirty.y1)
       return pixman_box32_t { 0, 0, 0, 0 };
     return dirty;
+  }
+
+  void assign_pipelines(
+    Renderer& renderer,
+    vk::Format format,
+    std::vector<DrawCommand>& commands
+  ) {
+    hierro::Pipeline* opaque = nullptr;
+    hierro::Pipeline* blend = nullptr;
+    for (auto& command : commands) {
+      if (command.blend_none) {
+        if (!opaque)
+          opaque = renderer.pipeline_for(format, true);
+        command.pipeline = opaque;
+      } else {
+        if (!blend)
+          blend = renderer.pipeline_for(format, false);
+        command.pipeline = blend;
+      }
+    }
   }
 
   struct ImportedWaits {
@@ -299,39 +317,6 @@ namespace {
     .add_rect = add_rect_cb,
   };
 
-  wlr_box rotated_box(
-    const wlr_box& box,
-    float rotation,
-    double center_x,
-    double center_y
-  ) {
-    if (rotation == 0.f)
-      return box;
-    auto c = std::cos(rotation);
-    auto s = std::sin(rotation);
-    auto rotate = [&](double x, double y) {
-      auto dx = x - center_x;
-      auto dy = y - center_y;
-      return std::array<double, 2> {
-        center_x + dx * c - dy * s,
-        center_y + dx * s + dy * c,
-      };
-    };
-    auto p0 = rotate(box.x, box.y);
-    auto p1 = rotate(box.x + box.width, box.y);
-    auto p2 = rotate(box.x + box.width, box.y + box.height);
-    auto p3 = rotate(box.x, box.y + box.height);
-    auto left = std::min({ p0[0], p1[0], p2[0], p3[0] });
-    auto top = std::min({ p0[1], p1[1], p2[1], p3[1] });
-    auto right = std::max({ p0[0], p1[0], p2[0], p3[0] });
-    auto bottom = std::max({ p0[1], p1[1], p2[1], p3[1] });
-    int x = static_cast<int>(std::floor(left));
-    int y = static_cast<int>(std::floor(top));
-    int w = static_cast<int>(std::ceil(right)) - x;
-    int h = static_cast<int>(std::ceil(bottom)) - y;
-    return { x, y, w, h };
-  }
-
 } // namespace
 
 RenderPass* RenderPass::try_from(wlr_render_pass* base) {
@@ -341,8 +326,8 @@ RenderPass* RenderPass::try_from(wlr_render_pass* base) {
 }
 
 RenderPass::~RenderPass() {
-  if (this->shm_access && this->buffer)
-    wlr_buffer_end_data_ptr_access(this->buffer);
+  if (this->shm_access && this->buffer_ref.get())
+    wlr_buffer_end_data_ptr_access(this->buffer_ref.get());
   if (this->signal_timeline)
     wlr_drm_syncobj_timeline_unref(this->signal_timeline);
 }
@@ -362,7 +347,6 @@ wlr_render_pass* RenderPass::begin(
   wlr_render_pass_init(&pass->base, &render_pass_impl);
   pass->renderer = &renderer;
   pass->buffer_ref = wlr::BufferRef(buffer);
-  pass->buffer = pass->buffer_ref.get();
   pass->width = buffer->width;
   pass->height = buffer->height;
   if (pass->width <= 0 || pass->height <= 0) {
@@ -383,11 +367,9 @@ wlr_render_pass* RenderPass::begin(
     return nullptr;
   }
 
-  wlr_dmabuf_attributes attributes {};
-  if (renderer.dmabuf_supported && wlr_buffer_get_dmabuf(buffer, &attributes)) {
-    if (!pass->target->ensure_dmabuf(buffer) || !pass->target->supports_color) {
+  if (pass->target->imported_dmabuf) {
+    if (!pass->target->supports_color)
       return nullptr;
-    }
     pass->target_is_dmabuf = true;
   } else {
     void* data = nullptr;
@@ -408,9 +390,8 @@ wlr_render_pass* RenderPass::begin(
     }
     pass->shm_access = true;
     pass->shm_data = data;
-    pass->shm_format = format;
     pass->shm_stride = stride;
-    if (!pass->target->ensure_shm_target(format, stride, data)) {
+    if (!pass->target->ensure_shm_target(format)) {
       return nullptr;
     }
     pass->target_is_shm = true;
@@ -418,9 +399,7 @@ wlr_render_pass* RenderPass::begin(
 
   // The render graph uses eLoad so partial-damage frames preserve the rest of
   // the target. A brand-new target needs deterministic contents before that.
-  if (
-    !pass->target->initialized && renderer.white_handles.texture != UINT32_MAX
-  ) {
+  if (!pass->target->initialized) {
     DrawCommand clear;
     clear.blend_none = true;
     clear.instance.dst[0] = 0.f;
@@ -431,11 +410,12 @@ wlr_render_pass* RenderPass::begin(
     clear.instance.color[1] = 0.f;
     clear.instance.color[2] = 0.f;
     clear.instance.color[3] = 1.f;
-    clear.instance.tex_index = renderer.white_handles.texture;
-    clear.instance.samp_index = renderer.white_handles.sampler;
-    clear.instance.flags = QuadFlagRect | QuadFlagOpaque;
+    clear.instance.tex_index = 0;
+    clear.instance.samp_index = 0;
+    clear.instance.flags = QuadFlagRect;
+    const auto offset = static_cast<uint32_t>(pass->scissors.size());
     append_scissors(
-      clear.scissors,
+      pass->scissors,
       0,
       0,
       pass->width,
@@ -444,7 +424,9 @@ wlr_render_pass* RenderPass::begin(
       pass->width,
       pass->height
     );
-    if (!clear.scissors.empty())
+    clear.scissor_offset = offset;
+    clear.scissor_count = static_cast<uint32_t>(pass->scissors.size()) - offset;
+    if (clear.scissor_count > 0)
       pass->commands.push_back(std::move(clear));
   }
 
@@ -456,39 +438,7 @@ wlr_render_pass* RenderPass::begin(
 }
 
 void RenderPass::add_rect(const wlr_render_rect_options* options) {
-  if (!options)
-    return;
-  wlr_box box {};
-  wlr_render_rect_options_get_box(options, this->buffer, &box);
-  if (box.width <= 0 || box.height <= 0)
-    return;
-
-  DrawCommand command;
-  command.blend_none = options->blend_mode == WLR_RENDER_BLEND_MODE_NONE
-    || options->color.a >= 1.0f;
-  command.instance.dst[0] = static_cast<float>(box.x);
-  command.instance.dst[1] = static_cast<float>(box.y);
-  command.instance.dst[2] = static_cast<float>(box.width);
-  command.instance.dst[3] = static_cast<float>(box.height);
-  command.instance.color[0] = options->color.r;
-  command.instance.color[1] = options->color.g;
-  command.instance.color[2] = options->color.b;
-  command.instance.color[3] = options->color.a;
-  command.instance.tex_index = this->renderer->white_handles.texture;
-  command.instance.samp_index = this->renderer->white_handles.sampler;
-  command.instance.flags = QuadFlagRect | QuadFlagOpaque;
-  append_scissors(
-    command.scissors,
-    box.x,
-    box.y,
-    box.width,
-    box.height,
-    options->clip,
-    this->width,
-    this->height
-  );
-  if (!command.scissors.empty())
-    this->commands.push_back(std::move(command));
+  this->add_rect_rotated(options, 0.f, 0.0, 0.0, 0.f, 0.f);
 }
 
 void RenderPass::add_rect_rotated(
@@ -499,40 +449,57 @@ void RenderPass::add_rect_rotated(
   float corner_radius,
   float border_width
 ) {
-  auto size = this->commands.size();
-  this->add_rect(options);
-  if (this->commands.size() == size)
-    return;
-  auto& command = this->commands.back();
-  command.instance.shape[0] = corner_radius;
-  command.instance.shape[1] = border_width;
-  // The 1px SDF anti-aliased edge needs premultiplied blending even
-  // for opaque content, or partial-coverage pixels land as dark
-  // premultiplied fringe instead of blending toward the background.
-  if (corner_radius > 0.f || border_width > 0.f)
-    command.blend_none = false;
-  if (rotation == 0.f)
+  if (!options)
     return;
   wlr_box box {};
-  wlr_render_rect_options_get_box(options, this->buffer, &box);
-  auto bounds = rotated_box(box, rotation, center_x, center_y);
-  command.instance.transform[0] = static_cast<float>(center_x);
-  command.instance.transform[1] = static_cast<float>(center_y);
-  command.instance.transform[2] = std::cos(rotation);
-  command.instance.transform[3] = std::sin(rotation);
-  command.scissors.clear();
+  wlr_render_rect_options_get_box(options, this->buffer_ref.get(), &box);
+  if (box.width <= 0 || box.height <= 0)
+    return;
+
+  const wlr_box clip_box = rotation != 0.f
+    ? ura::rotated_box(box, rotation, center_x, center_y)
+    : box;
+  const auto offset = static_cast<uint32_t>(this->scissors.size());
   append_scissors(
-    command.scissors,
-    bounds.x,
-    bounds.y,
-    bounds.width,
-    bounds.height,
+    this->scissors,
+    clip_box.x,
+    clip_box.y,
+    clip_box.width,
+    clip_box.height,
     options->clip,
     this->width,
     this->height
   );
-  if (command.scissors.empty())
-    this->commands.pop_back();
+  const auto count = static_cast<uint32_t>(this->scissors.size()) - offset;
+  if (count == 0)
+    return;
+
+  DrawCommand command;
+  command.blend_none = (options->blend_mode == WLR_RENDER_BLEND_MODE_NONE
+                        || options->color.a >= 1.0f)
+    && corner_radius <= 0.f && border_width <= 0.f;
+  command.instance.dst[0] = static_cast<float>(box.x);
+  command.instance.dst[1] = static_cast<float>(box.y);
+  command.instance.dst[2] = static_cast<float>(box.width);
+  command.instance.dst[3] = static_cast<float>(box.height);
+  command.instance.color[0] = options->color.r;
+  command.instance.color[1] = options->color.g;
+  command.instance.color[2] = options->color.b;
+  command.instance.color[3] = options->color.a;
+  command.instance.shape[0] = corner_radius;
+  command.instance.shape[1] = border_width;
+  if (rotation != 0.f) {
+    command.instance.transform[0] = static_cast<float>(center_x);
+    command.instance.transform[1] = static_cast<float>(center_y);
+    command.instance.transform[2] = std::cos(rotation);
+    command.instance.transform[3] = std::sin(rotation);
+  }
+  command.instance.tex_index = 0;
+  command.instance.samp_index = 0;
+  command.instance.flags = QuadFlagRect;
+  command.scissor_offset = offset;
+  command.scissor_count = count;
+  this->commands.push_back(std::move(command));
 }
 
 void RenderPass::queue_layout_transition(Buffer* buffer) {
@@ -596,6 +563,17 @@ void RenderPass::finish_layout_transitions() {
 }
 
 void RenderPass::add_texture(const wlr_render_texture_options* options) {
+  this->add_texture_rotated(options, 0.f, 0.0, 0.0, 0.f, 0.f);
+}
+
+void RenderPass::add_texture_rotated(
+  const wlr_render_texture_options* options,
+  float rotation,
+  double center_x,
+  double center_y,
+  float corner_radius,
+  float border_width
+) {
   if (!options || !options->texture)
     return;
   if (options->texture->renderer != &this->renderer->base)
@@ -611,10 +589,30 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
   if (dst.width <= 0 || dst.height <= 0)
     return;
 
+  const wlr_box clip_box = rotation != 0.f
+    ? ura::rotated_box(dst, rotation, center_x, center_y)
+    : dst;
+  const auto offset = static_cast<uint32_t>(this->scissors.size());
+  append_scissors(
+    this->scissors,
+    clip_box.x,
+    clip_box.y,
+    clip_box.width,
+    clip_box.height,
+    options->clip,
+    this->width,
+    this->height
+  );
+  const auto count = static_cast<uint32_t>(this->scissors.size()) - offset;
+  if (count == 0)
+    return;
+
   Buffer* buffer = texture->buffer;
   if (buffer) {
-    if (!buffer->ensure_sampled())
+    if (!buffer->ensure_sampled()) {
+      this->scissors.resize(offset);
       return;
+    }
     // The image may still be VK_IMAGE_LAYOUT_UNDEFINED: the import path no
     // longer transitions it synchronously. Record the barrier into this
     // frame instead.
@@ -622,17 +620,23 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
       this->queue_layout_transition(buffer);
     handles = &buffer->bindless;
   } else if (texture->is_shm) {
-    if (!texture->ensure_sampled_layout())
+    if (!texture->image) {
+      this->scissors.resize(offset);
       return;
+    }
     handles = &texture->shm_bindless;
   }
-  if (!handles || handles->texture == UINT32_MAX)
+  if (!handles || handles->texture == UINT32_MAX) {
+    this->scissors.resize(offset);
     return;
+  }
 
   wlr_fbox source {};
   wlr_render_texture_options_get_src_box(options, &source);
-  if (source.width <= 0.0 || source.height <= 0.0)
+  if (source.width <= 0.0 || source.height <= 0.0) {
+    this->scissors.resize(offset);
     return;
+  }
   wlr_fbox normalized {
     .x = source.x / static_cast<double>(texture->base.width),
     .y = source.y / static_cast<double>(texture->base.height),
@@ -656,7 +660,8 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
 
   const float alpha = wlr_render_texture_options_get_alpha(options);
   DrawCommand command;
-  command.blend_none = options->blend_mode == WLR_RENDER_BLEND_MODE_NONE;
+  command.blend_none = options->blend_mode == WLR_RENDER_BLEND_MODE_NONE
+    && corner_radius <= 0.f && border_width <= 0.f;
   command.instance.dst[0] = static_cast<float>(dst.x);
   command.instance.dst[1] = static_cast<float>(dst.y);
   command.instance.dst[2] = static_cast<float>(dst.width);
@@ -665,6 +670,14 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
   command.instance.color[1] = 1.f;
   command.instance.color[2] = 1.f;
   command.instance.color[3] = alpha;
+  command.instance.shape[0] = corner_radius;
+  command.instance.shape[1] = border_width;
+  if (rotation != 0.f) {
+    command.instance.transform[0] = static_cast<float>(center_x);
+    command.instance.transform[1] = static_cast<float>(center_y);
+    command.instance.transform[2] = std::cos(rotation);
+    command.instance.transform[3] = std::sin(rotation);
+  }
   command.instance.uv0[0] = u00;
   command.instance.uv0[1] = v00;
   command.instance.uvx[0] = u10 - u00;
@@ -680,19 +693,9 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
     command.instance.flags |= QuadFlagOpaque;
   if (options->filter_mode == WLR_SCALE_FILTER_NEAREST)
     command.instance.flags |= QuadFlagNearest;
+  command.scissor_offset = offset;
+  command.scissor_count = count;
 
-  append_scissors(
-    command.scissors,
-    dst.x,
-    dst.y,
-    dst.width,
-    dst.height,
-    options->clip,
-    this->width,
-    this->height
-  );
-  if (command.scissors.empty())
-    return;
   if (
     options->wait_timeline && options->wait_point != 0
     && this->renderer->timeline_supported
@@ -706,53 +709,6 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
   }
   this->sampled_textures.push_back(texture);
   this->commands.push_back(std::move(command));
-}
-
-void RenderPass::add_texture_rotated(
-  const wlr_render_texture_options* options,
-  float rotation,
-  double center_x,
-  double center_y,
-  float corner_radius,
-  float border_width
-) {
-  auto size = this->commands.size();
-  this->add_texture(options);
-  if (this->commands.size() == size)
-    return;
-  auto& command = this->commands.back();
-  command.instance.shape[0] = corner_radius;
-  command.instance.shape[1] = border_width;
-  // The 1px SDF anti-aliased edge needs premultiplied blending even
-  // for opaque content, or partial-coverage pixels land as dark
-  // premultiplied fringe instead of blending toward the background.
-  if (corner_radius > 0.f || border_width > 0.f)
-    command.blend_none = false;
-  if (rotation == 0.f)
-    return;
-  wlr_box box {};
-  wlr_render_texture_options_get_dst_box(options, &box);
-  auto bounds = rotated_box(box, rotation, center_x, center_y);
-  command.instance.transform[0] = static_cast<float>(center_x);
-  command.instance.transform[1] = static_cast<float>(center_y);
-  command.instance.transform[2] = std::cos(rotation);
-  command.instance.transform[3] = std::sin(rotation);
-  command.scissors.clear();
-  append_scissors(
-    command.scissors,
-    bounds.x,
-    bounds.y,
-    bounds.width,
-    bounds.height,
-    options->clip,
-    this->width,
-    this->height
-  );
-  if (command.scissors.empty()) {
-    this->commands.pop_back();
-    if (!this->sampled_textures.empty())
-      this->sampled_textures.pop_back();
-  }
 }
 
 bool RenderPass::signal_render_timeline() {
@@ -792,7 +748,7 @@ bool RenderPass::render_dmabuf() {
   if (!this->target->image || !this->target->view)
     return false;
 
-  const auto dirty = dirty_bounds(this->commands, this->width, this->height);
+  const auto dirty = dirty_bounds(this->scissors, this->width, this->height);
   const auto dirty_w =
     static_cast<uint32_t>(std::max(0, dirty.x2 - dirty.x1));
   const auto dirty_h =
@@ -803,9 +759,7 @@ bool RenderPass::render_dmabuf() {
   )
     return this->signal_render_timeline();
 
-  for (auto& command : this->commands)
-    command.pipeline =
-      renderer.pipeline_for(this->target->vk_format, command.blend_none);
+  assign_pipelines(renderer, this->target->vk_format, this->commands);
 
   ImportedWaits waits;
   if (!import_waits(renderer, this->waits, waits))
@@ -840,6 +794,7 @@ bool RenderPass::render_dmabuf() {
   }
 
   renderer.current_commands = &this->commands;
+  renderer.current_scissors = &this->scissors;
   renderer.current_extent.width = static_cast<uint32_t>(this->width);
   renderer.current_extent.height = static_cast<uint32_t>(this->height);
 
@@ -873,6 +828,7 @@ bool RenderPass::render_dmabuf() {
     sync
   );
   renderer.current_commands = nullptr;
+  renderer.current_scissors = nullptr;
   renderer.current_extent.width = 0;
   renderer.current_extent.height = 0;
 
@@ -953,7 +909,7 @@ bool RenderPass::render_shm() {
   if (!this->target->readback || !this->target->readback_mapped)
     return false;
 
-  const auto dirty = dirty_bounds(this->commands, this->width, this->height);
+  const auto dirty = dirty_bounds(this->scissors, this->width, this->height);
   const auto dirty_w =
     static_cast<uint32_t>(std::max(0, dirty.x2 - dirty.x1));
   const auto dirty_h =
@@ -963,9 +919,7 @@ bool RenderPass::render_shm() {
     && (this->commands.empty() || dirty_w == 0 || dirty_h == 0)
   )
     return this->signal_render_timeline();
-  for (auto& command : this->commands)
-    command.pipeline =
-      renderer.pipeline_for(this->target->vk_format, command.blend_none);
+  assign_pipelines(renderer, this->target->vk_format, this->commands);
 
   ImportedWaits waits;
   if (!import_waits(renderer, this->waits, waits))
@@ -974,6 +928,7 @@ bool RenderPass::render_shm() {
   renderer.collect_retired();
 
   renderer.current_commands = &this->commands;
+  renderer.current_scissors = &this->scissors;
   renderer.current_extent.width = static_cast<uint32_t>(this->width);
   renderer.current_extent.height = static_cast<uint32_t>(this->height);
 
@@ -1004,6 +959,7 @@ bool RenderPass::render_shm() {
     sync
   );
   renderer.current_commands = nullptr;
+  renderer.current_scissors = nullptr;
   renderer.current_extent.width = 0;
   renderer.current_extent.height = 0;
 

@@ -45,7 +45,6 @@ namespace {
       &wlr_xdg_popup::link,
       [](wlr_xdg_popup& popup) { wlr_xdg_popup_destroy(&popup); }
     );
-    (void)world;
   }
 
   entt::entity output_for(hierro::World& world, entt::entity entity) {
@@ -134,38 +133,21 @@ namespace layer_shell {
                                                                  : entt::null;
   }
 
-  entt::entity from_id(hierro::World& world, uint64_t id) {
-    auto entity = ura::from_id(id);
-    return world.valid(entity) && world.has<LayerShell>(entity) ? entity
-                                                                : entt::null;
-  }
-
-  entt::entity
-  from_layer_surface(hierro::World& world, wlr_layer_surface_v1* surface) {
-    if (!surface)
-      return entt::null;
-    auto entity = entity_from_userdata(surface->data);
-    if (entity != entt::null && world.has<LayerShell>(entity))
-      return entity;
-    return from_surface(world, surface->surface);
-  }
-
   void focus(hierro::World& world, entt::entity entity) {
-    (void)world;
     auto* shell = world.try_get_mut<LayerShell>(entity);
     if (!shell || !shell->surface)
       return;
-    auto keyboard = wlr_seat_get_keyboard(world.resource<SeatState>().seat);
+    auto* seat = world.resource<SeatState>().seat;
+    auto keyboard = wlr_seat_get_keyboard(seat);
     if (keyboard) {
       wlr_seat_keyboard_notify_enter(
-        world.resource<SeatState>().seat,
+        seat,
         shell->surface->surface,
         keyboard->keycodes,
         keyboard->num_keycodes,
         &keyboard->modifiers
       );
     }
-    shell->lru = std::chrono::steady_clock::now().time_since_epoch().count();
   }
 
   void unfocus(hierro::World& world, entt::entity entity) {
@@ -202,25 +184,24 @@ namespace layer_shell {
     if (!shell || !shell->surface)
       return;
     auto output_entity = output_for(world, entity);
-    auto* out = output_entity != entt::null
-      ? world.try_get_mut<Output>(output_entity)
-      : nullptr;
-    if (!out)
+    if (output_entity == entt::null)
       return;
 
     auto* surface = shell->surface->surface;
     if (surface->current.width > 0 && surface->current.height > 0) {
-      scene(world).set_surface_content(
-        entity,
-        SurfaceContent {
-          .geometry =
-            Rect<int> {
-              .width = surface->current.width,
-              .height = surface->current.height,
-            },
-        }
-      );
-      scene(world).sync_scene_node(entity);
+      auto& s = scene(world);
+      SurfaceContent next {
+        .geometry =
+          Rect<int> {
+            .width = surface->current.width,
+            .height = surface->current.height,
+          },
+      };
+      if (auto* current = s.try_get<SurfaceContent>(entity);
+          !current || *current != next) {
+        s.set_surface_content(entity, next);
+        s.sync_scene_node(entity);
+      }
     }
 
     if (
@@ -231,10 +212,6 @@ namespace layer_shell {
         static_cast<LayerShellLayer>(shell->surface->current.layer);
       set_scene_layer(world, entity, layer_shell::z_index(shell->layer));
     }
-
-    auto output_geo = output::logical_geometry(world, output_entity);
-    if (output_geo.width <= 0 || output_geo.height <= 0)
-      return;
 
     // Reconfigure only when the client committed layout-affecting state
     // (or first commit). Comparing desired vs actual sizes here loops
@@ -247,15 +224,15 @@ namespace layer_shell {
       | WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_ZONE
       | WLR_LAYER_SURFACE_V1_STATE_MARGIN
       | WLR_LAYER_SURFACE_V1_STATE_LAYER;
-    if (
-      shell->surface->initial_commit
-      || (shell->surface->current.committed & layout_flags) != 0
-    ) {
+    const bool initial = shell->surface->initial_commit;
+    if (initial || (shell->surface->current.committed & layout_flags) != 0) {
+      auto output_geo = output::logical_geometry(world, output_entity);
+      if (output_geo.width <= 0 || output_geo.height <= 0)
+        return;
       output::configure_layers(world, output_entity);
+      if (initial && focusable(world, entity))
+        world.resource<SeatState>().focus_layer_shell(entity);
     }
-
-    if (shell->surface->initial_commit && focusable(world, entity))
-      world.resource<SeatState>().focus_layer_shell(entity);
   }
 
   void configure(
@@ -387,12 +364,7 @@ namespace layer_shell {
     if (output_entity != entt::null)
       output::configure_layers(world, output_entity);
     destroy_entity(world, entity);
-    request_all_output_frames(world, true);
-  }
-
-  uint64_t id(hierro::World& world, entt::entity entity) {
-    (void)world;
-    return to_id(entity);
+    request_all_output_frames(world);
   }
 
   bool focusable(hierro::World& world, entt::entity entity) {
@@ -400,13 +372,6 @@ namespace layer_shell {
     return shell && shell->surface
       && shell->surface->current.keyboard_interactive
       != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
-  }
-
-  std::vector<entt::entity> all(hierro::World& world) {
-    std::vector<entt::entity> result;
-    auto view = world.view<LayerShell>();
-    for (auto entity : view) result.push_back(entity);
-    return result;
   }
 
 } // namespace layer_shell

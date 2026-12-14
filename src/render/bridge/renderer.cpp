@@ -21,7 +21,6 @@ namespace {
 
   constexpr const char* kShaderPath = "shaders/ura_quad.spv";
   constexpr const char* kBindlessShaderPath = "shaders/ura_quad.bindless.spv";
-  constexpr const char* kWhiteTextureName = "ura-hierro-white";
 
   void add_format(wlr_drm_format_set* set, uint32_t format, uint64_t modifier) {
     if (format == DRM_FORMAT_INVALID || modifier == DRM_FORMAT_MOD_INVALID)
@@ -382,6 +381,7 @@ bool Renderer::init(wlr_backend* backend) {
 
   auto device = this->device();
   auto physical = this->physical_device();
+  this->memory_properties = physical.getMemoryProperties();
   auto has_extension = [this](const char* name) {
     return hierro::native::vulkan::has_device_extension(*this->engine, name);
   };
@@ -531,11 +531,6 @@ bool Renderer::init(wlr_backend* backend) {
     std::span<const std::uint8_t>(ura_quad_bindless_spv)
   );
 
-  if (!this->import_white_texture()) {
-    ura::log::error("Failed to create hierro fallback white texture");
-    return false;
-  }
-
   this->graph_pass = &this->engine->graph().add_pass("ura-quads");
   this->graph_pass->write_color(
     hierro::ColorAttachment {
@@ -587,7 +582,7 @@ uint32_t Renderer::find_memory_type(
   uint32_t type_bits,
   vk::MemoryPropertyFlags required
 ) const {
-  auto properties = this->physical_device().getMemoryProperties();
+  const auto& properties = this->memory_properties;
   for (uint32_t i = 0; i < properties.memoryTypeCount; i++) {
     if (
       (type_bits & (1u << i)) != 0
@@ -795,8 +790,6 @@ void Renderer::destroy_retired(RetiredEntry& entry) {
     entry.memory = nullptr;
   }
   if (entry.buffer) {
-    if (entry.buffer_mapped && entry.buffer_memory)
-      device.unmapMemory(entry.buffer_memory);
     device.destroyBuffer(entry.buffer);
     entry.buffer = nullptr;
   }
@@ -871,22 +864,41 @@ bool Renderer::collect_retired() {
   if (result.result != vk::Result::eSuccess)
     return false;
 
-  // A higher serial at the front must not starve completed entries behind it:
-  // split the deque and release everything whose serial has passed. Doing it
-  // in two phases also keeps wlr_buffer_unlock (which can re-enter Buffer
-  // destruction and push new entries) away from the live deque iteration.
-  std::deque<RetiredEntry> waiting;
-  std::vector<RetiredEntry> ready;
-  for (auto& entry : this->retired) {
-    if (entry.serial <= result.value)
-      ready.push_back(std::move(entry));
-    else
-      waiting.push_back(std::move(entry));
+  // Fast path: avoid any moves or allocations when nothing has retired yet.
+  bool any_ready = false;
+  for (const auto& entry : this->retired) {
+    if (entry.serial <= result.value) {
+      any_ready = true;
+      break;
+    }
   }
-  this->retired.swap(waiting);
-  if (ready.empty())
+  if (!any_ready)
     return false;
+
+  // Partition in place so a higher serial at the front never starves completed
+  // entries behind it, and destroy completed entries outside the live vector
+  // so wlr_buffer_unlock() re-entering Buffer destruction can push safely.
+  this->retired_ready.clear();
+  std::size_t write = 0;
+  for (std::size_t read = 0; read < this->retired.size(); ++read) {
+    if (this->retired[read].serial <= result.value) {
+      this->retired_ready.push_back(std::move(this->retired[read]));
+    } else {
+      if (write != read)
+        this->retired[write] = std::move(this->retired[read]);
+      ++write;
+    }
+  }
+  this->retired.resize(write);
+
+  // Move to a local vector in case destroy_retired() re-enters collect_retired.
+  auto ready = std::move(this->retired_ready);
+  this->retired_ready.clear();
   for (auto& entry : ready) this->destroy_retired(entry);
+  ready.clear();
+  if (this->retired_ready.capacity() < ready.capacity())
+    this->retired_ready = std::move(ready);
+
   if (this->retired.empty()) {
     this->retire_timer.disarm();
     this->retire_timer_armed = false;
@@ -933,9 +945,9 @@ void Renderer::drain_retired() {
   if (this->retire_serial > 0)
     (void)this->wait_retire_serial(this->retire_serial);
   while (!this->retired.empty()) {
-    auto entry = std::move(this->retired.front());
-    this->retired.pop_front();
-    this->destroy_retired(entry);
+    auto batch = std::move(this->retired);
+    this->retired.clear();
+    for (auto& entry : batch) this->destroy_retired(entry);
   }
 }
 
@@ -1157,34 +1169,6 @@ bool Renderer::copy_image_to_host(
   });
 }
 
-bool Renderer::import_white_texture() {
-  std::array<uint8_t, 4> white { 255, 255, 255, 255 };
-  hierro::TextureDesc desc;
-  desc.width = 1;
-  desc.height = 1;
-  desc.format = hierro::Format::eR8G8B8A8Unorm;
-  desc.data = white.data();
-  desc.filter = hierro::TextureFilter::eLinear;
-  auto handle =
-    this->engine->resources().create_texture(kWhiteTextureName, desc);
-  if (!handle) {
-    ura::log::error(
-      "Failed to create white texture: {}",
-      handle.error().message
-    );
-    return false;
-  }
-  this->white_texture = *handle;
-  auto* texture = this->engine->resources().get(this->white_texture);
-  if (!texture)
-    return false;
-  auto handles = texture->handles();
-  if (!handles)
-    return false;
-  this->white_handles = *handles;
-  return true;
-}
-
 hierro::Pipeline* Renderer::pipeline_for(vk::Format format, bool blend_none) {
   const auto* info = DrmFormat::from_vk(format);
   if (!info || !info->renderable()) {
@@ -1252,7 +1236,10 @@ hierro::Status Renderer::record_quads(hierro::RenderContext& context) {
   hierro::Pipeline* bound = nullptr;
   for (std::size_t i = 0; i < this->current_commands->size(); i++) {
     const auto& command = (*this->current_commands)[i];
-    if (!command.pipeline || command.scissors.empty())
+    if (
+      !command.pipeline || command.scissor_count == 0
+      || !this->current_scissors
+    )
       continue;
     if (bound != command.pipeline) {
       auto status = context.bind_pipeline(command.pipeline);
@@ -1262,7 +1249,10 @@ hierro::Status Renderer::record_quads(hierro::RenderContext& context) {
     }
     push.first = static_cast<uint32_t>(i);
     context.push_data(push);
-    for (const auto& scissor : command.scissors) {
+    const auto begin = command.scissor_offset;
+    const auto end = begin + command.scissor_count;
+    for (uint32_t s = begin; s < end; ++s) {
+      const auto& scissor = (*this->current_scissors)[s];
       context.set_scissor(
         scissor.x1,
         scissor.y1,
@@ -1278,7 +1268,7 @@ hierro::Status Renderer::record_quads(hierro::RenderContext& context) {
 } // namespace ura::render::hierro_backend
 
 extern "C" struct wlr_renderer*
-ura_hierro_renderer_create(struct wlr_backend* backend) {
+ura_renderer_create(struct wlr_backend* backend) {
   using namespace ura::render::hierro_backend;
 
   if (!backend)
@@ -1323,8 +1313,3 @@ bool collect_retired(RenderState& state) {
 }
 
 } // namespace ura
-
-extern "C" struct wlr_renderer*
-ura_renderer_create(struct wlr_backend* backend) {
-  return ura_hierro_renderer_create(backend);
-}

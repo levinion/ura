@@ -38,7 +38,6 @@ void abort_frame(OutputCompositorState& state);
 
 // Full output reset: sends leave, cancels retry timers and forgets history.
 void reset_output_compositor(hierro::World& world, entt::entity entity);
-void remove_output_compositor(hierro::World& world, entt::entity entity);
 
 // Remove a destroyed surface from every output's protocol and damage history.
 void forget_surface(hierro::World& world, wlr_surface* surface);

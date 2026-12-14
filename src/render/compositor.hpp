@@ -18,6 +18,8 @@ bool render_frame(
   FrameTimings* timings = nullptr
 );
 
+bool has_software_cursor(wlr_output* output);
+
 // Destroy the cached default-background logo texture owned by `renderer`.
 // Call before destroying that renderer; safe to call when no logo was made.
 void destroy_logo_texture(wlr_renderer* renderer);

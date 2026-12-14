@@ -18,7 +18,6 @@
 namespace ura {
 
 void extract_render_scene(hierro::World& world, FrameScene& out) {
-  (void)world;
   RenderSceneExtractor extractor;
   extractor.build(world, out);
 }
@@ -79,62 +78,19 @@ void RenderSceneExtractor::collect_surface_cb(
     .rotation = context->rotation,
     .rotation_center_x = context->rotation_center_x,
     .rotation_center_y = context->rotation_center_y,
-    .owner = context->owner,
   };
   wlr_surface_get_buffer_source_box(surface, &item.src_box);
 
-  // Effective damage is in surface-local logical coordinates. A rotated
-  // surface maps its damage through a rotated quad, so fall back to the
-  // whole dst_box there instead of reporting a bogus local box.
+  // Per-output commit damage is accumulated on surface commit in
+  // OutputCompositorState::pending_surface_damage; record the surface-local ->
+  // output-layout transform so the planner can map it without extracting
+  // damage vectors for every static surface on every frame. Rotated surfaces
+  // fall back to full-box damage on content changes.
   item.damage_origin_x = context->bounds_x + local_x * context->scale_x;
   item.damage_origin_y = context->bounds_y + local_y * context->scale_y;
   item.damage_scale_x = context->scale_x;
   item.damage_scale_y = context->scale_y;
-  if (context->rotation == 0.f) {
-    pixman_region32_t effective;
-    pixman_region32_init(&effective);
-    wlr_surface_get_effective_damage(surface, &effective);
-    int damage_count = 0;
-    const auto* damage_rects =
-      pixman_region32_rectangles(&effective, &damage_count);
-    item.has_surface_damage = true;
-    item.surface_damage.reserve(static_cast<size_t>(damage_count));
-    for (int i = 0; i < damage_count; i++) {
-      const auto& rect = damage_rects[i];
-      wlr_box box {
-        .x = scaled_edge(
-          context->bounds_x,
-          local_x + static_cast<double>(rect.x1),
-          context->scale_x
-        ),
-        .y = scaled_edge(
-          context->bounds_y,
-          local_y + static_cast<double>(rect.y1),
-          context->scale_y
-        ),
-        .width = 0,
-        .height = 0,
-      };
-      const int box_right = scaled_edge(
-        context->bounds_x,
-        local_x + static_cast<double>(rect.x2),
-        context->scale_x
-      );
-      const int box_bottom = scaled_edge(
-        context->bounds_y,
-        local_y + static_cast<double>(rect.y2),
-        context->scale_y
-      );
-      box.width = box_right - box.x;
-      box.height = box_bottom - box.y;
-      if (box.width <= 0 || box.height <= 0)
-        continue;
-      wlr_box clipped;
-      if (wlr_box_intersection(&clipped, &box, &item.dst_box))
-        item.surface_damage.push_back(clipped);
-    }
-    pixman_region32_fini(&effective);
-  }
+  item.has_surface_damage = context->rotation == 0.f;
 
   if (auto* alpha = wlr_alpha_modifier_v1_get_surface_state(surface))
     item.opacity = alpha->multiplier;
@@ -153,8 +109,8 @@ void RenderSceneExtractor::emit_toplevel_borders(
   const SceneNode& node,
   float radius
 ) {
-  auto color = util::hex2rgba(toplevel.border_color);
-  if (!color || (*color)[3] <= 0.f)
+  const auto& color = toplevel.border_rgba;
+  if (color[3] <= 0.f)
     return;
 
   auto width = static_cast<int>(toplevel.border_width());
@@ -173,7 +129,7 @@ void RenderSceneExtractor::emit_toplevel_borders(
     out.append_rect(
       FrameRect {
         .dst_box = { x - width, y - width, w + 2 * width, h + 2 * width },
-        .color = *color,
+        .color = color,
         .corner_radius = radius + static_cast<float>(width),
         .border_width = static_cast<float>(width),
         .owner = owner,
@@ -189,7 +145,7 @@ void RenderSceneExtractor::emit_toplevel_borders(
     out.append_rect(
       FrameRect {
         .dst_box = { x + bx, y + by, bw, bh },
-        .color = *color,
+        .color = color,
         .owner = owner,
         .index = index,
         .rotation = node.rotation,
@@ -237,14 +193,14 @@ void RenderSceneExtractor::emit_toplevel(
     .rotation = node.rotation,
     .rotation_center_x = bounds.x + bounds.width / 2.0,
     .rotation_center_y = bounds.y + bounds.height / 2.0,
-    .owner = toplevel->id(),
   };
   wlr_surface_for_each_surface(
     toplevel->handle->base->surface,
     collect_surface_cb,
     &context
   );
-  const float corner_radius = toplevel->is_fullscreen()
+  const bool fullscreen = toplevel->is_fullscreen();
+  const float corner_radius = fullscreen
     ? 0.f
     : std::max(0.f, toplevel->corner_radius());
   auto rect_start = out.rects.size();
@@ -273,12 +229,10 @@ void RenderSceneExtractor::emit_toplevel(
       .rotation = node.rotation,
       .rotation_center_x = bounds.x + bounds.width / 2.0,
       .rotation_center_y = bounds.y + bounds.height / 2.0,
-      .owner = toplevel->id(),
     };
     wlr_surface_for_each_surface(surface, collect_surface_cb, &popup_context);
   }
 
-  auto fullscreen = toplevel->is_fullscreen();
   for (std::size_t i = surface_start; i < out.surfaces.size(); ++i)
     out.surfaces[i].allow_direct_scanout = fullscreen;
 
@@ -288,17 +242,17 @@ void RenderSceneExtractor::emit_toplevel(
     out.surfaces[surface_start].allow_direct_scanout = false;
   }
 
-  // Pin this toplevel to its single visible output when its tags are
-  // selected on exactly one output, so a window scrolled past that
-  // output's edge can never bleed onto a neighboring monitor (the
-  // planner's box intersection alone would draw the overlap there).
-  // Windows visible on several outputs keep the empty name and are
-  // culled per output by box intersection.
-  std::string_view pinned_output {};
-  std::size_t visible_outputs = 0;
-  {
-    auto outputs = world.view<Output, OutputTags>();
+  // Pin this toplevel to its single visible output when multiple outputs exist
+  // and its tags are selected on exactly one output, so a window scrolled past
+  // that output's edge can never bleed onto a neighboring monitor. On single-
+  // output setups cross-monitor bleed is impossible.
+  auto outputs = world.view<Output, OutputTags>();
+  if (outputs.size_hint() > 1) {
+    std::string_view pinned_output {};
+    std::size_t visible_outputs = 0;
+    std::size_t total_outputs = 0;
     for (auto output_entity : outputs) {
+      ++total_outputs;
       auto& output_tags = outputs.get<OutputTags>(output_entity);
       bool selected = false;
       for (const auto& tag : output_tags.values)
@@ -311,12 +265,12 @@ void RenderSceneExtractor::emit_toplevel(
         pinned_output = outputs.get<Output>(output_entity).name;
       }
     }
-  }
-  if (visible_outputs == 1) {
-    for (std::size_t i = surface_start; i < out.surfaces.size(); ++i)
-      out.surfaces[i].output_name = pinned_output;
-    for (std::size_t i = rect_start; i < out.rects.size(); ++i)
-      out.rects[i].output_name = pinned_output;
+    if (total_outputs > 1 && visible_outputs == 1) {
+      for (std::size_t i = surface_start; i < out.surfaces.size(); ++i)
+        out.surfaces[i].output_name = pinned_output;
+      for (std::size_t i = rect_start; i < out.rects.size(); ++i)
+        out.rects[i].output_name = pinned_output;
+    }
   }
 }
 
@@ -351,7 +305,6 @@ void RenderSceneExtractor::emit_layer_shell(
     .rotation = node.rotation,
     .rotation_center_x = bounds.x + bounds.width / 2.0,
     .rotation_center_y = bounds.y + bounds.height / 2.0,
-    .owner = to_id(entity),
   };
   wlr_layer_surface_v1_for_each_surface(
     layer_shell->surface,
@@ -456,7 +409,6 @@ void RenderSceneExtractor::emit_frozen(
         .rotation = node.rotation,
         .rotation_center_x = bounds.x + bounds.width / 2.0,
         .rotation_center_y = bounds.y + bounds.height / 2.0,
-        .owner = to_id(entity),
       }
     );
   }
@@ -492,9 +444,9 @@ void RenderSceneExtractor::build(hierro::World& world, FrameScene& out) {
   if (!scene)
     return;
   auto& order = scene->ordered_entities();
-  out.surfaces.reserve(out.surfaces.size() + order.size());
-  out.rects.reserve(out.rects.size() + order.size());
-  out.operations.reserve(out.operations.size() + order.size());
+  out.surfaces.reserve(order.size());
+  out.rects.reserve(order.size());
+  out.operations.reserve(order.size());
   for (auto entity : order) {
     auto role = scene->role_of(entity);
     auto is_lock = role == SceneRole::SessionLock;
@@ -504,9 +456,8 @@ void RenderSceneExtractor::build(hierro::World& world, FrameScene& out) {
     if (out.locked != is_lock)
       continue;
     auto* visibility = scene->try_get<Visibility>(entity);
-    if (!visibility || !visibility->visible || visibility->occluded)
+    if (!visibility || !visibility->visible)
       continue;
-    ++out.items;
     emit_entity(world, out, *scene, entity, role);
   }
 }

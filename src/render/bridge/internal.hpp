@@ -6,7 +6,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <ctime>
 #include <functional>
 #include <memory>
@@ -35,7 +34,6 @@ struct DrmFormat {
   vk::Format vk_format = vk::Format::eUndefined;
   hierro::Format hierro_format = hierro::Format::eUndefined;
   bool alpha = false;
-  uint32_t bytes_per_pixel = 4;
 
   [[nodiscard]] bool has_alpha() const noexcept {
     return this->alpha;
@@ -135,7 +133,8 @@ struct DrawCommand {
   QuadInstance instance {};
   bool blend_none = true;
   hierro::Pipeline* pipeline = nullptr;
-  std::vector<pixman_box32_t> scissors;
+  uint32_t scissor_offset = 0;
+  uint32_t scissor_count = 0;
 };
 
 struct Buffer {
@@ -167,7 +166,6 @@ struct Buffer {
   vk::Buffer readback = nullptr;
   vk::DeviceMemory readback_memory = nullptr;
   void* readback_mapped = nullptr;
-  vk::DeviceSize readback_size = 0;
 
   wlr_addon addon {};
   wl_list link {}; // Renderer::buffers
@@ -179,10 +177,12 @@ struct Buffer {
   Buffer(const Buffer&) = delete;
   Buffer& operator=(const Buffer&) = delete;
 
-  bool ensure_dmabuf(wlr_buffer* wlr_buffer);
+  bool ensure_dmabuf(
+    wlr_buffer* wlr_buffer,
+    const wlr_dmabuf_attributes* pre_fetched = nullptr
+  );
   bool ensure_sampled();
-  bool ensure_sampled_layout();
-  bool ensure_shm_target(uint32_t format, size_t stride, const void* data);
+  bool ensure_shm_target(uint32_t format);
   bool ensure_readback();
 };
 
@@ -224,13 +224,7 @@ struct Texture {
   Texture& operator=(const Texture&) = delete;
 
   static Texture* from_buffer(Renderer& renderer, wlr_buffer* buffer);
-  bool ensure_shm_image(
-    uint32_t format,
-    size_t stride,
-    const void* data,
-    bool update
-  );
-  bool ensure_sampled_layout();
+  bool ensure_shm_image(uint32_t format, size_t stride, const void* data);
   // Upload the given damage rects (buffer coordinates) from `data`.
   bool upload_shm_pixels(
     const uint8_t* data,
@@ -253,18 +247,17 @@ struct RenderTimer {
 struct RenderPass {
   wlr_render_pass base {};
   Renderer* renderer = nullptr;
-  wlr_buffer* buffer = nullptr;
   Buffer* target = nullptr;
   wlr::BufferRef buffer_ref;
   bool target_is_dmabuf = false;
   bool target_is_shm = false;
   bool shm_access = false;
   void* shm_data = nullptr;
-  uint32_t shm_format = DRM_FORMAT_INVALID;
   size_t shm_stride = 0;
   int width = 0;
   int height = 0;
   std::vector<DrawCommand> commands;
+  std::vector<pixman_box32_t> scissors;
   std::vector<WaitPoint> waits;
   // Textures referenced by `commands`; stamped with the submitted frame's
   // retire serial once queued on the GPU.
@@ -319,7 +312,6 @@ private:
   hierro::Status record_layout_transitions(vk::CommandBuffer command);
   void finish_layout_transitions();
   bool signal_render_timeline();
-  bool readback_shm();
   bool render_dmabuf();
   bool render_shm();
 };
@@ -352,7 +344,6 @@ struct RetiredEntry {
   vk::DeviceMemory memory = nullptr;
   vk::Buffer buffer = nullptr;
   vk::DeviceMemory buffer_memory = nullptr;
-  bool buffer_mapped = false;
   wlr_buffer* wlr_buf = nullptr;
 };
 
@@ -373,22 +364,31 @@ struct Renderer {
   wl_list textures {}; // Texture::link
   uint64_t next_texture_name = 1;
 
-  // Fallback 1x1 white texture used by solid rectangles.
-  hierro::TextureHandle white_texture {};
-  hierro::TextureHandles white_handles {};
-
   hierro::Pass* graph_pass = nullptr;
   std::unordered_map<uint64_t, hierro::Pipeline*> pipelines;
 
+  // Cached once in init() to avoid repeated driver queries on allocation/import.
+  vk::PhysicalDeviceMemoryProperties memory_properties {};
+  struct DmabufUsageCacheEntry {
+    vk::Format format = vk::Format::eUndefined;
+    uint64_t modifier = 0;
+    bool want_sampled = false;
+    bool want_color = false;
+    vk::ImageUsageFlags usage {};
+  };
+  std::vector<DmabufUsageCacheEntry> dmabuf_usage_cache;
+
   // Valid only while RenderPass::submit() is executing.
   const std::vector<DrawCommand>* current_commands = nullptr;
+  const std::vector<pixman_box32_t>* current_scissors = nullptr;
   vk::Extent2D current_extent {};
 
   // Timeline semaphore tracking submitted frame serials for deferred
   // retirement of semaphores/handles/wlr_buffer locks (fully async).
   vk::Semaphore retire_timeline = nullptr;
   uint64_t retire_serial = 0;
-  std::deque<RetiredEntry> retired;
+  std::vector<RetiredEntry> retired;
+  std::vector<RetiredEntry> retired_ready;
 
   // Polls the retire timeline while `retired` is non-empty. Without it a
   // completed-but-uncollected entry (an unlocked wlr_buffer) would wait for
@@ -411,8 +411,10 @@ struct Renderer {
   PFN_vkImportSemaphoreFdKHR import_semaphore_fd = nullptr;
   PFN_vkGetSemaphoreFdKHR get_semaphore_fd = nullptr;
 
-  // Reused per-frame instance staging for record_quads().
+  // Reused per-frame instance staging for record_quads() and SHM uploads.
   std::vector<QuadInstance> quad_instances;
+  std::vector<pixman_box32_t> upload_clamped;
+  std::vector<vk::BufferImageCopy> upload_regions;
 
   Renderer();
   ~Renderer();
@@ -423,7 +425,10 @@ struct Renderer {
   wlr_render_pass*
   begin_buffer_pass(wlr_buffer* buffer, const wlr_buffer_pass_options* options);
   Texture* create_texture_from_buffer(wlr_buffer* buffer);
-  Buffer* get_or_create_buffer(wlr_buffer* buffer);
+  Buffer* get_or_create_buffer(
+    wlr_buffer* buffer,
+    const wlr_dmabuf_attributes* dmabuf_attrs = nullptr
+  );
 
   [[nodiscard]] vk::Device device() const {
     return hierro::native::vulkan::device(*this->engine);
@@ -504,7 +509,6 @@ struct Renderer {
   void destroy_retired(RetiredEntry& entry);
   hierro::Pipeline* pipeline_for(vk::Format format, bool blend_none);
   hierro::Status record_quads(hierro::RenderContext& context);
-  bool import_white_texture();
 
   static Renderer* from(wlr_renderer* renderer) {
     return URA_WL_CONTAINER_OF(renderer, Renderer, base);

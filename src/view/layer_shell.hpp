@@ -21,16 +21,12 @@ struct LayerShell {
   std::string output_name;
   entt::entity output = entt::null;
   LayerShellLayer layer = LayerShellLayer::Top;
-  uint64_t lru = 0;
 };
 
 namespace layer_shell {
 
   entt::entity spawn(hierro::World& world, wlr_layer_surface_v1* surface);
   entt::entity from_surface(hierro::World& world, wlr_surface* surface);
-  entt::entity from_id(hierro::World& world, uint64_t id);
-  entt::entity
-  from_layer_surface(hierro::World& world, wlr_layer_surface_v1* surface);
   void focus(hierro::World& world, entt::entity entity);
   void unfocus(hierro::World& world, entt::entity entity);
   void map(hierro::World& world, entt::entity entity);
@@ -50,9 +46,7 @@ namespace layer_shell {
   void set_scene_layer(hierro::World& world, entt::entity entity, int z);
   void destroy(hierro::World& world, entt::entity entity);
   void install_protocols(hierro::World& world, LayerShellProtocolState& state);
-  uint64_t id(hierro::World& world, entt::entity entity);
   bool focusable(hierro::World& world, entt::entity entity);
-  std::vector<entt::entity> all(hierro::World& world);
 
   inline int z_index(LayerShellLayer type) {
     switch (type) {

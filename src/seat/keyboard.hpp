@@ -19,6 +19,7 @@ struct Keyboard {
   uint64_t repeated_keybind_id = 0;
   int keybind_repeat_rate = 0;
   int keybind_repeat_delay = 0;
+  int keybind_repeat_interval = 0;
 
   void init(wlr_input_device* device);
   void set_repeat(int rate, int delay);
@@ -32,17 +33,7 @@ struct Keyboard {
 };
 
 namespace keyboard {
-  void
-  init(hierro::World& world, entt::entity entity, wlr_input_device* device);
-  void
-  set_repeat(hierro::World& world, entt::entity entity, int rate, int delay);
   void apply_config(hierro::World& world, entt::entity entity);
-  void process_modifiers(hierro::World& world, entt::entity entity);
-  void process_key(
-    hierro::World& world,
-    entt::entity entity,
-    wlr_keyboard_key_event* event
-  );
   void sync_shortcuts_inhibitor(hierro::World& world);
   void handle_new_virtual_keyboard(
     hierro::World& world,

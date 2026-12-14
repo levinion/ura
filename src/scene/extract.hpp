@@ -34,7 +34,6 @@ private:
     float rotation = 0.f;
     double rotation_center_x = 0.0;
     double rotation_center_y = 0.0;
-    uint64_t owner = 0;
   };
 
   static void

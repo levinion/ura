@@ -17,9 +17,24 @@ extern "C" {
 #include <wlr/util/transform.h>
 }
 
-extern "C" {}
-
 namespace ura {
+
+bool has_software_cursor(wlr_output* output) {
+  if (!output)
+    return false;
+  bool found = false;
+  wlr::for_each<wlr_output_cursor>(
+    &output->cursors,
+    &wlr_output_cursor::link,
+    [&](wlr_output_cursor& cursor) {
+      if (
+        cursor.enabled && cursor.visible && &cursor != output->hardware_cursor
+      )
+        found = true;
+    }
+  );
+  return found;
+}
 
 namespace {
 
@@ -33,26 +48,6 @@ namespace {
     box->height = scale_length(box->height, box->y, scale);
     box->x = static_cast<int>(std::round(box->x * scale));
     box->y = static_cast<int>(std::round(box->y * scale));
-  }
-
-  bool same_box(const wlr_box& lhs, const wlr_box& rhs) {
-    return lhs.x == rhs.x && lhs.y == rhs.y && lhs.width == rhs.width
-      && lhs.height == rhs.height;
-  }
-
-  bool has_software_cursor(wlr_output* output) {
-    bool found = false;
-    wlr::for_each<wlr_output_cursor>(
-      &output->cursors,
-      &wlr_output_cursor::link,
-      [&](wlr_output_cursor& cursor) {
-        if (
-          cursor.enabled && cursor.visible && &cursor != output->hardware_cursor
-        )
-          found = true;
-      }
-    );
-    return found;
   }
 
   bool should_composite_cursor(wlr_output* output) {
@@ -393,13 +388,8 @@ namespace {
 
     bool build_damage() {
       if (plan.full_redraw) {
-        pixman_region32_init_rect(
-          &this->damage,
-          0,
-          0,
-          this->buffer->width,
-          this->buffer->height
-        );
+        pixman_box32_t full { 0, 0, this->buffer->width, this->buffer->height };
+        pixman_region32_reset(&this->damage, &full);
       } else {
         for (auto& box : plan.damage) {
           wlr_box dst = box;
@@ -422,14 +412,12 @@ namespace {
 
       if (plan.damage_ring) {
         wlr_damage_ring_add(plan.damage_ring, &this->damage);
-        RegionGuard ring_damage;
+        pixman_region32_clear(&this->damage);
         wlr_damage_ring_rotate_buffer(
           plan.damage_ring,
           this->buffer,
-          &ring_damage.region
+          &this->damage
         );
-        pixman_region32_clear(&this->damage);
-        pixman_region32_copy(&this->damage, &ring_damage.region);
       }
 
       return !pixman_region32_empty(&this->damage);
@@ -491,17 +479,13 @@ namespace {
         return;
 
       static constexpr float opacity = 1.f;
-      auto transform = wlr_output_transform_compose(
-        wlr_output_transform_invert(WL_OUTPUT_TRANSFORM_NORMAL),
-        this->output->transform
-      );
       wlr_render_texture_options options {
         .texture = texture,
         .src_box = { 0, 0, logo_size, logo_size },
         .dst_box = dst,
         .alpha = &opacity,
         .clip = &this->damage,
-        .transform = transform,
+        .transform = this->output->transform,
         .filter_mode = WLR_SCALE_FILTER_BILINEAR,
         .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
         .transfer_function = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22,
@@ -615,22 +599,27 @@ namespace {
       this->output_box(this->buffer->width, this->buffer->height, &dst);
 
       wlr_box cull = dst;
-
-      pixman_region32_t intersection;
-      pixman_region32_init(&intersection);
-      pixman_region32_intersect_rect(
-        &intersection,
-        &this->damage,
+      if (item.rotation != 0.f) {
+        wlr_box center {
+          .x = static_cast<int>(std::lround(item.rotation_center_x)),
+          .y = static_cast<int>(std::lround(item.rotation_center_y)),
+          .width = 1,
+          .height = 1,
+        };
+        this->output_box(this->buffer->width, this->buffer->height, &center);
+        cull = rotated_box(dst, item.rotation, center.x, center.y);
+      }
+      pixman_box32_t cull_box {
         cull.x,
         cull.y,
-        cull.width,
-        cull.height
-      );
-      if (pixman_region32_empty(&intersection)) {
-        pixman_region32_fini(&intersection);
+        cull.x + cull.width,
+        cull.y + cull.height,
+      };
+      if (
+        pixman_region32_contains_rectangle(&this->damage, &cull_box)
+        == PIXMAN_REGION_OUT
+      )
         return {};
-      }
-      pixman_region32_fini(&intersection);
 
       auto transform = wlr_output_transform_invert(item.transform);
       transform =
@@ -685,7 +674,9 @@ namespace {
       this->buffer = nullptr;
       this->buffer_locked = false;
 
-      const auto commit_start = std::chrono::steady_clock::now();
+      const auto commit_start = this->timings
+        ? std::chrono::steady_clock::now()
+        : std::chrono::steady_clock::time_point {};
       bool ok = wlr_output_commit_state(this->output, &this->state);
       if (this->timings) {
         this->timings->commit_state_ms +=

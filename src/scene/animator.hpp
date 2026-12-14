@@ -1,9 +1,7 @@
 #pragma once
 
 #include <entt/entt.hpp>
-#include <functional>
 #include <optional>
-#include <vector>
 #include "core/entity.hpp"
 #include "core/wlr.hpp"
 #include "scene/animation.hpp"
@@ -37,14 +35,10 @@ public:
   void
   settle(entt::entity entity, AnimationTimePoint now = AnimationClock::now());
 
-  // Stop immediately and place the visual state at `to`.
-  void snap(entt::entity entity, const Rect<double>& to);
-
   // Drop the animation without touching the visual state.
   void cancel(entt::entity entity);
 
   bool running(entt::entity entity) const;
-  bool active(entt::entity entity) const;
   // Current sampled rectangle of a running animation, or the current
   // SceneNode bounds when no animation is active.
   Rect<double> sample(
@@ -53,21 +47,11 @@ public:
   ) const;
   bool has_active() const;
 
-  // Called for detached content nodes whose animation is marked
-  // destroy_on_finish. The view uses it to release the render target and then
-  // destroy the scene entity.
-  void set_destroy_callback(std::function<void(entt::entity)> callback);
-
   // Samples running animations and starts timed-out commit-first transitions.
-  // Returns true when scene state was changed. destroy_on_finish entities are
-  // only queued here; the caller flushes them after the frame plan/render is
-  // finished.
+  // Returns true when scene state was changed. destroy_on_finish entities emit
+  // CloseAnimationFinishedEvent so FrameRender can despawn them on the next
+  // tick (after the final visual frame has been presented).
   bool tick(AnimationTimePoint now);
-
-  // Executes queued destroy_on_finish work. Must run outside the lifetime of
-  // the FramePlan that is currently being committed.
-  void flush_pending_destroys();
-  std::vector<entt::entity> take_pending_destroys();
 
   // Earliest deadline of any WindowTransition waiting for its configure ack,
   // or nullopt when nothing is waiting.
@@ -92,11 +76,18 @@ private:
   wlr::Timer commit_timer;
   std::optional<AnimationTimePoint> armed_deadline;
   uint64_t deadline_hits = 0;
-  std::function<void(entt::entity)> destroy_callback;
-  std::vector<entt::entity> pending_destroy;
 
   Rect<double> layout_target(entt::entity entity) const;
   void apply_bounds(entt::entity entity, const Rect<double>& bounds);
+  double compute_progress(
+    const WindowAnimation& animation,
+    AnimationTimePoint now
+  ) const;
+  void apply_sample(
+    entt::entity entity,
+    const WindowAnimation& animation,
+    double progress
+  );
   void start_timed_out_transition(
     entt::entity entity,
     WindowTransition& transition,

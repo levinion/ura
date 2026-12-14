@@ -114,20 +114,17 @@ hierro::Status FramePlugin::build(hierro::App& app) {
     .add_system<FrameExtract>([](hierro::World& w) -> hierro::Status {
       auto view = w.view<Output, OutputCompositorState>();
       bool needs_extract = false;
-      std::vector<entt::entity> extracted;
       for (auto entity : view) {
         auto& state = view.get<OutputCompositorState>(entity);
         if (state.needs_render && state.scene_dirty) {
           needs_extract = true;
-          extracted.push_back(entity);
           state.scene_dirty = false;
+          state.surfaces_dirty = true;
         }
       }
       if (needs_extract) {
         auto& scene = w.ensure_resource<RenderScene>();
         extract_render_scene(w, scene);
-        for (auto entity : extracted)
-          view.get<OutputCompositorState>(entity).surfaces_dirty = true;
       }
       return hierro::Ok();
     })
@@ -154,22 +151,14 @@ hierro::Status FramePlugin::build(hierro::App& app) {
         w.try_resource<hierro::Events<CloseAnimationFinishedEvent>>();
       if (!events)
         return hierro::Ok();
-      bool finished = false;
-      for (auto& event : events->previous()) {
-        (void)event;
-        finished = true;
-      }
-      if (finished) {
-        if (auto* animations = w.try_resource<Animator>()) {
-          auto pending = animations->take_pending_destroys();
-          auto* store = w.try_resource<FrozenSurfaceStore>();
-          for (auto entity : pending) {
-            if (store)
-              store->destroy_scene_entity(w, entity);
-            else if (w.valid(entity))
-              w.despawn(entity);
-          }
-        }
+      auto* store = w.try_resource<FrozenSurfaceStore>();
+      for (const auto& event : events->previous()) {
+        if (event.entity == entt::null)
+          continue;
+        if (store)
+          store->destroy_scene_entity(w, event.entity);
+        else if (w.valid(event.entity))
+          w.despawn(event.entity);
       }
       return hierro::Ok();
     })
@@ -199,15 +188,12 @@ void request_output_frame(hierro::World& world, entt::entity output) {
   auto* out = world.try_get_mut<Output>(output);
   if (!out || !out->handle || !out->handle->enabled)
     return;
-  if (auto* compositor = world.try_get_mut<OutputCompositorState>(output)) {
-    compositor->damage_dirty = true;
+  if (auto* compositor = world.try_get_mut<OutputCompositorState>(output))
     compositor->scene_dirty = true;
-  }
   world.send_event(OutputFrameRequestedEvent { .output = output });
 }
 
-void request_all_output_frames(hierro::World& world, bool invalidate_world) {
-  (void)invalidate_world;
+void request_all_output_frames(hierro::World& world) {
   for (auto entity : world.view<Output>()) request_output_frame(world, entity);
 }
 
@@ -257,7 +243,7 @@ void schedule_surface(hierro::World& world, wlr_surface* surface) {
     if (entity != entt::null)
       request_output_frame(world, entity);
     else
-      request_all_output_frames(world, true);
+      request_all_output_frames(world);
   }
 }
 
@@ -273,10 +259,6 @@ void schedule_visual_change(
       continue;
     request_output_frame(world, entity);
   }
-}
-
-void wake_outputs(hierro::World& world) {
-  output::wake_all(world);
 }
 
 void drain_output_frame_requests(hierro::World& world) {
@@ -350,20 +332,26 @@ void finish_frame_plan(
 
   std::vector<Candidate> candidates;
   auto outputs = world.view<Output>();
-  for (auto candidate_entity : outputs) {
-    auto& candidate = outputs.get<Output>(candidate_entity);
-    if (!candidate.handle || !candidate.handle->enabled)
-      continue;
-    candidates.push_back(
-      Candidate {
-        .output = candidate_entity,
-        .box =
-          wlr::to_wlr_box(output::logical_geometry(world, candidate_entity)),
-      }
-    );
+  if (outputs.size() > 1) {
+    candidates.reserve(outputs.size());
+    for (auto candidate_entity : outputs) {
+      auto& candidate = outputs.get<Output>(candidate_entity);
+      if (!candidate.handle || !candidate.handle->enabled)
+        continue;
+      candidates.push_back(
+        Candidate {
+          .output = candidate_entity,
+          .box =
+            wlr::to_wlr_box(output::logical_geometry(world, candidate_entity)),
+        }
+      );
+    }
   }
 
+  const bool single_output = candidates.size() <= 1;
   auto primary_output_for_box = [&](const wlr_box& box) -> entt::entity {
+    if (single_output)
+      return entity;
     entt::entity best = entt::null;
     int best_area = 0;
     for (auto& candidate : candidates) {
@@ -379,8 +367,10 @@ void finish_frame_plan(
     return best;
   };
 
-  std::unordered_set<wlr_surface*> entered_surfaces;
+  auto& entered_surfaces = state.scratch_entered;
+  entered_surfaces.clear();
   entered_surfaces.reserve(plan.surfaces.size());
+  state.primary_surfaces.clear();
 
   auto& tracker = world.resource<SurfaceExtensionsState>();
   auto scale = out->handle->scale;
@@ -389,13 +379,11 @@ void finish_frame_plan(
     if (!surface.surface)
       continue;
 
-    tracker.track_surface(surface.surface);
-
-    bool newly_entered = !state.entered_surfaces.contains(surface.surface);
-    if (newly_entered && out->handle)
+    if (!state.entered_surfaces.contains(surface.surface))
       wlr_surface_send_enter(surface.surface, out->handle);
 
-    if (surface.primary_output && out->handle) {
+    if (surface.primary_output) {
+      state.primary_surfaces.insert(surface.surface);
       auto scale_it = state.notified_scales.find(surface.surface);
       if (
         scale_it == state.notified_scales.end() || scale_it->second != scale
@@ -410,21 +398,14 @@ void finish_frame_plan(
     entered_surfaces.insert(surface.surface);
   }
 
-  if (out->handle) {
-    for (auto* surface : state.entered_surfaces) {
-      if (entered_surfaces.contains(surface))
-        continue;
-      wlr_surface_send_leave(surface, out->handle);
-      state.notified_scales.erase(surface);
-    }
+  for (auto* surface : state.entered_surfaces) {
+    if (entered_surfaces.contains(surface))
+      continue;
+    wlr_surface_send_leave(surface, out->handle);
+    state.notified_scales.erase(surface);
   }
-  state.entered_surfaces = std::move(entered_surfaces);
-  state.primary_surfaces.clear();
-  for (auto& surface : plan.surfaces)
-    if (surface.primary_output && surface.surface)
-      state.primary_surfaces.insert(surface.surface);
+  state.entered_surfaces.swap(entered_surfaces);
   state.surfaces_dirty = false;
-  (void)output;
 }
 
 void cancel_output_retry(OutputCompositorState& state) {
@@ -490,7 +471,6 @@ void reset_output_compositor(hierro::World& world, entt::entity entity) {
   state->transform = WL_OUTPUT_TRANSFORM_NORMAL;
   state->software_cursor = false;
   state->force_full_redraw = true;
-  state->damage_dirty = false;
   state->needs_render = false;
   state->entered_surfaces.clear();
   state->notified_scales.clear();
@@ -503,11 +483,9 @@ void reset_output_compositor(hierro::World& world, entt::entity entity) {
   state->scratch_surfaces.clear();
   state->scratch_rects.clear();
   state->surface_index.clear();
+  state->scratch_matched.clear();
+  state->scratch_entered.clear();
   state->spare_plan = {};
-}
-
-void remove_output_compositor(hierro::World& world, entt::entity entity) {
-  reset_output_compositor(world, entity);
 }
 
 void forget_surface(hierro::World& world, wlr_surface* surface) {

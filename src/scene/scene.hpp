@@ -39,7 +39,6 @@ public:
   // Reset SceneNode.bounds to the resting rectangle derived from WindowLayout
   // and SurfaceContent. Use this for layer shells and snap-to-target cases.
   void sync_scene_node(entt::entity entity);
-  Rect<double> window_bounds(entt::entity entity) const;
   Rect<double> node_bounds(entt::entity entity) const;
   WindowTransition& ensure_window_transition(entt::entity entity);
   WindowAnimation& ensure_window_animation(entt::entity entity);
@@ -48,8 +47,6 @@ public:
   void set_opacity(entt::entity entity, float opacity);
   void set_tags(entt::entity entity, WindowTags&& tags);
   void raise(entt::entity entity);
-
-  void mark_dirty(entt::entity entity, DirtyFlag flag);
 
   template<typename T>
   T& get(entt::entity entity) {
@@ -92,7 +89,6 @@ private:
   entt::connection destroy_connection;
 
   void handle_entity_destroy(entt::registry& registry, entt::entity entity);
-  void touch(entt::entity entity, DirtyFlag flag, bool notify = true);
   void notify_dirty();
   void notify_visual_dirty(
     entt::entity entity,

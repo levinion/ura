@@ -21,8 +21,6 @@ extern "C" {
 #include "core/wlr_fwd.hpp"
 #include "core/wlr.hpp"
 
-extern "C" {}
-
 namespace ura {
 
 struct OutputProtocolState;
@@ -73,6 +71,7 @@ public:
 
 struct SavedOutputConfigs {
   std::unordered_map<std::string, OutputContext> contexts;
+  uint32_t dpms_off_count = 0;
 };
 
 namespace output {
@@ -85,9 +84,7 @@ namespace output {
   void wake_all(hierro::World& world);
 
   void refresh_geometry(hierro::World& world, entt::entity entity);
-  void set_scale(hierro::World& world, entt::entity entity, float scale);
   float scale(hierro::World& world, entt::entity entity);
-  Rect<int> physical_geometry(hierro::World& world, entt::entity entity);
   Rect<int> logical_geometry(hierro::World& world, entt::entity entity);
   void set_dpms_mode(hierro::World& world, entt::entity entity, bool flag);
   void configure_layers(hierro::World& world, entt::entity entity);
@@ -95,15 +92,10 @@ namespace output {
   commit(hierro::World& world, entt::entity entity, const RenderScene& scene);
   void destroy(hierro::World& world, entt::entity entity);
   void install_protocols(hierro::World& world, OutputProtocolState& state);
-  void apply(
-    hierro::World& world,
-    entt::entity entity,
-    wlr_output_configuration_v1* config
-  );
+  void apply(hierro::World& world, wlr_output_configuration_v1* config);
   void
   set_tags(hierro::World& world, entt::entity entity, std::vector<Tag>&& tags);
   uint64_t id(hierro::World& world, entt::entity entity);
-  bool enabled(hierro::World& world, entt::entity entity);
   void save_context(hierro::World& world, entt::entity entity);
   std::optional<OutputContext>
   restore_context(hierro::World& world, entt::entity entity);

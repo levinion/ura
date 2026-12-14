@@ -122,12 +122,6 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
     }
   }
 
-  if (auto* meta = (*this->world).try_get_mut<ToplevelMeta>(this->entity)) {
-    meta->title = this->cached_title;
-    meta->app_id = this->cached_app_id;
-    meta->client_pid = this->client_pid;
-  }
-
   auto output = output::current(*this->world);
   WindowTags tags;
   if (output != entt::null)
@@ -251,7 +245,6 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
 void Toplevel::destroy() {
   this->destroying = true;
   this->listeners = wlr::SignalGroup {};
-  this->cancel_transition_timer();
   if (this->icon) {
     wlr_xdg_toplevel_icon_v1_unref(this->icon);
     this->icon = nullptr;
@@ -295,7 +288,7 @@ void Toplevel::destroy() {
     registry.emplace_or_replace<SceneNode>(ghost, node);
     registry.emplace_or_replace<Visibility>(
       ghost,
-      Visibility { .visible = true, .occluded = false }
+      Visibility { .visible = true }
     );
     registry.emplace_or_replace<ZOrder>(ghost, this->z_order());
     registry.emplace_or_replace<Opacity>(ghost, this->opacity());
@@ -341,31 +334,38 @@ void Toplevel::destroy() {
   auto entity = this->entity;
   this->entity = entt::null;
   destroy_entity(*this->world, entity);
-  request_all_output_frames(*this->world, true);
+  request_all_output_frames(*this->world);
 }
 
 void Toplevel::commit() {
-  entt::entity output = entt::null;
-  if (
-    this->handle->requested.fullscreen
-    && this->handle->requested.fullscreen_output
-  ) {
-    output = output::find_by_wlr(
-      *this->world,
-      this->handle->requested.fullscreen_output
-    );
-  }
-  if (output == entt::null)
-    output = this->output_entity();
-  if (output == entt::null)
-    output = output::current(*this->world);
-  if (output == entt::null || !this->handle->base->initialized) {
+  if (!this->handle->base->initialized)
     return;
+
+  entt::entity output = entt::null;
+  const bool needs_output_sync = !this->prepared
+    || this->foreign_output == entt::null
+    || (this->handle->requested.fullscreen
+        && this->handle->requested.fullscreen_output);
+  if (needs_output_sync) {
+    if (
+      this->handle->requested.fullscreen
+      && this->handle->requested.fullscreen_output
+    ) {
+      output = output::find_by_wlr(
+        *this->world,
+        this->handle->requested.fullscreen_output
+      );
+    }
+    if (output == entt::null)
+      output = this->output_entity();
+    if (output == entt::null)
+      output = output::current(*this->world);
+    if (output == entt::null)
+      return;
+    this->set_output(output);
   }
-  this->set_output(output);
-  auto previous_content = this->content();
-  this->update_surface_content_from_surface();
-  auto content_changed = previous_content != this->content();
+
+  const bool content_changed = this->update_surface_content_from_surface();
   // The client just committed new fullscreen/maximized/geometry state;
   // the JS snapshot must not stay one commit behind.
   if (
@@ -488,9 +488,6 @@ void Toplevel::commit() {
       }
     }
   }
-
-  // update opacity
-  this->set_opacity(this->opacity().value);
 }
 
 void Toplevel::focus() {
@@ -548,21 +545,11 @@ void Toplevel::unfocus() {
 
 // get toplevel instance from wlr_surface, it asserts the surface's role is xdg_toplevel
 Toplevel* Toplevel::from(hierro::World& world, wlr_surface* surface) {
-  if (!surface)
-    return nullptr;
-  auto entity = entity_from_userdata(surface->data);
-  if (entity == entt::null) {
-    auto* xdg_surface = wlr_xdg_surface_try_from_wlr_surface(surface);
-    if (xdg_surface)
-      entity = entity_from_userdata(xdg_surface->data);
-  }
-  auto* toplevel = world.try_get_mut<Toplevel>(entity);
-  return toplevel;
+  return toplevel::from_surface(world, surface);
 }
 
 Toplevel* Toplevel::from(hierro::World& world, uint64_t id) {
-  auto entity = ura::from_id(id);
-  return world.try_get_mut<Toplevel>(entity);
+  return toplevel::from_id(world, id);
 }
 
 namespace toplevel {
@@ -628,10 +615,7 @@ bool Toplevel::move(int x, int y, const AnimationOptions& options) {
       if (this->is_tag_matched()) {
         this->map();
       } else {
-        auto refocus = this->is_focused();
         this->unmap();
-        if (refocus)
-          this->world->resource<SeatState>().focus_lru();
       }
     }
   }
@@ -690,13 +674,21 @@ void Toplevel::set_geometry_from(
     return;
 
   auto* scene = &this->scene_model();
-  auto target = this->layout().target;
+  auto previous = this->layout().target;
+  auto content = this->content();
+  const bool size_changed =
+    to.width != static_cast<int>(std::lround(previous.width))
+    || to.height != static_cast<int>(std::lround(previous.height))
+    || (!content.empty()
+        && (content.geometry.width != to.width
+            || content.geometry.height != to.height));
+  auto target = previous;
   target.x = static_cast<double>(to.x);
   target.y = static_cast<double>(to.y);
   target.width = static_cast<double>(to.width);
   target.height = static_cast<double>(to.height);
   scene->set_layout_target(this->entity, target);
-  if (this->handle->base->initialized)
+  if (size_changed && this->handle->base->initialized)
     wlr_xdg_toplevel_set_size(this->handle, to.width, to.height);
 
   if (
@@ -724,8 +716,6 @@ void Toplevel::set_geometry_from(
   emit_compositor_event(*this->world, "window.resize", [this] {
     return glz::generic { { "id", this->id() } };
   });
-
-  this->set_opacity(this->opacity().value);
 }
 
 bool Toplevel::resize(int width, int height) {
@@ -738,15 +728,9 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
   if (width <= 0 || height <= 0)
     return false;
 
-  // if (this->handle->current.max_width > 0) {
-  //   width = std::min(width, this->handle->current.max_width);
-  // }
   if (has_client && this->handle->current.min_width > 0) {
     width = std::max(width, this->handle->current.min_width);
   }
-  // if (this->handle->current.max_height > 0) {
-  //   height = std::min(height, this->handle->current.max_height);
-  // }
   if (has_client && this->handle->current.min_height > 0) {
     height = std::max(height, this->handle->current.min_height);
   }
@@ -773,7 +757,6 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
   scene->set_layout_target(this->entity, target);
 
   if (!this->prepared || !this->visibility().visible) {
-    this->cancel_transition_timer();
     if (transition) {
       transition->phase = WindowTransitionPhase::Idle;
       transition->generation++;
@@ -823,7 +806,6 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
       .width = static_cast<double>(content.geometry.width),
       .height = static_cast<double>(content.geometry.height),
     };
-    this->cancel_transition_timer();
     if (animations) {
       animations->animate_from(
         this->entity,
@@ -843,7 +825,6 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
     }
     transition->deadline =
       AnimationClock::now() + std::chrono::milliseconds(250);
-    this->schedule_transition_timeout(transition->generation);
   }
 
   emit_compositor_event(*this->world, "window.resize", [this] {
@@ -873,6 +854,27 @@ void Toplevel::animate_opacity(float opacity, const AnimationOptions& options) {
   // Bounds stay at their current value; only Opacity is interpolated. The
   // animation system keeps the opacity transition alive if a layout change
   // retargets the bounds animation in the meantime.
+  auto bounds = scene->node_bounds(this->entity);
+  animations->animate_from(this->entity, bounds, bounds, animation_options);
+}
+
+void Toplevel::animate_rotation(float radians, const AnimationOptions& options) {
+  auto* scene = &this->scene_model();
+  if (!this->prepared || !this->visibility().visible) {
+    scene->set_node_rotation(this->entity, radians);
+    return;
+  }
+
+  auto* animations = this->world->try_resource<Animator>();
+  if (!animations) {
+    scene->set_node_rotation(this->entity, radians);
+    return;
+  }
+
+  auto animation_options = options;
+  animation_options.animate_rotation = true;
+  animation_options.rotation = radians;
+
   auto bounds = scene->node_bounds(this->entity);
   animations->animate_from(this->entity, bounds, bounds, animation_options);
 }
@@ -938,17 +940,6 @@ void Toplevel::request_close_animation(
   this->pending_close_options = options;
   this->pending_close_scale = to_scale;
   this->pending_close_opacity = std::clamp(to_opacity, 0.f, 1.f);
-  (*this->world)
-    .emplace_or_replace<PendingCloseAnimation>(
-      this->entity,
-      PendingCloseAnimation {
-        .target = this->pending_close_target,
-        .options = this->pending_close_options,
-        .bounds = this->pending_close_bounds,
-        .scale = this->pending_close_scale,
-        .opacity = this->pending_close_opacity,
-      }
-    );
 }
 
 void Toplevel::close() {
@@ -1017,7 +1008,6 @@ void Toplevel::unmap(bool refocus_on_unmap, bool tag_switch) {
 
   // Hidden windows must not keep a pending commit transition or a running
   // layout animation alive. They are re-synchronized on the next map/commit.
-  this->cancel_transition_timer();
   if (
     auto* transition =
       this->scene_model().try_get<WindowTransition>(this->entity)
@@ -1067,39 +1057,10 @@ void Toplevel::set_icon(wlr_xdg_toplevel_icon_v1* next) {
   );
 }
 
-std::string Toplevel::icon_name() {
-  return this->icon && this->icon->name ? this->icon->name : "";
-}
-
-std::vector<std::array<int, 3>> Toplevel::icon_buffers() {
-  std::vector<std::array<int, 3>> buffers;
-  if (!this->icon)
-    return buffers;
-
-  wlr::for_each<wlr_xdg_toplevel_icon_v1_buffer>(
-    &this->icon->buffers,
-    &wlr_xdg_toplevel_icon_v1_buffer::link,
-    [&](wlr_xdg_toplevel_icon_v1_buffer& buffer) {
-      if (!buffer.buffer)
-        return;
-      buffers.push_back(
-        std::array<int, 3> {
-          buffer.buffer->width,
-          buffer.buffer->height,
-          buffer.scale,
-        }
-      );
-    }
-  );
-  return buffers;
-}
-
 void Toplevel::set_title(std::string title) {
   if (this->cached_title == title)
     return;
   this->cached_title = title;
-  if (auto* meta = (*this->world).try_get_mut<ToplevelMeta>(this->entity))
-    meta->title = title;
   wlr_foreign_toplevel_handle_v1_set_title(this->foreign_handle, title.data());
   emit_compositor_event(
     *this->world,
@@ -1112,8 +1073,6 @@ void Toplevel::set_app_id(std::string app_id) {
   if (this->cached_app_id == app_id)
     return;
   this->cached_app_id = app_id;
-  if (auto* meta = (*this->world).try_get_mut<ToplevelMeta>(this->entity))
-    meta->app_id = app_id;
   wlr_foreign_toplevel_handle_v1_set_app_id(
     this->foreign_handle,
     app_id.data()
@@ -1155,7 +1114,7 @@ Rect<double> Toplevel::layout_target_rect() {
   return this->layout().resolve(this->content());
 }
 
-void Toplevel::update_surface_content_from_surface() {
+bool Toplevel::update_surface_content_from_surface() {
   auto* base = this->handle->base;
   auto geometry = base->geometry;
   if (geometry.width <= 0 || geometry.height <= 0)
@@ -1167,20 +1126,21 @@ void Toplevel::update_surface_content_from_surface() {
     geometry.height = base->surface->current.height;
   }
   if (geometry.width <= 0 || geometry.height <= 0)
-    return;
+    return false;
 
-  this->scene_model().set_surface_content(
-    this->entity,
-    SurfaceContent {
-      .geometry =
-        Rect<int> {
-          .x = geometry.x,
-          .y = geometry.y,
-          .width = geometry.width,
-          .height = geometry.height,
-        },
-    }
-  );
+  SurfaceContent next {
+    .geometry =
+      Rect<int> {
+        .x = geometry.x,
+        .y = geometry.y,
+        .width = geometry.width,
+        .height = geometry.height,
+      },
+  };
+  if (this->content() == next)
+    return false;
+  this->scene_model().set_surface_content(this->entity, next);
+  return true;
 }
 
 bool Toplevel::check_transition_commit() {
@@ -1211,12 +1171,11 @@ bool Toplevel::check_transition_commit() {
   if (base->surface->current.seq == transition->base_seq)
     return false;
 
-  this->start_window_animation(false);
+  this->start_window_animation();
   return true;
 }
 
-void Toplevel::start_window_animation(bool timed_out) {
-  (void)timed_out;
+void Toplevel::start_window_animation() {
   auto* transition =
     this->scene_model().try_get<WindowTransition>(this->entity);
   if (
@@ -1230,7 +1189,6 @@ void Toplevel::start_window_animation(bool timed_out) {
 
   transition->resolved_target = target;
   transition->phase = WindowTransitionPhase::Animating;
-  this->cancel_transition_timer();
 
   if (
     auto* animations = this->world->try_resource<Animator>(); animations
@@ -1242,42 +1200,6 @@ void Toplevel::start_window_animation(bool timed_out) {
       transition->options
     );
   }
-}
-
-void Toplevel::cancel_transition_timer() {
-  this->transition_timer.disarm();
-}
-
-void Toplevel::schedule_transition_timeout(uint64_t generation) {
-  this->cancel_transition_timer();
-  auto* display = this->world->resource<WaylandState>().display;
-  if (!display)
-    return;
-  auto* loop = wl_display_get_event_loop(display);
-  // Toplevel is an EnTT component and can relocate when other windows
-  // close during the transition window: capture [world, entity], never
-  // raw `this`, and re-fetch on fire.
-  auto* world = this->world;
-  if (this->transition_timer.create(loop, [world, entity = this->entity, generation] {
-        auto* self = world->try_get_mut<Toplevel>(entity);
-        if (!self)
-          return;
-        self->transition_timer.reset();
-        if (self->entity == entt::null || self->destroying)
-          return;
-        auto* transition =
-          self->scene_model().try_get<WindowTransition>(self->entity);
-        if (
-          !transition
-          || transition->phase != WindowTransitionPhase::WaitingForCommit
-          || transition->generation != generation
-        )
-          return;
-        // Fall back to the last valid content geometry. This moves the window
-        // without stretching stale content when a client never answers.
-        self->start_window_animation(true);
-      }))
-    this->transition_timer.arm(std::chrono::milliseconds(250));
 }
 
 void Toplevel::dismiss_popups() {
@@ -1396,10 +1318,6 @@ void Toplevel::set_fullscreen_output(entt::entity output) {
     return;
   if (!this->prepared) {
     this->pending_fullscreen_output = out->name;
-    if (
-      auto* full = (*this->world).try_get_mut<ToplevelFullscreen>(this->entity)
-    )
-      full->pending_output = out->name;
     return;
   }
   if (this->output_entity() == output)
@@ -1419,16 +1337,8 @@ void Toplevel::apply_fullscreen_output(entt::entity output, bool save_restore) {
       static_cast<int>(std::lround(target.width)),
       static_cast<int>(std::lround(target.height)),
     };
-    auto tags = this->tags().values;
-    this->fullscreen_output_restore_tags = tags;
+    this->fullscreen_output_restore_tags = this->tags().values;
     this->fullscreen_output_restore_valid = true;
-    if (
-      auto* full = (*this->world).try_get_mut<ToplevelFullscreen>(this->entity)
-    ) {
-      full->restore_valid = true;
-      full->restore_geometry = this->fullscreen_output_restore_geometry;
-      full->restore_tags = this->fullscreen_output_restore_tags;
-    }
   }
   this->move(geometry.x, geometry.y);
   auto tags = (*this->world).get_mut<OutputTags>(output).values;
@@ -1441,8 +1351,6 @@ void Toplevel::apply_pending_fullscreen_output() {
   auto output =
     output::find_by_name(*this->world, this->pending_fullscreen_output);
   this->pending_fullscreen_output.clear();
-  if (auto* full = (*this->world).try_get_mut<ToplevelFullscreen>(this->entity))
-    full->pending_output.clear();
   if (output != entt::null)
     this->apply_fullscreen_output(output, false);
 }
@@ -1451,8 +1359,6 @@ void Toplevel::restore_fullscreen_output() {
   if (!this->fullscreen_output_restore_valid)
     return;
   this->fullscreen_output_restore_valid = false;
-  if (auto* full = (*this->world).try_get_mut<ToplevelFullscreen>(this->entity))
-    full->restore_valid = false;
   auto geometry = this->fullscreen_output_restore_geometry;
   auto tags = std::move(this->fullscreen_output_restore_tags);
   this->move(geometry.x, geometry.y);
@@ -1464,22 +1370,6 @@ bool Toplevel::is_fullscreen() {
   // Intended state: `current` only follows once the client acks and commits
   // the configure, which may be delayed or never happen at all.
   return this->fullscreen_intended;
-}
-
-void Toplevel::set_resizing(bool flag) {
-  if (!this->handle->base->initialized)
-    return;
-  wlr_xdg_toplevel_set_resizing(this->handle, flag);
-}
-
-bool Toplevel::is_resizing() {
-  return this->handle->current.resizing;
-}
-
-void Toplevel::set_maximized(bool flag) {
-  if (!this->handle->base->initialized)
-    return;
-  wlr_xdg_toplevel_set_maximized(this->handle, flag);
 }
 
 bool Toplevel::is_maximized() {
@@ -1578,8 +1468,7 @@ void Toplevel::set_scale(double scale) {
 
 void Toplevel::set_tags(std::vector<Tag>&& tags) {
   auto old_tags = this->tags().values;
-  WindowTags next_tags;
-  next_tags.values.assign(tags.begin(), tags.end());
+  WindowTags next_tags { .values = std::move(tags) };
   std::ranges::sort(next_tags.values, TagLess {});
   this->scene_model().set_tags(this->entity, std::move(next_tags));
 
@@ -1587,11 +1476,12 @@ void Toplevel::set_tags(std::vector<Tag>&& tags) {
     this->world->resource<WaylandState>().ext_workspace->refresh();
 
   if (this->is_tag_matched()) {
+    const bool was_mapped = this->mapped();
     this->map();
-    this->world->resource<SeatState>().focus_toplevel(this->entity);
+    if (was_mapped && !this->world->resource<SeatState>().locked)
+      this->world->resource<SeatState>().focus_toplevel(this->entity);
   } else {
     this->unmap();
-    this->world->resource<SeatState>().focus_lru();
   }
 
   auto tag_names = [](const std::vector<Tag>& values) {
@@ -1630,14 +1520,18 @@ void Toplevel::set_opacity(float opacity) {
 }
 
 unsigned int Toplevel::border_width() const {
-  return (*this->world).get<ToplevelBorder>(this->entity).width;
+  return 1u;
 }
 
 void Toplevel::set_border_color(std::string_view color) {
-  if (!util::hex2rgba(color))
+  auto parsed = util::hex2rgba(color);
+  if (!parsed)
+    return;
+  if (this->border_color == color && this->border_rgba == *parsed)
     return;
   this->border_color = color;
-  request_all_output_frames(*this->world, true);
+  this->border_rgba = *parsed;
+  request_all_output_frames(*this->world);
 }
 
 float Toplevel::corner_radius() const {
@@ -1650,256 +1544,8 @@ void Toplevel::set_corner_radius(float radius) {
     return;
   this->corner_radius_ = radius;
   mark_script_snapshot_dirty(*this->world);
-  request_all_output_frames(*this->world, true);
+  request_all_output_frames(*this->world);
 }
-
-namespace toplevel {
-  void
-  init(hierro::World& world, entt::entity entity, wlr_xdg_toplevel* handle) {
-    world.get_mut<Toplevel>(entity).init(handle);
-  }
-
-  void destroy(hierro::World& world, entt::entity entity) {
-    world.get_mut<Toplevel>(entity).destroy();
-  }
-
-  void commit(hierro::World& world, entt::entity entity) {
-    world.get_mut<Toplevel>(entity).commit();
-  }
-
-  void focus(hierro::World& world, entt::entity entity) {
-    world.get_mut<Toplevel>(entity).focus();
-  }
-
-  void unfocus(hierro::World& world, entt::entity entity) {
-    world.get_mut<Toplevel>(entity).unfocus();
-  }
-
-  bool move(hierro::World& world, entt::entity entity, int x, int y) {
-    return world.get_mut<Toplevel>(entity).move(x, y);
-  }
-
-  bool move(
-    hierro::World& world,
-    entt::entity entity,
-    int x,
-    int y,
-    const AnimationOptions& options
-  ) {
-    return world.get_mut<Toplevel>(entity).move(x, y, options);
-  }
-
-  bool
-  resize(hierro::World& world, entt::entity entity, int width, int height) {
-    return world.get_mut<Toplevel>(entity).resize(width, height);
-  }
-
-  bool resize(
-    hierro::World& world,
-    entt::entity entity,
-    int width,
-    int height,
-    const AnimationOptions& options
-  ) {
-    return world.get_mut<Toplevel>(entity).resize(width, height, options);
-  }
-
-  void animate_opacity(
-    hierro::World& world,
-    entt::entity entity,
-    float opacity,
-    const AnimationOptions& options
-  ) {
-    world.get_mut<Toplevel>(entity).animate_opacity(opacity, options);
-  }
-
-  void animate_open(
-    hierro::World& world,
-    entt::entity entity,
-    const AnimationOptions& options,
-    float from_scale,
-    float from_opacity,
-    float from_rotation,
-    float to_scale,
-    float to_opacity,
-    float to_rotation
-  ) {
-    world.get_mut<Toplevel>(entity).animate_open(
-      options,
-      from_scale,
-      from_opacity,
-      from_rotation,
-      to_scale,
-      to_opacity,
-      to_rotation
-    );
-  }
-
-  void request_close_animation(
-    hierro::World& world,
-    entt::entity entity,
-    const AnimationOptions& options,
-    float to_scale,
-    float to_opacity
-  ) {
-    world.get_mut<Toplevel>(entity)
-      .request_close_animation(options, to_scale, to_opacity);
-  }
-
-  void center(hierro::World& world, entt::entity entity) {
-    world.get_mut<Toplevel>(entity).center();
-  }
-
-  void close(hierro::World& world, entt::entity entity) {
-    world.get_mut<Toplevel>(entity).close();
-  }
-
-  bool mapped(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).mapped();
-  }
-
-  void map(hierro::World& world, entt::entity entity) {
-    world.get_mut<Toplevel>(entity).map();
-  }
-
-  void unmap(hierro::World& world, entt::entity entity) {
-    world.get_mut<Toplevel>(entity).unmap();
-  }
-
-  std::string title(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).title();
-  }
-
-  std::string app_id(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).app_id();
-  }
-
-  void set_title(hierro::World& world, entt::entity entity, std::string title) {
-    world.get_mut<Toplevel>(entity).set_title(std::move(title));
-  }
-
-  void set_app_id(hierro::World& world, entt::entity entity, std::string id) {
-    world.get_mut<Toplevel>(entity).set_app_id(std::move(id));
-  }
-
-  void set_icon(
-    hierro::World& world,
-    entt::entity entity,
-    wlr_xdg_toplevel_icon_v1* icon
-  ) {
-    world.get_mut<Toplevel>(entity).set_icon(icon);
-  }
-
-  int pid(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).pid();
-  }
-
-  std::string icon_name(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).icon_name();
-  }
-
-  std::vector<std::array<int, 3>>
-  icon_buffers(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).icon_buffers();
-  }
-
-  void activate(hierro::World& world, entt::entity entity) {
-    world.get_mut<Toplevel>(entity).activate();
-  }
-
-  void set_z_index(hierro::World& world, entt::entity entity, int z) {
-    world.get_mut<Toplevel>(entity).set_z_index(z);
-  }
-
-  bool is_focused(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).is_focused();
-  }
-
-  uint64_t id(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).id();
-  }
-
-  void set_fullscreen(hierro::World& world, entt::entity entity, bool flag) {
-    world.get_mut<Toplevel>(entity).set_fullscreen(flag);
-  }
-
-  void set_fullscreen_output(
-    hierro::World& world,
-    entt::entity entity,
-    entt::entity output
-  ) {
-    world.get_mut<Toplevel>(entity).set_fullscreen_output(output);
-  }
-
-  bool is_fullscreen(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).is_fullscreen();
-  }
-
-  void set_resizing(hierro::World& world, entt::entity entity, bool flag) {
-    world.get_mut<Toplevel>(entity).set_resizing(flag);
-  }
-
-  bool is_resizing(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).is_resizing();
-  }
-
-  void set_maximized(hierro::World& world, entt::entity entity, bool flag) {
-    world.get_mut<Toplevel>(entity).set_maximized(flag);
-  }
-
-  bool is_maximized(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).is_maximized();
-  }
-
-  entt::entity output_entity(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).output_entity();
-  }
-
-  void update_output(hierro::World& world, entt::entity entity) {
-    world.get_mut<Toplevel>(entity).update_output();
-  }
-
-  void output_destroyed(
-    hierro::World& world,
-    entt::entity entity,
-    entt::entity output
-  ) {
-    world.get_mut<Toplevel>(entity).output_destroyed(output);
-  }
-
-  double scale(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).scale();
-  }
-
-  void set_scale(hierro::World& world, entt::entity entity, double scale) {
-    world.get_mut<Toplevel>(entity).set_scale(scale);
-  }
-
-  void
-  set_tags(hierro::World& world, entt::entity entity, std::vector<Tag>&& tags) {
-    world.get_mut<Toplevel>(entity).set_tags(std::move(tags));
-  }
-
-  bool is_tag_matched(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).is_tag_matched();
-  }
-
-  void set_opacity(hierro::World& world, entt::entity entity, float opacity) {
-    world.get_mut<Toplevel>(entity).set_opacity(opacity);
-  }
-
-  unsigned int border_width(hierro::World& world, entt::entity entity) {
-    return world.get_mut<Toplevel>(entity).border_width();
-  }
-
-  void set_border_color(
-    hierro::World& world,
-    entt::entity entity,
-    std::string_view color
-  ) {
-    world.get_mut<Toplevel>(entity).set_border_color(color);
-  }
-} // namespace toplevel
 
 } // namespace ura
 

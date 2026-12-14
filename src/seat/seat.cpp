@@ -3,6 +3,7 @@
 #include "render/plugin.hpp"
 #include "view/client.hpp"
 #include "view/layer_shell.hpp"
+#include "view/output.hpp"
 #include "view/toplevel.hpp"
 #include "core/app.hpp"
 #include "seat/seat.hpp"
@@ -64,21 +65,24 @@ std::optional<Client> SeatState::focused_client() {
   return client;
 }
 
-// this function only handles keyboard focus. pointer focus is handled by cursor
-void SeatState::unfocus() {
-  auto client = this->focused_client();
-  if (client) {
-    if (client->type == SurfaceType::Toplevel)
-      client->toplevel()->unfocus();
-    else if (client->type == SurfaceType::LayerShell)
-      layer_shell::unfocus(*this->world, client->entity);
-    else if (client->type == SurfaceType::Popup)
-      popup::unfocus(*this->world, client->entity);
+void SeatState::clear_focus_state(const std::optional<Client>& current) {
+  if (current) {
+    if (current->type == SurfaceType::Toplevel)
+      current->toplevel()->unfocus();
+    else if (current->type == SurfaceType::LayerShell)
+      layer_shell::unfocus(*this->world, current->entity);
+    else if (current->type == SurfaceType::Popup)
+      popup::unfocus(*this->world, current->entity);
     this->world->resource<CursorState>().set_xcursor("left_ptr");
   }
   this->logical_focused = entt::null;
   if (this->seat->keyboard_state.focused_surface)
-    wlr_seat_keyboard_notify_clear_focus(seat);
+    wlr_seat_keyboard_notify_clear_focus(this->seat);
+}
+
+// this function only handles keyboard focus. pointer focus is handled by cursor
+void SeatState::unfocus() {
+  this->clear_focus_state(this->focused_client());
   mark_script_snapshot_dirty(*this->world);
   keyboard::sync_shortcuts_inhibitor(*this->world);
   if (this->locked)
@@ -106,7 +110,7 @@ void SeatState::focus(Client client) {
   }
 
   if (focused)
-    this->unfocus();
+    this->clear_focus_state(focused);
 
   client.focus();
   if (client.type == SurfaceType::Toplevel)
@@ -115,6 +119,8 @@ void SeatState::focus(Client client) {
     this->logical_focused = entt::null;
   mark_script_snapshot_dirty(*this->world);
   keyboard::sync_shortcuts_inhibitor(*this->world);
+  if (this->locked)
+    pointer::sync_constraint(*this->world);
 }
 
 void SeatState::focus_toplevel(entt::entity toplevel) {
@@ -122,40 +128,37 @@ void SeatState::focus_toplevel(entt::entity toplevel) {
 }
 
 void SeatState::focus_layer_shell(entt::entity layer_shell) {
-  auto* shell = (*this->world).try_get_mut<LayerShell>(layer_shell);
-  if (!shell || !shell->surface)
-    return;
-  this->focus(Client::from(*this->world, shell->surface->surface));
+  this->focus(Client::from(*this->world, layer_shell));
 }
 
 void SeatState::focus_lru(entt::entity preferred_output) {
-  auto mapped_toplevels = toplevel::all(*this->world)
-    | std::views::filter([](auto v) { return v->mapped(); })
-    | std::ranges::to<std::vector<Toplevel*>>();
-
-  Toplevel* best = nullptr;
-  auto consider = [&best](Toplevel* candidate) {
-    if (!best || candidate->lru > best->lru)
-      best = candidate;
-  };
-  if (preferred_output != entt::null) {
-    for (auto* candidate : mapped_toplevels)
-      if (candidate->output_entity() == preferred_output)
-        consider(candidate);
+  Toplevel* best_preferred = nullptr;
+  Toplevel* best_any = nullptr;
+  auto view = this->world->view<Toplevel>();
+  for (auto entity : view) {
+    auto& candidate = view.get<Toplevel>(entity);
+    if (!candidate.mapped())
+      continue;
+    if (!best_any || candidate.lru > best_any->lru)
+      best_any = &candidate;
+    if (
+      preferred_output != entt::null
+      && candidate.output_entity() == preferred_output
+      && (!best_preferred || candidate.lru > best_preferred->lru)
+    ) {
+      best_preferred = &candidate;
+    }
   }
-  if (!best) {
-    for (auto* candidate : mapped_toplevels) consider(candidate);
-  }
 
+  Toplevel* best = best_preferred ? best_preferred : best_any;
   if (best)
-    this->world->resource<SeatState>().focus_toplevel(best->entity);
+    this->focus_toplevel(best->entity);
   else
     this->logical_focused = entt::null;
 }
 
 void SeatState::notify_idle_activity() {
-  wake_outputs(*this->world);
-  this->world->resource<CursorState>().notify_activity();
+  output::wake_all(*this->world);
   wlr_idle_notifier_v1_notify_activity(
     this->world->resource<SessionLockProtocolState>().idle_notifier,
     this->seat
@@ -169,13 +172,8 @@ void SeatState::notify_idle_activity() {
     );
     auto args = glz::generic { { "idle.timeout", elapsed.count() } };
 
-    for (auto& stage : this->idle_timeouts) {
-      if (!stage.fired)
-        continue;
+    for (auto& stage : this->idle_timeouts)
       stage.fired = false;
-      if (stage.on_resume)
-        stage.on_resume();
-    }
     emit_compositor_event(*this->world, "idle.resume", std::move(args));
   }
 
@@ -191,17 +189,21 @@ void SeatState::notify_idle_activity() {
   if (this->idle_timeouts.empty())
     return;
   const auto now = std::chrono::steady_clock::now();
-  auto interval = std::chrono::milliseconds(500);
-  for (const auto& stage : this->idle_timeouts)
-    if (stage.timeout.count() > 0)
-      interval = std::min(interval, stage.timeout / 4);
   if (
     this->last_idle_timer_reset == std::chrono::steady_clock::time_point {}
-    || now - this->last_idle_timer_reset >= interval
+    || now - this->last_idle_timer_reset >= this->idle_reset_interval
   ) {
     this->last_idle_timer_reset = now;
     this->restart_idle_timers();
   }
+}
+
+void SeatState::recompute_idle_reset_interval() {
+  auto interval = std::chrono::milliseconds(500);
+  for (const auto& stage : this->idle_timeouts)
+    if (stage.timeout.count() > 0)
+      interval = std::min(interval, stage.timeout / 4);
+  this->idle_reset_interval = interval;
 }
 
 void SeatState::set_idle_inhibitor(bool flag) {
@@ -221,15 +223,14 @@ void SeatState::set_idle_inhibitor(bool flag) {
 void SeatState::clear_idle_timeouts() {
   this->cancel_idle_timers();
   this->idle_timeouts.clear();
+  this->recompute_idle_reset_interval();
   this->idle = false;
   this->last_idle_timer_reset = {};
 }
 
 void SeatState::add_idle_timeout(
   std::string name,
-  std::chrono::milliseconds timeout,
-  std::function<void()> on_idle,
-  std::function<void()> on_resume
+  std::chrono::milliseconds timeout
 ) {
   if (name.empty())
     name = "default";
@@ -243,6 +244,7 @@ void SeatState::add_idle_timeout(
   if (timeout.count() <= 0) {
     if (it != this->idle_timeouts.end())
       this->idle_timeouts.erase(it);
+    this->recompute_idle_reset_interval();
     this->restart_idle_timers();
     return;
   }
@@ -250,19 +252,16 @@ void SeatState::add_idle_timeout(
   if (it != this->idle_timeouts.end()) {
     it->timeout = timeout;
     it->fired = false;
-    it->on_idle = std::move(on_idle);
-    it->on_resume = std::move(on_resume);
   } else {
     this->idle_timeouts.push_back(
       IdleTimeout {
         .name = std::move(name),
         .timeout = timeout,
         .timer = {},
-        .on_idle = std::move(on_idle),
-        .on_resume = std::move(on_resume),
       }
     );
   }
+  this->recompute_idle_reset_interval();
   this->restart_idle_timers();
 }
 
@@ -273,6 +272,7 @@ void SeatState::remove_idle_timeout(const std::string& name) {
   std::erase_if(this->idle_timeouts, [&name](auto& value) {
     return value.name == name;
   });
+  this->recompute_idle_reset_interval();
   this->restart_idle_timers();
 }
 
@@ -331,8 +331,6 @@ void SeatState::handle_idle_stage(const std::string& name) {
     { "name", it->name },
     { "timeout", std::chrono::duration<double>(it->timeout).count() },
   };
-  if (it->on_idle)
-    it->on_idle();
   emit_compositor_event(*this->world, "idle.timeout", std::move(args));
 }
 
@@ -405,24 +403,8 @@ uint32_t SeatState::get_modifiers() {
 }
 
 namespace seat {
-  void init(hierro::World& world) {
-    world.resource<SeatState>().init();
-  }
-
   void focus_toplevel(hierro::World& world, entt::entity toplevel) {
     world.resource<SeatState>().focus_toplevel(toplevel);
-  }
-
-  void focus_layer_shell(hierro::World& world, entt::entity layer_shell) {
-    world.resource<SeatState>().focus_layer_shell(layer_shell);
-  }
-
-  void unfocus(hierro::World& world) {
-    world.resource<SeatState>().unfocus();
-  }
-
-  void focus_lru(hierro::World& world) {
-    world.resource<SeatState>().focus_lru();
   }
 
   void notify_idle_activity(hierro::World& world) {
@@ -443,10 +425,6 @@ namespace seat {
 
   bool is_idle(hierro::World& world) {
     return world.resource<SeatState>().is_idle();
-  }
-
-  uint32_t get_modifiers(hierro::World& world) {
-    return world.resource<SeatState>().get_modifiers();
   }
 
   void install_idle_inhibitor(

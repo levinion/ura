@@ -257,18 +257,10 @@ namespace {
           rotation->rotation * std::numbers::pi / 180.0
         );
         if (rotation->duration > 0) {
-          auto options =
-            animation_options(rotation->duration, rotation->easing);
-          options.animate_rotation = true;
-          options.rotation = radians;
-          const auto bounds = toplevel->node().bounds;
-          const Rect<int> rect {
-            static_cast<int>(std::lround(bounds.x)),
-            static_cast<int>(std::lround(bounds.y)),
-            static_cast<int>(std::lround(bounds.width)),
-            static_cast<int>(std::lround(bounds.height)),
-          };
-          toplevel->set_geometry_from(rect, rect, options);
+          toplevel->animate_rotation(
+            radians,
+            animation_options(rotation->duration, rotation->easing)
+          );
         } else {
           world.resource<Scene>().set_node_rotation(
             toplevel->entity,
@@ -295,8 +287,10 @@ namespace {
         if (geometry->from) {
           toplevel->set_geometry_from(*geometry->from, to, options);
         } else {
-          toplevel->move(to.x, to.y, options);
+          // Call resize() before move() so WaitingForCommit absorbs the new
+          // anchor without starting a throwaway move animation first.
           toplevel->resize(to.width, to.height, options);
+          toplevel->move(to.x, to.y, options);
         }
       }
     } else if (auto* z_index = std::get_if<WindowSetZIndex>(&command)) {

@@ -12,8 +12,6 @@ extern "C" {
 // Creates the hierro Vulkan compositor renderer.
 struct wlr_renderer* ura_renderer_create(struct wlr_backend* backend);
 
-struct wlr_renderer* ura_hierro_renderer_create(struct wlr_backend* backend);
-
 } // extern "C"
 
 namespace ura {
