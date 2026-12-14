@@ -322,6 +322,7 @@ struct Renderer {
   bool owns_drm_fd = false;
   bool dmabuf_supported = false;
   bool foreign_queue_supported = false;
+  bool sync_file_supported = false;
   bool timeline_supported = false;
 
   wlr_drm_format_set texture_formats {};

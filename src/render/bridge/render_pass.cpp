@@ -211,10 +211,11 @@ namespace {
       import.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR;
       import.semaphore = static_cast<VkSemaphore>(semaphore);
       import.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
+      import.flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT;
       import.fd = fd;
       auto result = import_function(static_cast<VkDevice>(device), &import);
-      close(fd);
       if (result != VK_SUCCESS) {
+        close(fd);
         ura::log::error("Failed to import texture wait sync file");
         device.destroySemaphore(semaphore);
         destroy_waits(renderer, output);
@@ -732,8 +733,17 @@ bool RenderPass::render_dmabuf() {
   auto device = renderer.device();
   vk::Semaphore signal_semaphore = nullptr;
   std::vector<vk::SemaphoreSubmitInfo> signal_infos;
-  if (this->signal_timeline && this->signal_point != 0) {
-    auto semaphore_result = device.createSemaphore({});
+  if (
+    renderer.sync_file_supported && this->signal_timeline
+    && this->signal_point != 0
+  ) {
+    vk::ExportSemaphoreCreateInfo export_info;
+    export_info.setHandleTypes(
+      vk::ExternalSemaphoreHandleTypeFlagBits::eSyncFd
+    );
+    vk::SemaphoreCreateInfo semaphore_info;
+    semaphore_info.setPNext(&export_info);
+    auto semaphore_result = device.createSemaphore(semaphore_info);
     if (semaphore_result.result != vk::Result::eSuccess) {
       destroy_waits(renderer, waits);
       return false;
