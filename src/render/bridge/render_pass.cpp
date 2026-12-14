@@ -179,6 +179,22 @@ namespace {
         continue;
       seen.emplace_back(wait.timeline, wait.point);
 
+      // Static explicit-sync windows keep their last acquire point across
+      // subsequent frames. Skip the sync_file export and Vulkan semaphore
+      // churn when the producer's GPU work has already signaled.
+      bool already_signaled = false;
+      if (
+        wlr_drm_syncobj_timeline_check(
+          wait.timeline,
+          wait.point,
+          0,
+          &already_signaled
+        )
+        && already_signaled
+      ) {
+        continue;
+      }
+
       int fd =
         wlr_drm_syncobj_timeline_export_sync_file(wait.timeline, wait.point);
       if (fd < 0) {
@@ -688,6 +704,7 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
       }
     );
   }
+  this->sampled_textures.push_back(texture);
   this->commands.push_back(std::move(command));
 }
 
@@ -731,8 +748,11 @@ void RenderPass::add_texture_rotated(
     this->width,
     this->height
   );
-  if (command.scissors.empty())
+  if (command.scissors.empty()) {
     this->commands.pop_back();
+    if (!this->sampled_textures.empty())
+      this->sampled_textures.pop_back();
+  }
 }
 
 bool RenderPass::signal_render_timeline() {
@@ -892,6 +912,10 @@ bool RenderPass::render_dmabuf() {
   // frame's buffers one signal too early.
   const uint64_t serial = renderer.next_retire_serial();
   const bool retire_signaled = renderer.signal_retire_timeline(serial);
+  if (retire_signaled) {
+    for (auto* texture : this->sampled_textures)
+      texture->last_used_serial = renderer.retire_serial;
+  }
   if (!signaled) {
     // No explicit syncobj timeline was exported for KMS to wait on
     // (common without an output wait timeline), so the DMA-BUF could
@@ -991,7 +1015,10 @@ bool RenderPass::render_shm() {
   this->finish_layout_transitions();
   // Allocate at submission time, like render_dmabuf: reserving early would
   // let an interleaved SHM upload claim the same timeline value.
-  (void)renderer.signal_retire_timeline(renderer.next_retire_serial());
+  if (renderer.signal_retire_timeline(renderer.next_retire_serial())) {
+    for (auto* texture : this->sampled_textures)
+      texture->last_used_serial = renderer.retire_serial;
+  }
 
   bool ok = renderer.copy_image_to_host(
     this->target->image,

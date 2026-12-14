@@ -583,6 +583,77 @@ bool test_partial_surface_damage() {
   return true;
 }
 
+// Regression: rapid multi-commit bursts (e.g. streaming terminals) overwrite
+// wlr_surface.buffer_damage before FrameExtract runs. OutputCompositorState's
+// per-surface pending_surface_damage accumulates all intermediate commits so
+// earlier rectangles are never dropped even if the final commit has empty
+// damage, and commit_frame_state() clears the accumulator for that output.
+bool test_accumulated_pending_surface_damage() {
+  auto output = fake_output(0x24000);
+  ura::OutputCompositorState state;
+  ura::OutputFrameState output_state {
+    .output = output,
+    .enabled = true,
+    .name = "OUT-1",
+    .logical_box = { 0, 0, 200, 200 },
+  };
+
+  ura::FrameScene world;
+  auto surface = surface_at(0x24100, 20, 30, 100, 100, 1);
+  surface.has_surface_damage = true;
+  surface.damage_origin_x = 20.0;
+  surface.damage_origin_y = 30.0;
+  surface.damage_scale_x = 1.0;
+  surface.damage_scale_y = 1.0;
+  world.surfaces.push_back(surface);
+  world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
+
+  auto first = ura::build_frame_plan(output_state, state, world);
+  if (!first.full_redraw)
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // Commit #2 damaged (4, 10, 12, 16) in surface-local coordinates, then
+  // commit #3 (e.g. a frame-callback-only commit) had empty surface_damage.
+  auto* wlr_surf = world.surfaces[0].surface;
+  auto& pending = state.pending_surface_damage[wlr_surf];
+  pixman_region32_union_rect(&pending.region, &pending.region, 4, 10, 12, 16);
+  world.surfaces[0].seq = 3;
+  world.surfaces[0].surface_damage.clear();
+
+  auto plan = ura::build_frame_plan(output_state, state, world);
+  if (
+    plan.full_redraw || plan.damage.size() != 1
+    || !damage_covers(plan.damage, wlr_box { 24, 40, 12, 16 })
+  )
+    return false;
+  ura::commit_frame_state(state, output_state);
+  if (!state.pending_surface_damage.empty())
+    return false;
+
+  // Scaled surface-local coordinates map through damage_origin + damage_scale.
+  auto& scaled_pending = state.pending_surface_damage[wlr_surf];
+  pixman_region32_union_rect(
+    &scaled_pending.region,
+    &scaled_pending.region,
+    5,
+    5,
+    10,
+    10
+  );
+  world.surfaces[0].seq = 4;
+  world.surfaces[0].damage_scale_x = 2.0;
+  world.surfaces[0].damage_scale_y = 2.0;
+  auto scaled_plan = ura::build_frame_plan(output_state, state, world);
+  if (
+    scaled_plan.full_redraw
+    || !damage_covers(scaled_plan.damage, wlr_box { 30, 40, 20, 20 })
+  )
+    return false;
+  ura::commit_frame_state(state, output_state);
+  return state.pending_surface_damage.empty();
+}
+
 // The skipped-present path must still answer frame callbacks: a surface that
 // committed no damage would otherwise wait forever for frame_done.
 bool test_skip_present_delivers_frame_done() {
@@ -726,6 +797,10 @@ int main() {
   }
   if (!test_partial_surface_damage()) {
     std::cerr << "partial surface damage test failed\n";
+    return 1;
+  }
+  if (!test_accumulated_pending_surface_damage()) {
+    std::cerr << "accumulated pending surface damage test failed\n";
     return 1;
   }
   if (!test_skip_present_delivers_frame_done()) {

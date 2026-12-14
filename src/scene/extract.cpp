@@ -86,6 +86,10 @@ void RenderSceneExtractor::collect_surface_cb(
   // Effective damage is in surface-local logical coordinates. A rotated
   // surface maps its damage through a rotated quad, so fall back to the
   // whole dst_box there instead of reporting a bogus local box.
+  item.damage_origin_x = context->bounds_x + local_x * context->scale_x;
+  item.damage_origin_y = context->bounds_y + local_y * context->scale_y;
+  item.damage_scale_x = context->scale_x;
+  item.damage_scale_y = context->scale_y;
   if (context->rotation == 0.f) {
     pixman_region32_t effective;
     pixman_region32_init(&effective);

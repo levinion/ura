@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 #include "core/process.hpp"
 #include "core/wlr_headers.hpp"
+#include "render/plan.hpp"
 #include "render/renderer.hpp"
 
 namespace ura {
@@ -19,6 +20,18 @@ namespace {
     if (!render || !render->renderer || !has_retired(*render))
       return;
     (void)collect_retired(*render);
+  }
+
+  // Returns true when any output already has a frame waiting for
+  // FrameExtract/FrameRender in this tick. Blocking in epoll_wait(-1) when
+  // true would stall that frame until an unrelated fd wakes the loop.
+  bool has_pending_output_render(hierro::World& world) {
+    auto view = world.view<OutputCompositorState>();
+    for (auto entity : view) {
+      if (view.get<OutputCompositorState>(entity).needs_render)
+        return true;
+    }
+    return false;
   }
 
   int handle_runtime_wakeup(int fd, uint32_t, void*) {
@@ -122,7 +135,15 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       auto* loop = wl_display_get_event_loop(wayland->display);
       drain_retired_gpu_resources(world);
       wl_display_flush_clients(wayland->display);
-      if (wl_event_loop_dispatch(loop, -1) == -1 && errno != EINTR)
+      // Dispatch idle sources (such as wlroots' output idle_frame) before
+      // entering epoll_wait: wl_event_loop_dispatch(loop, -1) runs idle
+      // callbacks and then sleeps in epoll_wait(-1) even if handle_output_frame
+      // just set needs_render=true. Poll non-blockingly whenever a frame is
+      // already pending so it reaches FrameExtract/FrameRender immediately.
+      wl_event_loop_dispatch_idle(loop);
+      const int timeout =
+        (runtime->quit || has_pending_output_render(world)) ? 0 : -1;
+      if (wl_event_loop_dispatch(loop, timeout) == -1 && errno != EINTR)
         return hierro::IoError("failed to dispatch Wayland event loop");
       // Events dispatched above (keyboard, pointer, IME) must reach clients
       // before FrameExtract/FrameRender run in this same tick, otherwise a

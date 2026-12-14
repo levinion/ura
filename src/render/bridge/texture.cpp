@@ -280,7 +280,13 @@ Texture::~Texture() {
   }
 
   RetiredEntry entry;
-  entry.serial = this->owner ? this->owner->retire_serial : 0;
+  // Retire only against the GPU work that actually touched this texture:
+  // an unsampled DMA-BUF texture has last_used_serial == 0 and can release
+  // its wlr_buffer lock immediately instead of waiting on unrelated frames.
+  uint64_t retire_at = this->last_used_serial;
+  if (this->is_shm)
+    retire_at = std::max(retire_at, this->pending_upload_serial);
+  entry.serial = retire_at;
 
   if (this->owner && this->owner->engine && this->is_shm) {
     (void)hierro::native::vulkan::unregister_external_image(
@@ -298,7 +304,7 @@ Texture::~Texture() {
   if (this->locked && this->buffer && this->buffer->buffer) {
     if (
       this->owner && this->owner->engine && this->owner->retire_timeline
-      && this->owner->retire_serial > 0
+      && this->last_used_serial > 0
     ) {
       // Defer the wlr_buffer unlock until in-flight GPU sampling of
       // this DMABUF texture has completed.

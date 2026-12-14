@@ -157,6 +157,19 @@ int main() {
     ok = ura::render_frame(renderer, plan);
   }
 
+  // Regression: when post-transform damage clips/rounds to an empty region,
+  // render_frame() must skip cleanly (returning true and clearing
+  // output->needs_frame) instead of failing and stalling in retry backoff.
+  if (ok) {
+    plan.damage_ring = nullptr;
+    plan.full_redraw = false;
+    plan.damage = { { 1000, 1000, 16, 16 } };
+    output->needs_frame = true;
+    ok = ura::render_frame(renderer, plan) && !output->needs_frame;
+    if (!ok)
+      fprintf(stderr, "empty post-transform damage did not skip cleanly\n");
+  }
+
   // A frozen SceneNode has no wlr_surface. Rendering must still sample its
   // renderer-owned texture and skip surface-only presentation/frame callbacks.
   if (ok) {

@@ -207,6 +207,10 @@ struct Texture {
   vk::DeviceMemory memory = nullptr;
   vk::ImageView view = nullptr;
   vk::ImageLayout layout = vk::ImageLayout::eUndefined;
+  // Retire timeline value of the most recent frame that sampled this texture.
+  // Zero means the GPU never sampled it, so a DMA-BUF wlr_buffer lock can be
+  // dropped immediately on destruction instead of waiting for unrelated work.
+  uint64_t last_used_serial = 0;
   // Retire timeline value of the most recent asynchronous SHM upload into
   // `image`. CPU readbacks must wait on it before reading the image, since
   // the upload (including its layout transitions) is still in flight.
@@ -262,6 +266,9 @@ struct RenderPass {
   int height = 0;
   std::vector<DrawCommand> commands;
   std::vector<WaitPoint> waits;
+  // Textures referenced by `commands`; stamped with the submitted frame's
+  // retire serial once queued on the GPU.
+  std::vector<Texture*> sampled_textures;
   // Sampled DMA-BUFs that still sit in an unfinalised layout. Their
   // eShaderReadOnlyOptimal transition is recorded into the frame's own
   // command buffer (pre_render) instead of blocking on Renderer::immediate().

@@ -1,9 +1,12 @@
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "core/app.hpp"
+#include "core/wlr_headers.hpp"
 #include "render/plugin.hpp"
 #include "render/plan.hpp"
 
@@ -20,6 +23,7 @@
 #include "view/output.hpp"
 #include "view/popup.hpp"
 #include "view/session_lock.hpp"
+#include "view/surface_extensions.hpp"
 #include "render/renderer.hpp"
 #include "seat/cursor.hpp"
 #include "seat/keyboard.hpp"
@@ -68,6 +72,7 @@ bool has_default_resources(hierro::World& world) {
     && world.has_resource<ura::XdgShellProtocolState>()
     && world.has_resource<ura::LayerShellProtocolState>()
     && world.has_resource<ura::SessionLockProtocolState>()
+    && world.has_resource<ura::SurfaceExtensionsState>()
     && world.has_resource<ura::InputProtocolsState>()
     && world.has_resource<ura::SeatState>()
     && world.has_resource<ura::CursorState>()
@@ -241,6 +246,187 @@ int run_app(bool stop_immediately) {
     fprintf(stderr, "default plugin set is incomplete\n");
     return 1;
   }
+
+  auto* wayland = app.world().try_resource<ura::WaylandState>();
+  if (!wayland || !wayland->compositor) {
+    fprintf(stderr, "wayland compositor handle is not stored on WaylandState\n");
+    return 1;
+  }
+  return 0;
+}
+
+// Regression: scheduling a frame on an idle output adds a wl_event_loop idle
+// callback whose handle_output_frame() only sets OutputCompositorState::needs_render.
+// Neither drain_output_frame_requests() nor WaylandDispatch may leave that
+// pending frame stalled behind epoll_wait(-1).
+class IdleFrameProbePlugin final: public hierro::Plugin {
+public:
+  struct State {
+    bool dispatched_idle_scheduled = false;
+    bool dispatched_idle_rendered = false;
+    bool drain_idle_requested = false;
+    bool drain_idle_rendered = false;
+  };
+
+  std::string_view name() const override {
+    return "ura_test_idle_frame_probe";
+  }
+
+  std::vector<hierro::PluginId> requires_plugins() const override {
+    return {
+      hierro::plugin_id<ura::FramePlugin>(),
+      hierro::plugin_id<ura::ScriptPlugin>(),
+    };
+  }
+
+  hierro::Status build(hierro::App& app) override {
+    app.world().ensure_resource<State>();
+    app
+      .add_system(
+        hierro::Stage::Startup,
+        [](hierro::World& world) -> hierro::Status {
+          // Enable the headless output at 1000 Hz so the initial commit and
+          // subsequent skip-present transition to an idle output (frame_pending
+          // == false, no armed timers) within a couple milliseconds.
+          for (auto entity : world.view<ura::Output>()) {
+            auto& out = world.get<ura::Output>(entity);
+            if (!out.handle)
+              continue;
+            wlr_output_state state {};
+            wlr_output_state_init(&state);
+            wlr_output_state_set_enabled(&state, true);
+            wlr_output_state_set_custom_mode(&state, 320, 200, 1000000);
+            (void)wlr_output_commit_state(out.handle, &state);
+            wlr_output_state_finish(&state);
+            ura::output::refresh_geometry(world, entity);
+          }
+          return hierro::Ok();
+        }
+      )
+      .after<ura::StartupSet::ReadyScript>();
+    app
+      .add_system(
+        hierro::Stage::Update,
+        [](hierro::World& world) -> hierro::Status {
+          auto& state = world.resource<State>();
+          if (state.dispatched_idle_rendered && !state.drain_idle_requested) {
+            // Phase 2: output is idle (frame_pending == false) and needs_render
+            // is false. Request a frame via ECS; drain_output_frame_requests()
+            // in PostUpdate must dispatch idle callbacks in this same tick.
+            ura::request_all_output_frames(world, false);
+            state.drain_idle_requested = true;
+          }
+          return hierro::Ok();
+        }
+      );
+    app
+      .add_system<ura::FrameRender>([](hierro::World& world) -> hierro::Status {
+        auto& state = world.resource<State>();
+        for (auto entity : world.view<ura::OutputCompositorState>()) {
+          if (!world.get<ura::OutputCompositorState>(entity).needs_render)
+            continue;
+          if (
+            state.dispatched_idle_scheduled && !state.dispatched_idle_rendered
+          ) {
+            state.dispatched_idle_rendered = true;
+          } else if (state.drain_idle_requested && !state.drain_idle_rendered) {
+            state.drain_idle_rendered = true;
+            if (auto* runtime = world.try_resource<ura::RuntimeState>())
+              runtime->quit = true;
+          }
+          break;
+        }
+        return hierro::Ok();
+      })
+      .before_system("render_outputs_system");
+    app
+      .add_system<ura::WaylandFlush>([](hierro::World& world) -> hierro::Status {
+        auto& state = world.resource<State>();
+        if (!state.dispatched_idle_scheduled) {
+          // Wait until the output has completed its first frame and skipped a
+          // clean frame so it is genuinely idle (initialized && !frame_pending)
+          // with no backend timers armed. Then schedule an idle frame right
+          // before WaylandDispatch with NO wakeup_fd write: without dispatching
+          // idle sources before epoll_wait(-1), the next tick deadlocks until
+          // SIGALRM.
+          for (auto entity :
+               world.view<ura::Output, ura::OutputCompositorState>()) {
+            auto& out = world.get<ura::Output>(entity);
+            auto& comp = world.get<ura::OutputCompositorState>(entity);
+            if (
+              out.handle && out.handle->enabled && comp.initialized
+              && !out.handle->frame_pending
+            ) {
+              wlr_output_schedule_frame(out.handle);
+              state.dispatched_idle_scheduled = true;
+              break;
+            }
+          }
+        } else if (
+          state.dispatched_idle_rendered && !state.drain_idle_requested
+        ) {
+          // Wake one clean idle tick to exercise Phase 2 in Stage::Update.
+          if (auto* runtime = world.try_resource<ura::RuntimeState>())
+            runtime->wakeup();
+        }
+        return hierro::Ok();
+      })
+      .before_system("flush_wayland_clients_system");
+    return hierro::Ok();
+  }
+};
+
+int test_idle_frame_does_not_block() {
+  // Guard with SIGALRM so a regression back into epoll_wait(-1) fails quickly
+  // instead of hanging the test runner.
+  alarm(5);
+  const auto start = std::chrono::steady_clock::now();
+
+  hierro::App app;
+  app.add_plugins(ura::DefaultPlugins {});
+  app.add_plugin<IdleFrameProbePlugin>();
+  auto finish_status = app.finish();
+  if (!finish_status) {
+    alarm(0);
+    return 77;
+  }
+  auto run_status = app.run();
+  alarm(0);
+  if (!run_status) {
+    fprintf(
+      stderr,
+      "idle-frame probe failed: %s: %s\n",
+      hierro::to_string(run_status.error().code),
+      run_status.error().message.c_str()
+    );
+    return 1;
+  }
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+    std::chrono::steady_clock::now() - start
+  );
+  const auto& probe = app.world().resource<IdleFrameProbePlugin::State>();
+  if (
+    !probe.dispatched_idle_scheduled || !probe.dispatched_idle_rendered
+    || !probe.drain_idle_requested || !probe.drain_idle_rendered
+  ) {
+    fprintf(
+      stderr,
+      "idle-frame probe incomplete (sched=%d disp_rend=%d drain_req=%d drain_rend=%d)\n",
+      static_cast<int>(probe.dispatched_idle_scheduled),
+      static_cast<int>(probe.dispatched_idle_rendered),
+      static_cast<int>(probe.drain_idle_requested),
+      static_cast<int>(probe.drain_idle_rendered)
+    );
+    return 1;
+  }
+  if (elapsed.count() > 3000) {
+    fprintf(
+      stderr,
+      "idle-frame probe stalled unexpectedly (%lld ms)\n",
+      static_cast<long long>(elapsed.count())
+    );
+    return 1;
+  }
   return 0;
 }
 
@@ -267,5 +453,7 @@ int main() {
   setenv("WLR_HEADLESS_OUTPUTS", "1", 1);
   setenv("WLR_LIBINPUT_NO_DEVICES", "1", 1);
 
-  return run_app(true);
+  if (int rc = run_app(true); rc != 0)
+    return rc;
+  return test_idle_frame_does_not_block();
 }

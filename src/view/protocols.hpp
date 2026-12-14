@@ -112,6 +112,7 @@ public:
   std::string_view name() const override;
   hierro::Status build(hierro::App& app) override;
   std::vector<hierro::PluginId> requires_plugins() const override;
+  std::vector<hierro::PluginId> after_plugins() const override;
 };
 
 class WaylandProtocolsPluginGroup final: public hierro::PluginGroup {

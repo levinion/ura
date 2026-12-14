@@ -58,6 +58,12 @@ struct FrameSurface {
   // Logical-pixel corner radius; > 0 disables direct scanout and makes
   // the surface non-opaque for occlusion purposes.
   float corner_radius = 0.f;
+  // Surface-local -> output-layout mapping for transforming accumulated
+  // per-output pending damage (see OutputCompositorState::pending_surface_damage).
+  double damage_origin_x = 0.0;
+  double damage_origin_y = 0.0;
+  double damage_scale_x = 1.0;
+  double damage_scale_y = 1.0;
   // Surface damage in output-layout (global logical) coordinates, already
   // clipped to `dst_box`. `has_surface_damage` distinguishes "the client
   // committed with no damage" (true with an empty vector) from "damage is
@@ -292,6 +298,37 @@ struct FrameTrace {
   }
 };
 
+// Owned pixman region storing surface-local damage accumulated across every
+// commit between two output frames.
+struct PendingSurfaceDamage {
+  pixman_region32_t region {};
+
+  PendingSurfaceDamage() {
+    pixman_region32_init(&this->region);
+  }
+
+  ~PendingSurfaceDamage() {
+    pixman_region32_fini(&this->region);
+  }
+
+  PendingSurfaceDamage(const PendingSurfaceDamage&) = delete;
+  PendingSurfaceDamage& operator=(const PendingSurfaceDamage&) = delete;
+
+  PendingSurfaceDamage(PendingSurfaceDamage&& other) noexcept {
+    pixman_region32_init(&this->region);
+    pixman_region32_copy(&this->region, &other.region);
+    pixman_region32_clear(&other.region);
+  }
+
+  PendingSurfaceDamage& operator=(PendingSurfaceDamage&& other) noexcept {
+    if (this != &other) {
+      pixman_region32_copy(&this->region, &other.region);
+      pixman_region32_clear(&other.region);
+    }
+    return *this;
+  }
+};
+
 struct OutputCompositorState {
   hierro::World* world = nullptr;
   bool needs_render = false;
@@ -313,6 +350,9 @@ struct OutputCompositorState {
   std::vector<PreviousSurface> previous_surfaces;
   std::vector<PreviousRect> previous_rects;
   std::vector<wlr_box> orphan_damage;
+  // Surface-local effective damage accumulated across all commits since this
+  // output last presented. Cleared when commit_frame_state() promotes a frame.
+  std::unordered_map<wlr_surface*, PendingSurfaceDamage> pending_surface_damage;
 
   std::vector<PreviousSurface> scratch_surfaces;
   std::vector<PreviousRect> scratch_rects;

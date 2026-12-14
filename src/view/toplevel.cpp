@@ -197,6 +197,16 @@ void Toplevel::init(wlr_xdg_toplevel* xdg_toplevel) {
     this->world->resource<XdgShellProtocolState>().foreign_manager
   );
   this->foreign_handle->data = entity_to_userdata(this->entity);
+  if (!this->cached_title.empty())
+    wlr_foreign_toplevel_handle_v1_set_title(
+      this->foreign_handle,
+      this->cached_title.data()
+    );
+  if (!this->cached_app_id.empty())
+    wlr_foreign_toplevel_handle_v1_set_app_id(
+      this->foreign_handle,
+      this->cached_app_id.data()
+    );
 
   this->listeners.connect<wlr_foreign_toplevel_handle_v1_fullscreen_event>(
     &this->foreign_handle->events.request_fullscreen,
@@ -1085,6 +1095,8 @@ std::vector<std::array<int, 3>> Toplevel::icon_buffers() {
 }
 
 void Toplevel::set_title(std::string title) {
+  if (this->cached_title == title)
+    return;
   this->cached_title = title;
   if (auto* meta = (*this->world).try_get_mut<ToplevelMeta>(this->entity))
     meta->title = title;
@@ -1097,6 +1109,8 @@ void Toplevel::set_title(std::string title) {
 }
 
 void Toplevel::set_app_id(std::string app_id) {
+  if (this->cached_app_id == app_id)
+    return;
   this->cached_app_id = app_id;
   if (auto* meta = (*this->world).try_get_mut<ToplevelMeta>(this->entity))
     meta->app_id = app_id;

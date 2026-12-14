@@ -2,7 +2,9 @@
 #include "render/bridge/internal.hpp"
 #include "core/log.hpp"
 #include <cstring>
+#include <fcntl.h>
 #include <new>
+#include <unistd.h>
 
 namespace ura::render::hierro_backend {
 
@@ -224,9 +226,22 @@ bool Buffer::ensure_dmabuf(wlr_buffer* wlr_buffer) {
     return false;
   }
 
+  // VK_KHR_external_memory_fd transfers ownership of the imported fd to Vulkan
+  // on success (the driver closes it immediately or on vkFreeMemory), while
+  // wlr_buffer_get_dmabuf() returns a borrowed fd still owned by wlr_buffer.
+  // Passing attributes.fd[0] directly caused a double-close that later closed
+  // unrelated live fds (Wayland client sockets, sync files, timerfds).
+  int import_fd = fcntl(attributes.fd[0], F_DUPFD_CLOEXEC, 0);
+  if (import_fd < 0) {
+    ura::log::error("Failed to duplicate DMA-BUF fd for Vulkan import");
+    device.destroyImage(this->image);
+    this->image = nullptr;
+    return false;
+  }
+
   vk::ImportMemoryFdInfoKHR import;
   import.setHandleType(vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT)
-    .setFd(attributes.fd[0]);
+    .setFd(import_fd);
 
   vk::MemoryDedicatedAllocateInfo dedicated;
   dedicated.setImage(this->image);
@@ -243,6 +258,7 @@ bool Buffer::ensure_dmabuf(wlr_buffer* wlr_buffer) {
     .setPNext(&import);
   auto memory_result = device.allocateMemory(allocation);
   if (memory_result.result != vk::Result::eSuccess) {
+    close(import_fd);
     ura::log::error("Failed to import DMA-BUF memory");
     device.destroyImage(this->image);
     this->image = nullptr;

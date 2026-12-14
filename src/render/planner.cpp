@@ -278,10 +278,51 @@ FramePlan build_frame_plan(
         add_damage(plan, surface_damage_box(*surface));
       } else if (previous.seq != surface->seq) {
         // Same placement, only new content: repaint just what the client
-        // actually damaged. Without this a cursor blink or a single
-        // character repaints the whole surface (a 4K window at scale 2).
+        // actually damaged. Prefer the per-output accumulated commit damage
+        // when available so rapid multi-commit bursts (streaming terminals)
+        // never lose earlier commits' rectangles.
         if (surface->has_surface_damage) {
-          for (const auto& box : surface->surface_damage) add_damage(plan, box);
+          auto pending_it = surface->surface
+            ? state.pending_surface_damage.find(surface->surface)
+            : state.pending_surface_damage.end();
+          if (
+            pending_it != state.pending_surface_damage.end()
+            && pixman_region32_not_empty(&pending_it->second.region)
+          ) {
+            int count = 0;
+            const auto* rects = pixman_region32_rectangles(
+              &pending_it->second.region,
+              &count
+            );
+            for (int i = 0; i < count; i++) {
+              const auto& r = rects[i];
+              const int x1 = static_cast<int>(std::lround(
+                surface->damage_origin_x
+                + static_cast<double>(r.x1) * surface->damage_scale_x
+              ));
+              const int y1 = static_cast<int>(std::lround(
+                surface->damage_origin_y
+                + static_cast<double>(r.y1) * surface->damage_scale_y
+              ));
+              const int x2 = static_cast<int>(std::lround(
+                surface->damage_origin_x
+                + static_cast<double>(r.x2) * surface->damage_scale_x
+              ));
+              const int y2 = static_cast<int>(std::lround(
+                surface->damage_origin_y
+                + static_cast<double>(r.y2) * surface->damage_scale_y
+              ));
+              if (x2 <= x1 || y2 <= y1)
+                continue;
+              wlr_box box { x1, y1, x2 - x1, y2 - y1 };
+              wlr_box clipped;
+              if (wlr_box_intersection(&clipped, &box, &surface->dst_box))
+                add_damage(plan, clipped);
+            }
+          } else {
+            for (const auto& box : surface->surface_damage)
+              add_damage(plan, box);
+          }
         } else {
           add_damage(plan, surface_damage_box(*surface));
         }
@@ -393,6 +434,7 @@ void commit_frame_state(
   state.force_full_redraw = false;
   state.damage_dirty = false;
   state.orphan_damage.clear();
+  state.pending_surface_damage.clear();
 }
 
 void abort_frame(OutputCompositorState& state) {

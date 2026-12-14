@@ -233,11 +233,18 @@ namespace {
         return false;
       }
       if (!this->build_damage()) {
-        if (!pixman_region32_empty(&this->damage))
-          ura::log::error(
-            "frame render failed for output {}: build_damage",
-            this->output->name
-          );
+        if (pixman_region32_empty(&this->damage)) {
+          // Damage rounded/clipped down to an empty region after rotating
+          // the damage ring: skip the present cleanly rather than treating it
+          // as a render failure (which would drop frame_done, force a full
+          // redraw, and stall for 16 ms in schedule_output_retry).
+          this->output->needs_frame = false;
+          return true;
+        }
+        ura::log::error(
+          "frame render failed for output {}: build_damage",
+          this->output->name
+        );
         return false;
       }
 

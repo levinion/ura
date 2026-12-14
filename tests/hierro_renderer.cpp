@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -441,6 +442,17 @@ int main() {
         wlr_texture* dmabuf_texture =
           wlr_texture_from_buffer(renderer, &dmabuf_source->base);
         if (dmabuf_texture) {
+          // Regression: VK_KHR_external_memory_fd consumes the imported fd, so
+          // Buffer::ensure_dmabuf() must duplicate attributes.fd[0] instead of
+          // closing the caller-owned DMA-BUF fd.
+          if (fcntl(dmabuf_source->fd, F_GETFD) == -1) {
+            fprintf(
+              stderr,
+              "DMA-BUF import closed caller-owned source fd %d\n",
+              dmabuf_source->fd
+            );
+            return 1;
+          }
           wlr_render_pass* dmabuf_pass =
             wlr_renderer_begin_buffer_pass(renderer, &target->base, nullptr);
           if (!dmabuf_pass) {
@@ -492,10 +504,48 @@ int main() {
             }
           }
           wlr_texture_destroy(dmabuf_texture);
+          if (fcntl(dmabuf_source->fd, F_GETFD) == -1) {
+            fprintf(
+              stderr,
+              "DMA-BUF texture destroy closed caller-owned source fd %d\n",
+              dmabuf_source->fd
+            );
+            return 1;
+          }
         } else {
           fprintf(stderr, "skipping: DMA-BUF texture import failed\n");
         }
         wlr_buffer_drop(&dmabuf_source->base);
+      }
+
+      // Regression: an unsampled DMA-BUF texture must unlock its wlr_buffer
+      // immediately on destroy (not wait on unrelated frame serials) and keep
+      // the caller's DMA-BUF fd open.
+      TestDmabufBuffer* unsampled_dmabuf =
+        create_dmabuf_buffer(gbm, 8, 8, GBM_FORMAT_ARGB8888);
+      if (unsampled_dmabuf) {
+        wlr_texture* unsampled_texture =
+          wlr_texture_from_buffer(renderer, &unsampled_dmabuf->base);
+        if (unsampled_texture) {
+          if (fcntl(unsampled_dmabuf->fd, F_GETFD) == -1) {
+            fprintf(
+              stderr,
+              "unsampled DMA-BUF import closed caller-owned fd %d\n",
+              unsampled_dmabuf->fd
+            );
+            return 1;
+          }
+          wlr_texture_destroy(unsampled_texture);
+          if (unsampled_dmabuf->base.n_locks != 0) {
+            fprintf(
+              stderr,
+              "unsampled DMA-BUF texture kept buffer locked (n_locks=%zu)\n",
+              unsampled_dmabuf->base.n_locks
+            );
+            return 1;
+          }
+        }
+        wlr_buffer_drop(&unsampled_dmabuf->base);
       }
       gbm_device_destroy(gbm);
     }
@@ -528,6 +578,14 @@ int main() {
         wlr_render_pass_add_rect(dmabuf_pass, &dmabuf_rect);
         if (!wlr_render_pass_submit(dmabuf_pass)) {
           fprintf(stderr, "failed to submit DMA-BUF target pass\n");
+          return 1;
+        }
+        if (fcntl(dmabuf_target->fd, F_GETFD) == -1) {
+          fprintf(
+            stderr,
+            "DMA-BUF target render closed caller-owned fd %d\n",
+            dmabuf_target->fd
+          );
           return 1;
         }
         if (signal_timeline) {

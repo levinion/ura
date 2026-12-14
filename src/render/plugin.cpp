@@ -43,7 +43,8 @@ hierro::Status HierroRenderPlugin::build(hierro::App& app) {
 
   bind_render_event_loop(state, wl_display_get_event_loop(wayland->display));
 
-  wlr_compositor_create(wayland->display, 5, state.renderer);
+  wayland->compositor =
+    wlr_compositor_create(wayland->display, 5, state.renderer);
   wlr_subcompositor_create(wayland->display);
   wlr_drm_lease_v1_manager_create(wayland->display, wayland->backend);
 
@@ -210,60 +211,48 @@ void request_all_output_frames(hierro::World& world, bool invalidate_world) {
   for (auto entity : world.view<Output>()) request_output_frame(world, entity);
 }
 
-// A surface that committed a buffer the compositor will not sample this frame
-// has to release its explicit-sync timeline immediately: otherwise the client
-// blocks on release_timeline forever (other-tag and hidden windows, unmapped
-// surfaces, everything behind the session lock).
-void release_unrendered_surface(hierro::World& world, wlr_surface* surface) {
-  if (!surface || !surface->mapped || !surface->buffer)
-    return;
-  auto* sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface);
-  if (!sync || surface->buffer->base.n_locks == 0)
-    return;
-
-  bool rendered = true;
-  if (auto* toplevel = toplevel::from_surface(world, surface))
-    rendered = toplevel->is_tag_matched();
-  // While the session is locked only lock surfaces are composed, so every
-  // other client buffer would stay unreleased. Lock surfaces themselves (and
-  // their subsurfaces/popups) keep their release for the frame that draws
-  // them.
-  auto* seat = world.try_resource<SeatState>();
-  if (
-    rendered && seat && seat->locked
-    && !wlr_session_lock_surface_v1_try_from_wlr_surface(surface)
-  )
-    rendered = false;
-  if (rendered)
-    return;
-  if (!wlr_linux_drm_syncobj_v1_state_signal_release_with_buffer(
-        sync,
-        &surface->buffer->base
-      ))
-    log::error("Failed to signal surface release timeline");
-}
-
 void schedule_surface(hierro::World& world, wlr_surface* surface) {
-  if (!surface)
+  if (!surface || !surface->mapped)
     return;
-  release_unrendered_surface(world, surface);
+  // Cursor and drag-icon surfaces have no protocol role object and are
+  // repainted via output->events.damage rather than RenderScene extraction.
+  if (surface->role && surface->role->no_object)
+    return;
+
+  auto* root = wlr_surface_get_root_surface(surface);
+  if (!root)
+    root = surface;
+  if (auto* seat = world.try_resource<SeatState>(); seat && seat->locked) {
+    if (!wlr_session_lock_surface_v1_try_from_wlr_surface(root))
+      return;
+  }
+  if (auto* toplevel = toplevel::from_surface(world, root)) {
+    if (!toplevel->mapped() || !toplevel->is_tag_matched())
+      return;
+  }
 
   bool scheduled = false;
-  wlr::for_each<wlr_surface_output>(
-    &surface->current_outputs,
-    &wlr_surface_output::link,
-    [&](wlr_surface_output& surface_output) {
-      auto entity = output::find_by_wlr(world, surface_output.output);
-      if (entity == entt::null)
-        return;
-      request_output_frame(world, entity);
-      scheduled = true;
-    }
-  );
+  auto schedule_outputs = [&](wlr_surface* target) {
+    wlr::for_each<wlr_surface_output>(
+      &target->current_outputs,
+      &wlr_surface_output::link,
+      [&](wlr_surface_output& surface_output) {
+        auto entity = output::find_by_wlr(world, surface_output.output);
+        if (entity == entt::null)
+          return;
+        request_output_frame(world, entity);
+        scheduled = true;
+      }
+    );
+  };
+  schedule_outputs(surface);
+  if (!scheduled && root != surface)
+    schedule_outputs(root);
 
   if (!scheduled) {
-    // A newly created surface has no current_outputs until its first frame is
-    // presented and enter is sent. Do not lose that first commit.
+    // A newly created surface (or popup) has no current_outputs until its
+    // first frame is presented and enter is sent. Do not lose that first
+    // commit.
     auto entity = output::current(world);
     if (entity != entt::null)
       request_output_frame(world, entity);
@@ -305,10 +294,23 @@ void drain_output_frame_requests(hierro::World& world) {
   });
   events->clear();
 
+  bool scheduled_any = false;
   for (auto entity : pending) {
     auto* out = world.try_get_mut<Output>(entity);
-    if (out && out->handle && out->handle->enabled)
+    if (out && out->handle && out->handle->enabled) {
       wlr_output_schedule_frame(out->handle);
+      scheduled_any = true;
+    }
+  }
+  // Idle outputs schedule their frame via wl_event_loop_add_idle(). Dispatch
+  // those idle callbacks now so handle_output_frame() sets needs_render before
+  // FrameExtract/FrameRender run in this same tick instead of waiting for the
+  // next WaylandDispatch iteration.
+  if (scheduled_any) {
+    if (auto* wayland = world.try_resource<WaylandState>();
+        wayland && wayland->display) {
+      wl_event_loop_dispatch_idle(wl_display_get_event_loop(wayland->display));
+    }
   }
 }
 
@@ -497,6 +499,7 @@ void reset_output_compositor(hierro::World& world, entt::entity entity) {
   state->surfaces_dirty = true;
   state->primary_surfaces.clear();
   state->orphan_damage.clear();
+  state->pending_surface_damage.clear();
   state->scratch_surfaces.clear();
   state->scratch_rects.clear();
   state->surface_index.clear();
@@ -515,6 +518,7 @@ void forget_surface(hierro::World& world, wlr_surface* surface) {
     state.entered_surfaces.erase(surface);
     state.notified_scales.erase(surface);
     state.primary_surfaces.erase(surface);
+    state.pending_surface_damage.erase(surface);
     for (auto& previous : state.previous_surfaces) {
       if (previous.surface == surface)
         state.orphan_damage.push_back(previous.dst_box);

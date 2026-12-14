@@ -8,6 +8,7 @@ struct wl_event_source;
 struct wlr_allocator;
 struct wlr_backend;
 struct wlr_buffer;
+struct wlr_compositor;
 struct wlr_cursor;
 struct wlr_cursor_shape_manager_v1;
 struct wlr_damage_ring;
