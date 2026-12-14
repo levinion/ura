@@ -12,7 +12,7 @@ namespace ura {
 Scene::Scene(hierro::World& world) : world_(world) {
   this->destroy_connection = (world_)
                                .registry()
-                               .on_destroy<entt::entity>()
+                               .on_destroy<ZOrder>()
                                .connect<&Scene::handle_entity_destroy>(this);
 }
 
@@ -92,11 +92,6 @@ void Scene::attach_layer_shell(
   this->world_.emplace_or_replace<Visibility>(entity, Visibility {});
   this->world_.emplace_or_replace<ZOrder>(entity, z_order);
   this->world_.emplace_or_replace<Opacity>(entity, Opacity {});
-  this->world_.emplace_or_replace<WindowTransition>(
-    entity,
-    WindowTransition {}
-  );
-  this->world_.emplace_or_replace<WindowAnimation>(entity, WindowAnimation {});
   this->order_dirty = true;
   this->notify_dirty();
 }
@@ -220,7 +215,8 @@ void Scene::set_opacity(entt::entity entity, float opacity) {
   if (current->value == next)
     return;
   auto* node = this->try_get<SceneNode>(entity);
-  auto bounds = node ? node->bounds : Rect<double> {};
+  auto bounds = node ? rotated_bounds(node->bounds, node->rotation)
+                     : Rect<double> {};
   current->value = next;
   if (!node) {
     this->notify_dirty();
@@ -324,13 +320,12 @@ std::optional<uint64_t> Scene::topmost_at(int x, int y) const {
 }
 
 void Scene::destroy(entt::entity entity) {
-  this->order_dirty = true;
+  if (!this->world_.valid(entity))
+    return;
   this->world_.despawn(entity);
 }
 
 void Scene::invalidate() {
-  // Structural changes (entity destruction, explicit invalidation) must move
-  // the snapshot version even though no component was touched.
   this->order_dirty = true;
   this->notify_dirty();
 }

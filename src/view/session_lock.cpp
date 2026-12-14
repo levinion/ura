@@ -88,27 +88,7 @@ namespace session_lock {
       : entt::null;
   }
 
-  entt::entity from_id(hierro::World& world, uint64_t id) {
-    auto entity = ura::from_id(id);
-    return world.valid(entity) && world.has<SessionLockSurface>(entity)
-      ? entity
-      : entt::null;
-  }
-
-  entt::entity from_lock_surface(
-    hierro::World& world,
-    wlr_session_lock_surface_v1* surface
-  ) {
-    if (!surface)
-      return entt::null;
-    auto entity = entity_from_userdata(surface->data);
-    if (entity != entt::null && world.has<SessionLockSurface>(entity))
-      return entity;
-    return from_surface(world, surface->surface);
-  }
-
   void focus(hierro::World& world, entt::entity entity) {
-    (void)world;
     auto* lock = world.try_get_mut<SessionLockSurface>(entity);
     if (!lock || !lock->surface)
       return;
@@ -167,11 +147,6 @@ namespace session_lock {
     }
     destroy_entity(world, entity);
     request_all_output_frames(world);
-  }
-
-  uint64_t id(hierro::World& world, entt::entity entity) {
-    (void)world;
-    return to_id(entity);
   }
 
 } // namespace session_lock

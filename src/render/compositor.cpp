@@ -196,18 +196,14 @@ namespace {
       output(plan.output),
       timings(timings) {
       pixman_region32_init(&this->damage);
-      this->damage_initialized = true;
       wlr_output_state_init(&this->state);
-      this->state_initialized = true;
     }
 
     ~FrameRenderer() {
-      if (this->buffer_locked && this->buffer)
+      if (this->buffer)
         wlr_buffer_unlock(this->buffer);
-      if (this->damage_initialized)
-        pixman_region32_fini(&this->damage);
-      if (this->state_initialized)
-        wlr_output_state_finish(&this->state);
+      pixman_region32_fini(&this->damage);
+      wlr_output_state_finish(&this->state);
     }
 
     FrameRenderer(const FrameRenderer&) = delete;
@@ -233,10 +229,9 @@ namespace {
           // the damage ring: skip GPU rendering cleanly rather than treating
           // it as a render failure, still committing an empty output state if
           // needs_frame is set (e.g. a pending hardware cursor move).
-          if (this->buffer_locked && this->buffer) {
+          if (this->buffer) {
             wlr_buffer_unlock(this->buffer);
             this->buffer = nullptr;
-            this->buffer_locked = false;
           }
           if (this->output->needs_frame) {
             if (!wlr_output_commit_state(this->output, &this->state))
@@ -311,9 +306,9 @@ namespace {
     wlr_render_pass* pass = nullptr;
     pixman_region32_t damage {};
     wlr_output_state state {};
-    bool damage_initialized = false;
-    bool state_initialized = false;
-    bool buffer_locked = false;
+    wl_output_transform inv_transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    int trans_width = 0;
+    int trans_height = 0;
 
     bool try_direct_scanout() {
       if (!plan.allow_direct_scanout || !this->output)
@@ -382,7 +377,15 @@ namespace {
       this->buffer = wlr_swapchain_acquire(this->output->swapchain);
       if (!this->buffer)
         return false;
-      this->buffer_locked = true;
+      this->inv_transform =
+        wlr_output_transform_invert(this->output->transform);
+      this->trans_width = this->buffer->width;
+      this->trans_height = this->buffer->height;
+      wlr_output_transform_coords(
+        this->output->transform,
+        &this->trans_width,
+        &this->trans_height
+      );
       return true;
     }
 
@@ -393,7 +396,7 @@ namespace {
       } else {
         for (auto& box : plan.damage) {
           wlr_box dst = box;
-          this->output_box(this->buffer->width, this->buffer->height, &dst);
+          this->output_box(&dst);
           if (dst.width <= 0 || dst.height <= 0)
             continue;
           pixman_region32_union_rect(
@@ -474,7 +477,7 @@ namespace {
         .width = side,
         .height = side,
       };
-      this->output_box(this->buffer->width, this->buffer->height, &dst);
+      this->output_box(&dst);
       if (dst.width <= 0 || dst.height <= 0)
         return;
 
@@ -531,14 +534,16 @@ namespace {
             (rect.rotation != 0.f || rect_radius > 0.f || rect_border > 0.f)
             && pass
           ) {
-            wlr_box center {
-              .x = static_cast<int>(std::lround(rect.rotation_center_x)),
-              .y = static_cast<int>(std::lround(rect.rotation_center_y)),
-              .width = 1,
-              .height = 1,
-            };
-            this
-              ->output_box(this->buffer->width, this->buffer->height, &center);
+            wlr_box center {};
+            if (rect.rotation != 0.f) {
+              center = wlr_box {
+                .x = static_cast<int>(std::lround(rect.rotation_center_x)),
+                .y = static_cast<int>(std::lround(rect.rotation_center_y)),
+                .width = 1,
+                .height = 1,
+              };
+              this->output_box(&center);
+            }
             pass->add_rect_rotated(
               &options, rect.rotation, center.x, center.y, rect_radius, rect_border
             );
@@ -549,25 +554,17 @@ namespace {
         }
 
         auto& item = plan.surfaces[operation.index];
-        auto options = this->make_texture_options(item);
+        wlr_box center {};
+        auto options = this->make_texture_options(item, &center);
         if (options) {
           const float surface_radius = item.corner_radius * this->output->scale;
           if ((item.rotation != 0.f || surface_radius > 0.f) && pass) {
-            wlr_box center {
-              .x = static_cast<int>(std::lround(item.rotation_center_x)),
-              .y = static_cast<int>(std::lround(item.rotation_center_y)),
-              .width = 1,
-              .height = 1,
-            };
-            this
-              ->output_box(this->buffer->width, this->buffer->height, &center);
             pass->add_texture_rotated(
               &*options,
               item.rotation,
               center.x,
               center.y,
-              surface_radius,
-              0.f
+              surface_radius
             );
           } else {
             wlr_render_pass_add_texture(this->pass, &*options);
@@ -581,8 +578,10 @@ namespace {
       }
     }
 
-    std::optional<wlr_render_texture_options>
-    make_texture_options(const FrameSurface& item) {
+    std::optional<wlr_render_texture_options> make_texture_options(
+      const FrameSurface& item,
+      wlr_box* out_center = nullptr
+    ) {
       if (!item.texture)
         return {};
       // Clamp the source box to the texture bounds: fractional
@@ -596,7 +595,7 @@ namespace {
         return {};
 
       wlr_box dst = item.dst_box;
-      this->output_box(this->buffer->width, this->buffer->height, &dst);
+      this->output_box(&dst);
 
       wlr_box cull = dst;
       if (item.rotation != 0.f) {
@@ -606,7 +605,9 @@ namespace {
           .width = 1,
           .height = 1,
         };
-        this->output_box(this->buffer->width, this->buffer->height, &center);
+        this->output_box(&center);
+        if (out_center)
+          *out_center = center;
         cull = rotated_box(dst, item.rotation, center.x, center.y);
       }
       pixman_box32_t cull_box {
@@ -646,7 +647,7 @@ namespace {
 
     wlr_render_rect_options make_rect_options(const FrameRect& rect) {
       wlr_box dst = rect.dst_box;
-      this->output_box(this->buffer->width, this->buffer->height, &dst);
+      this->output_box(&dst);
       return wlr_render_rect_options {
         .box = dst,
         .color = {
@@ -672,7 +673,6 @@ namespace {
       auto* presented = this->buffer;
       wlr_buffer_unlock(presented);
       this->buffer = nullptr;
-      this->buffer_locked = false;
 
       const auto commit_start = this->timings
         ? std::chrono::steady_clock::now()
@@ -704,24 +704,17 @@ namespace {
       return ok;
     }
 
-    void output_box(
-      int resolution_width,
-      int resolution_height,
-      wlr_box* box
-    ) const {
-      int trans_width = resolution_width;
-      int trans_height = resolution_height;
-      wlr_output_transform_coords(
-        this->output->transform,
-        &trans_width,
-        &trans_height
-      );
-
+    void output_box(wlr_box* box) const {
       box->x -= plan.logical_box.x;
       box->y -= plan.logical_box.y;
-      auto transform = wlr_output_transform_invert(this->output->transform);
       scale_box(box, this->output->scale);
-      wlr_box_transform(box, box, transform, trans_width, trans_height);
+      wlr_box_transform(
+        box,
+        box,
+        this->inv_transform,
+        this->trans_width,
+        this->trans_height
+      );
     }
   };
 

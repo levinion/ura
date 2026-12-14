@@ -130,6 +130,10 @@ struct OutputSetDpms {
   bool enabled = true;
 };
 
+struct OutputSetDefaultTags {
+  std::vector<std::string> tags;
+};
+
 struct SpawnProcess {
   std::vector<std::string> argv;
 };
@@ -166,6 +170,12 @@ struct InputSetTouchpad {
   std::optional<bool> natural_scroll;
   std::optional<bool> disable_while_typing;
   std::optional<double> accel_speed;
+};
+
+struct InputSetFocus {
+  std::optional<bool> follow_mouse;
+  std::optional<bool> unfocus_on_leave;
+  std::optional<int> delay;
 };
 
 struct CursorSetTheme {
@@ -217,6 +227,7 @@ using RecordedAction = std::variant<
   WindowAnimateClose,
   WindowSetRotation,
   OutputSetDpms,
+  OutputSetDefaultTags,
   WindowSetZIndex,
   WindowSetTags,
   WindowSetFullscreen,
@@ -233,6 +244,7 @@ using RecordedAction = std::variant<
   InputSetKeyboard,
   InputSetPointer,
   InputSetTouchpad,
+  InputSetFocus,
   CursorSetTheme,
   CursorSetShape,
   CursorSetVisible,
@@ -473,6 +485,11 @@ public:
     this->actions.emplace_back(OutputSetDpms { id, enabled });
   }
 
+  void
+  set_default_output_tags(const std::vector<std::string>& tags) override {
+    this->actions.emplace_back(OutputSetDefaultTags { tags });
+  }
+
   void set_keyboard_config(const KeyboardConfig& config) override {
     this->actions.emplace_back(InputSetKeyboard {
       .repeat_rate = config.repeat_rate,
@@ -497,6 +514,14 @@ public:
       .natural_scroll = config.natural_scroll,
       .disable_while_typing = config.disable_while_typing,
       .accel_speed = config.accel_speed,
+    });
+  }
+
+  void set_focus_config(const FocusConfig& config) override {
+    this->actions.emplace_back(InputSetFocus {
+      .follow_mouse = config.follow_mouse,
+      .unfocus_on_leave = config.unfocus_on_leave,
+      .delay = config.delay,
     });
   }
 
@@ -594,26 +619,20 @@ public:
     return this->engine.has_event_subscribers(event);
   }
 
-  void eval_async(
-    std::string code,
-    ScriptEngine::EvalCallback callback,
+  hierro::StatusOr<std::string> eval(
+    std::string_view code,
     std::chrono::milliseconds timeout = std::chrono::milliseconds(2000)
   ) {
-    this->engine.eval_async(std::move(code), std::move(callback), timeout);
+    return this->engine.eval(code, timeout);
   }
 
-  void emit_event(std::string event, glz::generic data) {
-    this->engine.emit_event(std::move(event), std::move(data));
+  void emit_event(std::string_view event, const glz::generic& data) {
+    this->engine.emit_event(event, data);
   }
 
-  void run_command_async(
-    std::string name,
-    glz::generic args,
-    ScriptEngine::EvalCallback callback
-  ) {
-    this->engine.run_command_async(
-      std::move(name), std::move(args), std::move(callback)
-    );
+  hierro::StatusOr<glz::generic>
+  run_command(std::string_view name, const glz::generic& args = {}) {
+    return this->engine.run_command(name, args);
   }
 
   hierro::Status load_extension_file(std::string path) {
@@ -633,24 +652,13 @@ public:
     return this->engine.reload();
   }
 
-  void reload_async(std::function<void(hierro::Status)> callback) {
-    this->engine.reload_async(std::move(callback));
-  }
-
   void tick_timers() {
     this->engine.tick_timers();
   }
 
-  void tick_timers(int64_t now_ns) {
-    this->engine.tick_timers(now_ns);
-  }
-
-  void cancel_current() {
-    this->engine.cancel_current();
-  }
-
-  bool wait_until_idle(std::chrono::milliseconds timeout) {
-    return this->engine.wait_until_idle(timeout);
+  bool wait_until_idle(std::chrono::milliseconds) {
+    this->engine.tick_timers();
+    return true;
   }
 
   ScriptStatus status() const {

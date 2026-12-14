@@ -595,6 +595,14 @@ bool test_accumulated_pending_surface_damage() {
   pixman_region32_union_rect(&pending.region, &pending.region, 4, 10, 12, 16);
   world.surfaces[0].seq = 3;
 
+  auto has_pending_damage = [&] {
+    for (auto& [_, entry] : state.pending_surface_damage) {
+      if (pixman_region32_not_empty(&entry.region))
+        return true;
+    }
+    return false;
+  };
+
   auto plan = ura::build_frame_plan(output_state, state, world);
   if (
     plan.full_redraw || plan.damage.size() != 1
@@ -602,7 +610,7 @@ bool test_accumulated_pending_surface_damage() {
   )
     return false;
   ura::commit_frame_state(state, output_state);
-  if (!state.pending_surface_damage.empty())
+  if (has_pending_damage())
     return false;
 
   // Scaled surface-local coordinates map through damage_origin + damage_scale.
@@ -625,7 +633,7 @@ bool test_accumulated_pending_surface_damage() {
   )
     return false;
   ura::commit_frame_state(state, output_state);
-  return state.pending_surface_damage.empty();
+  return !has_pending_damage();
 }
 
 // The skipped-present path must still answer frame callbacks: a surface that

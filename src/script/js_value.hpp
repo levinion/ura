@@ -1,10 +1,8 @@
 #pragma once
 
-#include <cstddef>
 #include <string>
 
 #include <glaze/json/generic.hpp>
-#include <hierro/core/status.hpp>
 #include <quickjs.h>
 
 namespace ura {
@@ -35,7 +33,6 @@ std::string js_string(JSContext* ctx, JSValueConst value);
 // objects, the string conversion otherwise.
 std::string value_text(JSContext* ctx, JSValueConst value);
 std::string exception_text(JSContext* ctx);
-hierro::Status js_status(JSContext* ctx, std::string_view context = {});
 glz::generic generic_from_js(JSContext* ctx, JSValueConst value);
 JSValue js_from_generic(JSContext* ctx, const glz::generic& value);
 

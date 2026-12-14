@@ -173,7 +173,7 @@ bool setup(Fixture& fx) {
 
   world.ensure_resource<ura::InputProtocolsState>();
   world.ensure_resource<ura::TextInputState>();
-  world.ensure_resource<ura::Scene>(ura::Scene(world));
+  world.ensure_resource<ura::Scene>(world);
 
   fx.engine_owned = std::make_unique<ScriptEngine>(ura::ScriptOptions {});
   fx.engine_ptr = fx.engine_owned.get();
@@ -313,7 +313,7 @@ bool test_keyboard_locked_and_repeat() {
   uint32_t super_bit = mod_bit(super_index);
   uint32_t shift_bit = mod_bit(shift_index);
 
-  fx.engine_ptr->eval_async(
+  (void)fx.engine_ptr->eval(
     R"JS(import { createExtensionApi } from 'ura';
 const api = createExtensionApi('seat-keyboard-test');
 globalThis.__seat_hits = [];
@@ -325,9 +325,7 @@ api.registerCommand('hit.locked_rel', { handler: () => hit('locked_release') });
 api.registerCommand('hit.repeat', { handler: () => hit('repeat') });
 api.registerCommand('hit.unshifted', { handler: () => hit('unshifted') });
 globalThis.__ura_eval_result = 'bound';
-)JS",
-    [](hierro::StatusOr<std::string>) {},
-    std::chrono::milliseconds(2000)
+)JS"
   );
   // Engine is synchronous on the main thread.
 
@@ -345,24 +343,10 @@ globalThis.__ura_eval_result = 'bound';
   // Handlers append to globalThis.__seat_hits in the engine realm; read it
   // back with one eval after the event loop has drained (jobs are serial).
   auto js_hits = [&]() {
-    auto result = std::make_shared<std::pair<bool, std::string>>(false, "");
-    auto mutex = std::make_shared<std::mutex>();
-    auto cv = std::make_shared<std::condition_variable>();
-    fx.engine_ptr->eval_async(
-      "globalThis.__ura_eval_result = (globalThis.__seat_hits || []).join(',');",
-      [result, mutex, cv](hierro::StatusOr<std::string> value) {
-        {
-          std::scoped_lock lock(*mutex);
-          result->first = value.has_value();
-          result->second = value ? *value : value.error().message;
-        }
-        cv->notify_one();
-      },
-      std::chrono::milliseconds(2000)
+    auto value = fx.engine_ptr->eval(
+      "globalThis.__ura_eval_result = (globalThis.__seat_hits || []).join(',');"
     );
-    std::unique_lock lock(*mutex);
-    cv->wait(lock, [&] { return result->first; });
-    return result->second;
+    return value ? *value : value.error().message;
   };
 
   // Unlocked press.
@@ -636,24 +620,8 @@ bool test_cursor_drag_and_theme() {
 
 auto make_eval_sync(Fixture& fx) {
   return [&fx](const char* code) {
-    auto result = std::make_shared<std::pair<bool, std::string>>(false, "");
-    auto mutex = std::make_shared<std::mutex>();
-    auto cv = std::make_shared<std::condition_variable>();
-    fx.engine_ptr->eval_async(
-      code,
-      [result, mutex, cv](hierro::StatusOr<std::string> value) {
-        {
-          std::scoped_lock lock(*mutex);
-          result->first = value.has_value();
-          result->second = value ? *value : value.error().message;
-        }
-        cv->notify_one();
-      },
-      std::chrono::milliseconds(2000)
-    );
-    std::unique_lock lock(*mutex);
-    cv->wait_for(lock, std::chrono::seconds(5), [&] { return result->first; });
-    return result->second;
+    auto value = fx.engine_ptr->eval(code);
+    return value ? *value : value.error().message;
   };
 }
 
@@ -709,8 +677,6 @@ bool test_cursor_drag_events() {
   ura::cursor::process_motion(world, 0, 10, 0, 10, 0);
   cursor.process_button(&release);
 
-  if (!fx.engine_ptr->wait_until_idle(1000ms))
-    return false;
   auto events = eval_sync(
     "globalThis.__ura_eval_result = globalThis.__drag_events.join('|');"
   );
@@ -770,8 +736,6 @@ bool test_swipe_events() {
   cursor.handle_swipe_begin(&locked_begin);
   seat.locked = false;
 
-  if (!fx.engine_ptr->wait_until_idle(1000ms))
-    return false;
   auto events = eval_sync(
     "globalThis.__ura_eval_result = globalThis.__swipe_events.join('|');"
   );
@@ -1111,15 +1075,8 @@ bool test_keybind_dispatch_flush() {
   auto& state = world.resource<ura::ScriptState>();
 
   auto eval_sync = [&](const char* code) {
-    std::string out;
-    fx.engine_ptr->eval_async(
-      code,
-      [&out](hierro::StatusOr<std::string> value) {
-        out = value ? *value : value.error().message;
-      },
-      std::chrono::milliseconds(2000)
-    );
-    return out;
+    auto value = fx.engine_ptr->eval(code);
+    return value ? *value : value.error().message;
   };
 
   auto bound = eval_sync(

@@ -15,7 +15,7 @@ namespace {
     const pixman_region32_t* damage
   ) {
     Texture* texture = Texture::from(wlr_texture);
-    if (!texture->mutable_texture || !texture->is_shm)
+    if (!texture->is_shm)
       return false;
     if (
       buffer->width != static_cast<int>(texture->base.width)
@@ -495,7 +495,6 @@ bool Texture::ensure_shm_image(
   const std::array<pixman_box32_t, 1> full_rect { { full } };
   const auto* pixels = static_cast<const uint8_t*>(data);
 
-  auto& engine = *this->owner->engine;
   if (!this->owner->create_local_image(
         info->vk_format,
         this->base.width,
@@ -524,46 +523,26 @@ bool Texture::ensure_shm_image(
     return false;
   }
 
-  auto name =
-    "ura-hierro-shm-" + std::to_string(this->owner->next_texture_name++);
-  hierro::native::vulkan::ExternalImageViewDesc desc;
-  desc.image = this->image;
-  desc.image_view = this->view;
-  desc.format = info->vk_format;
-  desc.extent = {
-    this->base.width,
-    this->base.height,
-  };
-  desc.sampler = hierro::Sampler::eLinearClamp;
-  auto handle = hierro::native::vulkan::import_external_image(
-    engine,
-    engine.resources(),
-    name,
-    desc
-  );
-  if (!handle) {
-    ura::log::error(
-      "Failed to register SHM texture: {}",
-      handle.error().message
-    );
+  if (!this->owner->register_sampled_image(
+        "ura-hierro-shm-",
+        this->image,
+        this->view,
+        info->vk_format,
+        this->base.width,
+        this->base.height,
+        this->shm_handle,
+        this->shm_bindless
+      )) {
+    auto device = this->owner->device();
+    device.destroyImageView(this->view);
+    device.freeMemory(this->memory);
+    device.destroyImage(this->image);
+    this->view = nullptr;
+    this->memory = nullptr;
+    this->image = nullptr;
+    this->is_shm = false;
     return false;
   }
-  auto* texture = engine.resources().get(*handle);
-  if (!texture) {
-    (void)engine.resources().destroy(*handle);
-    return false;
-  }
-  auto bindless = texture->handles();
-  if (!bindless) {
-    ura::log::error(
-      "Failed to allocate SHM bindless handles: {}",
-      bindless.error().message
-    );
-    (void)engine.resources().destroy(*handle);
-    return false;
-  }
-  this->shm_handle = *handle;
-  this->shm_bindless = *bindless;
   return true;
 }
 
@@ -617,7 +596,6 @@ Texture* Texture::from_buffer(Renderer& renderer, wlr_buffer* buffer) {
   texture->buffer = imported;
   texture->drm_format = format;
   texture->has_alpha = info->has_alpha();
-  texture->mutable_texture = !dmabuf;
   wlr_texture_init(
     &texture->base,
     &renderer.base,

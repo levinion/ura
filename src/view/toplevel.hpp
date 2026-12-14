@@ -35,7 +35,6 @@ public:
   const Opacity& opacity();
 
   static Toplevel* from(hierro::World& world, wlr_surface* surface);
-  static Toplevel* from(hierro::World& world, uint64_t id);
 
   void init(wlr_xdg_toplevel* xdg_toplevel);
   void destroy();
@@ -80,6 +79,7 @@ public:
   void set_scale(double scale);
   void set_tags(std::vector<Tag>&& tags);
   bool is_tag_matched();
+  bool is_tag_matched(entt::entity output);
   void set_opacity(float opacity);
 
   unsigned int border_width() const;
@@ -99,31 +99,22 @@ private:
   void start_window_animation();
   Rect<double> layout_target_rect();
   void apply_fullscreen_output(entt::entity output, bool save_restore);
-  void save_fullscreen_restore_geometry();
+  void save_fullscreen_restore(bool include_output_tags);
   void apply_fullscreen_geometry();
-  void restore_fullscreen_geometry();
   [[nodiscard]] bool floating();
   void apply_pending_fullscreen_output();
-  void restore_fullscreen_output();
   entt::entity foreign_output = entt::null;
   double preferred_scale = -1.0;
-  bool fullscreen_output_restore_valid = false;
-  Rect<int> fullscreen_output_restore_geometry;
-  // Pre-fullscreen geometry of the window itself (as opposed to the
-  // cross-output restore above). Saved on set_fullscreen(true) and applied
-  // again on set_fullscreen(false) for floating windows.
-  bool fullscreen_restore_valid = false;
-  Rect<int> fullscreen_restore_geometry;
-  // Layer the window had before going fullscreen. Fullscreen windows sit on
-  // SceneLayer::Fullscreen (and are raised) so they cover bars and floating
-  // windows; leaving fullscreen puts the old layer back.
-  bool fullscreen_restore_layer_valid = false;
-  int fullscreen_restore_layer = SceneLayer::Normal;
+  struct FullscreenRestore {
+    std::optional<Rect<int>> geometry;
+    std::optional<int> layer;
+    std::optional<std::vector<Tag>> output_tags;
+  };
+  std::optional<FullscreenRestore> fullscreen_restore;
   // Last requested fullscreen state. `wlr_xdg_toplevel` only flips
   // `current` after the client acks and commits, so scripts would otherwise
   // see a stale value and retile a window that is already leaving.
   bool fullscreen_intended = false;
-  std::vector<Tag> fullscreen_output_restore_tags;
   std::string pending_fullscreen_output;
   std::string cached_title;
   std::string cached_app_id;
@@ -131,7 +122,6 @@ private:
   wlr_xdg_toplevel_icon_v1* icon = nullptr;
   bool prepared = false;
   bool committed_fullscreen = false;
-  bool committed_maximized = false;
   bool initial_map = true;
   float corner_radius_ = 0.f;
 };

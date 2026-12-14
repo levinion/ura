@@ -60,22 +60,6 @@ namespace {
     apply_server_decoration(world, decoration);
   }
 
-  void attach_server_decoration(
-    hierro::World& world,
-    wlr_server_decoration* decoration
-  ) {
-    auto* state = world.try_resource<XdgShellProtocolState>();
-    if (!state)
-      return;
-    auto& signals = state->server_decorations[decoration];
-    signals.connect(&decoration->events.mode, [] {});
-    signals.connect(&decoration->events.destroy, [&world, decoration] {
-      auto* state = world.try_resource<XdgShellProtocolState>();
-      if (state)
-        state->server_decorations.erase(decoration);
-    });
-  }
-
 } // namespace
 
 std::string_view XdgShellPlugin::name() const {
@@ -134,12 +118,6 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
     state.server_decoration_manager,
     WLR_SERVER_DECORATION_MANAGER_MODE_SERVER
   );
-  state.signals.connect<wlr_server_decoration>(
-    &state.server_decoration_manager->events.new_decoration,
-    [&world](wlr_server_decoration* decoration) {
-      attach_server_decoration(world, decoration);
-    }
-  );
   state.decoration_manager =
     wlr_xdg_decoration_manager_v1_create(wayland->display);
   state.signals.connect<wlr_xdg_toplevel_decoration_v1>(
@@ -167,14 +145,21 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
   state.foreign_manager =
     wlr_foreign_toplevel_manager_v1_create(wayland->display);
 
-  app.add_event<OutputLayoutChangedEvent>();
   world.observe<OutputLayoutChangedEvent>(
     [](hierro::World& world, const OutputLayoutChangedEvent&) {
+      std::vector<entt::entity> entities;
+      auto view = world.view<Toplevel>();
+      entities.reserve(view.size());
+      for (auto entity : view) entities.push_back(entity);
+
       bool needs_refocus = false;
-      for (auto* toplevel : toplevel::all(world)) {
+      for (auto entity : entities) {
+        auto* toplevel = world.try_get_mut<Toplevel>(entity);
+        if (!toplevel || !toplevel->handle || !toplevel->handle->base)
+          continue;
         toplevel->update_output();
         auto* surface = toplevel->handle->base->surface;
-        if (!surface->mapped)
+        if (!surface || !surface->mapped)
           continue;
         if (toplevel->is_tag_matched()) {
           if (!toplevel->mapped())

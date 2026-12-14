@@ -143,7 +143,6 @@ bool FrozenSurfaceStore::spawn_close_animation(
     ghost,
     RenderTarget { .resource = target }
   );
-  world.emplace_or_replace<WindowTransition>(ghost, WindowTransition {});
   world.emplace_or_replace<WindowAnimation>(ghost, WindowAnimation {});
   scene->invalidate();
 

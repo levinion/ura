@@ -45,10 +45,13 @@ void SeatState::init() {
 }
 
 Toplevel* SeatState::focused_toplevel() {
-  auto client = this->focused_client();
-  if (!client || client.value().type != SurfaceType::Toplevel)
+  if (this->logical_focused != entt::null)
+    return this->world->try_get_mut<Toplevel>(this->logical_focused);
+  if (!this->seat || !this->seat->keyboard_state.focused_surface)
     return nullptr;
-  return client.value().toplevel();
+  return toplevel::from_surface(
+    *this->world, this->seat->keyboard_state.focused_surface
+  );
 }
 
 // only layer_shell and toplevel can be focused
@@ -168,7 +171,7 @@ void SeatState::notify_idle_activity() {
     auto elapsed = std::chrono::duration<double>(
       std::chrono::steady_clock::now() - this->idle_since
     );
-    auto args = glz::generic { { "idle.timeout", elapsed.count() } };
+    auto args = glz::generic { { "idle", elapsed.count() } };
 
     for (auto& stage : this->idle_timeouts)
       stage.fired = false;
@@ -205,12 +208,19 @@ void SeatState::recompute_idle_reset_interval() {
 }
 
 void SeatState::set_idle_inhibitor(bool flag) {
-  this->idle_inhibited = flag;
+  this->manual_idle_inhibited = flag;
+  this->sync_idle_inhibitor();
+}
+
+void SeatState::sync_idle_inhibitor() {
+  const bool active =
+    this->manual_idle_inhibited || !this->idle_inhibitors.empty();
+  this->idle_inhibited = active;
   wlr_idle_notifier_v1_set_inhibited(
     this->world->resource<SessionLockProtocolState>().idle_notifier,
-    flag
+    active
   );
-  if (flag)
+  if (active)
     this->cancel_idle_timers();
   else {
     this->last_idle_timer_reset = {};
@@ -448,12 +458,14 @@ namespace {
     hierro::World& world,
     wlr_idle_inhibitor_v1* inhibitor
   ) {
-    auto& signals = world.resource<SeatState>().idle_inhibitors[inhibitor];
+    auto& seat = world.resource<SeatState>();
+    auto& signals = seat.idle_inhibitors[inhibitor];
     signals.connect(&inhibitor->events.destroy, [&world, inhibitor] {
-      world.resource<SeatState>().set_idle_inhibitor(false);
-      world.resource<SeatState>().idle_inhibitors.erase(inhibitor);
+      auto& seat = world.resource<SeatState>();
+      seat.idle_inhibitors.erase(inhibitor);
+      seat.sync_idle_inhibitor();
     });
-    world.resource<SeatState>().set_idle_inhibitor(true);
+    seat.sync_idle_inhibitor();
   }
 
 } // namespace

@@ -937,12 +937,12 @@ namespace output {
     }
     for (auto toplevel_entity : output_toplevels) {
       if (auto* toplevel = world.try_get_mut<Toplevel>(toplevel_entity);
-          toplevel && !toplevel->is_tag_matched())
+          toplevel && !toplevel->is_tag_matched(entity))
         toplevel->unmap(/*refocus_on_unmap=*/false, /*tag_switch=*/true);
     }
     for (auto toplevel_entity : output_toplevels) {
       if (auto* toplevel = world.try_get_mut<Toplevel>(toplevel_entity);
-          toplevel && toplevel->is_tag_matched())
+          toplevel && toplevel->is_tag_matched(entity))
         toplevel->map(/*focus_on_map=*/false);
     }
     world.resource<SeatState>().focus_lru(entity);

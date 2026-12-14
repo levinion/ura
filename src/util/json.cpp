@@ -14,19 +14,8 @@ namespace {
   };
 } // namespace
 
-bool parse_json(std::string_view input, json& value) {
-  return !glz::read<strict_json_opts {}>(value, input);
-}
-
 bool parse_generic_json(std::string_view input, generic& value) {
   return !glz::read<strict_json_opts {}>(value, input);
-}
-
-std::string stringify_json(const json& value) {
-  std::string result;
-  if (glz::write_json(value, result))
-    return {};
-  return result;
 }
 
 std::string stringify_generic_json(const generic& value) {
@@ -41,6 +30,14 @@ std::string stringify_generic_json_pretty(const generic& value) {
   if (glz::write<pretty_json_opts {}>(value, result))
     return {};
   return result;
+}
+
+const generic* object_member(const generic& value, std::string_view key) {
+  const auto* object = value.get_if<generic::object_t>();
+  if (!object)
+    return nullptr;
+  auto it = object->find(key);
+  return it == object->end() ? nullptr : &it->second;
 }
 
 } // namespace ura::util

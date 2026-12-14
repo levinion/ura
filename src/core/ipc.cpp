@@ -43,13 +43,7 @@ namespace {
     return {};
   }
 
-  const IpcJson* object_member(const IpcJson& value, std::string_view key) {
-    const auto* object = value.get_if<IpcJson::object_t>();
-    if (!object)
-      return nullptr;
-    auto it = object->find(key);
-    return it == object->end() ? nullptr : &it->second;
-  }
+  using util::object_member;
 
   uint64_t request_id_value(const IpcJson& request) {
     if (const auto* id = object_member(request, "id"))
@@ -311,11 +305,9 @@ void IpcServer::accept_clients() {
     Client client;
     client.fd = fd;
     client.id = this->next_client_id_++;
-    auto id = client.id;
     this->clients_.emplace(fd, std::move(client));
     if (this->client_open_)
       this->client_open_(fd);
-    (void)id;
   }
 }
 
@@ -327,23 +319,6 @@ void IpcServer::close_client(int fd) {
   this->clients_.erase(it);
   if (this->client_close_)
     this->client_close_(fd);
-}
-
-bool IpcServer::send_line(int fd, std::string_view line) {
-  std::string data(line);
-  data.push_back('\n');
-  std::size_t sent = 0;
-  while (sent < data.size()) {
-    auto n = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
-    if (n > 0) {
-      sent += static_cast<std::size_t>(n);
-      continue;
-    }
-    if (n == -1 && errno == EINTR)
-      continue;
-    return false;
-  }
-  return true;
 }
 
 void IpcServer::notify_write_state(int fd, bool writable) {
@@ -608,10 +583,6 @@ void IpcServer::poll_once(int timeout_ms) {
   }
 }
 
-void IpcServer::handle_readable() {
-  this->poll_once(0);
-}
-
 void IpcServer::publish_event(
   std::string_view event_name,
   const IpcJson& data
@@ -639,15 +610,6 @@ void IpcServer::publish_event(
     if (it != this->clients_.end())
       this->queue_line(it->second, line);
   }
-}
-
-void IpcReplyFn::operator()(hierro::StatusOr<IpcJson> result) const {
-  if (!this->server_)
-    return;
-  if (result)
-    this->operator()(*result);
-  else
-    this->error(result.error().message);
 }
 
 void IpcReplyFn::operator()(const IpcJson& result) const {

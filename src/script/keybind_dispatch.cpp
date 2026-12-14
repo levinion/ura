@@ -26,7 +26,7 @@ bool dispatch_script_keybinding(
     return false;
   if (locked_only && !binding.locked)
     return false;
-  engine->run_command_async(binding.command, glz::generic {}, {});
+  (void)engine->run_command(binding.command);
   return true;
 }
 

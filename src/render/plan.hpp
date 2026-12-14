@@ -358,6 +358,7 @@ struct PendingSurfaceDamage {
 
 struct OutputCompositorState {
   hierro::World* world = nullptr;
+  bool frame_requested = false;
   bool needs_render = false;
   bool scene_dirty = true;
   bool force_full_redraw = true;
@@ -382,7 +383,6 @@ struct OutputCompositorState {
 
   std::vector<PreviousSurface> scratch_surfaces;
   std::vector<PreviousRect> scratch_rects;
-  std::vector<std::pair<uint64_t, std::size_t>> surface_index;
   std::vector<uint8_t> scratch_matched;
   std::unordered_set<wlr_surface*> scratch_entered;
   FramePlan spare_plan;

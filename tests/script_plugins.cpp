@@ -56,40 +56,13 @@ using ura::test::OutputSelectTags;
 using ura::WindowInfo;
 using ura::test::WorldState;
 
-struct EvalResult {
-  std::mutex mutex;
-  std::condition_variable cv;
-  bool done = false;
-  bool ok = false;
-  std::string value;
-  std::string error;
-};
-
 std::string evaluate(
   TestEngine& engine,
   std::string code,
   std::chrono::milliseconds timeout = 2000ms
 ) {
-  auto result = std::make_shared<EvalResult>();
-  engine.eval_async(
-    std::move(code),
-    [result](hierro::StatusOr<std::string> value) {
-      {
-        std::scoped_lock lock(result->mutex);
-        result->done = true;
-        result->ok = value.has_value();
-        if (value)
-          result->value = *value;
-        else
-          result->error = value.error().message;
-      }
-      result->cv.notify_one();
-    },
-    timeout
-  );
-  std::unique_lock lock(result->mutex);
-  result->cv.wait(lock, [&] { return result->done; });
-  return result->ok ? result->value : result->error;
+  auto result = engine.eval(code, timeout);
+  return result ? *result : result.error().message;
 }
 
 bool expect(TestEngine& engine, std::string code, std::string_view expected) {
@@ -103,26 +76,13 @@ take_actions(TestEngine& engine, int = 0) {
 
 std::string
 run_command(TestEngine& engine, std::string name, glz::generic args = {}) {
-  auto result = std::make_shared<EvalResult>();
-  engine.run_command_async(
-    std::move(name),
-    std::move(args),
-    [result](hierro::StatusOr<std::string> value) {
-      {
-        std::scoped_lock lock(result->mutex);
-        result->done = true;
-        result->ok = value.has_value();
-        if (value)
-          result->value = *value;
-        else
-          result->error = value.error().message;
-      }
-      result->cv.notify_one();
-    }
-  );
-  std::unique_lock lock(result->mutex);
-  result->cv.wait(lock, [&] { return result->done; });
-  return result->ok ? result->value : result->error;
+  auto result = engine.run_command(name, args);
+  if (!result)
+    return result.error().message;
+  std::string text;
+  if (glz::write_json(*result, text))
+    return {};
+  return text;
 }
 std::shared_ptr<WorldState>
 layout_snapshot(const std::vector<uint64_t>& ids) {

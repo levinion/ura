@@ -12,10 +12,6 @@ namespace ura {
 
 namespace {
 
-  struct PluginsFile {
-    std::vector<std::string> plugins;
-  };
-
   std::string_view trim(std::string_view value) {
     auto is_space = [](char c) {
       return c == ' ' || c == '\t' || c == '\n' || c == '\r';

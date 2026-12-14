@@ -272,6 +272,8 @@ Renderer::Renderer() {
 Renderer::~Renderer() {
   // The retire poller must never fire while the device is being torn down.
   this->retire_timer.reset();
+  this->cached_pass.reset();
+  this->pass_in_use = false;
 
   wlr::for_each_safe<Texture>(
     &this->textures,
@@ -606,31 +608,56 @@ bool Renderer::immediate(const std::function<void(vk::CommandBuffer)>& record) {
   return status.has_value();
 }
 
-bool Renderer::transition_image(
+bool Renderer::register_sampled_image(
+  std::string_view prefix,
   vk::Image image,
-  vk::ImageLayout old_layout,
-  vk::ImageLayout new_layout,
-  vk::PipelineStageFlags2 src_stage,
-  vk::AccessFlags2 src_access,
-  vk::PipelineStageFlags2 dst_stage,
-  vk::AccessFlags2 dst_access
+  vk::ImageView view,
+  vk::Format format,
+  uint32_t width,
+  uint32_t height,
+  hierro::TextureHandle& out_handle,
+  hierro::TextureHandles& out_bindless
 ) {
-  if (old_layout == new_layout)
-    return true;
-  vk::ImageMemoryBarrier2 barrier;
-  barrier.setSrcStageMask(src_stage)
-    .setSrcAccessMask(src_access)
-    .setDstStageMask(dst_stage)
-    .setDstAccessMask(dst_access)
-    .setOldLayout(old_layout)
-    .setNewLayout(new_layout)
-    .setImage(image)
-    .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
-  return this->immediate([&barrier](vk::CommandBuffer command) {
-    command.pipelineBarrier2(
-      vk::DependencyInfo {}.setImageMemoryBarriers(barrier)
+  if (!this->engine)
+    return false;
+  auto name = std::string(prefix) + std::to_string(this->next_texture_name++);
+  hierro::native::vulkan::ExternalImageViewDesc desc;
+  desc.image = image;
+  desc.image_view = view;
+  desc.format = format;
+  desc.extent = { width, height };
+  desc.sampler = hierro::Sampler::eLinearClamp;
+
+  auto& engine = *this->engine;
+  auto handle = hierro::native::vulkan::import_external_image(
+    engine, engine.resources(), name, desc
+  );
+  if (!handle) {
+    ura::log::error(
+      "Failed to register {} texture: {}",
+      prefix,
+      handle.error().message
     );
-  });
+    return false;
+  }
+  auto* texture = engine.resources().get(*handle);
+  if (!texture) {
+    (void)engine.resources().destroy(*handle);
+    return false;
+  }
+  auto bindless = texture->handles();
+  if (!bindless) {
+    ura::log::error(
+      "Failed to allocate {} bindless handles: {}",
+      prefix,
+      bindless.error().message
+    );
+    (void)engine.resources().destroy(*handle);
+    return false;
+  }
+  out_handle = *handle;
+  out_bindless = *bindless;
+  return true;
 }
 
 bool Renderer::create_local_image(
@@ -804,6 +831,10 @@ void Renderer::destroy_retired(RetiredEntry& entry) {
 }
 
 void Renderer::retire(RetiredEntry entry) {
+  const bool empty = entry.semaphores.empty() && !entry.view && !entry.image
+    && !entry.memory && !entry.buffer && !entry.buffer_memory && !entry.wlr_buf;
+  if (empty)
+    return;
   if (!this->engine || !this->retire_timeline || entry.serial == 0) {
     this->destroy_retired(entry);
     return;

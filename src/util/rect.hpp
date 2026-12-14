@@ -1,11 +1,14 @@
 #pragma once
 
 #include <algorithm>
-#include <optional>
 #include <array>
+#include <cctype>
+#include <charconv>
 #include <cmath>
-#include <type_traits>
+#include <cstdint>
+#include <optional>
 #include <string_view>
+#include <type_traits>
 
 namespace ura {
 
@@ -24,8 +27,23 @@ struct Rect {
     return this->width <= Scalar {} || this->height <= Scalar {};
   }
 
-  std::array<Scalar, 4> to_array() const {
-    return { this->x, this->y, this->width, this->height };
+  template<typename Target>
+  Rect<Target> cast() const {
+    return Rect<Target> {
+      .x = static_cast<Target>(this->x),
+      .y = static_cast<Target>(this->y),
+      .width = static_cast<Target>(this->width),
+      .height = static_cast<Target>(this->height),
+    };
+  }
+
+  Rect<int> rounded() const {
+    return Rect<int> {
+      .x = static_cast<int>(std::lround(this->x)),
+      .y = static_cast<int>(std::lround(this->y)),
+      .width = static_cast<int>(std::lround(this->width)),
+      .height = static_cast<int>(std::lround(this->height)),
+    };
   }
 
   void center(const Rect& area) {
@@ -134,24 +152,29 @@ inline std::optional<std::array<float, 4>> hex2rgba(std::string_view hex_str) {
   if (!hex_str.starts_with('#'))
     return {};
   hex_str = hex_str.substr(1);
+  if (hex_str.size() != 6 && hex_str.size() != 8)
+    return {};
   for (auto c : hex_str) {
-    if (!std::isxdigit(c))
+    if (!std::isxdigit(static_cast<unsigned char>(c)))
       return {};
   }
-  auto hex = std::stoul(std::string(hex_str), 0, 16);
-  auto rgba = std::array<float, 4>();
-  if (hex_str.size() == 6) { // RGB
-    rgba[0] = static_cast<float>((hex >> 16) & 0xFF) / 255.0f;
-    rgba[1] = static_cast<float>((hex >> 8) & 0xFF) / 255.0f;
-    rgba[2] = static_cast<float>(hex & 0xFF) / 255.0f;
-    rgba[3] = 1.0f;
-  } else if (hex_str.size() == 8) { // RGBA
-    rgba[0] = static_cast<float>((hex >> 24) & 0xFF) / 255.0f;
-    rgba[1] = static_cast<float>((hex >> 16) & 0xFF) / 255.0f;
-    rgba[2] = static_cast<float>((hex >> 8) & 0xFF) / 255.0f;
-    rgba[3] = static_cast<float>(hex & 0xFF) / 255.0f;
-  } else
+  uint32_t hex = 0;
+  auto [ptr, ec] =
+    std::from_chars(hex_str.data(), hex_str.data() + hex_str.size(), hex, 16);
+  if (ec != std::errc {} || ptr != hex_str.data() + hex_str.size())
     return {};
+  std::array<float, 4> rgba {};
+  if (hex_str.size() == 6) {
+    rgba[0] = static_cast<float>((hex >> 16) & 0xFFu) / 255.0f;
+    rgba[1] = static_cast<float>((hex >> 8) & 0xFFu) / 255.0f;
+    rgba[2] = static_cast<float>(hex & 0xFFu) / 255.0f;
+    rgba[3] = 1.0f;
+  } else {
+    rgba[0] = static_cast<float>((hex >> 24) & 0xFFu) / 255.0f;
+    rgba[1] = static_cast<float>((hex >> 16) & 0xFFu) / 255.0f;
+    rgba[2] = static_cast<float>((hex >> 8) & 0xFFu) / 255.0f;
+    rgba[3] = static_cast<float>(hex & 0xFFu) / 255.0f;
+  }
   return rgba;
 }
 } // namespace ura::util

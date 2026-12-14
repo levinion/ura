@@ -73,13 +73,6 @@ void Tablet::init(wlr_input_device* device) {
   );
 }
 
-namespace tablet {
-  void
-  init(hierro::World& world, entt::entity entity, wlr_input_device* device) {
-    world.get_mut<Tablet>(entity).init(device);
-  }
-} // namespace tablet
-
 } // namespace ura
 
 namespace ura {
@@ -172,9 +165,13 @@ namespace {
   }
 
   void handle_tablet_destroy(hierro::World& world, entt::entity entity) {
-    if (auto* tablet = (world).try_get_mut<Tablet>(entity))
+    if (auto* tablet = world.try_get_mut<Tablet>(entity)) {
       tablet->listeners = wlr::SignalGroup {};
+      if (tablet->handle)
+        tablet->handle->data = nullptr;
+    }
     destroy_entity(world, entity);
+    world.resource<SeatState>().update_capability();
   }
 
 } // namespace

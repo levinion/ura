@@ -326,10 +326,31 @@ RenderPass* RenderPass::try_from(wlr_render_pass* base) {
 }
 
 RenderPass::~RenderPass() {
+  this->reset();
+}
+
+void RenderPass::reset() {
   if (this->shm_access && this->buffer_ref.get())
     wlr_buffer_end_data_ptr_access(this->buffer_ref.get());
-  if (this->signal_timeline)
+  this->shm_access = false;
+  this->shm_data = nullptr;
+  this->shm_stride = 0;
+  this->buffer_ref = {};
+  if (this->signal_timeline) {
     wlr_drm_syncobj_timeline_unref(this->signal_timeline);
+    this->signal_timeline = nullptr;
+  }
+  this->signal_point = 0;
+  this->timer = nullptr;
+  this->renderer = nullptr;
+  this->target = nullptr;
+  this->width = 0;
+  this->height = 0;
+  this->commands.clear();
+  this->scissors.clear();
+  this->waits.clear();
+  this->sampled_textures.clear();
+  this->pending_layout_transitions.clear();
 }
 
 wlr_render_pass* RenderPass::begin(
@@ -340,18 +361,41 @@ wlr_render_pass* RenderPass::begin(
   if (!buffer)
     return nullptr;
 
-  auto pass = std::unique_ptr<RenderPass>(new (std::nothrow) RenderPass());
-  if (!pass)
+  RenderPass* pass = nullptr;
+  if (!renderer.pass_in_use) {
+    if (!renderer.cached_pass) {
+      renderer.cached_pass.reset(new (std::nothrow) RenderPass());
+      if (!renderer.cached_pass)
+        return nullptr;
+    }
+    pass = renderer.cached_pass.get();
+    pass->reset();
+    pass->pooled = true;
+    renderer.pass_in_use = true;
+  } else {
+    pass = new (std::nothrow) RenderPass();
+    if (!pass)
+      return nullptr;
+    pass->pooled = false;
+  }
+
+  auto abort = [&]() -> wlr_render_pass* {
+    if (pass->pooled) {
+      pass->reset();
+      renderer.pass_in_use = false;
+    } else {
+      delete pass;
+    }
     return nullptr;
+  };
 
   wlr_render_pass_init(&pass->base, &render_pass_impl);
   pass->renderer = &renderer;
   pass->buffer_ref = wlr::BufferRef(buffer);
   pass->width = buffer->width;
   pass->height = buffer->height;
-  if (pass->width <= 0 || pass->height <= 0) {
-    return nullptr;
-  }
+  if (pass->width <= 0 || pass->height <= 0)
+    return abort();
 
   if (options) {
     pass->signal_timeline = options->signal_timeline
@@ -363,14 +407,12 @@ wlr_render_pass* RenderPass::begin(
   }
 
   pass->target = renderer.get_or_create_buffer(buffer);
-  if (!pass->target) {
-    return nullptr;
-  }
+  if (!pass->target)
+    return abort();
 
   if (pass->target->imported_dmabuf) {
     if (!pass->target->supports_color)
-      return nullptr;
-    pass->target_is_dmabuf = true;
+      return abort();
   } else {
     void* data = nullptr;
     uint32_t format = DRM_FORMAT_INVALID;
@@ -383,18 +425,15 @@ wlr_render_pass* RenderPass::begin(
           &stride
         )) {
       ura::log::error("SHM render target is not writable");
-      return nullptr;
+      return abort();
     }
-    if (!data) {
-      return nullptr;
-    }
+    if (!data)
+      return abort();
     pass->shm_access = true;
     pass->shm_data = data;
     pass->shm_stride = stride;
-    if (!pass->target->ensure_shm_target(format)) {
-      return nullptr;
-    }
-    pass->target_is_shm = true;
+    if (!pass->target->ensure_shm_target(format))
+      return abort();
   }
 
   // The render graph uses eLoad so partial-damage frames preserve the rest of
@@ -434,7 +473,7 @@ wlr_render_pass* RenderPass::begin(
     clock_gettime(CLOCK_MONOTONIC, &pass->timer->start);
     pass->timer->started = true;
   }
-  return &pass.release()->base;
+  return &pass->base;
 }
 
 void RenderPass::add_rect(const wlr_render_rect_options* options) {
@@ -563,7 +602,7 @@ void RenderPass::finish_layout_transitions() {
 }
 
 void RenderPass::add_texture(const wlr_render_texture_options* options) {
-  this->add_texture_rotated(options, 0.f, 0.0, 0.0, 0.f, 0.f);
+  this->add_texture_rotated(options, 0.f, 0.0, 0.0, 0.f);
 }
 
 void RenderPass::add_texture_rotated(
@@ -571,8 +610,7 @@ void RenderPass::add_texture_rotated(
   float rotation,
   double center_x,
   double center_y,
-  float corner_radius,
-  float border_width
+  float corner_radius
 ) {
   if (!options || !options->texture)
     return;
@@ -660,8 +698,8 @@ void RenderPass::add_texture_rotated(
 
   const float alpha = wlr_render_texture_options_get_alpha(options);
   DrawCommand command;
-  command.blend_none = options->blend_mode == WLR_RENDER_BLEND_MODE_NONE
-    && corner_radius <= 0.f && border_width <= 0.f;
+  command.blend_none =
+    options->blend_mode == WLR_RENDER_BLEND_MODE_NONE && corner_radius <= 0.f;
   command.instance.dst[0] = static_cast<float>(dst.x);
   command.instance.dst[1] = static_cast<float>(dst.y);
   command.instance.dst[2] = static_cast<float>(dst.width);
@@ -671,7 +709,7 @@ void RenderPass::add_texture_rotated(
   command.instance.color[2] = 1.f;
   command.instance.color[3] = alpha;
   command.instance.shape[0] = corner_radius;
-  command.instance.shape[1] = border_width;
+  command.instance.shape[1] = 0.f;
   if (rotation != 0.f) {
     command.instance.transform[0] = static_cast<float>(center_x);
     command.instance.transform[1] = static_cast<float>(center_y);
@@ -721,23 +759,32 @@ bool RenderPass::signal_render_timeline() {
 }
 
 bool RenderPass::submit() {
-  if (!this->renderer || !this->target) {
-    delete this;
+  Renderer* owner = this->renderer;
+  const bool is_pooled = this->pooled;
+  auto finish = [&]() {
+    if (is_pooled) {
+      this->reset();
+      if (owner)
+        owner->pass_in_use = false;
+    } else {
+      delete this;
+    }
+  };
+
+  if (!owner || !this->target) {
+    finish();
     return false;
   }
 
-  bool ok = false;
-  if (this->target_is_dmabuf)
-    ok = this->render_dmabuf();
-  else if (this->target_is_shm)
-    ok = this->render_shm();
+  bool ok = this->target->imported_dmabuf ? this->render_dmabuf()
+                                          : this->render_shm();
 
   if (this->timer && this->timer->started) {
     clock_gettime(CLOCK_MONOTONIC, &this->timer->end);
     this->timer->started = false;
   }
 
-  delete this;
+  finish();
   return ok;
 }
 

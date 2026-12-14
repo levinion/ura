@@ -55,7 +55,7 @@ public:
 
   template<typename T>
   const T& get(entt::entity entity) const {
-    return this->world_.get_mut<T>(entity);
+    return this->world_.get<T>(entity);
   }
 
   template<typename T>
@@ -65,7 +65,7 @@ public:
 
   template<typename T>
   const T* try_get(entt::entity entity) const {
-    return this->world_.try_get_mut<T>(entity);
+    return this->world_.try_get<T>(entity);
   }
 
   // Entities that make up the composited scene, ordered by
@@ -86,7 +86,7 @@ private:
   uint64_t next_order = 1;
   mutable std::vector<entt::entity> cached_order;
   mutable bool order_dirty = true;
-  entt::connection destroy_connection;
+  entt::scoped_connection destroy_connection;
 
   void handle_entity_destroy(entt::registry& registry, entt::entity entity);
   void notify_dirty();

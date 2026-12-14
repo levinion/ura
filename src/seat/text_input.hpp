@@ -23,8 +23,6 @@ struct InputMethodPopup {
 };
 
 struct TextInputState {
-  hierro::World* world = nullptr;
-  wlr::SignalGroup signals;
   std::unordered_map<wlr_text_input_v3*, wlr::SignalGroup> text_input_signals;
   wlr::SignalGroup input_method_signals;
   std::unordered_map<wlr_input_method_keyboard_grab_v2*, wlr::SignalGroup>
@@ -40,10 +38,6 @@ struct TextInputState {
 };
 
 namespace text_input {
-  void focus(hierro::World& world, wlr_surface* surface);
-  wlr_text_input_v3* active(hierro::World& world);
-  void unfocus_active(hierro::World& world);
-  void send_state(hierro::World& world, wlr_text_input_v3* text_input);
   void install_protocols(hierro::World& world, InputProtocolsState& state);
 } // namespace text_input
 

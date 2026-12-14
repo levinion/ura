@@ -143,14 +143,11 @@ void ExtWorkspace::refresh() {
     auto& tags = outputs.get<OutputTags>(entity).values;
     current.insert(tags.begin(), tags.end());
   }
-  for (auto* toplevel : toplevel::all(*this->world)) {
-    if (!toplevel)
-      continue;
-    auto& tags = toplevel->tags().values;
+  for (auto entity : registry.view<Toplevel>()) {
+    auto& tags = registry.get_mut<Toplevel>(entity).tags().values;
     current.insert(tags.begin(), tags.end());
   }
 
-  this->tag_set = current;
   this->tags.assign(current.begin(), current.end());
 
   for (auto& group : this->groups) {
@@ -170,16 +167,6 @@ void ExtWorkspace::refresh() {
     this->update_coordinates(*group);
     this->sync_group(*this->world, *group);
   }
-}
-
-void ExtWorkspace::sync_output(hierro::World& world, entt::entity output) {
-  auto group = this->find_group(output);
-  if (group)
-    this->sync_group(*this->world, *group);
-}
-
-void ExtWorkspace::sync_all() {
-  for (auto& group : this->groups) this->sync_group(*this->world, *group);
 }
 
 void ExtWorkspace::handle_commit(

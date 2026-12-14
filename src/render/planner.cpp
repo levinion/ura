@@ -22,14 +22,14 @@ namespace {
       plan.damage.push_back(clipped);
   }
 
-  wlr_box surface_damage_box(const FrameSurface& surface) {
-    auto box = rotated_box(
+  template <typename T>
+  wlr_box surface_damage_box(const T& surface) {
+    return rotated_box(
       surface.dst_box,
       surface.rotation,
       surface.rotation_center_x,
       surface.rotation_center_y
     );
-    return box;
   }
 
   void append_surface(FramePlan& plan, FrameSurface surface) {
@@ -65,6 +65,7 @@ FramePlan build_frame_plan(
   plan.damage_ring = output.damage_ring;
   plan.render_timeline = nullptr;
   plan.render_point = 0;
+  plan.timeline_supported = nullptr;
   plan.logical_box = output.logical_box;
   // Never flash the desktop background color while a lock surface is waiting
   // for its first commit.
@@ -149,9 +150,6 @@ FramePlan build_frame_plan(
   auto& current = state.scratch_surfaces;
   current.clear();
   current.reserve(plan.surfaces.size());
-  auto& surface_index = state.surface_index;
-  surface_index.clear();
-  surface_index.reserve(plan.surfaces.size());
   for (std::size_t i = 0; i < plan.surfaces.size(); ++i) {
     auto& surface = plan.surfaces[i];
     current.push_back(
@@ -168,10 +166,6 @@ FramePlan build_frame_plan(
         .rotation_center_x = surface.rotation_center_x,
         .rotation_center_y = surface.rotation_center_y,
       }
-    );
-    surface_index.emplace_back(
-      surface_identity(surface.surface, surface.content_id),
-      i
     );
   }
 
@@ -202,23 +196,15 @@ FramePlan build_frame_plan(
     for (auto& previous : state.previous_surfaces) {
       auto identity = surface_identity(previous.surface, previous.content_id);
       auto current_it =
-        std::ranges::find_if(surface_index, [&](const auto& entry) {
-          return entry.first == identity;
+        std::ranges::find_if(current, [&](const PreviousSurface& entry) {
+          return surface_identity(entry.surface, entry.content_id) == identity;
         });
-      if (current_it == surface_index.end()) {
-        add_damage(
-          plan,
-          rotated_box(
-            previous.dst_box,
-            previous.rotation,
-            previous.rotation_center_x,
-            previous.rotation_center_y
-          )
-        );
+      if (current_it == current.end()) {
+        add_damage(plan, surface_damage_box(previous));
         continue;
       }
 
-      auto order = current_it->second;
+      auto order = current_it->order;
       matched[order] = 1;
       auto* surface = &plan.surfaces[order];
       if (
@@ -231,15 +217,7 @@ FramePlan build_frame_plan(
         || previous.rotation_center_x != surface->rotation_center_x
         || previous.rotation_center_y != surface->rotation_center_y
       ) {
-        add_damage(
-          plan,
-          rotated_box(
-            previous.dst_box,
-            previous.rotation,
-            previous.rotation_center_x,
-            previous.rotation_center_y
-          )
-        );
+        add_damage(plan, surface_damage_box(previous));
         add_damage(plan, surface_damage_box(*surface));
       } else if (previous.seq != surface->seq) {
         // Same placement, only new content: repaint just the accumulated
@@ -393,7 +371,10 @@ void commit_frame_state(
   state.software_cursor = output.software_cursor;
   state.force_full_redraw = false;
   state.orphan_damage.clear();
-  state.pending_surface_damage.clear();
+  // Clear regions in-place to retain hash buckets and pixman storage across
+  // frames; forget_surface() erases entries when surfaces are destroyed.
+  for (auto& [_, entry] : state.pending_surface_damage)
+    pixman_region32_clear(&entry.region);
 }
 
 void abort_frame(OutputCompositorState& state) {

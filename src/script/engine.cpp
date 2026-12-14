@@ -1,6 +1,5 @@
 #include "script/engine.hpp"
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <climits>
 #include <cmath>
@@ -44,10 +43,8 @@ namespace {
   }
 
   bool looks_like_module(std::string_view source) {
-    auto pos = source.find("import ");
-    if (pos != std::string_view::npos)
-      return true;
-    return source.find("export ") != std::string_view::npos;
+    return source.find("import ") != std::string_view::npos
+      || source.find("export ") != std::string_view::npos;
   }
 
   void collect_package_extensions(
@@ -233,6 +230,10 @@ namespace {
     void set_output_dpms(uint64_t id, bool enabled) override {
       this->defer([id, enabled](ScriptHost& h) { h.set_output_dpms(id, enabled); });
     }
+    void
+    set_default_output_tags(const std::vector<std::string>& tags) override {
+      this->defer([tags](ScriptHost& h) { h.set_default_output_tags(tags); });
+    }
     void set_keyboard_config(const KeyboardConfig& config) override {
       this->defer([config](ScriptHost& h) { h.set_keyboard_config(config); });
     }
@@ -241,6 +242,9 @@ namespace {
     }
     void set_touchpad_config(const TouchpadConfig& config) override {
       this->defer([config](ScriptHost& h) { h.set_touchpad_config(config); });
+    }
+    void set_focus_config(const FocusConfig& config) override {
+      this->defer([config](ScriptHost& h) { h.set_focus_config(config); });
     }
     void set_cursor_theme(const std::string& name, double size) override {
       this->defer([name, size](ScriptHost& h) { h.set_cursor_theme(name, size); });
@@ -303,15 +307,9 @@ namespace {
 } // namespace
 
 struct ScriptEngine::Impl {
-  // A fully isolated realm used to stage a reload. Its StagingHost queues
-  // mutations, timers, subscriptions, and env writes locally so a failed
-  // load can be discarded without touching the live realm.
-  struct Stage {
-    explicit Stage(ScriptHost* target) : host(target) {}
-
+  struct Realm {
     JSRuntime* runtime = nullptr;
     JSContext* ctx = nullptr;
-    StagingHost host;
     script::RawBridge bridge;
     std::map<int64_t, script::Timer> timers;
     int64_t next_timer_id = 1;
@@ -320,30 +318,57 @@ struct ScriptEngine::Impl {
     std::unordered_map<std::string, std::optional<std::string>> env_overlay;
     std::vector<std::uint64_t> active_scopes;
     std::uint64_t next_scope = 1;
-    std::string error;
+
+    void bind(ScriptHost* host, std::function<void()> on_timers_changed = {}) {
+      this->bridge.host = host;
+      this->bridge.command_names = &this->command_names;
+      this->bridge.subscriptions = &this->subscriptions;
+      this->bridge.timers = &this->timers;
+      this->bridge.next_timer_id = &this->next_timer_id;
+      this->bridge.env_overlay = &this->env_overlay;
+      this->bridge.on_timers_changed = std::move(on_timers_changed);
+      if (this->ctx)
+        JS_SetContextOpaque(this->ctx, &this->bridge);
+    }
+
+    void destroy() {
+      if (this->ctx)
+        script::clear_timers(this->ctx, this->timers);
+      this->timers.clear();
+      this->subscriptions.clear();
+      this->active_scopes.clear();
+      this->command_names.clear();
+      this->env_overlay.clear();
+      this->next_scope = 1;
+      this->next_timer_id = 1;
+      if (this->ctx) {
+        JS_FreeContext(this->ctx);
+        this->ctx = nullptr;
+      }
+      if (this->runtime) {
+        JS_FreeRuntime(this->runtime);
+        this->runtime = nullptr;
+      }
+    }
   };
 
-  // Re-entrant watchdog scope: nested JS invocations (for example, a host
-  // mutation synchronously emitting an event back into JS) preserve and never
-  // loosen an outer deadline.
+  // Re-entrant watchdog scope: nested JS invocations (e.g., a host mutation
+  // synchronously emitting an event back into JS) preserve and never loosen
+  // an outer deadline.
   struct DeadlineGuard {
     Impl* self = nullptr;
     int64_t prev_deadline = 0;
 
     DeadlineGuard(Impl* s, std::chrono::milliseconds timeout) : self(s) {
-      this->prev_deadline = this->self->deadline_ns.load();
-      if (this->prev_deadline == 0)
-        this->self->cancel_requested.store(false);
+      this->prev_deadline = this->self->deadline_ns;
       int64_t next = steady_now_ns() + timeout.count() * 1000000LL;
       if (this->prev_deadline != 0 && this->prev_deadline < next)
         next = this->prev_deadline;
-      this->self->deadline_ns.store(next);
+      this->self->deadline_ns = next;
     }
 
     ~DeadlineGuard() {
-      this->self->deadline_ns.store(this->prev_deadline);
-      if (this->prev_deadline == 0)
-        this->self->cancel_requested.store(false);
+      this->self->deadline_ns = this->prev_deadline;
     }
   };
 
@@ -351,32 +376,39 @@ struct ScriptEngine::Impl {
     options(std::move(options)),
     host(host),
     event_loop(event_loop) {
+    auto add_pkg_dir = [&](std::string dir) {
+      if (
+        !dir.empty()
+        && std::ranges::find(this->options.package_dirs, dir)
+          == this->options.package_dirs.end()
+      )
+        this->options.package_dirs.push_back(std::move(dir));
+    };
     if (this->options.package_dirs.empty())
-      this->options.package_dirs.push_back(util::packages_dir());
-    this->options.package_dirs.push_back("/usr/share/ura/packages");
+      add_pkg_dir(util::packages_dir());
+    add_pkg_dir("/usr/share/ura/packages");
 
     this->module_host.options = &this->options;
-    this->raw_bridge.host = this->active_host();
-    this->raw_bridge.command_names = &this->command_names;
-    this->raw_bridge.subscriptions = &this->subscriptions;
-    this->raw_bridge.timers = &this->timers;
-    this->raw_bridge.next_timer_id = &this->next_timer_id;
-    this->raw_bridge.env_overlay = &this->env_overlay;
-    this->raw_bridge.on_timers_changed = [this] { this->reschedule_timer(); };
-
-    auto status = this->initialize();
+    std::string error;
+    auto status = this->init_realm(
+      this->live,
+      this->active_host(),
+      [this] { this->reschedule_timer(); },
+      error
+    );
     if (!status) {
-      this->append_error(status.error().message);
+      this->last_error = error.empty() ? status.error().message : std::move(error);
       this->running = false;
+    } else {
+      this->running = true;
     }
     this->attach_timer_source();
-    this->refresh_memory();
   }
 
   ~Impl() {
-    this->cancel_requested.store(true);
     this->detach_timer_source();
-    this->shutdown_context();
+    this->live.destroy();
+    this->running = false;
   }
 
   ScriptOptions options;
@@ -385,40 +417,16 @@ struct ScriptEngine::Impl {
   wl_event_loop* event_loop = nullptr;
   wl_event_source* timer_source = nullptr;
 
-  std::atomic<bool> cancel_requested { false };
-  std::atomic<int64_t> deadline_ns { 0 };
-  std::size_t memory_usage = 0;
+  int64_t deadline_ns = 0;
   bool running = false;
-  std::size_t active_extensions = 0;
-
-  JSRuntime* runtime = nullptr;
-  JSContext* ctx = nullptr;
-  script::RawBridge raw_bridge;
-  script::ModuleHost module_host;
-  std::unordered_map<std::string, std::optional<std::string>> env_overlay;
-  std::uint64_t next_scope = 1;
-  std::vector<std::uint64_t> active_scopes;
+  std::string last_error;
   std::vector<std::string> extension_paths;
 
-  std::vector<std::string> command_names;
-  std::string last_error;
-
-  std::map<int64_t, script::Timer> timers;
-  std::int64_t next_timer_id = 1;
-  std::map<std::string, int, std::less<>> subscriptions;
+  script::ModuleHost module_host;
+  Realm live;
 
   ScriptHost* active_host() {
     return this->host ? this->host : &this->default_host;
-  }
-
-  void set_host(ScriptHost* next_host) {
-    this->host = next_host;
-    this->raw_bridge.host = this->active_host();
-  }
-
-  void set_event_loop(wl_event_loop* loop) {
-    this->event_loop = loop;
-    this->attach_timer_source();
   }
 
   void detach_timer_source() {
@@ -446,7 +454,7 @@ struct ScriptEngine::Impl {
   void reschedule_timer() {
     if (!this->timer_source)
       return;
-    auto deadline = script::next_timer_deadline(this->timers);
+    auto deadline = script::next_timer_deadline(this->live.timers);
     if (deadline == 0) {
       wl_event_source_timer_update(this->timer_source, 0);
       return;
@@ -459,56 +467,25 @@ struct ScriptEngine::Impl {
     wl_event_source_timer_update(this->timer_source, static_cast<int>(ms));
   }
 
-  int interrupt_handler() {
-    if (this->cancel_requested.load())
-      return 1;
-    auto deadline = this->deadline_ns.load();
-    if (deadline != 0 && steady_now_ns() >= deadline)
-      return 1;
-    return 0;
-  }
-
   static int interrupt_callback(JSContext*, void* opaque) {
-    return static_cast<Impl*>(opaque)->interrupt_handler();
+    auto* self = static_cast<Impl*>(opaque);
+    return self->deadline_ns != 0 && steady_now_ns() >= self->deadline_ns ? 1
+                                                                          : 0;
   }
 
-  void append_error(std::string message) {
-    this->last_error = std::move(message);
-  }
-
-  void refresh_memory() {
-    if (!this->runtime)
-      return;
+  std::size_t compute_memory_usage() const {
+    if (!this->live.runtime)
+      return 0;
     JSMemoryUsage usage {};
-    JS_ComputeMemoryUsage(this->runtime, &usage);
-    this->memory_usage = static_cast<std::size_t>(usage.malloc_size);
+    JS_ComputeMemoryUsage(this->live.runtime, &usage);
+    return static_cast<std::size_t>(usage.malloc_size);
   }
 
-  JsValue global() {
-    return JsValue(this->ctx, JS_GetGlobalObject(this->ctx));
-  }
-
-  JsValue global_property(std::string_view name) {
-    auto global_object = this->global();
-    return JsValue(
-      this->ctx,
-      JS_GetPropertyStr(
-        this->ctx,
-        global_object.get(),
-        std::string(name).c_str()
-      )
-    );
-  }
-
-  bool set_global(std::string_view name, JSValue value) {
-    auto global_object = this->global();
-    return JS_SetPropertyStr(
-             this->ctx,
-             global_object.get(),
-             std::string(name).c_str(),
-             value
-           )
-      >= 0;
+  static void drain_jobs(JSRuntime* runtime) {
+    if (!runtime)
+      return;
+    JSContext* job_ctx = nullptr;
+    while (JS_ExecutePendingJob(runtime, &job_ctx) > 0) {}
   }
 
   static bool promise_rejected_reason(
@@ -526,89 +503,7 @@ struct ScriptEngine::Impl {
     return true;
   }
 
-  static void drain_jobs_in(JSRuntime* runtime) {
-    if (!runtime)
-      return;
-    JSContext* job_ctx = nullptr;
-    while (JS_ExecutePendingJob(runtime, &job_ctx) > 0) {}
-  }
-
-  JsValue call_global(std::string_view name, int argc, JSValueConst* argv) {
-    auto function = this->global_property(name);
-    if (!JS_IsFunction(this->ctx, function.get()))
-      return {};
-    return JsValue(
-      this->ctx,
-      JS_Call(this->ctx, function.get(), JS_UNDEFINED, argc, argv)
-    );
-  }
-
-  bool eval_module_source_in(
-    JSContext* ctx,
-    JSRuntime* runtime,
-    std::string_view source,
-    std::string_view filename,
-    JsValue& result,
-    std::string& error
-  ) {
-    auto compiled = JsValue(
-      ctx,
-      JS_Eval(
-        ctx,
-        source.data(),
-        source.size(),
-        std::string(filename).c_str(),
-        JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY
-      )
-    );
-    if (compiled.is_exception()) {
-      error = exception_text(ctx);
-      return false;
-    }
-    auto* module = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled.get()));
-    result = JsValue(ctx, JS_EvalFunction(ctx, compiled.release()));
-    if (result.is_exception()) {
-      error = exception_text(ctx);
-      return false;
-    }
-    drain_jobs_in(runtime);
-    if (
-      JS_IsPromise(result.get())
-      && JS_PromiseState(ctx, result.get()) == JS_PROMISE_REJECTED
-    ) {
-      auto reason = JsValue(ctx, JS_PromiseResult(ctx, result.get()));
-      error = value_text(ctx, reason.get());
-      (void)JS_PromiseMarkAsHandled(ctx, result.get());
-      return false;
-    }
-    auto namespace_value = JsValue(ctx, JS_GetModuleNamespace(ctx, module));
-    if (namespace_value.is_exception()) {
-      error = exception_text(ctx);
-      return false;
-    }
-    if (!namespace_value.is_undefined())
-      result = std::move(namespace_value);
-    return true;
-  }
-
-  bool eval_module_source(
-    std::string_view source,
-    std::string_view filename,
-    JsValue& result
-  ) {
-    std::string error;
-    if (
-      !this->eval_module_source_in(
-        this->ctx, this->runtime, source, filename, result, error
-      )
-    ) {
-      this->append_error(std::move(error));
-      return false;
-    }
-    return true;
-  }
-
-  JsValue call_global_in(
+  static JsValue call_global(
     JSContext* ctx,
     std::string_view name,
     int argc,
@@ -627,187 +522,260 @@ struct ScriptEngine::Impl {
     );
   }
 
-  void drain_jobs() {
-    drain_jobs_in(this->runtime);
-  }
-
-  bool eval_module_file(const std::string& path, JsValue& result) {
-    std::string source;
-    if (!read_file(path, source)) {
-      this->append_error("cannot read extension: " + path);
+  bool eval_module_source(
+    Realm& realm,
+    std::string_view source,
+    std::string_view filename,
+    JsValue& result,
+    std::string& error
+  ) {
+    auto compiled = JsValue(
+      realm.ctx,
+      JS_Eval(
+        realm.ctx,
+        source.data(),
+        source.size(),
+        std::string(filename).c_str(),
+        JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY
+      )
+    );
+    if (compiled.is_exception()) {
+      error = exception_text(realm.ctx);
       return false;
     }
-    return this->eval_module_source(source, path, result);
+    auto* module = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled.get()));
+    result = JsValue(realm.ctx, JS_EvalFunction(realm.ctx, compiled.release()));
+    if (result.is_exception()) {
+      error = exception_text(realm.ctx);
+      return false;
+    }
+    drain_jobs(realm.runtime);
+    if (promise_rejected_reason(realm.ctx, result.get(), error))
+      return false;
+    auto namespace_value =
+      JsValue(realm.ctx, JS_GetModuleNamespace(realm.ctx, module));
+    if (namespace_value.is_exception()) {
+      error = exception_text(realm.ctx);
+      return false;
+    }
+    if (!namespace_value.is_undefined())
+      result = std::move(namespace_value);
+    return true;
   }
 
-  void shutdown_context() {
-    if (this->ctx)
-      script::clear_timers(this->ctx, this->timers);
-    this->subscriptions.clear();
-    this->active_scopes.clear();
-    this->active_extensions = 0;
-    this->next_scope = 1;
-    this->next_timer_id = 1;
-    this->command_names.clear();
-    this->last_error.clear();
-    if (this->ctx) {
-      JS_FreeContext(this->ctx);
-      this->ctx = nullptr;
-    }
-    if (this->runtime) {
-      JS_FreeRuntime(this->runtime);
-      this->runtime = nullptr;
-    }
-    this->running = false;
-  }
-
-  hierro::Status initialize() {
-    this->runtime = JS_NewRuntime();
-    if (!this->runtime)
+  hierro::Status init_realm(
+    Realm& realm,
+    ScriptHost* realm_host,
+    std::function<void()> on_timers_changed,
+    std::string& error
+  ) {
+    realm.runtime = JS_NewRuntime();
+    if (!realm.runtime)
       return hierro::ResourceExhausted("failed to create QuickJS runtime");
-    JS_SetMemoryLimit(this->runtime, 64 * 1024 * 1024);
-    JS_SetMaxStackSize(this->runtime, 1024 * 1024);
-    JS_SetInterruptHandler(this->runtime, &Impl::interrupt_callback, this);
+    JS_SetMemoryLimit(realm.runtime, 64 * 1024 * 1024);
+    JS_SetMaxStackSize(realm.runtime, 1024 * 1024);
+    JS_SetInterruptHandler(realm.runtime, &Impl::interrupt_callback, this);
     JS_SetModuleLoaderFunc(
-      this->runtime,
+      realm.runtime,
       &script::normalize_module,
       &script::load_module,
       &this->module_host
     );
 
-    this->ctx = JS_NewContext(this->runtime);
-    if (!this->ctx)
+    realm.ctx = JS_NewContext(realm.runtime);
+    if (!realm.ctx)
       return hierro::ResourceExhausted("failed to create QuickJS context");
-    JS_SetContextOpaque(this->ctx, &this->raw_bridge);
+    realm.bind(realm_host, std::move(on_timers_changed));
 
-    script::install_raw_api(this->ctx);
-    script::install_timers(this->ctx);
+    script::install_raw_api(realm.ctx);
+    script::install_timers(realm.ctx);
 
     JsValue result;
-    if (!this->eval_module_source(script::builtin_runtime_js(), "ura", result))
+    if (
+      !this->eval_module_source(
+        realm, script::builtin_runtime_js(), "ura", result, error
+      )
+    )
       return hierro::Internal("failed to initialize built-in runtime");
-    this->running = true;
+    return hierro::Ok();
+  }
+
+  hierro::Status
+  load_extension_in(Realm& realm, const std::string& path, std::string& error) {
+    if (!realm.ctx)
+      return hierro::NotInitialized("script engine is not initialized");
+    std::string source;
+    if (!read_file(path, source)) {
+      error = "cannot read extension: " + path;
+      return hierro::Internal("failed to load extension: " + path + ": " + error);
+    }
+    JsValue module;
+    if (!this->eval_module_source(realm, source, path, module, error)) {
+      std::string message = "failed to load extension: " + path;
+      if (!error.empty())
+        message += ": " + error;
+      return hierro::Internal(std::move(message));
+    }
+    auto default_export =
+      JsValue(realm.ctx, JS_GetPropertyStr(realm.ctx, module.get(), "default"));
+    if (default_export.is_exception()) {
+      error = exception_text(realm.ctx);
+      return hierro::Internal(error);
+    }
+    if (!JS_IsFunction(realm.ctx, default_export.get()))
+      return hierro::Ok();
+
+    auto scope_id = realm.next_scope++;
+    auto scope_value = JsValue(realm.ctx, JS_NewInt64(realm.ctx, scope_id));
+    JSValueConst scope_arg = scope_value.get();
+    auto api = call_global(realm.ctx, "__ura_create_api", 1, &scope_arg);
+    if (api.is_exception()) {
+      error = exception_text(realm.ctx);
+      return hierro::Internal(error);
+    }
+    JSValueConst api_arg = api.get();
+    auto result = JsValue(
+      realm.ctx,
+      JS_Call(realm.ctx, default_export.get(), JS_UNDEFINED, 1, &api_arg)
+    );
+    if (result.is_exception()) {
+      error = exception_text(realm.ctx);
+      std::string message = "failed to load extension: " + path;
+      if (!error.empty())
+        message += ": " + error;
+      return hierro::Internal(std::move(message));
+    }
+    drain_jobs(realm.runtime);
+    if (promise_rejected_reason(realm.ctx, result.get(), error)) {
+      return hierro::Internal(
+        "failed to load extension: " + path + ": " + error
+      );
+    }
+    realm.active_scopes.push_back(scope_id);
     return hierro::Ok();
   }
 
   void run_due_timers(int64_t now) {
-    if (!this->ctx)
+    if (!this->live.ctx)
       return;
     std::vector<int64_t> due;
-    for (const auto& [id, timer] : this->timers) {
+    for (const auto& [id, timer] : this->live.timers) {
       if (timer.deadline_ns <= now)
         due.push_back(id);
     }
     for (auto id : due) {
-      auto it = this->timers.find(id);
-      if (it == this->timers.end())
+      auto it = this->live.timers.find(id);
+      if (it == this->live.timers.end())
         continue;
-      auto callback = JS_DupValue(this->ctx, it->second.callback);
+      auto callback = JS_DupValue(this->live.ctx, it->second.callback);
       auto repeat = it->second.repeat;
       auto interval = it->second.interval_ns;
       if (repeat) {
         it->second.deadline_ns = now + interval;
       } else {
-        JS_FreeValue(this->ctx, it->second.callback);
-        this->timers.erase(it);
+        JS_FreeValue(this->live.ctx, it->second.callback);
+        this->live.timers.erase(it);
       }
       {
         DeadlineGuard guard(this, this->options.event_timeout);
         auto result = JsValue(
-          this->ctx,
-          JS_Call(this->ctx, callback, JS_UNDEFINED, 0, nullptr)
+          this->live.ctx,
+          JS_Call(this->live.ctx, callback, JS_UNDEFINED, 0, nullptr)
         );
         if (result.is_exception())
-          this->append_error(exception_text(this->ctx));
-        this->drain_jobs();
+          this->last_error = exception_text(this->live.ctx);
+        drain_jobs(this->live.runtime);
       }
-      JS_FreeValue(this->ctx, callback);
-      this->refresh_memory();
+      JS_FreeValue(this->live.ctx, callback);
     }
     this->reschedule_timer();
   }
 
-  void emit_event_impl(const std::string& event, const Json& data) {
-    if (!this->ctx)
+  void emit_event_impl(std::string_view event, const Json& data) {
+    if (!this->live.ctx)
       return;
-    std::string json;
-    if (glz::write_json(data, json))
-      json = "null";
     DeadlineGuard guard(this, this->options.event_timeout);
     auto event_value = JsValue(
-      this->ctx,
-      JS_NewStringLen(this->ctx, event.data(), event.size())
+      this->live.ctx,
+      JS_NewStringLen(this->live.ctx, event.data(), event.size())
     );
     auto data_value =
-      JsValue(this->ctx, JS_NewStringLen(this->ctx, json.data(), json.size()));
+      JsValue(this->live.ctx, js_from_generic(this->live.ctx, data));
     JSValueConst args[] = { event_value.get(), data_value.get() };
-    auto result = this->call_global("__ura_dispatch_event", 2, args);
+    auto result = call_global(this->live.ctx, "__ura_dispatch_event", 2, args);
     if (result.is_exception())
-      this->append_error(exception_text(this->ctx));
-    this->drain_jobs();
-    this->refresh_memory();
+      this->last_error = exception_text(this->live.ctx);
+    drain_jobs(this->live.runtime);
   }
 
-  hierro::StatusOr<std::string>
-  run_command_impl(const std::string& name, const Json& args) {
-    if (!this->ctx)
+  hierro::StatusOr<Json>
+  run_command_impl(std::string_view name, const Json& args) {
+    if (!this->live.ctx)
       return hierro::NotInitialized("script engine is not initialized");
     this->last_error.clear();
-    std::string json;
-    if (glz::write_json(args, json))
-      json = "null";
     DeadlineGuard guard(this, this->options.eval_timeout);
-    auto name_value =
-      JsValue(this->ctx, JS_NewStringLen(this->ctx, name.data(), name.size()));
+    auto name_value = JsValue(
+      this->live.ctx,
+      JS_NewStringLen(this->live.ctx, name.data(), name.size())
+    );
     auto args_value =
-      JsValue(this->ctx, JS_NewStringLen(this->ctx, json.data(), json.size()));
+      JsValue(this->live.ctx, js_from_generic(this->live.ctx, args));
     JSValueConst values[] = { name_value.get(), args_value.get() };
-    auto result = this->call_global("__ura_run_command", 2, values);
-    if (result.is_exception())
-      return std::unexpected(hierro::Internal(exception_text(this->ctx)));
-    this->drain_jobs();
-    this->refresh_memory();
-    return js_string(this->ctx, result.get());
+    auto result = call_global(this->live.ctx, "__ura_run_command", 2, values);
+    if (result.is_exception()) {
+      auto message = exception_text(this->live.ctx);
+      this->last_error = message;
+      return std::unexpected(hierro::Internal(std::move(message)));
+    }
+    drain_jobs(this->live.runtime);
+    if (result.is_undefined())
+      return Json { { "ok", true } };
+    return generic_from_js(this->live.ctx, result.get());
   }
 
   hierro::StatusOr<std::string>
-  eval_impl(const std::string& code, std::chrono::milliseconds timeout) {
-    if (!this->ctx)
+  eval_impl(std::string_view code, std::chrono::milliseconds timeout) {
+    if (!this->live.ctx)
       return hierro::NotInitialized("script engine is not initialized");
 
     struct Cleanup {
-      Impl* self;
+      JSRuntime* runtime;
       ~Cleanup() {
-        if (self->runtime)
-          JS_RunGC(self->runtime);
-        self->refresh_memory();
+        if (runtime)
+          JS_RunGC(runtime);
       }
-    } cleanup { this };
+    } cleanup { this->live.runtime };
 
     this->last_error.clear();
     DeadlineGuard guard(this, timeout);
     auto began = steady_now_ns();
     auto filename = std::string("<eval>");
     JsValue result;
-    bool module = looks_like_module(code);
-    if (module) {
-      this->set_global("__ura_eval_result", JS_UNDEFINED);
-      if (!this->eval_module_source(code, filename, result)) {
-        auto cancelled = this->cancel_requested.load();
+    auto global_object = JsValue(this->live.ctx, JS_GetGlobalObject(this->live.ctx));
+    if (looks_like_module(code)) {
+      JS_SetPropertyStr(
+        this->live.ctx, global_object.get(), "__ura_eval_result", JS_UNDEFINED
+      );
+      std::string error;
+      if (!this->eval_module_source(this->live, code, filename, result, error)) {
         auto elapsed = steady_now_ns() - began;
-        std::string message;
-        if (cancelled || elapsed >= timeout.count() * 1000000LL) {
-          message = "script interrupted";
-        } else {
-          message = this->last_error.empty() ? "script evaluation failed"
-                                             : this->last_error;
-        }
-        return std::unexpected(hierro::Internal(message));
+        std::string message = elapsed >= timeout.count() * 1000000LL
+          ? "script interrupted"
+          : (error.empty() ? "script evaluation failed" : error);
+        this->last_error = message;
+        return std::unexpected(hierro::Internal(std::move(message)));
       }
-      auto explicit_result = this->global_property("__ura_eval_result");
+      auto explicit_result = JsValue(
+        this->live.ctx,
+        JS_GetPropertyStr(
+          this->live.ctx, global_object.get(), "__ura_eval_result"
+        )
+      );
       if (!explicit_result.is_undefined()) {
         result = std::move(explicit_result);
-        this->set_global("__ura_eval_result", JS_UNDEFINED);
+        JS_SetPropertyStr(
+          this->live.ctx, global_object.get(), "__ura_eval_result", JS_UNDEFINED
+        );
       }
     } else {
       std::string wrapped;
@@ -816,9 +784,9 @@ struct ScriptEngine::Impl {
       wrapped += code;
       wrapped += "\n}";
       result = JsValue(
-        this->ctx,
+        this->live.ctx,
         JS_Eval(
-          this->ctx,
+          this->live.ctx,
           wrapped.data(),
           wrapped.size(),
           filename.c_str(),
@@ -826,222 +794,20 @@ struct ScriptEngine::Impl {
         )
       );
     }
-    auto cancelled = this->cancel_requested.load();
     auto elapsed = steady_now_ns() - began;
     if (result.is_exception()) {
-      if (cancelled || elapsed >= timeout.count() * 1000000LL) {
-        this->append_error("script interrupted");
-        return std::unexpected(hierro::Internal("script interrupted"));
-      }
-      auto message = exception_text(this->ctx);
-      this->append_error(message);
-      return std::unexpected(hierro::Internal(message));
+      auto message = elapsed >= timeout.count() * 1000000LL
+        ? std::string("script interrupted")
+        : exception_text(this->live.ctx);
+      this->last_error = message;
+      return std::unexpected(hierro::Internal(std::move(message)));
     }
-    this->drain_jobs();
+    drain_jobs(this->live.runtime);
     if (result.is_undefined())
       return std::string {};
-    return js_string(this->ctx, result.get());
+    return js_string(this->live.ctx, result.get());
   }
 
-  void create_extension(const std::string& path, hierro::Status& status) {
-    if (!this->ctx) {
-      status = hierro::NotInitialized("script engine is not initialized");
-      return;
-    }
-    JsValue module;
-    if (!this->eval_module_file(path, module)) {
-      std::string message = "failed to load extension: " + path;
-      if (!this->last_error.empty())
-        message += ": " + this->last_error;
-      status = hierro::Internal(std::move(message));
-      return;
-    }
-    auto default_export =
-      JsValue(this->ctx, JS_GetPropertyStr(this->ctx, module.get(), "default"));
-    if (default_export.is_exception()) {
-      status = hierro::Internal(exception_text(this->ctx));
-      return;
-    }
-    if (!JS_IsFunction(this->ctx, default_export.get())) {
-      status = hierro::Ok();
-      return;
-    }
-
-    auto scope_id = this->next_scope++;
-    auto scope_value = JsValue(this->ctx, JS_NewInt64(this->ctx, scope_id));
-    JSValueConst scope_arg = scope_value.get();
-    auto api = this->call_global("__ura_create_api", 1, &scope_arg);
-    if (api.is_exception()) {
-      status = hierro::Internal(exception_text(this->ctx));
-      return;
-    }
-    JSValueConst api_arg = api.get();
-    auto result = JsValue(
-      this->ctx,
-      JS_Call(this->ctx, default_export.get(), JS_UNDEFINED, 1, &api_arg)
-    );
-    if (result.is_exception()) {
-      status = hierro::Internal(exception_text(this->ctx));
-      return;
-    }
-    this->drain_jobs();
-    std::string reason;
-    if (promise_rejected_reason(this->ctx, result.get(), reason)) {
-      this->append_error(reason);
-      status = hierro::Internal(
-        "failed to load extension: " + path + ": " + reason
-      );
-      return;
-    }
-    this->active_scopes.push_back(scope_id);
-    this->active_extensions = this->active_scopes.size();
-    this->refresh_memory();
-    status = hierro::Ok();
-  }
-
-  void dispose_scope(std::uint64_t scope_id) {
-    auto value = JsValue(this->ctx, JS_NewInt64(this->ctx, scope_id));
-    JSValueConst args[] = { value.get() };
-    auto result = this->call_global("__ura_dispose_scope", 1, args);
-    if (result.is_exception())
-      this->append_error(exception_text(this->ctx));
-  }
-
-  void bind_stage(Stage& stage) {
-    stage.bridge.host = &stage.host;
-    stage.bridge.command_names = &stage.command_names;
-    stage.bridge.subscriptions = &stage.subscriptions;
-    stage.bridge.timers = &stage.timers;
-    stage.bridge.next_timer_id = &stage.next_timer_id;
-    stage.bridge.env_overlay = &stage.env_overlay;
-  }
-
-  void destroy_stage(Stage& stage) {
-    if (stage.ctx)
-      script::clear_timers(stage.ctx, stage.timers);
-    stage.timers.clear();
-    if (stage.ctx) {
-      JS_FreeContext(stage.ctx);
-      stage.ctx = nullptr;
-    }
-    if (stage.runtime) {
-      JS_FreeRuntime(stage.runtime);
-      stage.runtime = nullptr;
-    }
-  }
-
-  hierro::Status initialize_stage(Stage& stage) {
-    stage.runtime = JS_NewRuntime();
-    if (!stage.runtime)
-      return hierro::ResourceExhausted("failed to create QuickJS runtime");
-    JS_SetMemoryLimit(stage.runtime, 64 * 1024 * 1024);
-    JS_SetMaxStackSize(stage.runtime, 1024 * 1024);
-    JS_SetInterruptHandler(stage.runtime, &Impl::interrupt_callback, this);
-    JS_SetModuleLoaderFunc(
-      stage.runtime,
-      &script::normalize_module,
-      &script::load_module,
-      &this->module_host
-    );
-
-    stage.ctx = JS_NewContext(stage.runtime);
-    if (!stage.ctx)
-      return hierro::ResourceExhausted("failed to create QuickJS context");
-    JS_SetContextOpaque(stage.ctx, &stage.bridge);
-
-    script::install_raw_api(stage.ctx);
-    script::install_timers(stage.ctx);
-
-    JsValue result;
-    if (
-      !this->eval_module_source_in(
-        stage.ctx,
-        stage.runtime,
-        script::builtin_runtime_js(),
-        "ura",
-        result,
-        stage.error
-      )
-    )
-      return hierro::Internal("failed to initialize built-in runtime");
-    return hierro::Ok();
-  }
-
-  void
-  create_extension_in(Stage& stage, const std::string& path, hierro::Status& status) {
-    if (!stage.ctx) {
-      status = hierro::NotInitialized("script engine is not initialized");
-      return;
-    }
-    std::string source;
-    JsValue module;
-    if (!read_file(path, source)) {
-      status = hierro::Internal(
-        "failed to load extension: " + path + ": cannot read extension: " + path
-      );
-      return;
-    }
-    if (
-      !this->eval_module_source_in(
-        stage.ctx, stage.runtime, source, path, module, stage.error
-      )
-    ) {
-      std::string message = "failed to load extension: " + path;
-      if (!stage.error.empty())
-        message += ": " + stage.error;
-      status = hierro::Internal(std::move(message));
-      return;
-    }
-    auto default_export = JsValue(
-      stage.ctx,
-      JS_GetPropertyStr(stage.ctx, module.get(), "default")
-    );
-    if (default_export.is_exception()) {
-      status = hierro::Internal(exception_text(stage.ctx));
-      return;
-    }
-    if (!JS_IsFunction(stage.ctx, default_export.get())) {
-      status = hierro::Ok();
-      return;
-    }
-
-    auto scope_id = stage.next_scope++;
-    auto scope_value = JsValue(stage.ctx, JS_NewInt64(stage.ctx, scope_id));
-    JSValueConst scope_arg = scope_value.get();
-    auto api = this->call_global_in(stage.ctx, "__ura_create_api", 1, &scope_arg);
-    if (api.is_exception()) {
-      status = hierro::Internal(exception_text(stage.ctx));
-      return;
-    }
-    JSValueConst api_arg = api.get();
-    auto result = JsValue(
-      stage.ctx,
-      JS_Call(stage.ctx, default_export.get(), JS_UNDEFINED, 1, &api_arg)
-    );
-    if (result.is_exception()) {
-      stage.error = exception_text(stage.ctx);
-      std::string message = "failed to load extension: " + path;
-      if (!stage.error.empty())
-        message += ": " + stage.error;
-      status = hierro::Internal(std::move(message));
-      return;
-    }
-    drain_jobs_in(stage.runtime);
-    std::string reason;
-    if (promise_rejected_reason(stage.ctx, result.get(), reason)) {
-      stage.error = reason;
-      status = hierro::Internal(
-        "failed to load extension: " + path + ": " + reason
-      );
-      return;
-    }
-    stage.active_scopes.push_back(scope_id);
-    status = hierro::Ok();
-  }
-
-  // Atomic reload: load every extension (including init.js) in a staging
-  // realm first. Only a fully successful load disposes the live scopes,
-  // swaps the staged realm in, and replays its buffered host mutations.
   hierro::Status reload_impl() {
     std::vector<std::string> paths = this->extension_paths;
     std::erase_if(paths, [](const std::string& path) {
@@ -1050,75 +816,67 @@ struct ScriptEngine::Impl {
     });
 
     if (paths.empty()) {
-      auto message =
-        std::string("no configuration found; run 'ura init' to create one");
-      this->append_error(message);
-      return hierro::NotFound(std::move(message));
+      this->last_error =
+        "no configuration found; run 'ura init' to create one";
+      return hierro::NotFound(this->last_error);
     }
 
-    Stage stage(this->active_host());
-    this->bind_stage(stage);
-    if (auto status = this->initialize_stage(stage); !status) {
-      this->destroy_stage(stage);
-      this->append_error(status.error().message);
+    StagingHost staging_host(this->active_host());
+    Realm staged;
+    std::string stage_error;
+    if (auto status = this->init_realm(staged, &staging_host, {}, stage_error);
+        !status) {
+      staged.destroy();
+      this->last_error = status.error().message;
       return status;
     }
 
     for (const auto& path : paths) {
-      hierro::Status status = hierro::Ok();
-      this->create_extension_in(stage, path, status);
-      if (!status) {
-        this->destroy_stage(stage);
-        this->append_error(status.error().message);
+      if (auto status = this->load_extension_in(staged, path, stage_error);
+          !status) {
+        staged.destroy();
+        this->last_error = status.error().message;
         return status;
       }
     }
 
-    // Success: dispose the old scopes in the old realm, then swap.
-    auto old_scopes = this->active_scopes;
-    for (auto scope : old_scopes) this->dispose_scope(scope);
-    this->shutdown_context();
+    // Success: dispose old scopes in the live realm, then swap in the staged
+    // realm and replay its buffered host mutations.
+    for (auto scope : this->live.active_scopes) {
+      auto value = JsValue(this->live.ctx, JS_NewInt64(this->live.ctx, scope));
+      JSValueConst arg = value.get();
+      auto res = call_global(this->live.ctx, "__ura_dispose_scope", 1, &arg);
+      if (res.is_exception())
+        this->last_error = exception_text(this->live.ctx);
+    }
+    this->live.destroy();
 
-    this->runtime = stage.runtime;
-    stage.runtime = nullptr;
-    this->ctx = stage.ctx;
-    stage.ctx = nullptr;
-    JS_SetContextOpaque(this->ctx, &this->raw_bridge);
+    this->live = std::move(staged);
+    staged.runtime = nullptr;
+    staged.ctx = nullptr;
+    this->live.bind(this->active_host(), [this] { this->reschedule_timer(); });
 
-    this->timers = std::move(stage.timers);
-    this->subscriptions = std::move(stage.subscriptions);
-    this->env_overlay = std::move(stage.env_overlay);
-    this->active_scopes = std::move(stage.active_scopes);
-    this->next_scope = stage.next_scope;
-    this->next_timer_id = stage.next_timer_id;
-    this->command_names = std::move(stage.command_names);
     this->last_error.clear();
-    this->active_extensions = this->active_scopes.size();
     this->running = true;
     this->extension_paths = std::move(paths);
-    this->refresh_memory();
     this->reschedule_timer();
 
-    // Replay every mutation recorded during staging onto the live host.
-    stage.host.replay(*this->active_host());
-    this->destroy_stage(stage);
+    staging_host.replay(*this->active_host());
     return hierro::Ok();
   }
 
   hierro::Status load_extension_impl(const std::string& path) {
-    hierro::Status status = hierro::Ok();
-    this->create_extension(path, status);
-    if (status) {
-      if (
-        std::find(
-          this->extension_paths.begin(),
-          this->extension_paths.end(),
-          path
-        )
-        == this->extension_paths.end()
-      )
-        this->extension_paths.push_back(path);
+    std::string error;
+    auto status = this->load_extension_in(this->live, path, error);
+    if (!status) {
+      this->last_error = error.empty() ? status.error().message : std::move(error);
+      return status;
     }
+    if (
+      std::ranges::find(this->extension_paths, path)
+      == this->extension_paths.end()
+    )
+      this->extension_paths.push_back(path);
     return status;
   }
 };
@@ -1137,48 +895,27 @@ ScriptEngine::ScriptEngine(
 
 ScriptEngine::~ScriptEngine() = default;
 
-void ScriptEngine::set_host(ScriptHost* host) {
-  this->impl_->set_host(host);
-}
-
-void ScriptEngine::set_event_loop(wl_event_loop* event_loop) {
-  this->impl_->set_event_loop(event_loop);
-}
-
 bool ScriptEngine::has_event_subscribers(std::string_view event) const {
-  auto it = this->impl_->subscriptions.find(event);
-  if (it != this->impl_->subscriptions.end() && it->second > 0)
+  auto it = this->impl_->live.subscriptions.find(event);
+  if (it != this->impl_->live.subscriptions.end() && it->second > 0)
     return true;
-  auto wildcard = this->impl_->subscriptions.find("*");
-  return wildcard != this->impl_->subscriptions.end() && wildcard->second > 0;
+  auto wildcard = this->impl_->live.subscriptions.find("*");
+  return wildcard != this->impl_->live.subscriptions.end()
+    && wildcard->second > 0;
 }
 
-void ScriptEngine::eval_async(
-  std::string code,
-  EvalCallback callback,
-  std::chrono::milliseconds timeout
-) {
-  auto result = this->impl_->eval_impl(code, timeout);
-  if (!result && !result.error().message.empty())
-    this->impl_->append_error(result.error().message);
-  if (callback)
-    callback(std::move(result));
+hierro::StatusOr<std::string>
+ScriptEngine::eval(std::string_view code, std::chrono::milliseconds timeout) {
+  return this->impl_->eval_impl(code, timeout);
 }
 
-void ScriptEngine::emit_event(std::string event, glz::generic data) {
+void ScriptEngine::emit_event(std::string_view event, const glz::generic& data) {
   this->impl_->emit_event_impl(event, data);
 }
 
-void ScriptEngine::run_command_async(
-  std::string name,
-  glz::generic args,
-  EvalCallback callback
-) {
-  auto result = this->impl_->run_command_impl(name, args);
-  if (!result)
-    this->impl_->append_error(result.error().message);
-  if (callback)
-    callback(std::move(result));
+hierro::StatusOr<glz::generic>
+ScriptEngine::run_command(std::string_view name, const glz::generic& args) {
+  return this->impl_->run_command_impl(name, args);
 }
 
 hierro::Status ScriptEngine::load_extension_file(std::string path) {
@@ -1223,11 +960,7 @@ ScriptEngine::discover_extensions(const std::vector<std::string>& dirs) {
 
   for (auto& path : found) {
     if (
-      std::find(
-        this->impl_->extension_paths.begin(),
-        this->impl_->extension_paths.end(),
-        path
-      )
+      std::ranges::find(this->impl_->extension_paths, path)
       == this->impl_->extension_paths.end()
     )
       this->impl_->extension_paths.push_back(std::move(path));
@@ -1244,36 +977,16 @@ hierro::Status ScriptEngine::reload() {
   return this->impl_->reload_impl();
 }
 
-void ScriptEngine::reload_async(std::function<void(hierro::Status)> callback) {
-  auto status = this->impl_->reload_impl();
-  if (callback)
-    callback(std::move(status));
-}
-
 void ScriptEngine::tick_timers() {
   this->impl_->run_due_timers(steady_now_ns());
-}
-
-void ScriptEngine::tick_timers(int64_t now_ns) {
-  this->impl_->run_due_timers(now_ns);
-}
-
-void ScriptEngine::cancel_current() {
-  this->impl_->cancel_requested.store(true);
-}
-
-bool ScriptEngine::wait_until_idle(std::chrono::milliseconds) {
-  this->impl_->drain_jobs();
-  this->impl_->run_due_timers(steady_now_ns());
-  return true;
 }
 
 ScriptStatus ScriptEngine::status() const {
   ScriptStatus result;
   result.running = this->impl_->running;
-  result.active_extensions = this->impl_->active_extensions;
-  result.memory_usage = this->impl_->memory_usage;
-  result.commands = this->impl_->command_names;
+  result.active_extensions = this->impl_->live.active_scopes.size();
+  result.memory_usage = this->impl_->compute_memory_usage();
+  result.commands = this->impl_->live.command_names;
   result.last_error = this->impl_->last_error;
   return result;
 }

@@ -15,13 +15,7 @@ namespace ura {
 
 namespace {
 
-  const IpcJson* object_member(const IpcJson& value, std::string_view key) {
-    const auto* object = value.get_if<IpcJson::object_t>();
-    if (!object)
-      return nullptr;
-    auto it = object->find(key);
-    return it == object->end() ? nullptr : &it->second;
-  }
+  using util::object_member;
 
   std::vector<std::string> event_names(const IpcJson& params) {
     std::vector<std::string> result;
@@ -81,28 +75,23 @@ namespace {
       }
     );
 
-    server.register_async_method(
+    server.register_method(
       "script.eval",
-      [&world](const IpcJson& params, IpcReplyFn reply) {
+      [&world](const IpcJson& params) -> hierro::StatusOr<IpcJson> {
         const auto* code = object_member(params, "code");
         auto* state = world.try_resource<ScriptState>();
-        if (!code || !code->is_string()) {
-          reply.error("params.code must be a string");
-          return;
-        }
-        if (!state || !state->engine) {
-          reply.error("script engine is not initialized");
-          return;
-        }
-        state->engine->eval_async(
-          code->get<std::string>(),
-          [reply](hierro::StatusOr<std::string> result) mutable {
-            if (!result)
-              reply.error(result.error().message);
-            else
-              reply(IpcJson { { "output", *result } });
-          }
-        );
+        if (!code || !code->is_string())
+          return hierro::StatusOr<IpcJson>(
+            hierro::InvalidArgument("params.code must be a string")
+          );
+        if (!state || !state->engine)
+          return hierro::StatusOr<IpcJson>(
+            hierro::NotInitialized("script engine is not initialized")
+          );
+        auto result = state->engine->eval(code->get<std::string>());
+        if (!result)
+          return hierro::StatusOr<IpcJson>(std::unexpected(result.error()));
+        return IpcJson { { "output", std::move(*result) } };
       }
     );
 
@@ -122,63 +111,47 @@ namespace {
       };
     });
 
-    server.register_method("script.cancel", [&world](const IpcJson&) {
-      auto* state = world.try_resource<ScriptState>();
-      if (state && state->engine)
-        state->engine->cancel_current();
-      return IpcJson { { "cancelled", true } };
+    server.register_method("script.cancel", [](const IpcJson&) {
+      // Scripts execute synchronously on the main thread with a deadline
+      // watchdog, so an IPC request never arrives mid-evaluation.
+      return IpcJson { { "cancelled", false } };
     });
 
-    server.register_async_method(
+    server.register_method(
       "script.reload",
-      [&world](const IpcJson&, IpcReplyFn reply) {
+      [&world](const IpcJson&) -> hierro::StatusOr<IpcJson> {
         auto* state = world.try_resource<ScriptState>();
-        if (!state || !state->engine) {
-          reply.error("script engine is not initialized");
-          return;
-        }
-        (void)state->engine->discover_extensions({});
-        state->engine->reload_async([reply](hierro::Status status) mutable {
-          if (!status)
-            reply.error(status.error().message);
-          else
-            reply(IpcJson { { "ok", true } });
-        });
+        if (!state || !state->engine)
+          return hierro::StatusOr<IpcJson>(
+            hierro::NotInitialized("script engine is not initialized")
+          );
+        auto status = state->engine->reload();
+        if (!status)
+          return hierro::StatusOr<IpcJson>(std::unexpected(status.error()));
+        return IpcJson { { "ok", true } };
       }
     );
 
-    server.register_async_method(
+    server.register_method(
       "command.run",
-      [&world](const IpcJson& params, IpcReplyFn reply) {
+      [&world](const IpcJson& params) -> hierro::StatusOr<IpcJson> {
         const auto* name = object_member(params, "name");
-        if (!name || !name->is_string()) {
-          reply.error("params.name must be a string");
-          return;
-        }
+        if (!name || !name->is_string())
+          return hierro::StatusOr<IpcJson>(
+            hierro::InvalidArgument("params.name must be a string")
+          );
         auto* state = world.try_resource<ScriptState>();
-        if (!state || !state->engine) {
-          reply.error("script engine is not initialized");
-          return;
-        }
+        if (!state || !state->engine)
+          return hierro::StatusOr<IpcJson>(
+            hierro::NotInitialized("script engine is not initialized")
+          );
         const auto* args = object_member(params, "args");
-        state->engine->run_command_async(
-          name->get<std::string>(),
-          args ? *args : IpcJson {},
-          [reply](hierro::StatusOr<std::string> result) mutable {
-            if (!result) {
-              reply.error(result.error().message);
-            } else {
-              // The JS side returns a JSON-encoded value; embed it as
-              // structured JSON so clients see real objects/arrays
-              // instead of an escaped string. Plain text falls back.
-              IpcJson parsed;
-              if (util::parse_generic_json(*result, parsed))
-                reply(IpcJson { { "result", std::move(parsed) } });
-              else
-                reply(IpcJson { { "result", *result } });
-            }
-          }
+        auto result = state->engine->run_command(
+          name->get<std::string>(), args ? *args : IpcJson {}
         );
+        if (!result)
+          return hierro::StatusOr<IpcJson>(std::unexpected(result.error()));
+        return IpcJson { { "result", std::move(*result) } };
       }
     );
   }
@@ -369,16 +342,6 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status {
-        if (
-          auto* state = world.try_resource<IpcState>(); state && state->server
-        ) {
-          auto* wayland = world.try_resource<WaylandState>();
-          sync_systemd_environment(
-            wayland ? wayland->socket_name : "",
-            state->server->path(),
-            true
-          );
-        }
         shutdown_ipc(world);
         return hierro::Ok();
       }

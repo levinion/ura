@@ -33,8 +33,6 @@ public:
   // Reconcile the published workspaces with the tags currently present on
   // outputs and windows. Active output tags are part of that set.
   void refresh();
-  void sync_output(hierro::World& world, entt::entity output);
-  void sync_all();
 
 private:
   struct Group {
@@ -56,7 +54,6 @@ private:
   wlr_ext_workspace_manager_v1* manager = nullptr;
   wlr::SignalGroup signals;
   std::vector<std::unique_ptr<Group>> groups;
-  std::set<Tag, TagLess> tag_set;
   std::vector<Tag> tags;
 };
 

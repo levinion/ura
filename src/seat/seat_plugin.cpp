@@ -33,8 +33,7 @@ hierro::Status SeatPlugin::build(hierro::App& app) {
   app.world().ensure_resource<InputProtocolsState>();
   auto& cursor = app.world().ensure_resource<CursorState>();
   cursor.world = &app.world();
-  auto& text_input = app.world().ensure_resource<TextInputState>();
-  text_input.world = &app.world();
+  app.world().ensure_resource<TextInputState>();
   state.init();
 
   app
@@ -47,7 +46,6 @@ hierro::Status SeatPlugin::build(hierro::App& app) {
           seat->idle_inhibitors.clear();
         }
         if (auto* text_input = world.try_resource<TextInputState>()) {
-          text_input->signals.clear();
           text_input->text_input_signals.clear();
           text_input->input_method_signals.clear();
           text_input->keyboard_grabs.clear();

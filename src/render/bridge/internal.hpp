@@ -192,7 +192,6 @@ struct Texture {
   Buffer* buffer = nullptr;
   uint32_t drm_format = DRM_FORMAT_INVALID;
   bool has_alpha = true;
-  bool mutable_texture = false;
   bool linked = false;
   bool locked = false;
   wl_list link {}; // Renderer::textures
@@ -249,8 +248,7 @@ struct RenderPass {
   Renderer* renderer = nullptr;
   Buffer* target = nullptr;
   wlr::BufferRef buffer_ref;
-  bool target_is_dmabuf = false;
-  bool target_is_shm = false;
+  bool pooled = false;
   bool shm_access = false;
   void* shm_data = nullptr;
   size_t shm_stride = 0;
@@ -294,8 +292,7 @@ struct RenderPass {
     float rotation,
     double center_x,
     double center_y,
-    float corner_radius = 0.f,
-    float border_width = 0.f
+    float corner_radius = 0.f
   );
   void add_rect_rotated(
     const wlr_render_rect_options* options,
@@ -306,6 +303,7 @@ struct RenderPass {
     float border_width = 0.f
   );
   bool submit();
+  void reset();
 
 private:
   void queue_layout_transition(Buffer* buffer);
@@ -416,6 +414,11 @@ struct Renderer {
   std::vector<pixman_box32_t> upload_clamped;
   std::vector<vk::BufferImageCopy> upload_regions;
 
+  // Reusable RenderPass to avoid per-frame allocation and keep command/scissor
+  // vector capacities warm across frames.
+  std::unique_ptr<RenderPass> cached_pass;
+  bool pass_in_use = false;
+
   Renderer();
   ~Renderer();
   Renderer(const Renderer&) = delete;
@@ -445,14 +448,15 @@ struct Renderer {
   uint32_t
   find_memory_type(uint32_t type_bits, vk::MemoryPropertyFlags required) const;
   bool immediate(const std::function<void(vk::CommandBuffer)>& record);
-  bool transition_image(
+  bool register_sampled_image(
+    std::string_view prefix,
     vk::Image image,
-    vk::ImageLayout old_layout,
-    vk::ImageLayout new_layout,
-    vk::PipelineStageFlags2 src_stage,
-    vk::AccessFlags2 src_access,
-    vk::PipelineStageFlags2 dst_stage,
-    vk::AccessFlags2 dst_access
+    vk::ImageView view,
+    vk::Format format,
+    uint32_t width,
+    uint32_t height,
+    hierro::TextureHandle& out_handle,
+    hierro::TextureHandles& out_bindless
   );
   bool create_local_image(
     vk::Format format,

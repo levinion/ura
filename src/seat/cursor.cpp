@@ -276,6 +276,8 @@ void CursorState::absolute_move(wlr_pointer_motion_absolute_event* event) {
 }
 
 void CursorState::set_xcursor(std::string name, bool force) {
+  // Intentional: interactive resize is keybind-driven (bottom-right anchor)
+  // rather than window-edge drag, so suppress client resize cursors.
   if (name.contains("resize")) {
     name = "left_ptr";
   }
@@ -585,7 +587,7 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
   this->world->resource<SeatState>().notify_idle_activity();
 }
 
-void CursorState::begin_move(entt::entity entity) {
+void CursorState::begin_interactive(entt::entity entity, bool resizing) {
   if (this->pressed_buttons == 0)
     return;
   auto* toplevel = this->world->try_get_mut<Toplevel>(entity);
@@ -605,48 +607,28 @@ void CursorState::begin_move(entt::entity entity) {
   this->grab.entity = entity;
   this->grab.window_id = toplevel->id();
   this->grab.button = this->last_pressed_button;
-  this->grab.resizing = false;
+  this->grab.resizing = resizing;
   this->grab.origin_x = this->cursor->x;
   this->grab.origin_y = this->cursor->y;
   this->grab.start_x = bounds.x;
   this->grab.start_y = bounds.y;
   this->grab.start_width = bounds.width;
   this->grab.start_height = bounds.height;
+  if (resizing) {
+    this->grab.preview_width = static_cast<int>(std::lround(bounds.width));
+    this->grab.preview_height = static_cast<int>(std::lround(bounds.height));
+  }
   emit_drag_event(
-    *this->world, this->grab.window_id, false, "window.drag_start"
+    *this->world, this->grab.window_id, resizing, "window.drag_start"
   );
 }
 
-void CursorState::begin_resize(entt::entity entity) {
-  if (this->pressed_buttons == 0)
-    return;
-  auto* toplevel = this->world->try_get_mut<Toplevel>(entity);
-  if (!toplevel)
-    return;
-  if (auto* animations = this->world->try_resource<Animator>())
-    animations->settle(entity);
-  auto& scene = this->world->resource<Scene>();
-  auto bounds = scene.node_bounds(entity);
-  if (bounds.empty())
-    bounds = toplevel->layout().target;
-  scene.raise(entity);
-  if (auto* seat = this->world->try_resource<SeatState>(); seat && seat->seat)
-    wlr_seat_pointer_notify_clear_focus(seat->seat);
+void CursorState::begin_move(entt::entity entity) {
+  this->begin_interactive(entity, false);
+}
 
-  this->grab = {};
-  this->grab.entity = entity;
-  this->grab.window_id = toplevel->id();
-  this->grab.button = this->last_pressed_button;
-  this->grab.resizing = true;
-  this->grab.origin_x = this->cursor->x;
-  this->grab.origin_y = this->cursor->y;
-  this->grab.start_x = bounds.x;
-  this->grab.start_y = bounds.y;
-  this->grab.start_width = bounds.width;
-  this->grab.start_height = bounds.height;
-  this->grab.preview_width = static_cast<int>(std::lround(bounds.width));
-  this->grab.preview_height = static_cast<int>(std::lround(bounds.height));
-  emit_drag_event(*this->world, this->grab.window_id, true, "window.drag_start");
+void CursorState::begin_resize(entt::entity entity) {
+  this->begin_interactive(entity, true);
 }
 
 void CursorState::handle_swipe_begin(wlr_pointer_swipe_begin_event* event) {
@@ -702,6 +684,7 @@ void CursorState::handle_swipe_end(wlr_pointer_swipe_end_event* event) {
 }
 
 void CursorState::destroy() {
+  this->focus_timer.reset();
   this->signals.clear();
   wlr_xcursor_manager_destroy(this->cursor_mgr);
   wlr_cursor_destroy(this->cursor);

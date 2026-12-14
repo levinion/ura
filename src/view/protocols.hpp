@@ -23,8 +23,6 @@ struct XdgShellProtocolState {
   wlr::SignalGroup signals;
   std::unordered_map<wlr_xdg_toplevel_decoration_v1*, wlr::SignalGroup>
     decorations;
-  std::unordered_map<wlr_server_decoration*, wlr::SignalGroup>
-    server_decorations;
   wlr_xdg_shell* xdg_shell = nullptr;
   wlr_xdg_toplevel_icon_manager_v1* toplevel_icon_manager = nullptr;
   wlr_server_decoration_manager* server_decoration_manager = nullptr;

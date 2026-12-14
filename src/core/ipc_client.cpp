@@ -23,13 +23,7 @@ namespace {
     return {};
   }
 
-  const IpcJson* object_member(const IpcJson& value, std::string_view key) {
-    const auto* object = value.get_if<IpcJson::object_t>();
-    if (!object)
-      return nullptr;
-    auto it = object->find(key);
-    return it == object->end() ? nullptr : &it->second;
-  }
+  using util::object_member;
 
 } // namespace
 

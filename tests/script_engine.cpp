@@ -64,40 +64,13 @@ using ura::test::OutputSetDpms;
 using ura::WindowInfo;
 using ura::test::WorldState;
 
-struct EvalResult {
-  std::mutex mutex;
-  std::condition_variable cv;
-  bool done = false;
-  bool ok = false;
-  std::string value;
-  std::string error;
-};
-
 std::string evaluate(
   TestEngine& engine,
   std::string code,
   std::chrono::milliseconds timeout = 2000ms
 ) {
-  auto result = std::make_shared<EvalResult>();
-  engine.eval_async(
-    std::move(code),
-    [result](hierro::StatusOr<std::string> value) {
-      {
-        std::scoped_lock lock(result->mutex);
-        result->done = true;
-        result->ok = value.has_value();
-        if (value)
-          result->value = *value;
-        else
-          result->error = value.error().message;
-      }
-      result->cv.notify_one();
-    },
-    timeout
-  );
-  std::unique_lock lock(result->mutex);
-  result->cv.wait(lock, [&] { return result->done; });
-  return result->ok ? result->value : result->error;
+  auto result = engine.eval(code, timeout);
+  return result ? *result : result.error().message;
 }
 
 bool expect(TestEngine& engine, std::string code, std::string_view expected) {
@@ -122,26 +95,13 @@ std::optional<WindowSetGeometry> geometry_for_opt(
 
 std::string
 run_command(TestEngine& engine, std::string name, glz::generic args = {}) {
-  auto result = std::make_shared<EvalResult>();
-  engine.run_command_async(
-    std::move(name),
-    std::move(args),
-    [result](hierro::StatusOr<std::string> value) {
-      {
-        std::scoped_lock lock(result->mutex);
-        result->done = true;
-        result->ok = value.has_value();
-        if (value)
-          result->value = *value;
-        else
-          result->error = value.error().message;
-      }
-      result->cv.notify_one();
-    }
-  );
-  std::unique_lock lock(result->mutex);
-  result->cv.wait(lock, [&] { return result->done; });
-  return result->ok ? result->value : result->error;
+  auto result = engine.run_command(name, args);
+  if (!result)
+    return result.error().message;
+  std::string text;
+  if (glz::write_json(*result, text))
+    return {};
+  return text;
 }
 void write_text(const std::filesystem::path& path, std::string_view text) {
   std::filesystem::create_directories(path.parent_path());
@@ -407,28 +367,8 @@ bool test_extension_lifecycle() {
   )
     return false;
 
-  auto command = std::make_shared<EvalResult>();
-  engine.run_command_async(
-    "greet",
-    glz::generic { { "name", "ura" } },
-    [command](hierro::StatusOr<std::string> value) {
-      {
-        std::scoped_lock lock(command->mutex);
-        command->done = true;
-        command->ok = value.has_value();
-        if (value)
-          command->value = *value;
-        else
-          command->error = value.error().message;
-      }
-      command->cv.notify_one();
-    }
-  );
-  {
-    std::unique_lock lock(command->mutex);
-    command->cv.wait(lock, [&] { return command->done; });
-  }
-  if (!command->ok || command->value != "\"hello ura\"")
+  auto command = engine.run_command("greet", glz::generic { { "name", "ura" } });
+  if (!command || !command->is_string() || command->get<std::string>() != "hello ura")
     return false;
 
   engine.host.take_actions();
@@ -1665,6 +1605,8 @@ const api = createExtensionApi('input-test');
 api.input.setKeyboard({ repeat_rate: 30, repeat_delay: 250, layout: "us", variant: "altgr-intl", options: "" });
 api.input.setPointer({ accel_speed: 0.5, accel_profile: "flat", natural_scroll: false });
 api.input.setTouchpad({ tap_to_click: true, natural_scroll: true, disable_while_typing: true, accel_speed: 0.2 });
+api.input.setFocus({ follow_mouse: false, unfocus_on_leave: true, delay: 15 });
+api.output.setDefaultTags(["1", "work:2"]);
 api.cursor.setTheme("default", 24);
 api.cursor.setShape("pointer");
 api.cursor.setVisible(true);
@@ -1677,17 +1619,33 @@ globalThis.__ura_eval_result = "done";
   if (!ok)
     return false;
   auto commands = take_actions(engine, 500);
-  if (!commands || commands->size() != 8)
+  if (!commands || commands->size() != 10)
     return false;
   auto* kb = std::get_if<InputSetKeyboard>(&commands->at(0));
   auto* ptr = std::get_if<InputSetPointer>(&commands->at(1));
   auto* pad = std::get_if<InputSetTouchpad>(&commands->at(2));
-  auto* theme = std::get_if<CursorSetTheme>(&commands->at(3));
-  auto* shape = std::get_if<CursorSetShape>(&commands->at(4));
-  auto* visible = std::get_if<CursorSetVisible>(&commands->at(5));
-  auto* inhibitor = std::get_if<IdleSetInhibitor>(&commands->at(6));
-  auto* notify = std::get_if<IdleNotifyActivity>(&commands->at(7));
-  if (!kb || !ptr || !pad || !theme || !shape || !visible || !inhibitor)
+  auto* focus = std::get_if<ura::test::InputSetFocus>(&commands->at(3));
+  auto* def_tags = std::get_if<ura::test::OutputSetDefaultTags>(&commands->at(4));
+  auto* theme = std::get_if<CursorSetTheme>(&commands->at(5));
+  auto* shape = std::get_if<CursorSetShape>(&commands->at(6));
+  auto* visible = std::get_if<CursorSetVisible>(&commands->at(7));
+  auto* inhibitor = std::get_if<IdleSetInhibitor>(&commands->at(8));
+  auto* notify = std::get_if<IdleNotifyActivity>(&commands->at(9));
+  if (
+    !kb || !ptr || !pad || !focus || !def_tags || !theme || !shape || !visible
+    || !inhibitor
+  )
+    return false;
+  if (
+    !focus->follow_mouse || *focus->follow_mouse
+    || !focus->unfocus_on_leave || !*focus->unfocus_on_leave
+    || !focus->delay || *focus->delay != 15
+  )
+    return false;
+  if (
+    def_tags->tags.size() != 2 || def_tags->tags[0] != ":1"
+    || def_tags->tags[1] != "work:2"
+  )
     return false;
   if (!kb->repeat_rate || *kb->repeat_rate != 30)
     return false;

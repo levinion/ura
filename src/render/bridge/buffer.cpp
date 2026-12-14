@@ -351,49 +351,18 @@ bool Buffer::ensure_sampled() {
   if (!this->renderer || !this->renderer->engine || !this->supports_sampled)
     return false;
 
-  auto name =
-    "ura-hierro-dmabuf-" + std::to_string(this->renderer->next_texture_name++);
-  hierro::native::vulkan::ExternalImageViewDesc desc;
-  desc.image = this->image;
-  desc.image_view = this->view;
-  desc.format = this->vk_format;
-  desc.extent = {
-    static_cast<uint32_t>(this->width),
-    static_cast<uint32_t>(this->height),
-  };
-  desc.sampler = hierro::Sampler::eLinearClamp;
+  if (!this->renderer->register_sampled_image(
+        "ura-hierro-dmabuf-",
+        this->image,
+        this->view,
+        this->vk_format,
+        static_cast<uint32_t>(this->width),
+        static_cast<uint32_t>(this->height),
+        this->sampled_handle,
+        this->bindless
+      ))
+    return false;
 
-  auto& engine = *this->renderer->engine;
-  auto handle = hierro::native::vulkan::import_external_image(
-    engine,
-    engine.resources(),
-    name,
-    desc
-  );
-  if (!handle) {
-    ura::log::error(
-      "Failed to register DMA-BUF texture: {}",
-      handle.error().message
-    );
-    return false;
-  }
-  auto* texture = engine.resources().get(*handle);
-  if (!texture) {
-    (void)engine.resources().destroy(*handle);
-    return false;
-  }
-  auto bindless = texture->handles();
-  if (!bindless) {
-    ura::log::error(
-      "Failed to allocate DMA-BUF bindless handles: {}",
-      bindless.error().message
-    );
-    (void)engine.resources().destroy(*handle);
-    return false;
-  }
-
-  this->sampled_handle = *handle;
-  this->bindless = *bindless;
   this->sampled = true;
   return true;
 }
@@ -410,7 +379,6 @@ bool Buffer::ensure_shm_target(uint32_t format) {
   if (!info || !info->renderable())
     return false;
 
-  auto device = this->renderer->device();
   if (!this->renderer->create_local_image(
         info->vk_format,
         static_cast<uint32_t>(this->width),
@@ -424,27 +392,12 @@ bool Buffer::ensure_shm_target(uint32_t format) {
     return false;
   }
 
-  if (!this->renderer->transition_image(
-        this->image,
-        vk::ImageLayout::eUndefined,
-        vk::ImageLayout::eGeneral,
-        vk::PipelineStageFlagBits2::eTopOfPipe,
-        vk::AccessFlags2 {},
-        vk::PipelineStageFlagBits2::eAllCommands,
-        vk::AccessFlagBits2::eMemoryWrite
-      )) {
-    device.destroyImageView(this->view);
-    device.freeMemory(this->memory);
-    device.destroyImage(this->image);
-    this->view = nullptr;
-    this->memory = nullptr;
-    this->image = nullptr;
-    return false;
-  }
-
+  // Leave the newly created image in eUndefined; RenderPass::render_shm()
+  // transitions it asynchronously during render_frame_to_external() without
+  // blocking the compositor main thread on a synchronous fence wait.
   this->drm_format = format;
   this->vk_format = info->vk_format;
-  this->layout = vk::ImageLayout::eGeneral;
+  this->layout = vk::ImageLayout::eUndefined;
   this->usage = vk::ImageUsageFlagBits::eColorAttachment
     | vk::ImageUsageFlagBits::eTransferSrc;
   this->supports_color = true;

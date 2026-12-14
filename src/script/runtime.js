@@ -61,17 +61,18 @@ function easingPayload(easing) {
   throw new TypeError(`unsupported easing: ${easing}`);
 }
 
-function easingJson(easing) {
-  return JSON.stringify(easingPayload(easing));
-}
-
 function animation_extras(options) {
-  return JSON.stringify({
+  if (
+    options.from === undefined && options.from_opacity === undefined
+    && options.opacity === undefined && options.rotation === undefined
+  )
+    return null;
+  return {
     from: rect_payload(options.from),
     from_opacity: finite_or_null(options.from_opacity),
     opacity: finite_or_null(options.opacity),
     rotation: finite_or_null(options.rotation),
-  });
+  };
 }
 
 function tag_parts(value) {
@@ -279,7 +280,7 @@ class WindowHandle {
       rect.x,
       rect.y,
       Number(value.duration ?? 0),
-      easingJson(value.easing),
+      easingPayload(value.easing),
       animation_extras(value)
     );
   }
@@ -299,7 +300,7 @@ class WindowHandle {
       rect.width,
       rect.height,
       Number(value.duration ?? 0),
-      easingJson(value.easing),
+      easingPayload(value.easing),
       animation_extras(value)
     );
   }
@@ -336,7 +337,7 @@ class WindowHandle {
       rect.width,
       rect.height,
       Number(value.duration ?? 0),
-      easingJson(value.easing),
+      easingPayload(value.easing),
       animation_extras(value)
     );
   }
@@ -367,7 +368,7 @@ class WindowHandle {
       rect.width,
       rect.height,
       Number(value.duration ?? 0),
-      easingJson(value.easing),
+      easingPayload(value.easing),
       animation_extras(value)
     );
   }
@@ -376,7 +377,7 @@ class WindowHandle {
       this.id,
       Number(degrees),
       Number(opts.duration ?? 0),
-      easingJson(opts.easing)
+      easingPayload(opts.easing)
     );
   }
   setOpacity(value, opts = {}) {
@@ -384,7 +385,7 @@ class WindowHandle {
       this.id,
       Number(value),
       Number(opts.duration ?? 0),
-      easingJson(opts.easing)
+      easingPayload(opts.easing)
     );
   }
   setZIndex(z) {
@@ -763,6 +764,11 @@ const ura = {
       const found = raw.outputAll().find((item) => item.name === target);
       return outputFrom(found);
     },
+    setDefaultTags(tags) {
+      const list = Array.isArray(tags) ? tags : [tags];
+      const next = canonical_tags(list);
+      if (next.length > 0) raw.outputSetDefaultTags(next);
+    },
   },
   tag: tag_api,
   layer: Object.freeze({ ...raw.layers }),
@@ -775,6 +781,9 @@ const ura = {
     },
     setTouchpad(config = {}) {
       raw.inputSetTouchpad(config ?? {});
+    },
+    setFocus(config = {}) {
+      raw.inputSetFocus(config ?? {});
     },
   },
   cursor: {
@@ -852,7 +861,7 @@ const ura = {
     deliverEvent(String(event), data === undefined ? null : data);
   },
   runCommand(name, args = {}) {
-    return invokeCommand(String(name), JSON.stringify(args ?? {}));
+    return invokeCommand(String(name), args ?? {});
   },
   registerCommand(name, spec) {
     return registerCommand("global", name, spec);
@@ -882,17 +891,15 @@ const ura = {
 
 function syncKeybinds() {
   raw.replaceKeybinds(
-    JSON.stringify(
-      [...keybindMap.values()].map(
-        ({ mods, key, command, repeat, locked, release }) => ({
-          mods,
-          key,
-          command,
-          repeat: !!repeat,
-          locked: !!locked,
-          release: !!release,
-        })
-      )
+    [...keybindMap.values()].map(
+      ({ mods, key, command, repeat, locked, release }) => ({
+        mods,
+        key,
+        command,
+        repeat: !!repeat,
+        locked: !!locked,
+        release: !!release,
+      })
     )
   );
 }
@@ -934,31 +941,41 @@ function apply_rule(ura, window, rule, geometryOnly = false) {
   if (
     rule.width !== undefined || rule.height !== undefined || rule.center
   ) {
-    const output = ura.output.get(window.output) ?? ura.output.focused();
+    const targetOutput = output ?? ura.output.focused();
     let x = window.x;
     let y = window.y;
     let width = window.width;
     let height = window.height;
-    if (output) {
+    if (targetOutput) {
       const resolved_width = rule.width !== undefined
-        ? rule_dimension(rule.width, output.usable_width)
+        ? rule_dimension(rule.width, targetOutput.usable_width)
         : null;
       const resolved_height = rule.height !== undefined
-        ? rule_dimension(rule.height, output.usable_height)
+        ? rule_dimension(rule.height, targetOutput.usable_height)
         : null;
       if (resolved_width !== null) width = resolved_width;
       if (resolved_height !== null) height = resolved_height;
       if (rule.center) {
-        x = Math.round(output.usable_x + (output.usable_width - width) / 2);
-        y = Math.round(output.usable_y + (output.usable_height - height) / 2);
+        x = Math.round(
+          targetOutput.usable_x + (targetOutput.usable_width - width) / 2
+        );
+        y = Math.round(
+          targetOutput.usable_y + (targetOutput.usable_height - height) / 2
+        );
       }
       x = Math.min(
-        Math.max(x, output.usable_x),
-        Math.max(output.usable_x, output.usable_x + output.usable_width - width)
+        Math.max(x, targetOutput.usable_x),
+        Math.max(
+          targetOutput.usable_x,
+          targetOutput.usable_x + targetOutput.usable_width - width
+        )
       );
       y = Math.min(
-        Math.max(y, output.usable_y),
-        Math.max(output.usable_y, output.usable_y + output.usable_height - height)
+        Math.max(y, targetOutput.usable_y),
+        Math.max(
+          targetOutput.usable_y,
+          targetOutput.usable_y + targetOutput.usable_height - height
+        )
       );
     }
     window.setGeometry({ x, y, width, height });
@@ -981,15 +998,20 @@ const floatingWindows = new Set();
 // toggleFloating() can restore a sensible size instead of the tiled slot.
 const floatingGeometry = new Map();
 
-// Subscribe the runtime to client-initiated fullscreen requests so
-// dispatchEvent() handles them even when no user handler listens. The work
-// happens there (before user handlers) rather than in a listener, so
-// overrides still observe the final state.
-raw.subscribeEvent("window.request_fullscreen");
-// Floating geometry has to follow interactive moves/resizes, which have no
-// built-in listener of their own.
+// Subscribe the runtime to events handled directly inside dispatchEvent()
+// (window rules, floating geometry/layer sync, client fullscreen requests,
+// close cleanup, and multi-stage idle timeouts) so they always run even when
+// no user listener subscribes to them explicitly.
+raw.subscribeEvent("window.pre_map");
+raw.subscribeEvent("window.map");
+raw.subscribeEvent("window.floating");
 raw.subscribeEvent("window.move");
 raw.subscribeEvent("window.resize");
+raw.subscribeEvent("window.fullscreen");
+raw.subscribeEvent("window.request_fullscreen");
+raw.subscribeEvent("window.close");
+raw.subscribeEvent("idle.timeout");
+raw.subscribeEvent("idle.resume");
 
 function floating_bounds(rect) {
   return rect
@@ -1102,9 +1124,9 @@ function deliverEvent(name, data) {
   }
 }
 
-function dispatchEvent(event, dataJson) {
+function dispatchEvent(event, payload) {
   const name = String(event);
-  let data = JSON.parse(dataJson);
+  let data = payload;
   const hasId = data && typeof data === "object" && typeof data.id === "number";
   let cachedWindow;
   const getEventWindow = () => {
@@ -1284,7 +1306,7 @@ function validate_chord(chord) {
     throw new Error(`invalid keybind chord: ${chord}`);
 }
 
-function registerKeybind(scope, combo, handler, options = {}) {
+function registerKeybind(scope, combo, handler, options = {}, sync = true) {
   if (typeof handler !== "function")
     throw new TypeError("keybind requires a handler");
   const chords = Array.isArray(combo) ? combo : [combo];
@@ -1306,7 +1328,6 @@ function registerKeybind(scope, combo, handler, options = {}) {
     description: "",
     handler,
   });
-  raw.registerCommand(command);
   const ids = [];
   for (let index = 0; index < parsed_chords.length; index++) {
     const parsed = parsed_chords[index];
@@ -1324,13 +1345,11 @@ function registerKeybind(scope, combo, handler, options = {}) {
     });
     ids.push(keybindId);
   }
-  syncKeybinds();
+  if (sync) syncKeybinds();
   return {
     dispose() {
       for (const keybindId of ids) removeKeybind(keybindId, false);
       syncKeybinds();
-      if (![...keybindMap.values()].some((entry) => entry.command === command))
-        unregisterCommand(scope, command, token);
     },
   };
 }
@@ -1353,8 +1372,9 @@ function registerKeybinds(scope, bindings, options = {}) {
       .filter((chord) => chord.length > 0);
     if (chords.length === 0)
       continue;
-    disposables.push(registerKeybind(scope, chords, handler, options));
+    disposables.push(registerKeybind(scope, chords, handler, options, false));
   }
+  if (disposables.length > 0) syncKeybinds();
   return {
     dispose() {
       for (const disposable of disposables) disposable.dispose();
@@ -1647,20 +1667,10 @@ function createExtensionApi(scopeId) {
   };
 }
 
-function invokeCommand(name, argsJson) {
+function invokeCommand(name, args) {
   const entry = commands.get(String(name));
   if (!entry) throw new Error(`unknown command: ${name}`);
-  return entry.handler(JSON.parse(argsJson));
-}
-
-// IPC boundary wrapper: serializes the handler's return value as
-// JSON text so command.run replies carry structured values instead
-// of JS stringification artifacts ("undefined", "[object Object]").
-function invokeCommandJson(name, argsJson) {
-  const value = invokeCommand(name, argsJson);
-  if (value === undefined)
-    return '{"ok":true}';
-  return JSON.stringify(value) ?? '{"ok":true}';
+  return entry.handler(args);
 }
 
 function window_summary(window) {
@@ -1861,7 +1871,7 @@ ura.animation = animationEngine.api;
 globalThis.__ura_create_api = createExtensionApi;
 globalThis.__ura_dispose_scope = disposeScope;
 globalThis.__ura_dispatch_event = dispatchEvent;
-globalThis.__ura_run_command = invokeCommandJson;
+globalThis.__ura_run_command = invokeCommand;
 
 export const window = ura.window;
 export const output = ura.output;

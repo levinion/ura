@@ -666,11 +666,6 @@ export function createLayoutEngine(host) {
       (args) => { const name = nameArg(args); if (name) api.toggle(name); }],
     ["layout.current", "Report the active layout for the focused output",
       () => api.current()],
-    ...DIRECTIONS.map((direction) => [
-      `layout.focus_${direction}`,
-      `Focus the nearest window to the ${direction}`,
-      () => api.focus(direction),
-    ]),
     ["layout.swap_left", "Swap the focused window with the window to its left", () => api.swap("left")],
     ["layout.swap_right", "Swap the focused window with the window to its right", () => api.swap("right")],
     ["layout.swap_up", "Swap the focused window with the window above it", () => api.swap("up")],

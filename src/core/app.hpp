@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <hierro/core/app.hpp>
@@ -33,10 +34,6 @@ using hierro::ResourceExhausted;
 using hierro::to_string;
 using hierro::Unsupported;
 
-inline std::unexpected<Error> ScriptError(std::string message) {
-  return hierro::InvalidArgument(std::move(message));
-}
-
 struct RuntimeState {
   int wakeup_fd = -1;
   wlr::EventSource wakeup_source;
@@ -52,6 +49,8 @@ struct RuntimeState {
   }
 };
 
+class IpcServer;
+
 struct WaylandState {
   wl_display* display = nullptr;
   std::string socket_name;
@@ -60,6 +59,15 @@ struct WaylandState {
   wlr_compositor* compositor = nullptr;
   wlr_output_layout* output_layout = nullptr;
   std::unique_ptr<ExtWorkspace> ext_workspace;
+};
+
+struct IpcState {
+  std::unique_ptr<IpcServer> server;
+  wlr::EventSource listen_source;
+  std::unordered_map<int, wlr::EventSource> client_sources;
+  wl_listener display_destroy {};
+  bool display_listener_installed = false;
+  hierro::World* world = nullptr;
 };
 
 struct WaylandDispatch {};

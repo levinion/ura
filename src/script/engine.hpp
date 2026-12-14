@@ -3,7 +3,6 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -36,8 +35,6 @@ struct ScriptStatus {
 
 class ScriptEngine {
 public:
-  using EvalCallback = std::function<void(hierro::StatusOr<std::string>)>;
-
   ScriptEngine();
   explicit ScriptEngine(ScriptOptions options);
   ScriptEngine(
@@ -50,31 +47,22 @@ public:
   ScriptEngine(const ScriptEngine&) = delete;
   ScriptEngine& operator=(const ScriptEngine&) = delete;
 
-  void set_host(ScriptHost* host);
-  void set_event_loop(wl_event_loop* event_loop);
-
   bool has_event_subscribers(std::string_view event) const;
 
-  void eval_async(
-    std::string code,
-    EvalCallback callback,
+  hierro::StatusOr<std::string> eval(
+    std::string_view code,
     std::chrono::milliseconds timeout = std::chrono::milliseconds(2000)
   );
-  void emit_event(std::string event, glz::generic data);
-  void
-  run_command_async(std::string name, glz::generic args, EvalCallback callback);
+  void emit_event(std::string_view event, const glz::generic& data);
+  hierro::StatusOr<glz::generic>
+  run_command(std::string_view name, const glz::generic& args = {});
 
   hierro::Status load_extension_file(std::string path);
   hierro::Status discover_extensions(const std::vector<std::string>& dirs = {});
   bool has_extensions() const;
   hierro::Status reload();
-  void reload_async(std::function<void(hierro::Status)> callback);
 
   void tick_timers();
-  void tick_timers(int64_t now_ns);
-
-  void cancel_current();
-  bool wait_until_idle(std::chrono::milliseconds timeout);
 
   ScriptStatus status() const;
 

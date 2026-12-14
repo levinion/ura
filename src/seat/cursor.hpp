@@ -61,6 +61,9 @@ struct CursorState {
   void begin_move(entt::entity entity);
   void begin_resize(entt::entity entity);
 
+private:
+  void begin_interactive(entt::entity entity, bool resizing);
+
 
 public:
   void process_motion(

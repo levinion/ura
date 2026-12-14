@@ -3,20 +3,14 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <set>
 #include <vector>
-#include <wayland-server-core.h>
 
-#include "core/wlr.hpp"
 #include <glaze/json/generic_fwd.hpp>
 #include <hierro/core/status.hpp>
-
-namespace hierro {
-class World;
-}
 
 namespace ura {
 
@@ -41,7 +35,6 @@ class IpcReplyFn {
 public:
   IpcReplyFn() = default;
 
-  void operator()(hierro::StatusOr<IpcJson> result) const;
   void operator()(const IpcJson& result) const;
   void error(std::string message) const;
 
@@ -85,7 +78,6 @@ public:
   }
 
   void poll_once(int timeout_ms);
-  void handle_readable();
   void handle_listen_readable();
   void handle_client_readable(int fd);
   void handle_client_writable(int fd);
@@ -129,7 +121,6 @@ private:
   void close_client(int fd);
   void read_client(Client& client);
   void dispatch_line(Client& client, std::string_view line);
-  void dispatch_request(Client& client, const IpcJson& request);
   void queue_response(
     uint64_t client_id,
     uint64_t request_id,
@@ -137,11 +128,9 @@ private:
   );
   void
   queue_error(uint64_t client_id, uint64_t request_id, std::string message);
-  void queue_event(uint64_t client_id, const std::string& line);
   bool queue_line(Client& client, std::string line);
   bool flush_client(Client& client);
   void notify_write_state(int fd, bool writable);
-  bool send_line(int fd, std::string_view line);
 
   int listen_fd_ = -1;
   std::string path_;
@@ -156,15 +145,6 @@ private:
   ClientHandler client_open_;
   ClientHandler client_close_;
   WriteStateHandler write_state_;
-};
-
-struct IpcState {
-  std::unique_ptr<IpcServer> server;
-  wlr::EventSource listen_source;
-  std::unordered_map<int, wlr::EventSource> client_sources;
-  wl_listener display_destroy {};
-  bool display_listener_installed = false;
-  hierro::World* world = nullptr;
 };
 
 } // namespace ura

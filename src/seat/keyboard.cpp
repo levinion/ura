@@ -279,47 +279,16 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
       if (pressed)
         this->stop_keybind_repeat();
 
-      if (locked) {
-        if (pressed && dispatch_script_keybinding(*this->world, id, true, false))
+      if (pressed || released) {
+        auto try_dispatch = [&](uint64_t candidate) -> bool {
+          if (!dispatch_script_keybinding(*this->world, candidate, locked, released))
+            return false;
+          if (!locked && pressed)
+            maybe_start_keybind_repeat(candidate);
+          return true;
+        };
+        if (try_dispatch(id) || (unshifted_id != id && try_dispatch(unshifted_id)))
           return;
-        if (
-          pressed && unshifted_id != id
-          && dispatch_script_keybinding(*this->world, unshifted_id, true, false)
-        )
-          return;
-        if (
-          released
-          && dispatch_script_keybinding(*this->world, id, true, true)
-        )
-          return;
-        if (
-          released && unshifted_id != id
-          && dispatch_script_keybinding(*this->world, unshifted_id, true, true)
-        )
-          return;
-      } else {
-        // exec keybinding
-        if (pressed) {
-          if (dispatch_script_keybinding(*this->world, id)) {
-            maybe_start_keybind_repeat(id);
-            return;
-          }
-          if (
-            unshifted_id != id
-            && dispatch_script_keybinding(*this->world, unshifted_id)
-          ) {
-            maybe_start_keybind_repeat(unshifted_id);
-            return;
-          }
-        } else if (released) {
-          if (dispatch_script_keybinding(*this->world, id, false, true))
-            return;
-          if (
-            unshifted_id != id
-            && dispatch_script_keybinding(*this->world, unshifted_id, false, true)
-          )
-            return;
-        }
       }
     }
   }

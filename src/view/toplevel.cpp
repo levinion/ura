@@ -295,30 +295,22 @@ void Toplevel::commit() {
   }
 
   const bool content_changed = this->update_surface_content_from_surface();
-  // The client just committed new fullscreen/maximized/geometry state.
-  if (
-    content_changed
-    || this->handle->current.fullscreen != this->committed_fullscreen
-    || this->handle->current.maximized != this->committed_maximized
-  ) {
-    if (this->handle->current.fullscreen != this->committed_fullscreen) {
-      emit_compositor_event(
-        *this->world,
-        "window.fullscreen",
-        glz::generic {
-          { "id", this->id() },
-          { "fullscreen", this->handle->current.fullscreen },
-        }
-      );
-    }
+  if (this->handle->current.fullscreen != this->committed_fullscreen) {
+    emit_compositor_event(
+      *this->world,
+      "window.fullscreen",
+      glz::generic {
+        { "id", this->id() },
+        { "fullscreen", this->handle->current.fullscreen },
+      }
+    );
     this->committed_fullscreen = this->handle->current.fullscreen;
-    this->committed_maximized = this->handle->current.maximized;
-    // Adopt the committed state when it is the one that was asked for (a
-    // client-initiated fullscreen with no script handling). While a newer
-    // configure is still in flight, keep reporting the requested state.
-    if (this->handle->scheduled.fullscreen == this->handle->current.fullscreen)
-      this->fullscreen_intended = this->handle->current.fullscreen;
   }
+  // Adopt the committed state when it is the one that was asked for (a
+  // client-initiated fullscreen with no script handling). While a newer
+  // configure is still in flight, keep reporting the requested state.
+  if (this->handle->scheduled.fullscreen == this->handle->current.fullscreen)
+    this->fullscreen_intended = this->handle->current.fullscreen;
   // first commit
   if (this->handle->base->initial_commit) {
     if (this->decoration)
@@ -475,10 +467,6 @@ Toplevel* Toplevel::from(hierro::World& world, wlr_surface* surface) {
   return toplevel::from_surface(world, surface);
 }
 
-Toplevel* Toplevel::from(hierro::World& world, uint64_t id) {
-  return toplevel::from_id(world, id);
-}
-
 namespace toplevel {
   Toplevel* from_surface(hierro::World& world, wlr_surface* surface) {
     if (!surface)
@@ -539,7 +527,7 @@ bool Toplevel::move(int x, int y, const AnimationOptions& options) {
     auto new_output = this->output_entity();
     this->set_output(new_output);
     if (old_output != new_output) {
-      if (this->is_tag_matched()) {
+      if (this->is_tag_matched(new_output)) {
         this->map();
       } else {
         this->unmap();
@@ -845,14 +833,22 @@ void Toplevel::unmap(bool refocus_on_unmap, bool tag_switch) {
   // already cleared by another path.
   wlr_foreign_toplevel_handle_v1_set_activated(this->foreign_handle, false);
 
+  auto release_focus = [&] {
+    auto& seat = this->world->resource<SeatState>();
+    if (seat.focused_toplevel() == this) {
+      seat.unfocus();
+      // The client may unmap as part of surface destruction before the
+      // xdg_toplevel destroy event. Move keyboard focus immediately so a
+      // closing/hidden window does not leave the seat without a focus.
+      if (refocus_on_unmap)
+        seat.focus_lru();
+    }
+  };
+
   // The surface's mapped flag may already be false when the unmap signal is
   // emitted, so use our scene visibility as the source of truth here.
   if (!this->visibility().visible) {
-    if (this->world->resource<SeatState>().focused_toplevel() == this) {
-      this->world->resource<SeatState>().unfocus();
-      if (refocus_on_unmap)
-        this->world->resource<SeatState>().focus_lru();
-    }
+    release_focus();
     return;
   }
 
@@ -875,15 +871,7 @@ void Toplevel::unmap(bool refocus_on_unmap, bool tag_switch) {
     animations->cancel(this->entity);
 
   this->scene_model().set_visible(this->entity, false);
-
-  if (this->world->resource<SeatState>().focused_toplevel() == this) {
-    this->world->resource<SeatState>().unfocus();
-    // The client may unmap as part of surface destruction before the
-    // xdg_toplevel destroy event. Move keyboard focus immediately so a
-    // closing/hidden window does not leave the seat without a focus.
-    if (refocus_on_unmap)
-      this->world->resource<SeatState>().focus_lru();
-  }
+  release_focus();
 
   emit_compositor_event(*this->world, "window.unmap", std::move(args));
 }
@@ -1075,19 +1063,22 @@ bool Toplevel::floating() {
   return order && order->layer == SceneLayer::Floating;
 }
 
-void Toplevel::save_fullscreen_restore_geometry() {
-  if (this->fullscreen_restore_valid)
-    return;
-  auto target = this->layout().target;
-  if (target.width <= 0 || target.height <= 0)
-    return;
-  this->fullscreen_restore_geometry = Rect<int> {
-    static_cast<int>(std::lround(target.x)),
-    static_cast<int>(std::lround(target.y)),
-    static_cast<int>(std::lround(target.width)),
-    static_cast<int>(std::lround(target.height)),
-  };
-  this->fullscreen_restore_valid = true;
+void Toplevel::save_fullscreen_restore(bool include_output_tags) {
+  if (!this->fullscreen_restore)
+    this->fullscreen_restore.emplace();
+  auto& restore = *this->fullscreen_restore;
+  if (!restore.geometry) {
+    auto target = this->layout().target;
+    if (target.width > 0 && target.height > 0)
+      restore.geometry = target.rounded();
+  }
+  if (!restore.layer) {
+    auto layer = this->z_order().layer;
+    if (layer != SceneLayer::Fullscreen)
+      restore.layer = layer;
+  }
+  if (include_output_tags && !restore.output_tags)
+    restore.output_tags = this->tags().values;
 }
 
 void Toplevel::apply_fullscreen_geometry() {
@@ -1104,42 +1095,22 @@ void Toplevel::apply_fullscreen_geometry() {
   this->resize(geometry.width, geometry.height);
 }
 
-void Toplevel::restore_fullscreen_geometry() {
-  if (!this->fullscreen_restore_valid)
-    return;
-  this->fullscreen_restore_valid = false;
-  // Tiled windows are re-arranged by the layout plugin on the
-  // window.fullscreen event; restoring here would fight it.
-  if (!this->floating())
-    return;
-  auto geometry = this->fullscreen_restore_geometry;
-  this->move(geometry.x, geometry.y);
-  this->resize(geometry.width, geometry.height);
-}
-
 void Toplevel::set_fullscreen(bool flag) {
   this->fullscreen_intended = flag;
+  std::optional<FullscreenRestore> restore;
   if (flag) {
-    this->save_fullscreen_restore_geometry();
-    if (!this->fullscreen_restore_layer_valid) {
-      auto layer = this->z_order().layer;
-      if (layer != SceneLayer::Fullscreen) {
-        this->fullscreen_restore_layer = layer;
-        this->fullscreen_restore_layer_valid = true;
-      }
-    }
+    this->save_fullscreen_restore(false);
     // Cover bars (SceneLayer::Top) and floating windows.
     this->set_z_index(SceneLayer::Fullscreen);
     this->scene_model().raise(this->entity);
   } else {
     this->pending_fullscreen_output.clear();
-    this->restore_fullscreen_output();
-    // Restore the layer first: restore_fullscreen_geometry() asks floating()
+    restore = std::move(this->fullscreen_restore);
+    this->fullscreen_restore.reset();
+    // Restore the layer before geometry restoration so floating() reflects
     // whether the window keeps its own geometry.
-    if (this->fullscreen_restore_layer_valid) {
-      this->set_z_index(this->fullscreen_restore_layer);
-      this->fullscreen_restore_layer_valid = false;
-    }
+    if (restore && restore->layer)
+      this->set_z_index(*restore->layer);
   }
   if (this->handle && this->handle->base && this->handle->base->initialized) {
     wlr_xdg_toplevel_set_fullscreen(this->handle, flag);
@@ -1159,10 +1130,17 @@ void Toplevel::set_fullscreen(bool flag) {
   }
   // The flag alone changes nothing visible: the window has to be moved and
   // resized to the output, and restored when it leaves fullscreen.
-  if (flag)
+  if (flag) {
     this->apply_fullscreen_geometry();
-  else
-    this->restore_fullscreen_geometry();
+  } else if (restore) {
+    const bool had_output_switch = restore->output_tags.has_value();
+    if (restore->geometry && (had_output_switch || this->floating())) {
+      this->move(restore->geometry->x, restore->geometry->y);
+      this->resize(restore->geometry->width, restore->geometry->height);
+    }
+    if (restore->output_tags)
+      this->set_tags(std::move(*restore->output_tags));
+  }
 }
 
 void Toplevel::set_fullscreen_output(entt::entity output) {
@@ -1184,17 +1162,8 @@ void Toplevel::apply_fullscreen_output(entt::entity output, bool save_restore) {
   auto geometry = output::logical_geometry(*this->world, output);
   if (geometry.width <= 0 || geometry.height <= 0)
     return;
-  if (save_restore && !this->fullscreen_output_restore_valid) {
-    auto target = this->layout().target;
-    this->fullscreen_output_restore_geometry = Rect<int> {
-      static_cast<int>(std::lround(target.x)),
-      static_cast<int>(std::lround(target.y)),
-      static_cast<int>(std::lround(target.width)),
-      static_cast<int>(std::lround(target.height)),
-    };
-    this->fullscreen_output_restore_tags = this->tags().values;
-    this->fullscreen_output_restore_valid = true;
-  }
+  if (save_restore)
+    this->save_fullscreen_restore(true);
   this->move(geometry.x, geometry.y);
   auto tags = (*this->world).get_mut<OutputTags>(output).values;
   this->set_tags(std::move(tags));
@@ -1208,17 +1177,6 @@ void Toplevel::apply_pending_fullscreen_output() {
   this->pending_fullscreen_output.clear();
   if (output != entt::null)
     this->apply_fullscreen_output(output, false);
-}
-
-void Toplevel::restore_fullscreen_output() {
-  if (!this->fullscreen_output_restore_valid)
-    return;
-  this->fullscreen_output_restore_valid = false;
-  auto geometry = this->fullscreen_output_restore_geometry;
-  auto tags = std::move(this->fullscreen_output_restore_tags);
-  this->move(geometry.x, geometry.y);
-  this->resize(geometry.width, geometry.height);
-  this->set_tags(std::move(tags));
 }
 
 bool Toplevel::is_fullscreen() {
@@ -1356,18 +1314,22 @@ void Toplevel::set_tags(std::vector<Tag>&& tags) {
   );
 }
 
-bool Toplevel::is_tag_matched() {
-  auto output = this->output_entity();
+bool Toplevel::is_tag_matched(entt::entity output) {
   if (output == entt::null)
     return false;
   auto* tags = (*this->world).try_get_mut<OutputTags>(output);
   if (!tags)
     return false;
+  const auto& own_tags = this->tags();
   for (auto& tag : tags->values) {
-    if (this->tags().contains(tag))
+    if (own_tags.contains(tag))
       return true;
   }
   return false;
+}
+
+bool Toplevel::is_tag_matched() {
+  return this->is_tag_matched(this->output_entity());
 }
 
 void Toplevel::set_opacity(float opacity) {

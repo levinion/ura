@@ -101,6 +101,12 @@ struct TouchpadConfig {
   std::optional<double> accel_speed;
 };
 
+struct FocusConfig {
+  std::optional<bool> follow_mouse;
+  std::optional<bool> unfocus_on_leave;
+  std::optional<int> delay;
+};
+
 // Synchronous host interface between QuickJS (running on the compositor main
 // thread) and compositor state. Every query reads live state without JSON
 // serialization; every mutation executes in place.
@@ -237,6 +243,9 @@ public:
     (void)id;
     (void)enabled;
   }
+  virtual void set_default_output_tags(const std::vector<std::string>& tags) {
+    (void)tags;
+  }
 
   // Input and cursor mutations
   virtual void set_keyboard_config(const KeyboardConfig& config) {
@@ -246,6 +255,9 @@ public:
     (void)config;
   }
   virtual void set_touchpad_config(const TouchpadConfig& config) {
+    (void)config;
+  }
+  virtual void set_focus_config(const FocusConfig& config) {
     (void)config;
   }
   virtual void set_cursor_theme(const std::string& name, double size) {

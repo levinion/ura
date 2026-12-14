@@ -188,9 +188,10 @@ void request_output_frame(hierro::World& world, entt::entity output) {
   auto* out = world.try_get_mut<Output>(output);
   if (!out || !out->handle || !out->handle->enabled)
     return;
-  if (auto* compositor = world.try_get_mut<OutputCompositorState>(output))
+  if (auto* compositor = world.try_get_mut<OutputCompositorState>(output)) {
     compositor->scene_dirty = true;
-  world.send_event(OutputFrameRequestedEvent { .output = output });
+    compositor->frame_requested = true;
+  }
 }
 
 void request_all_output_frames(hierro::World& world) {
@@ -262,25 +263,16 @@ void schedule_visual_change(
 }
 
 void drain_output_frame_requests(hierro::World& world) {
-  auto* events =
-    world.try_resource<hierro::Events<OutputFrameRequestedEvent>>();
-  if (!events)
-    return;
-
-  std::vector<entt::entity> pending;
-  events->for_each([&](const OutputFrameRequestedEvent& event) {
-    if (event.output == entt::null)
-      return;
-    if (std::ranges::find(pending, event.output) == pending.end())
-      pending.push_back(event.output);
-  });
-  events->clear();
-
   bool scheduled_any = false;
-  for (auto entity : pending) {
-    auto* out = world.try_get_mut<Output>(entity);
-    if (out && out->handle && out->handle->enabled) {
-      wlr_output_schedule_frame(out->handle);
+  auto view = world.view<Output, OutputCompositorState>();
+  for (auto entity : view) {
+    auto& state = view.get<OutputCompositorState>(entity);
+    if (!state.frame_requested)
+      continue;
+    state.frame_requested = false;
+    auto& out = view.get<Output>(entity);
+    if (out.handle && out.handle->enabled) {
+      wlr_output_schedule_frame(out.handle);
       scheduled_any = true;
     }
   }
@@ -471,18 +463,19 @@ void reset_output_compositor(hierro::World& world, entt::entity entity) {
   state->transform = WL_OUTPUT_TRANSFORM_NORMAL;
   state->software_cursor = false;
   state->force_full_redraw = true;
+  state->frame_requested = false;
   state->needs_render = false;
   state->entered_surfaces.clear();
   state->notified_scales.clear();
   state->previous_surfaces.clear();
   state->previous_rects.clear();
+  state->scene_dirty = true;
   state->surfaces_dirty = true;
   state->primary_surfaces.clear();
   state->orphan_damage.clear();
   state->pending_surface_damage.clear();
   state->scratch_surfaces.clear();
   state->scratch_rects.clear();
-  state->surface_index.clear();
   state->scratch_matched.clear();
   state->scratch_entered.clear();
   state->spare_plan = {};

@@ -22,14 +22,10 @@ namespace session_lock {
   entt::entity
   spawn(hierro::World& world, wlr_session_lock_surface_v1* surface);
   entt::entity from_surface(hierro::World& world, wlr_surface* surface);
-  entt::entity from_id(hierro::World& world, uint64_t id);
-  entt::entity
-  from_lock_surface(hierro::World& world, wlr_session_lock_surface_v1* surface);
   void focus(hierro::World& world, entt::entity entity);
   void update_scene_geometry(hierro::World& world, entt::entity entity);
   void update_visibility(hierro::World& world, entt::entity entity);
   void destroy(hierro::World& world, entt::entity entity);
-  uint64_t id(hierro::World& world, entt::entity entity);
   void install_protocols(hierro::World& world, SessionLockProtocolState& state);
 
 } // namespace session_lock

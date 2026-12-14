@@ -42,7 +42,6 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
 
   app.add_event<SceneDirtyEvent>();
   app.add_event<VisualBoundsChangedEvent>();
-  app.add_event<OutputFrameRequestedEvent>();
   app.add_event<CloseAnimationFinishedEvent>();
   app.add_event<SurfaceCommittedEvent>();
 
@@ -99,7 +98,9 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
             for (auto [entity, animation] : w.view<WindowAnimation>().each()) {
               if (!animation.running)
                 continue;
-              auto bounds = scene->node_bounds(entity);
+              auto* node = scene->try_get<SceneNode>(entity);
+              auto bounds = node ? rotated_bounds(node->bounds, node->rotation)
+                                 : Rect<double> {};
               schedule_visual_change(w, bounds, bounds);
             }
           }

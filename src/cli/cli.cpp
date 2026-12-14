@@ -1,10 +1,7 @@
 #include "cli/cli.hpp"
 
-#include <algorithm>
 #include <cerrno>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -26,9 +23,6 @@
 #include "cli/plugin_cmd.hpp"
 #include "core/ipc.hpp"
 #include "core/ipc_client.hpp"
-#include "core/process.hpp"
-#include "script/module_loader.hpp"
-#include "script/runtime.hpp"
 #include "util/json.hpp"
 #include "util/paths.hpp"
 
@@ -117,15 +111,14 @@ namespace {
       std::println(stderr, "ura cmd: missing command");
       return 1;
     }
-    auto client = connect_for(invocation);
-    if (!client) {
-      std::println(stderr, "ura: {}", client.error().message);
-      return 1;
-    }
-
     const auto& name = command.name;
     if (name.starts_with('-')) {
       std::println(stderr, "ura cmd: invalid option: {}", name);
+      return 1;
+    }
+    auto client = connect_for(invocation);
+    if (!client) {
+      std::println(stderr, "ura: {}", client.error().message);
       return 1;
     }
 
@@ -296,6 +289,10 @@ namespace {
 
     auto* ping_object = ping->get_if<Json::object_t>();
     auto* script_object = script->get_if<Json::object_t>();
+    if (!ping_object || !script_object) {
+      std::println(stderr, "ura: unexpected status response");
+      return 1;
+    }
     auto version = ping_object->find("version");
     auto running = script_object->find("running");
     auto extensions = script_object->find("active_extensions");

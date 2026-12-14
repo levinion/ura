@@ -26,6 +26,7 @@ struct SeatState {
   entt::entity logical_focused = entt::null;
   bool idle = false;
   bool idle_inhibited = false;
+  bool manual_idle_inhibited = false;
 
   Toplevel* focused_toplevel();
   std::optional<Client> focused_client();
@@ -38,6 +39,7 @@ struct SeatState {
   void focus_lru(entt::entity preferred_output = entt::null);
   void notify_idle_activity();
   void set_idle_inhibitor(bool flag);
+  void sync_idle_inhibitor();
   void add_idle_timeout(
     std::string name,
     std::chrono::milliseconds timeout

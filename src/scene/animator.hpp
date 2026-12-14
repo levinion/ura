@@ -2,6 +2,7 @@
 
 #include <entt/entt.hpp>
 #include <optional>
+#include <vector>
 #include "core/entity.hpp"
 #include "core/wlr.hpp"
 #include "scene/animation.hpp"
@@ -76,6 +77,7 @@ private:
   wlr::Timer commit_timer;
   std::optional<AnimationTimePoint> armed_deadline;
   uint64_t deadline_hits = 0;
+  std::vector<entt::entity> timed_out;
 
   Rect<double> layout_target(entt::entity entity) const;
   void apply_bounds(entt::entity entity, const Rect<double>& bounds);

@@ -15,9 +15,7 @@ namespace ura {
 
 // Immutable description of the content currently committed by the client.
 // x/y is the origin of the xdg window geometry inside the root surface; CSD
-// shadows and subsurfaces live outside this rectangle. The frame world still
-// resolves the actual texture through the role-specific live object because
-// snapshots must never carry raw wlroots pointers.
+// shadows and subsurfaces live outside this rectangle.
 struct SurfaceContent {
   Rect<int> geometry;
 
@@ -190,7 +188,6 @@ enum class LayerShellLayer : uint32_t {
 };
 
 enum SceneLayer {
-  Clear = -50,
   Background = 0,
   Bottom = 50,
   Normal = 100,
@@ -214,12 +211,6 @@ struct VisualBoundsChangedEvent {
   entt::entity entity = entt::null;
   Rect<double> previous;
   Rect<double> current;
-};
-
-// Deferred output wake request. The PostUpdate wake system coalesces duplicate
-// requests before touching the wlr output frame clock.
-struct OutputFrameRequestedEvent {
-  entt::entity output = entt::null;
 };
 
 // Emitted when a detached close-animation node has finished sampling. The

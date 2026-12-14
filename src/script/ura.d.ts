@@ -214,6 +214,12 @@ declare module "ura" {
     accel_speed?: number;
   }
 
+  export interface FocusConfig {
+    follow_mouse?: boolean;
+    unfocus_on_leave?: boolean;
+    delay?: number;
+  }
+
   export interface CursorApi {
     pos(): { x: number; y: number };
     isVisible(): boolean;
@@ -226,6 +232,7 @@ declare module "ura" {
     setKeyboard(config: KeyboardConfig): void;
     setPointer(config: PointerConfig): void;
     setTouchpad(config: TouchpadConfig): void;
+    setFocus(config: FocusConfig): void;
   }
 
   export interface EnvApi {
@@ -609,6 +616,7 @@ declare module "ura" {
       focused(): OutputHandle | null;
       get(id: number): OutputHandle | null;
       byName(name: string): OutputHandle | null;
+      setDefaultTags(tags: string[] | string): void;
     };
     tag: TagApi;
     input: InputApi;

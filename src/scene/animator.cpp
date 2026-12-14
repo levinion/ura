@@ -293,17 +293,17 @@ bool Animator::tick(AnimationTimePoint now) {
   bool changed = false;
   auto& world = this->scene.world();
 
-  std::vector<entt::entity> timed_out;
+  this->timed_out.clear();
   auto transitions = this->scene.world().view<WindowTransition>();
   for (auto [entity, transition] : transitions.each()) {
     if (
       transition.phase == WindowTransitionPhase::WaitingForCommit
       && now >= transition.deadline
     ) {
-      timed_out.push_back(entity);
+      this->timed_out.push_back(entity);
     }
   }
-  for (auto entity : timed_out) {
+  for (auto entity : this->timed_out) {
     auto* transition = this->scene.try_get<WindowTransition>(entity);
     if (
       !transition

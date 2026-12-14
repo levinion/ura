@@ -25,11 +25,4 @@ char* normalize_module(
 JSModuleDef*
 load_module(JSContext* ctx, const char* module_name, void* opaque);
 
-// Compile every path and resolve its import graph in a throwaway realm.
-// No module code runs, so a broken file leaves the live realm untouched.
-hierro::Status validate_module_files(
-  const std::vector<std::string>& paths,
-  const ScriptOptions& options
-);
-
 } // namespace ura::script

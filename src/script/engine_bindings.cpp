@@ -15,7 +15,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <glaze/json/generic.hpp>
 #include <quickjs.h>
 #include "scene/components.hpp"
 #include "script/host.hpp"
@@ -25,8 +24,6 @@
 namespace ura::script {
 
 namespace {
-
-  using Json = glz::generic;
 
   int64_t now_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -65,6 +62,50 @@ namespace {
     return static_cast<int>(
       std::clamp(number, static_cast<double>(INT_MIN), static_cast<double>(INT_MAX))
     );
+  }
+
+  std::optional<double> opt_finite_number(JSContext* ctx, JSValueConst value) {
+    if (!JS_IsNumber(value))
+      return std::nullopt;
+    double number = 0.0;
+    if (JS_ToFloat64(ctx, &number, value) < 0 || !std::isfinite(number))
+      return std::nullopt;
+    return number;
+  }
+
+  std::optional<double> prop_number(
+    JSContext* ctx,
+    JSValueConst obj,
+    const char* key
+  ) {
+    auto prop = JsValue(ctx, JS_GetPropertyStr(ctx, obj, key));
+    return opt_finite_number(ctx, prop.get());
+  }
+
+  std::optional<int>
+  prop_int(JSContext* ctx, JSValueConst obj, const char* key) {
+    auto number = prop_number(ctx, obj, key);
+    if (!number)
+      return std::nullopt;
+    double clamped = std::clamp(
+      *number, static_cast<double>(INT_MIN), static_cast<double>(INT_MAX)
+    );
+    return static_cast<int>(std::lround(clamped));
+  }
+
+  std::optional<bool>
+  prop_bool(JSContext* ctx, JSValueConst obj, const char* key) {
+    auto prop = JsValue(ctx, JS_GetPropertyStr(ctx, obj, key));
+    if (!JS_IsBool(prop.get()))
+      return std::nullopt;
+    return JS_ToBool(ctx, prop.get()) > 0;
+  }
+
+  std::string prop_string(JSContext* ctx, JSValueConst obj, const char* key) {
+    auto prop = JsValue(ctx, JS_GetPropertyStr(ctx, obj, key));
+    if (!JS_IsString(prop.get()))
+      return {};
+    return js_string(ctx, prop.get());
   }
 
   std::vector<std::string> arg_string_array(JSContext* ctx, JSValueConst value) {
@@ -255,37 +296,18 @@ namespace {
     return JS_NewBool(ctx, self(ctx)->host->is_idle());
   }
 
-  std::optional<double> finite_number(const Json& value) {
-    if (!value.is_number())
-      return std::nullopt;
-    auto number = value.get<double>();
-    if (!std::isfinite(number))
-      return std::nullopt;
-    return number;
-  }
-
   EasingParam easing_arg(JSContext* ctx, JSValueConst value) {
-    Json parsed;
-    if (JS_IsString(value)) {
-      if (glz::read_json(parsed, js_string(ctx, value)))
-        return std::monostate {};
-    } else {
-      auto json =
-        JsValue(ctx, JS_JSONStringify(ctx, value, JS_UNDEFINED, JS_UNDEFINED));
-      if (json.is_exception())
-        return std::monostate {};
-      if (glz::read_json(parsed, js_string(ctx, json.get())))
-        return std::monostate {};
-    }
-    if (!parsed.is_array())
+    if (!JS_IsArray(value))
       return std::monostate {};
-    // Validate every element before extraction; invalid easing falls back to
-    // linear instead of aborting on type mismatch.
-    auto values = parsed.get<Json::array_t>();
-    if (values.size() == 4) {
+    auto len_val = JsValue(ctx, JS_GetPropertyStr(ctx, value, "length"));
+    uint32_t length = 0;
+    if (JS_ToUint32(ctx, &length, len_val.get()) < 0 || length == 0)
+      return std::monostate {};
+    if (length == 4) {
       std::array<float, 4> bezier {};
-      for (std::size_t i = 0; i < 4; ++i) {
-        auto number = finite_number(values[i]);
+      for (uint32_t i = 0; i < 4; ++i) {
+        auto item = JsValue(ctx, JS_GetPropertyUint32(ctx, value, i));
+        auto number = opt_finite_number(ctx, item.get());
         if (!number)
           return std::monostate {};
         bezier[i] = static_cast<float>(*number);
@@ -293,38 +315,24 @@ namespace {
       return bezier;
     }
     std::vector<float> samples;
-    samples.reserve(values.size());
-    for (auto& item : values) {
-      auto number = finite_number(item);
+    samples.reserve(length);
+    for (uint32_t i = 0; i < length; ++i) {
+      auto item = JsValue(ctx, JS_GetPropertyUint32(ctx, value, i));
+      auto number = opt_finite_number(ctx, item.get());
       if (!number)
         return std::monostate {};
       samples.push_back(static_cast<float>(*number));
     }
-    if (samples.empty())
-      return std::monostate {};
     return samples;
   }
 
-  std::optional<Rect<int>> rect_arg(const Json& value) {
-    auto* object = value.get_if<Json::object_t>();
-    if (!object)
+  std::optional<Rect<int>> rect_arg(JSContext* ctx, JSValueConst value) {
+    if (!JS_IsObject(value) || JS_IsNull(value))
       return std::nullopt;
-    auto number = [&](std::string_view key) -> std::optional<int> {
-      auto it = object->find(key);
-      if (it == object->end())
-        return std::nullopt;
-      auto number = finite_number(it->second);
-      if (!number)
-        return std::nullopt;
-      double clamped = std::clamp(
-        *number, static_cast<double>(INT_MIN), static_cast<double>(INT_MAX)
-      );
-      return static_cast<int>(std::lround(clamped));
-    };
-    auto x = number("x");
-    auto y = number("y");
-    auto width = number("width");
-    auto height = number("height");
+    auto x = prop_int(ctx, value, "x");
+    auto y = prop_int(ctx, value, "y");
+    auto width = prop_int(ctx, value, "width");
+    auto height = prop_int(ctx, value, "height");
     if (!x || !y || !width || !height)
       return std::nullopt;
     return Rect<int> { *x, *y, std::max(0, *width), std::max(0, *height) };
@@ -335,24 +343,14 @@ namespace {
     JSValueConst value,
     WindowAnimParams& anim
   ) {
-    Json parsed;
-    if (!JS_IsString(value) || glz::read_json(parsed, js_string(ctx, value)))
+    if (!JS_IsObject(value) || JS_IsNull(value))
       return;
-    auto* object = parsed.get_if<Json::object_t>();
-    if (!object)
-      return;
-    auto member = [&](std::string_view key) -> const Json* {
-      auto it = object->find(key);
-      return it == object->end() ? nullptr : &it->second;
-    };
-    if (auto* from = member("from"))
-      anim.from = rect_arg(*from);
-    if (auto* from_opacity = member("from_opacity"))
-      anim.from_opacity = finite_number(*from_opacity);
-    if (auto* opacity = member("opacity"))
-      anim.opacity = finite_number(*opacity);
-    if (auto* rotation = member("rotation"))
-      anim.rotation = finite_number(*rotation);
+    auto from = JsValue(ctx, JS_GetPropertyStr(ctx, value, "from"));
+    if (JS_IsObject(from.get()) && !JS_IsNull(from.get()))
+      anim.from = rect_arg(ctx, from.get());
+    anim.from_opacity = prop_number(ctx, value, "from_opacity");
+    anim.opacity = prop_number(ctx, value, "opacity");
+    anim.rotation = prop_number(ctx, value, "rotation");
   }
 
   JSValue
@@ -574,6 +572,18 @@ namespace {
     return JS_UNDEFINED;
   }
 
+  JSValue raw_output_set_default_tags(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    self(ctx)->host->set_default_output_tags(arg_string_array(ctx, argv[0]));
+    return JS_UNDEFINED;
+  }
+
   JSValue
   raw_spawn(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1)
@@ -620,9 +630,7 @@ namespace {
       return JS_UNDEFINED;
     auto* bridge = self(ctx);
     if (
-      std::find(
-        bridge->command_names->begin(), bridge->command_names->end(), name
-      )
+      std::ranges::find(*bridge->command_names, name)
       == bridge->command_names->end()
     )
       bridge->command_names->push_back(std::move(name));
@@ -638,8 +646,9 @@ namespace {
     if (argc < 1)
       return JS_UNDEFINED;
     auto name = arg_string(ctx, argv[0]);
-    auto* bridge = self(ctx);
-    std::erase(*bridge->command_names, name);
+    if (name.starts_with("__ura_"))
+      return JS_UNDEFINED;
+    std::erase(*self(ctx)->command_names, name);
     return JS_UNDEFINED;
   }
 
@@ -649,97 +658,29 @@ namespace {
     int argc,
     JSValueConst* argv
   ) {
-    if (argc < 1)
+    if (argc < 1 || !JS_IsArray(argv[0]))
       return JS_UNDEFINED;
-    auto text = arg_string(ctx, argv[0]);
-    Json value;
+    auto len_val = JsValue(ctx, JS_GetPropertyStr(ctx, argv[0], "length"));
+    uint32_t length = 0;
+    if (JS_ToUint32(ctx, &length, len_val.get()) < 0)
+      return JS_UNDEFINED;
     std::vector<KeybindSpec> keybinds;
-    if (!glz::read_json(value, text) && value.is_array()) {
-      for (auto& item : value.get<Json::array_t>()) {
-        if (!item.is_object())
-          continue;
-        auto* object = item.get_if<Json::object_t>();
-        if (!object)
-          continue;
-        KeybindSpec spec;
-        if (
-          auto it = object->find("mods");
-          it != object->end() && it->second.is_string()
-        )
-          spec.mods = it->second.get<std::string>();
-        if (
-          auto it = object->find("key");
-          it != object->end() && it->second.is_string()
-        )
-          spec.key = it->second.get<std::string>();
-        if (
-          auto it = object->find("command");
-          it != object->end() && it->second.is_string()
-        )
-          spec.command = it->second.get<std::string>();
-        auto bool_field = [&](std::string_view key) -> bool {
-          auto it = object->find(key);
-          return it != object->end() && it->second.is_boolean()
-            && it->second.get<bool>();
-        };
-        spec.repeat = bool_field("repeat");
-        spec.locked = bool_field("locked");
-        spec.release = bool_field("release");
-        keybinds.push_back(std::move(spec));
-      }
+    keybinds.reserve(length);
+    for (uint32_t i = 0; i < length; ++i) {
+      auto item = JsValue(ctx, JS_GetPropertyUint32(ctx, argv[0], i));
+      if (!JS_IsObject(item.get()) || JS_IsNull(item.get()))
+        continue;
+      KeybindSpec spec;
+      spec.mods = prop_string(ctx, item.get(), "mods");
+      spec.key = prop_string(ctx, item.get(), "key");
+      spec.command = prop_string(ctx, item.get(), "command");
+      spec.repeat = prop_bool(ctx, item.get(), "repeat").value_or(false);
+      spec.locked = prop_bool(ctx, item.get(), "locked").value_or(false);
+      spec.release = prop_bool(ctx, item.get(), "release").value_or(false);
+      keybinds.push_back(std::move(spec));
     }
     self(ctx)->host->replace_keybinds(keybinds);
     return JS_UNDEFINED;
-  }
-
-  std::optional<int> int_field(const Json& value, std::string_view key) {
-    auto* object = value.get_if<Json::object_t>();
-    if (!object)
-      return {};
-    auto it = object->find(key);
-    if (it == object->end() || !it->second.is_number())
-      return {};
-    return static_cast<int>(std::lround(it->second.get<double>()));
-  }
-
-  std::optional<double> number_field(const Json& value, std::string_view key) {
-    auto* object = value.get_if<Json::object_t>();
-    if (!object)
-      return {};
-    auto it = object->find(key);
-    if (it == object->end() || !it->second.is_number())
-      return {};
-    return it->second.get<double>();
-  }
-
-  std::optional<bool> bool_field(const Json& value, std::string_view key) {
-    auto* object = value.get_if<Json::object_t>();
-    if (!object)
-      return {};
-    auto it = object->find(key);
-    if (it == object->end() || !it->second.is_boolean())
-      return {};
-    return it->second.get<bool>();
-  }
-
-  std::string string_field(const Json& value, std::string_view key) {
-    auto* object = value.get_if<Json::object_t>();
-    if (!object)
-      return {};
-    auto it = object->find(key);
-    if (it == object->end() || !it->second.is_string())
-      return {};
-    return it->second.get<std::string>();
-  }
-
-  bool parse_config(JSContext* ctx, JSValueConst value, Json& parsed) {
-    auto json =
-      JsValue(ctx, JS_JSONStringify(ctx, value, JS_UNDEFINED, JS_UNDEFINED));
-    if (
-      json.is_exception() || glz::read_json(parsed, js_string(ctx, json.get()))
-    )
-      return false;
-    return true;
   }
 
   JSValue raw_validate_keybind(
@@ -800,14 +741,13 @@ namespace {
   ) {
     if (argc < 1)
       return JS_UNDEFINED;
-    Json value;
     KeyboardConfig config;
-    if (parse_config(ctx, argv[0], value)) {
-      config.repeat_rate = int_field(value, "repeat_rate");
-      config.repeat_delay = int_field(value, "repeat_delay");
-      config.layout = string_field(value, "layout");
-      config.variant = string_field(value, "variant");
-      config.options = string_field(value, "options");
+    if (JS_IsObject(argv[0]) && !JS_IsNull(argv[0])) {
+      config.repeat_rate = prop_int(ctx, argv[0], "repeat_rate");
+      config.repeat_delay = prop_int(ctx, argv[0], "repeat_delay");
+      config.layout = prop_string(ctx, argv[0], "layout");
+      config.variant = prop_string(ctx, argv[0], "variant");
+      config.options = prop_string(ctx, argv[0], "options");
     }
     self(ctx)->host->set_keyboard_config(config);
     return JS_UNDEFINED;
@@ -821,12 +761,11 @@ namespace {
   ) {
     if (argc < 1)
       return JS_UNDEFINED;
-    Json value;
     PointerConfig config;
-    if (parse_config(ctx, argv[0], value)) {
-      config.accel_speed = number_field(value, "accel_speed");
-      config.accel_profile = string_field(value, "accel_profile");
-      config.natural_scroll = bool_field(value, "natural_scroll");
+    if (JS_IsObject(argv[0]) && !JS_IsNull(argv[0])) {
+      config.accel_speed = prop_number(ctx, argv[0], "accel_speed");
+      config.accel_profile = prop_string(ctx, argv[0], "accel_profile");
+      config.natural_scroll = prop_bool(ctx, argv[0], "natural_scroll");
     }
     self(ctx)->host->set_pointer_config(config);
     return JS_UNDEFINED;
@@ -840,15 +779,33 @@ namespace {
   ) {
     if (argc < 1)
       return JS_UNDEFINED;
-    Json value;
     TouchpadConfig config;
-    if (parse_config(ctx, argv[0], value)) {
-      config.tap_to_click = bool_field(value, "tap_to_click");
-      config.natural_scroll = bool_field(value, "natural_scroll");
-      config.disable_while_typing = bool_field(value, "disable_while_typing");
-      config.accel_speed = number_field(value, "accel_speed");
+    if (JS_IsObject(argv[0]) && !JS_IsNull(argv[0])) {
+      config.tap_to_click = prop_bool(ctx, argv[0], "tap_to_click");
+      config.natural_scroll = prop_bool(ctx, argv[0], "natural_scroll");
+      config.disable_while_typing =
+        prop_bool(ctx, argv[0], "disable_while_typing");
+      config.accel_speed = prop_number(ctx, argv[0], "accel_speed");
     }
     self(ctx)->host->set_touchpad_config(config);
+    return JS_UNDEFINED;
+  }
+
+  JSValue raw_input_set_focus(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    FocusConfig config;
+    if (JS_IsObject(argv[0]) && !JS_IsNull(argv[0])) {
+      config.follow_mouse = prop_bool(ctx, argv[0], "follow_mouse");
+      config.unfocus_on_leave = prop_bool(ctx, argv[0], "unfocus_on_leave");
+      config.delay = prop_int(ctx, argv[0], "delay");
+    }
+    self(ctx)->host->set_focus_config(config);
     return JS_UNDEFINED;
   }
 
@@ -1111,6 +1068,7 @@ void install_raw_api(JSContext* ctx) {
   add("inputSetKeyboard", &raw_input_set_keyboard, 1);
   add("inputSetPointer", &raw_input_set_pointer, 1);
   add("inputSetTouchpad", &raw_input_set_touchpad, 1);
+  add("inputSetFocus", &raw_input_set_focus, 1);
   add("cursorSetTheme", &raw_cursor_set_theme, 2);
   add("cursorSetShape", &raw_cursor_set_shape, 1);
   add("cursorSetVisible", &raw_cursor_set_visible, 1);
@@ -1124,6 +1082,7 @@ void install_raw_api(JSContext* ctx) {
   add("idleClearTimeouts", &raw_idle_clear_timeouts, 0);
   add("outputSelectTags", &raw_output_tags, 2);
   add("outputSetDpms", &raw_output_set_dpms, 2);
+  add("outputSetDefaultTags", &raw_output_set_default_tags, 1);
   add("spawn", &raw_spawn, 1);
   add("notify", &raw_notify, 2);
   add("quit", &raw_quit, 0);

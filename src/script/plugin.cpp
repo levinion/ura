@@ -150,8 +150,10 @@ namespace {
     // wl_event_loop_add_idle removes the source automatically before invoking
     // the callback; release our handle so reset() does not double-remove it.
     (void)state->reload_idle_source.release();
-    if (state->engine)
-      (void)state->engine->reload();
+    if (state->engine) {
+      if (auto status = state->engine->reload(); !status)
+        log::warn("script reload failed: {}", status.error().message);
+    }
   }
 
   class WorldScriptHost final: public ScriptHost {
@@ -434,6 +436,14 @@ namespace {
       }
     }
 
+    void
+    set_default_output_tags(const std::vector<std::string>& tags) override {
+      auto* state = this->world_.try_resource<ScriptState>();
+      if (!state || tags.empty())
+        return;
+      state->default_output_tags = tags;
+    }
+
     void set_keyboard_config(const KeyboardConfig& config) override {
       auto& seat = this->world_.resource<SeatState>();
       if (config.repeat_rate)
@@ -477,6 +487,18 @@ namespace {
         seat.touchpad_accel_speed = config.accel_speed;
       auto pointers = this->world_.view<Pointer>();
       for (auto entity : pointers) pointer::apply_config(this->world_, entity);
+    }
+
+    void set_focus_config(const FocusConfig& config) override {
+      auto* state = this->world_.try_resource<ScriptState>();
+      if (!state)
+        return;
+      if (config.follow_mouse)
+        state->focus_follow_mouse = *config.follow_mouse;
+      if (config.unfocus_on_leave)
+        state->unfocus_on_leave = *config.unfocus_on_leave;
+      if (config.delay)
+        state->focus_delay = std::max(0, *config.delay);
     }
 
     void set_cursor_theme(const std::string& name, double size) override {
@@ -631,7 +653,10 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     options.extension_dirs.push_back(std::move(config));
   }
   if (auto data = util::data_dir(); !data.empty()) {
-    options.packages_dir = util::packages_dir();
+    auto pkg = util::packages_dir();
+    options.packages_dir = pkg;
+    if (!pkg.empty())
+      options.package_dirs.push_back(std::move(pkg));
     options.extension_dirs.push_back(std::move(data));
   }
   options.extension_dirs.push_back("/usr/share/ura");
@@ -646,8 +671,8 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     std::move(options),
     wl_display_get_event_loop(wayland->display)
   );
-  if (!state.engine)
-    return hierro::ResourceExhausted("failed to create script engine");
+  if (!state.engine->status().running)
+    return hierro::ResourceExhausted("failed to initialize script engine");
 
   app.configure_set<StartupSet::StartScript>(hierro::Stage::Startup)
     .after<StartupSet::StartBackend>()
@@ -768,8 +793,6 @@ bool has_event_interest(
   const hierro::World& world,
   std::string_view event_name
 ) {
-  if (event_name == "window.open")
-    return true;
   if (
     auto* ipc = world.try_resource<IpcState>();
     ipc && ipc->server && ipc->server->has_event_subscribers(event_name)

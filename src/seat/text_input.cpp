@@ -85,24 +85,6 @@ void TextInputState::send_state(wlr_text_input_v3* text_input) {
   wlr_input_method_v2_send_done(input_method);
 }
 
-namespace text_input {
-  void focus(hierro::World& world, wlr_surface* surface) {
-    world.resource<TextInputState>().focus_text_input(surface);
-  }
-
-  wlr_text_input_v3* active(hierro::World& world) {
-    return world.resource<TextInputState>().get_active_text_input();
-  }
-
-  void unfocus_active(hierro::World& world) {
-    world.resource<TextInputState>().unfocus_active_text_input();
-  }
-
-  void send_state(hierro::World& world, wlr_text_input_v3* input) {
-    world.resource<TextInputState>().send_state(input);
-  }
-} // namespace text_input
-
 } // namespace ura
 
 // TEXT INPUT V3
