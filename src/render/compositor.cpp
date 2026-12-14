@@ -422,13 +422,23 @@ namespace {
       OutputStateGuard test;
       bool supported = false;
       if (wlr_output_state_copy(&test.state, &this->state)) {
+        // Probe with point 1, which output creation pre-signals on the
+        // render timeline. plan.render_point belongs to the frame being
+        // rendered and is not signaled yet; testing with it fails inside
+        // the DRM backend (drmSyncobjTransfer: Invalid argument) and
+        // would permanently cache timeline_supported=false.
         wlr_output_state_set_wait_timeline(
           &test.state,
           plan.render_timeline,
-          plan.render_point
+          1
         );
         supported = wlr_output_test_state(this->output, &test.state);
       }
+      ura::log::info(
+        "output {}: explicit sync wait_timeline {}",
+        this->output->name,
+        supported ? "enabled" : "unsupported"
+      );
       if (plan.timeline_supported)
         *plan.timeline_supported = supported;
       return supported;

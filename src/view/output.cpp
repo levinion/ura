@@ -265,8 +265,19 @@ namespace output {
     ) {
       int drm_fd =
         wlr_renderer_get_drm_fd(world.resource<RenderState>().renderer);
-      if (drm_fd >= 0)
+      if (drm_fd >= 0) {
         render.render_timeline = wlr_drm_syncobj_timeline_create(drm_fd);
+        if (render.render_timeline) {
+          // Pre-signal point 1 as the reserved probe point for
+          // should_use_timeline(): exporting a not-yet-signaled point
+          // from wlr_output_test_state fails in the DRM backend
+          // (drmSyncobjTransfer: Invalid argument), which would cache
+          // timeline_supported=false for the whole session. Real frame
+          // points therefore start at 2 via ++render->render_point.
+          wlr_drm_syncobj_timeline_signal(render.render_timeline, 1);
+          render.render_point = 1;
+        }
+      }
     }
 
     auto restored_context = restore_context(world, entity);
