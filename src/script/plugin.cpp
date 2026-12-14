@@ -1,19 +1,14 @@
 #include "script/plugin.hpp"
 
 #include <algorithm>
-#include <numbers>
-#include <cmath>
-#include "script/events.hpp"
-#include "script/init.hpp"
-#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
-#include <fcntl.h>
 #include <filesystem>
-#include <spawn.h>
+#include <numbers>
+#include <optional>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 #include <glaze/json/generic.hpp>
@@ -24,19 +19,20 @@
 #include "core/process.hpp"
 #include "core/wlr_headers.hpp"
 #include "scene/animation.hpp"
-#include "util/paths.hpp"
 #include "scene/components.hpp"
 #include "scene/scene.hpp"
-#include "seat/seat.hpp"
+#include "script/events.hpp"
+#include "script/init.hpp"
+#include "seat/cursor.hpp"
 #include "seat/keyboard.hpp"
 #include "seat/pointer.hpp"
-#include "seat/cursor.hpp"
+#include "seat/seat.hpp"
 #include "util/keybinding.hpp"
+#include "util/paths.hpp"
 #include "util/tag.hpp"
+#include "view/frozen_surface_store.hpp"
 #include "view/output.hpp"
 #include "view/toplevel.hpp"
-
-extern char** environ;
 
 namespace ura {
 
@@ -66,23 +62,18 @@ namespace {
     return options;
   }
 
-  AnimationOptions visual_options(
-    double duration,
-    const EasingParam& easing,
-    const std::optional<double>& opacity,
-    const std::optional<double>& rotation
-  ) {
-    auto options = animation_options(duration, easing);
-    if (opacity && std::isfinite(*opacity)) {
+  AnimationOptions visual_options(const WindowAnimParams& anim) {
+    auto options = animation_options(anim.duration, anim.easing);
+    if (anim.opacity && std::isfinite(*anim.opacity)) {
       options.animate_opacity = true;
-      options.opacity = static_cast<float>(std::clamp(*opacity, 0.0, 1.0));
+      options.opacity = static_cast<float>(std::clamp(*anim.opacity, 0.0, 1.0));
     }
-    if (rotation && std::isfinite(*rotation)) {
+    if (anim.rotation && std::isfinite(*anim.rotation)) {
       // JS-facing rotation is in degrees (like window.rotation and
       // setRotation); AnimationOptions carries radians.
       options.animate_rotation = true;
       options.rotation =
-        static_cast<float>(*rotation * std::numbers::pi / 180.0);
+        static_cast<float>(*anim.rotation * std::numbers::pi / 180.0);
     }
     return options;
   }
@@ -98,427 +89,512 @@ namespace {
     );
   }
 
-  std::shared_ptr<const WorldSnapshot> build_snapshot(hierro::World& world) {
-    auto snapshot = std::make_shared<WorldSnapshot>();
-    auto* seat = world.try_resource<SeatState>();
-    auto focused_window = seat ? seat->focused_toplevel() : nullptr;
-    auto focused_output = output::current(world);
-
-    if (focused_window)
-      snapshot->focused_window_id = focused_window->id();
-    if (focused_output != entt::null)
-      snapshot->focused_output_id = output::id(world, focused_output);
-
-    for (auto* toplevel : toplevel::all(world)) {
-      if (!toplevel)
-        continue;
-      WindowSnapshot item;
-      item.id = toplevel->id();
-      item.app_id = toplevel->app_id();
-      item.title = toplevel->title();
-      auto output_entity = toplevel->output_entity();
-      item.output = output_entity == entt::null ? 0 : to_id(output_entity);
-      auto bounds = toplevel->node().bounds;
-      item.x = bounds.x;
-      item.y = bounds.y;
-      item.width = bounds.width;
-      item.height = bounds.height;
-      item.focused = toplevel->is_focused();
-      item.fullscreen = toplevel->is_fullscreen();
-      item.maximized = toplevel->is_maximized();
-      item.mapped = toplevel->mapped();
-      item.opacity = toplevel->opacity().value;
-      item.pid = toplevel->pid();
-      item.lru = toplevel->lru;
-      item.rotation = toplevel->node().rotation * 180.0 / std::numbers::pi;
-      item.border_color = toplevel->border_color;
-      item.corner_radius = toplevel->corner_radius();
-      item.z_index = toplevel->z_order().layer;
-      for (const auto& tag : toplevel->tags().values)
-        item.tags.push_back(tag.name());
-      snapshot->windows.push_back(std::move(item));
-    }
-
-    if (auto* cursor = world.try_resource<CursorState>()) {
-      auto [cx, cy] = cursor->position();
-      snapshot->cursor_x = cx;
-      snapshot->cursor_y = cy;
-      snapshot->cursor_visible = cursor->visible;
-    }
-    snapshot->idle = seat::is_idle(world);
-
-    auto output_view = world.view<Output, OutputTags>();
-    for (auto entity : output_view) {
-      auto* output = &output_view.get<Output>(entity);
-      auto* tags = &output_view.get<OutputTags>(entity);
-      auto geometry = output::logical_geometry(world, entity);
-      OutputSnapshot item;
-      item.id = output::id(world, entity);
-      item.name = output->name;
-      item.x = geometry.x;
-      item.y = geometry.y;
-      item.width = geometry.width;
-      item.height = geometry.height;
-      item.usable_x = output->usable_area.x;
-      item.usable_y = output->usable_area.y;
-      item.usable_width = output->usable_area.width;
-      item.usable_height = output->usable_area.height;
-      item.scale = output::scale(world, entity);
-      item.focused = entity == focused_output;
-      item.dpms = !output->dpms_off;
-      for (const auto& tag : tags->values) item.tags.push_back(tag.name());
-      snapshot->outputs.push_back(std::move(item));
-    }
-    return snapshot;
+  WindowInfo window_info_from(Toplevel& toplevel) {
+    WindowInfo item;
+    item.id = toplevel.id();
+    item.app_id = toplevel.app_id();
+    item.title = toplevel.title();
+    auto output_entity = toplevel.output_entity();
+    item.output = output_entity == entt::null ? 0 : to_id(output_entity);
+    auto bounds = toplevel.node().bounds;
+    item.x = bounds.x;
+    item.y = bounds.y;
+    item.width = bounds.width;
+    item.height = bounds.height;
+    item.focused = toplevel.is_focused();
+    item.fullscreen = toplevel.is_fullscreen();
+    item.maximized = toplevel.is_maximized();
+    item.mapped = toplevel.mapped();
+    item.opacity = toplevel.opacity().value;
+    item.pid = toplevel.pid();
+    item.lru = toplevel.lru;
+    item.rotation = toplevel.node().rotation * 180.0 / std::numbers::pi;
+    item.border_color = toplevel.border_color;
+    item.corner_radius = toplevel.corner_radius();
+    item.z_index = toplevel.z_order().layer;
+    for (const auto& tag : toplevel.tags().values)
+      item.tags.push_back(tag.name());
+    return item;
   }
 
-  void flush_script_snapshot(hierro::World& world) {
-    auto* state = world.try_resource<ScriptState>();
-    if (!state || !state->engine || !state->snapshot_dirty)
+  OutputInfo output_info_from(
+    hierro::World& world,
+    entt::entity entity,
+    entt::entity focused_output
+  ) {
+    auto& output = world.get_mut<Output>(entity);
+    auto& tags = world.get_mut<OutputTags>(entity);
+    auto geometry = output::logical_geometry(world, entity);
+    OutputInfo item;
+    item.id = output::id(world, entity);
+    item.name = output.name;
+    item.x = geometry.x;
+    item.y = geometry.y;
+    item.width = geometry.width;
+    item.height = geometry.height;
+    item.usable_x = output.usable_area.x;
+    item.usable_y = output.usable_area.y;
+    item.usable_width = output.usable_area.width;
+    item.usable_height = output.usable_area.height;
+    item.scale = output::scale(world, entity);
+    item.focused = entity == focused_output;
+    item.dpms = !output.dpms_off;
+    for (const auto& tag : tags.values) item.tags.push_back(tag.name());
+    return item;
+  }
+
+  void handle_deferred_reload(void* data) {
+    auto* state = static_cast<ScriptState*>(data);
+    if (!state)
       return;
-    state->engine->update_snapshot(build_snapshot(world));
-    state->snapshot_dirty = false;
+    // wl_event_loop_add_idle removes the source automatically before invoking
+    // the callback; release our handle so reset() does not double-remove it.
+    (void)state->reload_idle_source.release();
+    if (state->engine)
+      (void)state->engine->reload();
   }
 
-  void run_command(hierro::World& world, const CompositorCommand& command) {
-    if (auto* close = std::get_if<WindowClose>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, close->id))
-        toplevel->close();
-    } else if (auto* focus = std::get_if<WindowFocus>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, focus->id))
-        seat::focus_toplevel(world, toplevel->entity);
-    } else if (auto* move = std::get_if<WindowMove>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, move->id)) {
-        auto options = visual_options(
-          move->duration,
-          move->easing,
-          move->opacity,
-          move->rotation
-        );
-        snap_start_opacity(toplevel, move->from_opacity);
-        if (move->from) {
-          auto target = toplevel->layout().target;
-          toplevel->set_geometry_from(
-            *move->from,
-            Rect<int> {
-              move->x,
-              move->y,
-              static_cast<int>(std::lround(target.width)),
-              static_cast<int>(std::lround(target.height)),
-            },
-            options
-          );
-        } else {
-          toplevel->move(move->x, move->y, options);
-        }
+  class WorldScriptHost final: public ScriptHost {
+  public:
+    explicit WorldScriptHost(hierro::World& world) : world_(world) {}
+
+    std::optional<WindowInfo> window(uint64_t id) const override {
+      auto* toplevel = toplevel::from_id(this->world_, id);
+      if (!toplevel)
+        return std::nullopt;
+      return window_info_from(*toplevel);
+    }
+
+    std::vector<WindowInfo> windows() const override {
+      std::vector<WindowInfo> result;
+      for (auto* toplevel : toplevel::all(this->world_)) {
+        if (toplevel)
+          result.push_back(window_info_from(*toplevel));
       }
-    } else if (auto* resize = std::get_if<WindowResize>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, resize->id)) {
-        auto options = visual_options(
-          resize->duration,
-          resize->easing,
-          resize->opacity,
-          resize->rotation
-        );
-        snap_start_opacity(toplevel, resize->from_opacity);
-        if (resize->from) {
-          auto target = toplevel->layout().target;
-          toplevel->set_geometry_from(
-            *resize->from,
-            Rect<int> {
-              static_cast<int>(std::lround(target.x)),
-              static_cast<int>(std::lround(target.y)),
-              resize->width,
-              resize->height,
-            },
-            options
-          );
-        } else {
-          toplevel->resize(resize->width, resize->height, options);
-        }
-      }
-    } else if (auto* opacity = std::get_if<WindowSetOpacity>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, opacity->id)) {
-        if (opacity->duration > 0) {
-          toplevel->animate_opacity(
-            static_cast<float>(opacity->opacity),
-            animation_options(opacity->duration, opacity->easing)
-          );
-        } else {
-          toplevel->set_opacity(static_cast<float>(opacity->opacity));
-        }
-      }
-    } else if (auto* rotation = std::get_if<WindowSetRotation>(&command)) {
+      return result;
+    }
+
+    std::optional<uint64_t> focused_window_id() const override {
+      auto* seat = this->world_.try_resource<SeatState>();
+      auto* focused = seat ? seat->focused_toplevel() : nullptr;
+      if (!focused)
+        return std::nullopt;
+      return focused->id();
+    }
+
+    std::optional<OutputInfo> output(uint64_t id) const override {
+      auto entity = output::find_by_id(this->world_, id);
       if (
-        auto* toplevel = toplevel::from_id(world, rotation->id);
-        toplevel && std::isfinite(rotation->rotation)
-      ) {
-        const float radians = static_cast<float>(
-          rotation->rotation * std::numbers::pi / 180.0
+        entity == entt::null || !this->world_.try_get_mut<Output>(entity)
+        || !this->world_.try_get_mut<OutputTags>(entity)
+      )
+        return std::nullopt;
+      return output_info_from(
+        this->world_, entity, output::current(this->world_)
+      );
+    }
+
+    std::vector<OutputInfo> outputs() const override {
+      std::vector<OutputInfo> result;
+      auto focused = output::current(this->world_);
+      auto view = this->world_.view<Output, OutputTags>();
+      for (auto entity : view)
+        result.push_back(output_info_from(this->world_, entity, focused));
+      return result;
+    }
+
+    std::optional<uint64_t> focused_output_id() const override {
+      auto focused = output::current(this->world_);
+      if (focused == entt::null)
+        return std::nullopt;
+      return output::id(this->world_, focused);
+    }
+
+    CursorInfo cursor() const override {
+      CursorInfo info;
+      if (auto* cursor = this->world_.try_resource<CursorState>()) {
+        auto [cx, cy] = cursor->position();
+        info.x = cx;
+        info.y = cy;
+        info.visible = cursor->visible;
+      }
+      return info;
+    }
+
+    bool is_idle() const override {
+      return seat::is_idle(this->world_);
+    }
+
+    void close_window(uint64_t id) override {
+      if (auto* toplevel = toplevel::from_id(this->world_, id))
+        toplevel->close();
+    }
+
+    void focus_window(uint64_t id) override {
+      if (auto* toplevel = toplevel::from_id(this->world_, id))
+        seat::focus_toplevel(this->world_, toplevel->entity);
+    }
+
+    void
+    move_window(uint64_t id, int x, int y, const WindowAnimParams& anim) override {
+      auto* toplevel = toplevel::from_id(this->world_, id);
+      if (!toplevel)
+        return;
+      auto options = visual_options(anim);
+      snap_start_opacity(toplevel, anim.from_opacity);
+      if (anim.from) {
+        auto target = toplevel->layout().target;
+        toplevel->set_geometry_from(
+          *anim.from,
+          Rect<int> {
+            x,
+            y,
+            static_cast<int>(std::lround(target.width)),
+            static_cast<int>(std::lround(target.height)),
+          },
+          options
         );
-        if (rotation->duration > 0) {
-          toplevel->animate_rotation(
-            radians,
-            animation_options(rotation->duration, rotation->easing)
-          );
-        } else {
-          world.resource<Scene>().set_node_rotation(
-            toplevel->entity,
-            radians
-          );
-          mark_script_snapshot_dirty(world);
-        }
+      } else {
+        toplevel->move(x, y, options);
       }
-    } else if (auto* geometry = std::get_if<WindowSetGeometry>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, geometry->id)) {
-        auto options = visual_options(
-          geometry->duration,
-          geometry->easing,
-          geometry->opacity,
-          geometry->rotation
+    }
+
+    void resize_window(
+      uint64_t id,
+      int width,
+      int height,
+      const WindowAnimParams& anim
+    ) override {
+      auto* toplevel = toplevel::from_id(this->world_, id);
+      if (!toplevel)
+        return;
+      auto options = visual_options(anim);
+      snap_start_opacity(toplevel, anim.from_opacity);
+      if (anim.from) {
+        auto target = toplevel->layout().target;
+        toplevel->set_geometry_from(
+          *anim.from,
+          Rect<int> {
+            static_cast<int>(std::lround(target.x)),
+            static_cast<int>(std::lround(target.y)),
+            width,
+            height,
+          },
+          options
         );
-        snap_start_opacity(toplevel, geometry->from_opacity);
-        Rect<int> to {
-          geometry->x,
-          geometry->y,
-          geometry->width,
-          geometry->height,
-        };
-        if (geometry->from) {
-          toplevel->set_geometry_from(*geometry->from, to, options);
-        } else {
-          // Call resize() before move() so WaitingForCommit absorbs the new
-          // anchor without starting a throwaway move animation first.
-          toplevel->resize(to.width, to.height, options);
-          toplevel->move(to.x, to.y, options);
-        }
+      } else {
+        toplevel->resize(width, height, options);
       }
-    } else if (auto* z_index = std::get_if<WindowSetZIndex>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, z_index->id))
-        toplevel->set_z_index(z_index->z_index);
-    } else if (auto* tags = std::get_if<WindowSetTags>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, tags->id)) {
-        std::vector<Tag> parsed;
-        for (const auto& value : tags->tags) {
-          if (auto tag = Tag::parse_or_default(value))
-            parsed.push_back(std::move(*tag));
-        }
-        toplevel->set_tags(std::move(parsed));
+    }
+
+    void set_window_geometry(
+      uint64_t id,
+      int x,
+      int y,
+      int width,
+      int height,
+      const WindowAnimParams& anim
+    ) override {
+      auto* toplevel = toplevel::from_id(this->world_, id);
+      if (!toplevel)
+        return;
+      auto options = visual_options(anim);
+      snap_start_opacity(toplevel, anim.from_opacity);
+      Rect<int> to { x, y, width, height };
+      if (anim.from) {
+        toplevel->set_geometry_from(*anim.from, to, options);
+      } else {
+        // Call resize() before move() so WaitingForCommit absorbs the new
+        // anchor without starting a throwaway move animation first.
+        toplevel->resize(to.width, to.height, options);
+        toplevel->move(to.x, to.y, options);
       }
-    } else if (auto* fullscreen = std::get_if<WindowSetFullscreen>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, fullscreen->id))
-        toplevel->set_fullscreen(fullscreen->fullscreen);
-    } else if (auto* corner = std::get_if<WindowSetCornerRadius>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, corner->id))
-        toplevel->set_corner_radius(corner->radius);
-    } else if (auto* output_tags = std::get_if<OutputSelectTags>(&command)) {
+    }
+
+    void animate_window_close(
+      uint64_t id,
+      int x,
+      int y,
+      int width,
+      int height,
+      const WindowAnimParams& anim
+    ) override {
+      auto* toplevel = toplevel::from_id(this->world_, id);
+      auto* frozen = this->world_.try_resource<FrozenSurfaceStore>();
+      if (!toplevel || !frozen)
+        return;
+      auto options = visual_options(anim);
+      Rect<double> to {
+        .x = static_cast<double>(x),
+        .y = static_cast<double>(y),
+        .width = static_cast<double>(width),
+        .height = static_cast<double>(height),
+      };
+      frozen->spawn_close_animation(this->world_, *toplevel, to, options);
+    }
+
+    void set_window_opacity(
+      uint64_t id,
+      double opacity,
+      double duration,
+      const EasingParam& easing
+    ) override {
+      auto* toplevel = toplevel::from_id(this->world_, id);
+      if (!toplevel)
+        return;
+      if (duration > 0) {
+        toplevel->animate_opacity(
+          static_cast<float>(opacity), animation_options(duration, easing)
+        );
+      } else {
+        toplevel->set_opacity(static_cast<float>(opacity));
+      }
+    }
+
+    void set_window_rotation(
+      uint64_t id,
+      double rotation,
+      double duration,
+      const EasingParam& easing
+    ) override {
+      auto* toplevel = toplevel::from_id(this->world_, id);
+      if (!toplevel || !std::isfinite(rotation))
+        return;
+      const float radians =
+        static_cast<float>(rotation * std::numbers::pi / 180.0);
+      if (duration > 0) {
+        toplevel->animate_rotation(radians, animation_options(duration, easing));
+      } else {
+        this->world_.resource<Scene>().set_node_rotation(
+          toplevel->entity, radians
+        );
+      }
+    }
+
+    void set_window_z_index(uint64_t id, int z_index) override {
+      if (auto* toplevel = toplevel::from_id(this->world_, id))
+        toplevel->set_z_index(z_index);
+    }
+
+    void
+    set_window_tags(uint64_t id, const std::vector<std::string>& tags) override {
+      auto* toplevel = toplevel::from_id(this->world_, id);
+      if (!toplevel)
+        return;
       std::vector<Tag> parsed;
-      for (const auto& value : output_tags->tags) {
+      for (const auto& value : tags) {
         if (auto tag = Tag::parse_or_default(value))
           parsed.push_back(std::move(*tag));
       }
-      output::set_tags(world, from_id(output_tags->id), std::move(parsed));
-    } else if (auto* dpms = std::get_if<OutputSetDpms>(&command)) {
-      if (auto entity = output::find_by_id(world, dpms->id);
+      toplevel->set_tags(std::move(parsed));
+    }
+
+    void set_window_fullscreen(uint64_t id, bool fullscreen) override {
+      if (auto* toplevel = toplevel::from_id(this->world_, id))
+        toplevel->set_fullscreen(fullscreen);
+    }
+
+    void set_window_corner_radius(uint64_t id, float radius) override {
+      if (auto* toplevel = toplevel::from_id(this->world_, id))
+        toplevel->set_corner_radius(radius);
+    }
+
+    void
+    set_window_border_color(uint64_t id, const std::string& color) override {
+      if (auto* toplevel = toplevel::from_id(this->world_, id))
+        toplevel->set_border_color(color);
+    }
+
+    void begin_window_move(uint64_t id) override {
+      if (auto* toplevel = toplevel::from_id(this->world_, id))
+        cursor::begin_move(this->world_, toplevel->entity);
+    }
+
+    void begin_window_resize(uint64_t id) override {
+      if (auto* toplevel = toplevel::from_id(this->world_, id))
+        cursor::begin_resize(this->world_, toplevel->entity);
+    }
+
+    void select_output_tags(
+      uint64_t id,
+      const std::vector<std::string>& tags
+    ) override {
+      std::vector<Tag> parsed;
+      for (const auto& value : tags) {
+        if (auto tag = Tag::parse_or_default(value))
+          parsed.push_back(std::move(*tag));
+      }
+      output::set_tags(this->world_, from_id(id), std::move(parsed));
+    }
+
+    void set_output_dpms(uint64_t id, bool enabled) override {
+      if (auto entity = output::find_by_id(this->world_, id);
           entity != entt::null) {
-        output::set_dpms_mode(world, entity, dpms->enabled);
-        mark_script_snapshot_dirty(world);
+        output::set_dpms_mode(this->world_, entity, enabled);
       }
-    } else if (auto* spawn = std::get_if<SpawnProcess>(&command)) {
-      if (!spawn->argv.empty())
-        spawn_detached(spawn->argv);
-    } else if (auto* notify = std::get_if<Notify>(&command)) {
-      log::info("[notify] {}: {}", notify->summary, notify->body);
-      emit_compositor_event(
-        world,
-        "compositor.notify",
-        glz::generic {
-          { "summary", notify->summary },
-          { "body", notify->body },
-        }
-      );
-    } else if (std::get_if<CompositorQuit>(&command)) {
-      if (auto* runtime = world.try_resource<RuntimeState>())
-        runtime->terminate();
-    } else if (std::get_if<CompositorReload>(&command)) {
+    }
+
+    void set_keyboard_config(const KeyboardConfig& config) override {
+      auto& seat = this->world_.resource<SeatState>();
+      if (config.repeat_rate)
+        seat.keyboard_repeat_rate = *config.repeat_rate;
+      if (config.repeat_delay)
+        seat.keyboard_repeat_delay = *config.repeat_delay;
       if (
-        auto* state = world.try_resource<ScriptState>(); state && state->engine
-      )
-        (void)state->engine->reload();
-    } else if (auto* table = std::get_if<RegisterKeybindTable>(&command)) {
-      if (auto* state = world.try_resource<ScriptState>()) {
-        state->keybinds.clear();
-        for (const auto& spec : table->keybinds) {
-          auto pattern =
-            spec.mods.empty() ? spec.key : spec.mods + "+" + spec.key;
-          if (auto id = util::get_keybinding_id(pattern)) {
-            state->keybinds[*id] = ScriptState::KeybindBinding {
-              .command = spec.command,
-              .repeat = spec.repeat,
-              .locked = spec.locked,
-              .release = spec.release,
-            };
-          }
-        }
-      }
-    } else if (auto* border = std::get_if<WindowSetBorderColor>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, border->id))
-        toplevel->set_border_color(border->color);
-    } else if (auto* grab = std::get_if<WindowBeginMove>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, grab->id))
-        cursor::begin_move(world, toplevel->entity);
-    } else if (auto* grab = std::get_if<WindowBeginResize>(&command)) {
-      if (auto* toplevel = toplevel::from_id(world, grab->id))
-        cursor::begin_resize(world, toplevel->entity);
-    } else if (auto* config = std::get_if<InputSetKeyboard>(&command)) {
-      auto& seat = world.resource<SeatState>();
-      if (config->repeat_rate)
-        seat.keyboard_repeat_rate = *config->repeat_rate;
-      if (config->repeat_delay)
-        seat.keyboard_repeat_delay = *config->repeat_delay;
-      if (
-        !config->layout.empty() || !config->variant.empty()
-        || !config->options.empty()
+        !config.layout.empty() || !config.variant.empty()
+        || !config.options.empty()
       ) {
         seat.keyboard_layout_configured = true;
-        seat.keyboard_layout = config->layout;
-        seat.keyboard_variant = config->variant;
-        seat.keyboard_options = config->options;
+        seat.keyboard_layout = config.layout;
+        seat.keyboard_variant = config.variant;
+        seat.keyboard_options = config.options;
       }
-      auto keyboards = world.view<Keyboard>();
-      for (auto entity : keyboards)
-        keyboard::apply_config(world, entity);
-    } else if (auto* config = std::get_if<InputSetPointer>(&command)) {
-      auto& seat = world.resource<SeatState>();
-      if (config->accel_speed)
-        seat.pointer_accel_speed = config->accel_speed;
-      if (!config->accel_profile.empty())
-        seat.pointer_accel_profile = config->accel_profile;
-      if (config->natural_scroll)
-        seat.pointer_natural_scroll = config->natural_scroll;
-      auto pointers = world.view<Pointer>();
-      for (auto entity : pointers) pointer::apply_config(world, entity);
-    } else if (auto* config = std::get_if<InputSetTouchpad>(&command)) {
-      auto& seat = world.resource<SeatState>();
-      if (config->tap_to_click)
-        seat.touchpad_tap_to_click = config->tap_to_click;
-      if (config->natural_scroll)
-        seat.touchpad_natural_scroll = config->natural_scroll;
-      if (config->disable_while_typing)
-        seat.touchpad_disable_while_typing = config->disable_while_typing;
-      if (config->accel_speed)
-        seat.touchpad_accel_speed = config->accel_speed;
-      auto pointers = world.view<Pointer>();
-      for (auto entity : pointers) pointer::apply_config(world, entity);
-    } else if (auto* theme = std::get_if<CursorSetTheme>(&command)) {
-      cursor::set_theme(
-        world,
-        theme->name,
-        static_cast<int>(theme->size)
-      );
-    } else if (auto* shape = std::get_if<CursorSetShape>(&command)) {
-      cursor::set_xcursor(world, shape->name);
-    } else if (auto* visible = std::get_if<CursorSetVisible>(&command)) {
-      cursor::set_visible(world, visible->visible);
-      mark_script_snapshot_dirty(world);
-    } else if (auto* env_set = std::get_if<EnvSet>(&command)) {
-      if (env_set->name.find('=') == std::string::npos)
-        setenv(env_set->name.c_str(), env_set->value.c_str(), 1);
-    } else if (auto* env_unset = std::get_if<EnvUnset>(&command)) {
-      unsetenv(env_unset->name.c_str());
-    } else if (auto* idle = std::get_if<IdleSetInhibitor>(&command)) {
-      seat::set_idle_inhibitor(world, idle->enabled);
-    } else if (std::get_if<IdleNotifyActivity>(&command)) {
-      seat::notify_idle_activity(world);
-    } else if (auto* idle = std::get_if<IdleAddTimeout>(&command)) {
-      world.resource<SeatState>().add_idle_timeout(
-        idle->name,
-        std::chrono::milliseconds(idle->timeout_ms)
-      );
-    } else if (auto* idle = std::get_if<IdleRemoveTimeout>(&command)) {
-      seat::remove_idle_timeout(world, idle->name);
-    } else if (std::get_if<IdleClearTimeouts>(&command)) {
-      seat::clear_idle_timeouts(world);
+      auto keyboards = this->world_.view<Keyboard>();
+      for (auto entity : keyboards) keyboard::apply_config(this->world_, entity);
     }
-  }
 
-  void coalesce(std::vector<CompositorCommand>& commands) {
-    std::vector<CompositorCommand> result;
-    result.reserve(commands.size());
-    for (auto& command : commands) {
-      auto id = std::visit(
-        [](auto& value) -> std::optional<uint64_t> {
-          using T = std::decay_t<decltype(value)>;
-          if constexpr (
-            std::is_same_v<T, WindowMove> || std::is_same_v<T, WindowResize>
-            || std::is_same_v<T, WindowSetOpacity>
-            || std::is_same_v<T, WindowSetGeometry>
-            || std::is_same_v<T, WindowSetRotation>
-          )
-            return value.id;
-          return {};
-        },
-        command
+    void set_pointer_config(const PointerConfig& config) override {
+      auto& seat = this->world_.resource<SeatState>();
+      if (config.accel_speed)
+        seat.pointer_accel_speed = config.accel_speed;
+      if (!config.accel_profile.empty())
+        seat.pointer_accel_profile = config.accel_profile;
+      if (config.natural_scroll)
+        seat.pointer_natural_scroll = config.natural_scroll;
+      auto pointers = this->world_.view<Pointer>();
+      for (auto entity : pointers) pointer::apply_config(this->world_, entity);
+    }
+
+    void set_touchpad_config(const TouchpadConfig& config) override {
+      auto& seat = this->world_.resource<SeatState>();
+      if (config.tap_to_click)
+        seat.touchpad_tap_to_click = config.tap_to_click;
+      if (config.natural_scroll)
+        seat.touchpad_natural_scroll = config.natural_scroll;
+      if (config.disable_while_typing)
+        seat.touchpad_disable_while_typing = config.disable_while_typing;
+      if (config.accel_speed)
+        seat.touchpad_accel_speed = config.accel_speed;
+      auto pointers = this->world_.view<Pointer>();
+      for (auto entity : pointers) pointer::apply_config(this->world_, entity);
+    }
+
+    void set_cursor_theme(const std::string& name, double size) override {
+      cursor::set_theme(this->world_, name, static_cast<int>(size));
+    }
+
+    void set_cursor_shape(const std::string& name) override {
+      cursor::set_xcursor(this->world_, name);
+    }
+
+    void set_cursor_visible(bool visible) override {
+      cursor::set_visible(this->world_, visible);
+    }
+
+    void set_idle_inhibitor(bool enabled) override {
+      seat::set_idle_inhibitor(this->world_, enabled);
+    }
+
+    void notify_idle_activity() override {
+      seat::notify_idle_activity(this->world_);
+    }
+
+    void
+    add_idle_timeout(const std::string& name, int64_t timeout_ms) override {
+      this->world_.resource<SeatState>().add_idle_timeout(
+        name, std::chrono::milliseconds(timeout_ms)
       );
-      if (!id) {
-        result.push_back(std::move(command));
-        continue;
+    }
+
+    void remove_idle_timeout(const std::string& name) override {
+      seat::remove_idle_timeout(this->world_, name);
+    }
+
+    void clear_idle_timeouts() override {
+      seat::clear_idle_timeouts(this->world_);
+    }
+
+    void set_env(const std::string& name, const std::string& value) override {
+      if (name.find('=') == std::string::npos)
+        setenv(name.c_str(), value.c_str(), 1);
+    }
+
+    void unset_env(const std::string& name) override {
+      unsetenv(name.c_str());
+    }
+
+    void spawn(const std::vector<std::string>& argv) override {
+      if (!argv.empty())
+        spawn_detached(argv);
+    }
+
+    void
+    notify(const std::string& summary, const std::string& body) override {
+      log::info("[notify] {}: {}", summary, body);
+      emit_compositor_event(
+        this->world_,
+        "compositor.notify",
+        glz::generic {
+          { "summary", summary },
+          { "body", body },
+        }
+      );
+    }
+
+    void quit() override {
+      if (auto* runtime = this->world_.try_resource<RuntimeState>())
+        runtime->terminate();
+    }
+
+    void reload() override {
+      // Defer reload to the next Wayland idle turn so the active JS call stack
+      // unwinds before its QuickJS context is torn down and swapped.
+      auto* state = this->world_.try_resource<ScriptState>();
+      auto* wayland = this->world_.try_resource<WaylandState>();
+      if (!state || !state->engine || state->reload_idle_source)
+        return;
+      if (wayland && wayland->display) {
+        auto* loop = wl_display_get_event_loop(wayland->display);
+        state->reload_idle_source.reset(
+          wl_event_loop_add_idle(loop, handle_deferred_reload, state)
+        );
       }
-      auto existing =
-        std::find_if(result.begin(), result.end(), [&](auto& candidate) {
-          return std::visit(
-            [&](auto& value) {
-              using T = std::decay_t<decltype(value)>;
-              if constexpr (
-                std::is_same_v<T, WindowMove> || std::is_same_v<T, WindowResize>
-                || std::is_same_v<T, WindowSetOpacity>
-                || std::is_same_v<T, WindowSetGeometry>
-            || std::is_same_v<T, WindowSetRotation>
-              )
-                return candidate.index() == command.index() && value.id == *id;
-              return false;
-            },
-            candidate
-          );
-        });
-      if (existing != result.end())
-        *existing = std::move(command);
-      else
-        result.push_back(std::move(command));
     }
-    commands = std::move(result);
-  }
 
-  void drain_commands(hierro::World& world, ScriptState& state) {
-    if (!state.engine)
-      return;
-    auto commands = state.engine->drain_commands();
-    coalesce(commands);
-    for (const auto& command : commands) {
-      run_command(world, command);
-      state.snapshot_dirty = true;
+    void replace_keybinds(const std::vector<KeybindSpec>& keybinds) override {
+      auto* state = this->world_.try_resource<ScriptState>();
+      if (!state)
+        return;
+      state->keybinds.clear();
+      for (const auto& spec : keybinds) {
+        auto pattern = spec.mods.empty() ? spec.key : spec.mods + "+" + spec.key;
+        if (auto id = util::get_keybinding_id(pattern)) {
+          state->keybinds[*id] = ScriptState::KeybindBinding {
+            .command = spec.command,
+            .repeat = spec.repeat,
+            .locked = spec.locked,
+            .release = spec.release,
+          };
+        }
+      }
     }
-  }
 
-  int handle_command_event(int, uint32_t, void* data) {
-    auto* state = static_cast<ScriptState*>(data);
-    if (!state || !state->world)
-      return 0;
-    drain_commands(*state->world, *state);
-    return 0;
-  }
+  private:
+    hierro::World& world_;
+  };
 
   void
   shutdown_script(hierro::World& world, bool remove_display_listener = true) {
     auto* state = world.try_resource<ScriptState>();
     if (!state)
       return;
-    state->command_source.reset();
+    state->reload_idle_source.reset();
     if (remove_display_listener && state->display_listener_installed) {
       wl_list_remove(&state->display_destroy.link);
       state->display_listener_installed = false;
     }
     state->engine.reset();
+    state->host.reset();
   }
 
   void handle_display_destroy(wl_listener* listener, void*) {
@@ -564,21 +640,14 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
 
   auto& state = world.ensure_resource<ScriptState>();
   state.world = &world;
-  state.engine = std::make_unique<ScriptEngine>(std::move(options));
+  state.host = std::make_unique<WorldScriptHost>(world);
+  state.engine = std::make_unique<ScriptEngine>(
+    state.host.get(),
+    std::move(options),
+    wl_display_get_event_loop(wayland->display)
+  );
   if (!state.engine)
     return hierro::ResourceExhausted("failed to create script engine");
-  state.flush_snapshot = &flush_script_snapshot;
-
-  // Client commits and scene/bounds changes must schedule a fresh JS
-  // snapshot; otherwise handlers read one-step-behind state.
-  world.observe<VisualBoundsChangedEvent>(
-    [](hierro::World& w, const VisualBoundsChangedEvent&) {
-      mark_script_snapshot_dirty(w);
-    }
-  );
-  world.observe<SceneDirtyEvent>([](hierro::World& w, const SceneDirtyEvent&) {
-    mark_script_snapshot_dirty(w);
-  });
 
   app.configure_set<StartupSet::StartScript>(hierro::Stage::Startup)
     .after<StartupSet::StartBackend>()
@@ -597,19 +666,6 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
           return hierro::NotInitialized("script plugin is not initialized");
 
         state->world = &world;
-        auto* loop = wl_display_get_event_loop(wayland->display);
-        state->command_source.reset(wl_event_loop_add_fd(
-          loop,
-          state->engine->command_event_fd(),
-          WL_EVENT_READABLE,
-          handle_command_event,
-          state
-        ));
-        if (!state->command_source)
-          return hierro::ResourceExhausted(
-            "failed to register script command fd"
-          );
-
         state->display_destroy.notify = handle_display_destroy;
         wl_display_add_destroy_listener(
           wayland->display,
@@ -651,7 +707,6 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
             "the session will have no keybindings",
             init->string()
           );
-        state->snapshot_dirty = true;
         return hierro::Ok();
       }
     )
@@ -694,16 +749,6 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
 
   app
     .add_system(
-      hierro::Stage::Update,
-      [](hierro::World& world) -> hierro::Status {
-        flush_script_snapshot(world);
-        return hierro::Ok();
-      }
-    )
-    .named("publish_script_snapshot_system");
-
-  app
-    .add_system(
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status {
         if (auto* state = world.try_resource<ScriptState>(); state && state->engine)
@@ -717,11 +762,6 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     .before_system("wayland_destroy_display");
 
   return hierro::Ok();
-}
-
-void mark_script_snapshot_dirty(hierro::World& world) {
-  if (auto* state = world.try_resource<ScriptState>())
-    state->snapshot_dirty = true;
 }
 
 bool has_event_interest(
@@ -760,26 +800,8 @@ void emit_compositor_event(
       state->pending_cursor_move = std::move(data);
     return;
   }
-  if (state->engine->has_event_subscribers(event_name)) {
-    // Pure input events cannot change snapshot state, so they may reuse
-    // the snapshot as-is when nothing marked it dirty (cursor motion at
-    // report rate would otherwise rebuild it every event). Every other
-    // event may imply a state change (window.move/resize/activate, tag
-    // changes, output changes, ...), so it always rebuilds first.
-    const bool pure_input = event_name == "seat.key"
-      || event_name == "seat.mouse_button"
-      || event_name == "seat.mouse_axis"
-      || event_name.starts_with("seat.swipe_")
-      || event_name.starts_with("idle.");
-    if (state->snapshot_dirty || !pure_input) {
-      state->engine->update_snapshot(build_snapshot(world));
-      state->snapshot_dirty = false;
-    }
+  if (state->engine->has_event_subscribers(event_name))
     state->engine->emit_event(std::string(event_name), std::move(data));
-    return;
-  }
-  state->snapshot_dirty = true;
 }
-
 
 } // namespace ura

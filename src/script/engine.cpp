@@ -1,38 +1,32 @@
 #include "script/engine.hpp"
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
 #include <chrono>
+#include <climits>
 #include <cmath>
-#include <condition_variable>
 #include <cstdio>
-#include <print>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <sys/eventfd.h>
-#include <thread>
-#include <unistd.h>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 #include <glaze/json/generic.hpp>
 #include <quickjs.h>
+#include <wayland-server-core.h>
 #include "script/bindings.hpp"
-#include "script/commands.hpp"
 #include "script/engine_modules.hpp"
+#include "script/host.hpp"
 #include "script/js_value.hpp"
 #include "script/module_loader.hpp"
 #include "script/runtime.hpp"
-#include "script/snapshot.hpp"
 #include "util/paths.hpp"
 
 namespace ura {
@@ -42,7 +36,7 @@ namespace {
   using Clock = std::chrono::steady_clock;
   using Json = glz::generic;
 
-  int64_t now_ns() {
+  int64_t steady_now_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
              Clock::now().time_since_epoch()
     )
@@ -94,25 +88,231 @@ namespace {
     }
   }
 
+  // Host wrapper used during atomic reload staging: queries read live state
+  // from the real host while every mutation is deferred until all extensions
+  // load cleanly. A failed reload simply drops the staged mutations.
+  class StagingHost final: public ScriptHost {
+  public:
+    explicit StagingHost(ScriptHost* target) : target_(target) {}
+
+    void replay(ScriptHost& host) {
+      for (auto& action : this->deferred_) action(host);
+      this->deferred_.clear();
+    }
+
+    std::optional<WindowInfo> window(uint64_t id) const override {
+      return this->target_ ? this->target_->window(id) : std::nullopt;
+    }
+    std::vector<WindowInfo> windows() const override {
+      return this->target_ ? this->target_->windows() : std::vector<WindowInfo> {};
+    }
+    std::optional<uint64_t> focused_window_id() const override {
+      return this->target_ ? this->target_->focused_window_id() : std::nullopt;
+    }
+    std::optional<OutputInfo> output(uint64_t id) const override {
+      return this->target_ ? this->target_->output(id) : std::nullopt;
+    }
+    std::vector<OutputInfo> outputs() const override {
+      return this->target_ ? this->target_->outputs() : std::vector<OutputInfo> {};
+    }
+    std::optional<uint64_t> focused_output_id() const override {
+      return this->target_ ? this->target_->focused_output_id() : std::nullopt;
+    }
+    CursorInfo cursor() const override {
+      return this->target_ ? this->target_->cursor() : CursorInfo {};
+    }
+    bool is_idle() const override {
+      return this->target_ ? this->target_->is_idle() : false;
+    }
+
+    void close_window(uint64_t id) override {
+      this->defer([id](ScriptHost& h) { h.close_window(id); });
+    }
+    void focus_window(uint64_t id) override {
+      this->defer([id](ScriptHost& h) { h.focus_window(id); });
+    }
+    void
+    move_window(uint64_t id, int x, int y, const WindowAnimParams& anim) override {
+      this->defer([id, x, y, anim](ScriptHost& h) {
+        h.move_window(id, x, y, anim);
+      });
+    }
+    void resize_window(
+      uint64_t id,
+      int width,
+      int height,
+      const WindowAnimParams& anim
+    ) override {
+      this->defer([id, width, height, anim](ScriptHost& h) {
+        h.resize_window(id, width, height, anim);
+      });
+    }
+    void set_window_geometry(
+      uint64_t id,
+      int x,
+      int y,
+      int width,
+      int height,
+      const WindowAnimParams& anim
+    ) override {
+      this->defer([id, x, y, width, height, anim](ScriptHost& h) {
+        h.set_window_geometry(id, x, y, width, height, anim);
+      });
+    }
+    void animate_window_close(
+      uint64_t id,
+      int x,
+      int y,
+      int width,
+      int height,
+      const WindowAnimParams& anim
+    ) override {
+      this->defer([id, x, y, width, height, anim](ScriptHost& h) {
+        h.animate_window_close(id, x, y, width, height, anim);
+      });
+    }
+    void set_window_opacity(
+      uint64_t id,
+      double opacity,
+      double duration,
+      const EasingParam& easing
+    ) override {
+      this->defer([id, opacity, duration, easing](ScriptHost& h) {
+        h.set_window_opacity(id, opacity, duration, easing);
+      });
+    }
+    void set_window_rotation(
+      uint64_t id,
+      double rotation,
+      double duration,
+      const EasingParam& easing
+    ) override {
+      this->defer([id, rotation, duration, easing](ScriptHost& h) {
+        h.set_window_rotation(id, rotation, duration, easing);
+      });
+    }
+    void set_window_z_index(uint64_t id, int z_index) override {
+      this->defer([id, z_index](ScriptHost& h) {
+        h.set_window_z_index(id, z_index);
+      });
+    }
+    void set_window_tags(
+      uint64_t id,
+      const std::vector<std::string>& tags
+    ) override {
+      this->defer([id, tags](ScriptHost& h) { h.set_window_tags(id, tags); });
+    }
+    void set_window_fullscreen(uint64_t id, bool fullscreen) override {
+      this->defer([id, fullscreen](ScriptHost& h) {
+        h.set_window_fullscreen(id, fullscreen);
+      });
+    }
+    void set_window_corner_radius(uint64_t id, float radius) override {
+      this->defer([id, radius](ScriptHost& h) {
+        h.set_window_corner_radius(id, radius);
+      });
+    }
+    void
+    set_window_border_color(uint64_t id, const std::string& color) override {
+      this->defer([id, color](ScriptHost& h) {
+        h.set_window_border_color(id, color);
+      });
+    }
+    void begin_window_move(uint64_t id) override {
+      this->defer([id](ScriptHost& h) { h.begin_window_move(id); });
+    }
+    void begin_window_resize(uint64_t id) override {
+      this->defer([id](ScriptHost& h) { h.begin_window_resize(id); });
+    }
+    void select_output_tags(
+      uint64_t id,
+      const std::vector<std::string>& tags
+    ) override {
+      this->defer([id, tags](ScriptHost& h) { h.select_output_tags(id, tags); });
+    }
+    void set_output_dpms(uint64_t id, bool enabled) override {
+      this->defer([id, enabled](ScriptHost& h) { h.set_output_dpms(id, enabled); });
+    }
+    void set_keyboard_config(const KeyboardConfig& config) override {
+      this->defer([config](ScriptHost& h) { h.set_keyboard_config(config); });
+    }
+    void set_pointer_config(const PointerConfig& config) override {
+      this->defer([config](ScriptHost& h) { h.set_pointer_config(config); });
+    }
+    void set_touchpad_config(const TouchpadConfig& config) override {
+      this->defer([config](ScriptHost& h) { h.set_touchpad_config(config); });
+    }
+    void set_cursor_theme(const std::string& name, double size) override {
+      this->defer([name, size](ScriptHost& h) { h.set_cursor_theme(name, size); });
+    }
+    void set_cursor_shape(const std::string& name) override {
+      this->defer([name](ScriptHost& h) { h.set_cursor_shape(name); });
+    }
+    void set_cursor_visible(bool visible) override {
+      this->defer([visible](ScriptHost& h) { h.set_cursor_visible(visible); });
+    }
+    void set_idle_inhibitor(bool enabled) override {
+      this->defer([enabled](ScriptHost& h) { h.set_idle_inhibitor(enabled); });
+    }
+    void notify_idle_activity() override {
+      this->defer([](ScriptHost& h) { h.notify_idle_activity(); });
+    }
+    void add_idle_timeout(const std::string& name, int64_t timeout_ms) override {
+      this->defer([name, timeout_ms](ScriptHost& h) {
+        h.add_idle_timeout(name, timeout_ms);
+      });
+    }
+    void remove_idle_timeout(const std::string& name) override {
+      this->defer([name](ScriptHost& h) { h.remove_idle_timeout(name); });
+    }
+    void clear_idle_timeouts() override {
+      this->defer([](ScriptHost& h) { h.clear_idle_timeouts(); });
+    }
+    void set_env(const std::string& name, const std::string& value) override {
+      this->defer([name, value](ScriptHost& h) { h.set_env(name, value); });
+    }
+    void unset_env(const std::string& name) override {
+      this->defer([name](ScriptHost& h) { h.unset_env(name); });
+    }
+    void spawn(const std::vector<std::string>& argv) override {
+      this->defer([argv](ScriptHost& h) { h.spawn(argv); });
+    }
+    void
+    notify(const std::string& summary, const std::string& body) override {
+      this->defer([summary, body](ScriptHost& h) { h.notify(summary, body); });
+    }
+    void quit() override {
+      this->defer([](ScriptHost& h) { h.quit(); });
+    }
+    void reload() override {
+      this->defer([](ScriptHost& h) { h.reload(); });
+    }
+    void replace_keybinds(const std::vector<KeybindSpec>& keybinds) override {
+      this->defer([keybinds](ScriptHost& h) { h.replace_keybinds(keybinds); });
+    }
+
+  private:
+    void defer(std::function<void(ScriptHost&)> fn) {
+      this->deferred_.push_back(std::move(fn));
+    }
+
+    ScriptHost* target_ = nullptr;
+    std::vector<std::function<void(ScriptHost&)>> deferred_;
+  };
+
 } // namespace
 
 struct ScriptEngine::Impl {
-  struct SyncResult {
-    std::mutex mutex;
-    std::condition_variable cv;
-    bool done = false;
-    hierro::Status status;
-  };
-
-  // A fully isolated realm used to stage a reload. Its bridge queues
-  // commands, timers, subscriptions, and env writes locally so a failed
+  // A fully isolated realm used to stage a reload. Its StagingHost queues
+  // mutations, timers, subscriptions, and env writes locally so a failed
   // load can be discarded without touching the live realm.
   struct Stage {
+    explicit Stage(ScriptHost* target) : host(target) {}
+
     JSRuntime* runtime = nullptr;
     JSContext* ctx = nullptr;
+    StagingHost host;
     script::RawBridge bridge;
-    std::vector<CompositorCommand> commands;
-    int command_fd = -1;
     std::map<int64_t, script::Timer> timers;
     int64_t next_timer_id = 1;
     std::map<std::string, int, std::less<>> subscriptions;
@@ -123,63 +323,73 @@ struct ScriptEngine::Impl {
     std::string error;
   };
 
-  explicit Impl(ScriptOptions options) : options(std::move(options)) {
-    if (this->options.package_dirs.empty()) {
-      this->options.package_dirs.push_back(util::packages_dir());
+  // Re-entrant watchdog scope: nested JS invocations (for example, a host
+  // mutation synchronously emitting an event back into JS) preserve and never
+  // loosen an outer deadline.
+  struct DeadlineGuard {
+    Impl* self = nullptr;
+    int64_t prev_deadline = 0;
+
+    DeadlineGuard(Impl* s, std::chrono::milliseconds timeout) : self(s) {
+      this->prev_deadline = this->self->deadline_ns.load();
+      if (this->prev_deadline == 0)
+        this->self->cancel_requested.store(false);
+      int64_t next = steady_now_ns() + timeout.count() * 1000000LL;
+      if (this->prev_deadline != 0 && this->prev_deadline < next)
+        next = this->prev_deadline;
+      this->self->deadline_ns.store(next);
     }
+
+    ~DeadlineGuard() {
+      this->self->deadline_ns.store(this->prev_deadline);
+      if (this->prev_deadline == 0)
+        this->self->cancel_requested.store(false);
+    }
+  };
+
+  Impl(ScriptHost* host, ScriptOptions options, wl_event_loop* event_loop) :
+    options(std::move(options)),
+    host(host),
+    event_loop(event_loop) {
+    if (this->options.package_dirs.empty())
+      this->options.package_dirs.push_back(util::packages_dir());
     this->options.package_dirs.push_back("/usr/share/ura/packages");
-    this->command_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+
     this->module_host.options = &this->options;
-    this->raw_bridge.command_mutex = &this->command_mutex;
-    this->raw_bridge.commands = &this->commands;
-    this->raw_bridge.command_fd = &this->command_fd;
-    this->raw_bridge.state_mutex = &this->state_mutex;
+    this->raw_bridge.host = this->active_host();
     this->raw_bridge.command_names = &this->command_names;
-    this->raw_bridge.snapshot = &this->snapshot;
-    this->raw_bridge.subscription_mutex = &this->subscription_mutex;
     this->raw_bridge.subscriptions = &this->subscriptions;
     this->raw_bridge.timers = &this->timers;
     this->raw_bridge.next_timer_id = &this->next_timer_id;
     this->raw_bridge.env_overlay = &this->env_overlay;
-    this->thread = std::jthread([this] { this->run(); });
-    std::unique_lock lock(this->mutex);
-    this->init_cv.wait(lock, [&] { return this->initialized; });
+    this->raw_bridge.on_timers_changed = [this] { this->reschedule_timer(); };
+
+    auto status = this->initialize();
+    if (!status) {
+      this->append_error(status.error().message);
+      this->running = false;
+    }
+    this->attach_timer_source();
+    this->refresh_memory();
   }
 
   ~Impl() {
     this->cancel_requested.store(true);
-    {
-      std::scoped_lock lock(this->mutex);
-      this->stopping = true;
-    }
-    this->cv.notify_all();
-    this->thread.join();
+    this->detach_timer_source();
     this->shutdown_context();
-    if (this->command_fd != -1)
-      close(this->command_fd);
   }
 
   ScriptOptions options;
-  std::jthread thread;
-  std::mutex mutex;
-  std::condition_variable cv;
-  std::condition_variable idle_cv;
-  std::condition_variable init_cv;
-  bool initialized = false;
-  std::deque<std::function<void()>> queue;
-  bool stopping = false;
-  bool busy = false;
+  ScriptHost default_host;
+  ScriptHost* host = nullptr;
+  wl_event_loop* event_loop = nullptr;
+  wl_event_source* timer_source = nullptr;
+
   std::atomic<bool> cancel_requested { false };
   std::atomic<int64_t> deadline_ns { 0 };
-  std::atomic<std::size_t> memory_usage { 0 };
-  std::atomic<bool> running { false };
-  std::atomic<std::size_t> active_extensions { 0 };
-
-  int command_fd = -1;
-  std::mutex command_mutex;
-  std::vector<CompositorCommand> commands;
-
-  std::atomic<std::shared_ptr<const WorldSnapshot>> snapshot;
+  std::size_t memory_usage = 0;
+  bool running = false;
+  std::size_t active_extensions = 0;
 
   JSRuntime* runtime = nullptr;
   JSContext* ctx = nullptr;
@@ -190,60 +400,70 @@ struct ScriptEngine::Impl {
   std::vector<std::uint64_t> active_scopes;
   std::vector<std::string> extension_paths;
 
-  std::mutex state_mutex;
   std::vector<std::string> command_names;
   std::string last_error;
 
   std::map<int64_t, script::Timer> timers;
   std::int64_t next_timer_id = 1;
-  mutable std::mutex subscription_mutex;
   std::map<std::string, int, std::less<>> subscriptions;
 
-  void enqueue(std::function<void()> task) {
-    {
-      std::scoped_lock lock(this->mutex);
-      this->queue.push_back(std::move(task));
+  ScriptHost* active_host() {
+    return this->host ? this->host : &this->default_host;
+  }
+
+  void set_host(ScriptHost* next_host) {
+    this->host = next_host;
+    this->raw_bridge.host = this->active_host();
+  }
+
+  void set_event_loop(wl_event_loop* loop) {
+    this->event_loop = loop;
+    this->attach_timer_source();
+  }
+
+  void detach_timer_source() {
+    if (this->timer_source) {
+      wl_event_source_remove(this->timer_source);
+      this->timer_source = nullptr;
     }
-    this->cv.notify_one();
   }
 
-  bool run_sync(const std::function<hierro::Status()>& task) {
-    auto result = std::make_shared<SyncResult>();
-    this->enqueue([this, result, task] {
-      auto status = task();
-      {
-        std::scoped_lock lock(result->mutex);
-        result->status = std::move(status);
-        result->done = true;
-      }
-      result->cv.notify_one();
-    });
-    std::unique_lock lock(result->mutex);
-    result->cv.wait(lock, [&] { return result->done; });
-    return result->status.has_value();
+  void attach_timer_source() {
+    this->detach_timer_source();
+    if (!this->event_loop)
+      return;
+    this->timer_source =
+      wl_event_loop_add_timer(this->event_loop, &Impl::timer_callback, this);
+    this->reschedule_timer();
   }
 
-  hierro::Status run_sync_status(const std::function<hierro::Status()>& task) {
-    auto result = std::make_shared<SyncResult>();
-    this->enqueue([this, result, task] {
-      auto status = task();
-      {
-        std::scoped_lock lock(result->mutex);
-        result->status = std::move(status);
-        result->done = true;
-      }
-      result->cv.notify_one();
-    });
-    std::unique_lock lock(result->mutex);
-    result->cv.wait(lock, [&] { return result->done; });
-    return result->status;
+  static int timer_callback(void* data) {
+    auto* self = static_cast<Impl*>(data);
+    self->run_due_timers(steady_now_ns());
+    return 0;
+  }
+
+  void reschedule_timer() {
+    if (!this->timer_source)
+      return;
+    auto deadline = script::next_timer_deadline(this->timers);
+    if (deadline == 0) {
+      wl_event_source_timer_update(this->timer_source, 0);
+      return;
+    }
+    int64_t remaining_ns = deadline - steady_now_ns();
+    // wl_event_source_timer_update(source, 0) disarms the timer; clamp due
+    // timers to 1 ms so they fire on the next loop iteration.
+    int64_t ms = remaining_ns <= 0 ? 1 : (remaining_ns + 999999) / 1000000;
+    ms = std::clamp<int64_t>(ms, 1, INT_MAX);
+    wl_event_source_timer_update(this->timer_source, static_cast<int>(ms));
   }
 
   int interrupt_handler() {
     if (this->cancel_requested.load())
       return 1;
     auto deadline = this->deadline_ns.load();
-    if (deadline != 0 && now_ns() >= deadline)
+    if (deadline != 0 && steady_now_ns() >= deadline)
       return 1;
     return 0;
   }
@@ -252,18 +472,7 @@ struct ScriptEngine::Impl {
     return static_cast<Impl*>(opaque)->interrupt_handler();
   }
 
-  void set_deadline(std::chrono::milliseconds timeout) {
-    this->cancel_requested.store(false);
-    this->deadline_ns.store(now_ns() + timeout.count() * 1000000LL);
-  }
-
-  void clear_deadline() {
-    this->deadline_ns.store(0);
-    this->cancel_requested.store(false);
-  }
-
   void append_error(std::string message) {
-    std::scoped_lock lock(this->state_mutex);
     this->last_error = std::move(message);
   }
 
@@ -272,7 +481,7 @@ struct ScriptEngine::Impl {
       return;
     JSMemoryUsage usage {};
     JS_ComputeMemoryUsage(this->runtime, &usage);
-    this->memory_usage.store(static_cast<std::size_t>(usage.malloc_size));
+    this->memory_usage = static_cast<std::size_t>(usage.malloc_size);
   }
 
   JsValue global() {
@@ -302,9 +511,6 @@ struct ScriptEngine::Impl {
       >= 0;
   }
 
-  // An async default export reports failures through its returned promise,
-  // not a synchronous exception. Callers drain jobs first so microtask
-  // continuations settle, then ask here whether the promise rejected.
   static bool promise_rejected_reason(
     JSContext* ctx,
     JSValueConst value,
@@ -337,9 +543,6 @@ struct ScriptEngine::Impl {
     );
   }
 
-  // Evaluate a module in an arbitrary realm. Errors are reported through
-  // `error` instead of last_error so staged reloads can discard them without
-  // touching the live realm's state.
   bool eval_module_source_in(
     JSContext* ctx,
     JSRuntime* runtime,
@@ -368,25 +571,17 @@ struct ScriptEngine::Impl {
       error = exception_text(ctx);
       return false;
     }
-    if (runtime) {
-      JSContext* job_ctx = nullptr;
-      while (JS_ExecutePendingJob(runtime, &job_ctx) > 0) {}
-    }
-    // Module evaluation is asynchronous: JS_EvalFunction() returns the module
-    // promise and a top-level throw rejects it. Without checking the promise
-    // the error would be silently dropped (init.js would "load" fine).
+    drain_jobs_in(runtime);
     if (
       JS_IsPromise(result.get())
       && JS_PromiseState(ctx, result.get()) == JS_PROMISE_REJECTED
     ) {
-      auto reason =
-        JsValue(ctx, JS_PromiseResult(ctx, result.get()));
+      auto reason = JsValue(ctx, JS_PromiseResult(ctx, result.get()));
       error = value_text(ctx, reason.get());
       (void)JS_PromiseMarkAsHandled(ctx, result.get());
       return false;
     }
-    auto namespace_value =
-      JsValue(ctx, JS_GetModuleNamespace(ctx, module));
+    auto namespace_value = JsValue(ctx, JS_GetModuleNamespace(ctx, module));
     if (namespace_value.is_exception()) {
       error = exception_text(ctx);
       return false;
@@ -433,10 +628,7 @@ struct ScriptEngine::Impl {
   }
 
   void drain_jobs() {
-    if (!this->runtime)
-      return;
-    JSContext* job_ctx = nullptr;
-    while (JS_ExecutePendingJob(this->runtime, &job_ctx) > 0) {}
+    drain_jobs_in(this->runtime);
   }
 
   bool eval_module_file(const std::string& path, JsValue& result) {
@@ -453,14 +645,11 @@ struct ScriptEngine::Impl {
       script::clear_timers(this->ctx, this->timers);
     this->subscriptions.clear();
     this->active_scopes.clear();
-    this->active_extensions.store(0);
+    this->active_extensions = 0;
     this->next_scope = 1;
     this->next_timer_id = 1;
-    {
-      std::scoped_lock lock(this->state_mutex);
-      this->command_names.clear();
-      this->last_error.clear();
-    }
+    this->command_names.clear();
+    this->last_error.clear();
     if (this->ctx) {
       JS_FreeContext(this->ctx);
       this->ctx = nullptr;
@@ -469,7 +658,7 @@ struct ScriptEngine::Impl {
       JS_FreeRuntime(this->runtime);
       this->runtime = nullptr;
     }
-    this->running.store(false);
+    this->running = false;
   }
 
   hierro::Status initialize() {
@@ -497,12 +686,13 @@ struct ScriptEngine::Impl {
     JsValue result;
     if (!this->eval_module_source(script::builtin_runtime_js(), "ura", result))
       return hierro::Internal("failed to initialize built-in runtime");
-    this->running.store(true);
+    this->running = true;
     return hierro::Ok();
   }
 
-  void run_due_timers() {
-    auto now = now_ns();
+  void run_due_timers(int64_t now) {
+    if (!this->ctx)
+      return;
     std::vector<int64_t> due;
     for (const auto& [id, timer] : this->timers) {
       if (timer.deadline_ns <= now)
@@ -516,81 +706,34 @@ struct ScriptEngine::Impl {
       auto repeat = it->second.repeat;
       auto interval = it->second.interval_ns;
       if (repeat) {
-        it->second.deadline_ns = now_ns() + interval;
+        it->second.deadline_ns = now + interval;
       } else {
         JS_FreeValue(this->ctx, it->second.callback);
         this->timers.erase(it);
       }
-      this->set_deadline(this->options.event_timeout);
-      auto result = JsValue(
-        this->ctx,
-        JS_Call(this->ctx, callback, JS_UNDEFINED, 0, nullptr)
-      );
-      this->clear_deadline();
-      JS_FreeValue(this->ctx, callback);
-      if (result.is_exception())
-        this->append_error(exception_text(this->ctx));
-      this->refresh_memory();
-    }
-  }
-
-  void run() {
-    auto status = this->initialize();
-    if (!status) {
-      this->append_error(status.error().message);
-      this->running.store(false);
-    }
-    this->refresh_memory();
-    {
-      std::scoped_lock lock(this->mutex);
-      this->initialized = true;
-    }
-    this->init_cv.notify_all();
-    while (true) {
-      std::function<void()> task;
       {
-        std::unique_lock lock(this->mutex);
-        if (this->stopping && this->queue.empty())
-          break;
-        if (this->queue.empty()) {
-          if (this->timers.empty()) {
-            this->cv.wait(lock, [&] {
-              return this->stopping || !this->queue.empty();
-            });
-          } else {
-            auto deadline = script::next_timer_deadline(this->timers);
-            auto wait = deadline == 0
-              ? std::chrono::milliseconds(10)
-              : std::chrono::milliseconds(
-                  std::max<int64_t>(0, (deadline - now_ns()) / 1000000)
-                );
-            this->cv.wait_for(lock, wait);
-          }
-        }
-        if (!this->queue.empty()) {
-          task = std::move(this->queue.front());
-          this->queue.pop_front();
-          this->busy = true;
-        }
+        DeadlineGuard guard(this, this->options.event_timeout);
+        auto result = JsValue(
+          this->ctx,
+          JS_Call(this->ctx, callback, JS_UNDEFINED, 0, nullptr)
+        );
+        if (result.is_exception())
+          this->append_error(exception_text(this->ctx));
+        this->drain_jobs();
       }
-      if (task) {
-        task();
-        {
-          std::scoped_lock lock(this->mutex);
-          this->busy = false;
-        }
-        this->idle_cv.notify_all();
-      }
-      this->run_due_timers();
+      JS_FreeValue(this->ctx, callback);
       this->refresh_memory();
     }
-    script::clear_timers(this->ctx, this->timers);
+    this->reschedule_timer();
   }
 
   void emit_event_impl(const std::string& event, const Json& data) {
+    if (!this->ctx)
+      return;
     std::string json;
     if (glz::write_json(data, json))
       json = "null";
+    DeadlineGuard guard(this, this->options.event_timeout);
     auto event_value = JsValue(
       this->ctx,
       JS_NewStringLen(this->ctx, event.data(), event.size())
@@ -601,17 +744,19 @@ struct ScriptEngine::Impl {
     auto result = this->call_global("__ura_dispatch_event", 2, args);
     if (result.is_exception())
       this->append_error(exception_text(this->ctx));
+    this->drain_jobs();
+    this->refresh_memory();
   }
 
   hierro::StatusOr<std::string>
   run_command_impl(const std::string& name, const Json& args) {
-    {
-      std::scoped_lock lock(this->state_mutex);
-      this->last_error.clear();
-    }
+    if (!this->ctx)
+      return hierro::NotInitialized("script engine is not initialized");
+    this->last_error.clear();
     std::string json;
     if (glz::write_json(args, json))
       json = "null";
+    DeadlineGuard guard(this, this->options.eval_timeout);
     auto name_value =
       JsValue(this->ctx, JS_NewStringLen(this->ctx, name.data(), name.size()));
     auto args_value =
@@ -620,33 +765,28 @@ struct ScriptEngine::Impl {
     auto result = this->call_global("__ura_run_command", 2, values);
     if (result.is_exception())
       return std::unexpected(hierro::Internal(exception_text(this->ctx)));
+    this->drain_jobs();
+    this->refresh_memory();
     return js_string(this->ctx, result.get());
   }
 
   hierro::StatusOr<std::string>
   eval_impl(const std::string& code, std::chrono::milliseconds timeout) {
     if (!this->ctx)
-      return hierro::NotInitialized("script worker is not initialized");
+      return hierro::NotInitialized("script engine is not initialized");
 
-    // Snippets may allocate a lot before they succeed or fail. Reclaim the
-    // garbage (and the deadline) on every exit path so a single failing eval
-    // cannot pin the runtime at its memory limit.
     struct Cleanup {
       Impl* self;
       ~Cleanup() {
-        self->clear_deadline();
         if (self->runtime)
           JS_RunGC(self->runtime);
         self->refresh_memory();
       }
     } cleanup { this };
 
-    {
-      std::scoped_lock lock(this->state_mutex);
-      this->last_error.clear();
-    }
-    this->set_deadline(timeout);
-    auto began = now_ns();
+    this->last_error.clear();
+    DeadlineGuard guard(this, timeout);
+    auto began = steady_now_ns();
     auto filename = std::string("<eval>");
     JsValue result;
     bool module = looks_like_module(code);
@@ -654,12 +794,11 @@ struct ScriptEngine::Impl {
       this->set_global("__ura_eval_result", JS_UNDEFINED);
       if (!this->eval_module_source(code, filename, result)) {
         auto cancelled = this->cancel_requested.load();
-        auto elapsed = now_ns() - began;
+        auto elapsed = steady_now_ns() - began;
         std::string message;
         if (cancelled || elapsed >= timeout.count() * 1000000LL) {
           message = "script interrupted";
         } else {
-          std::scoped_lock lock(this->state_mutex);
           message = this->last_error.empty() ? "script evaluation failed"
                                              : this->last_error;
         }
@@ -668,14 +807,9 @@ struct ScriptEngine::Impl {
       auto explicit_result = this->global_property("__ura_eval_result");
       if (!explicit_result.is_undefined()) {
         result = std::move(explicit_result);
-        // Do not retain the previous result (and anything it references) in
-        // the global object.
         this->set_global("__ura_eval_result", JS_UNDEFINED);
       }
     } else {
-      // Evaluate in a lexical block: top-level `let`/`const` bindings would
-      // otherwise leak into the global lexical environment, breaking the next
-      // eval with "redeclaration of ..." and keeping their values alive.
       std::string wrapped;
       wrapped.reserve(code.size() + 4);
       wrapped += "{\n";
@@ -693,7 +827,7 @@ struct ScriptEngine::Impl {
       );
     }
     auto cancelled = this->cancel_requested.load();
-    auto elapsed = now_ns() - began;
+    auto elapsed = steady_now_ns() - began;
     if (result.is_exception()) {
       if (cancelled || elapsed >= timeout.count() * 1000000LL) {
         this->append_error("script interrupted");
@@ -709,23 +843,16 @@ struct ScriptEngine::Impl {
     return js_string(this->ctx, result.get());
   }
 
-  std::string last_error_text() {
-    std::scoped_lock lock(this->state_mutex);
-    return this->last_error;
-  }
-
   void create_extension(const std::string& path, hierro::Status& status) {
     if (!this->ctx) {
-      status = hierro::NotInitialized("script worker is not initialized");
+      status = hierro::NotInitialized("script engine is not initialized");
       return;
     }
     JsValue module;
     if (!this->eval_module_file(path, module)) {
       std::string message = "failed to load extension: " + path;
-      // Keep the module error (message + stack): a broken init.js should say
-      // what failed and where.
-      if (auto detail = this->last_error_text(); !detail.empty())
-        message += ": " + detail;
+      if (!this->last_error.empty())
+        message += ": " + this->last_error;
       status = hierro::Internal(std::move(message));
       return;
     }
@@ -767,7 +894,8 @@ struct ScriptEngine::Impl {
       return;
     }
     this->active_scopes.push_back(scope_id);
-    this->active_extensions.store(this->active_scopes.size());
+    this->active_extensions = this->active_scopes.size();
+    this->refresh_memory();
     status = hierro::Ok();
   }
 
@@ -780,13 +908,8 @@ struct ScriptEngine::Impl {
   }
 
   void bind_stage(Stage& stage) {
-    stage.bridge.command_mutex = &this->command_mutex;
-    stage.bridge.commands = &stage.commands;
-    stage.bridge.command_fd = &stage.command_fd;
-    stage.bridge.state_mutex = &this->state_mutex;
+    stage.bridge.host = &stage.host;
     stage.bridge.command_names = &stage.command_names;
-    stage.bridge.snapshot = &this->snapshot;
-    stage.bridge.subscription_mutex = &this->subscription_mutex;
     stage.bridge.subscriptions = &stage.subscriptions;
     stage.bridge.timers = &stage.timers;
     stage.bridge.next_timer_id = &stage.next_timer_id;
@@ -805,7 +928,6 @@ struct ScriptEngine::Impl {
       JS_FreeRuntime(stage.runtime);
       stage.runtime = nullptr;
     }
-    stage.commands.clear();
   }
 
   hierro::Status initialize_stage(Stage& stage) {
@@ -845,9 +967,10 @@ struct ScriptEngine::Impl {
     return hierro::Ok();
   }
 
-  void create_extension_in(Stage& stage, const std::string& path, hierro::Status& status) {
+  void
+  create_extension_in(Stage& stage, const std::string& path, hierro::Status& status) {
     if (!stage.ctx) {
-      status = hierro::NotInitialized("script worker is not initialized");
+      status = hierro::NotInitialized("script engine is not initialized");
       return;
     }
     std::string source;
@@ -916,18 +1039,11 @@ struct ScriptEngine::Impl {
     status = hierro::Ok();
   }
 
-  // Atomic reload: load every extension (including executing init.js) in a
-  // staging realm first. Only a fully successful load disposes the live
-  // scopes, swaps the staged realm in, and forwards its queued commands.
-  // Any compile, resolution, or runtime failure discards the staging realm
-  // and leaves the live realm, its keybindings, and its commands untouched.
+  // Atomic reload: load every extension (including init.js) in a staging
+  // realm first. Only a fully successful load disposes the live scopes,
+  // swaps the staged realm in, and replays its buffered host mutations.
   hierro::Status reload_impl() {
-    std::vector<std::string> paths;
-    {
-      std::scoped_lock lock(this->mutex);
-      paths = this->extension_paths;
-    }
-
+    std::vector<std::string> paths = this->extension_paths;
     std::erase_if(paths, [](const std::string& path) {
       std::error_code ec;
       return !std::filesystem::is_regular_file(path, ec);
@@ -940,7 +1056,7 @@ struct ScriptEngine::Impl {
       return hierro::NotFound(std::move(message));
     }
 
-    Stage stage;
+    Stage stage(this->active_host());
     this->bind_stage(stage);
     if (auto status = this->initialize_stage(stage); !status) {
       this->destroy_stage(stage);
@@ -975,33 +1091,16 @@ struct ScriptEngine::Impl {
     this->active_scopes = std::move(stage.active_scopes);
     this->next_scope = stage.next_scope;
     this->next_timer_id = stage.next_timer_id;
-    {
-      std::scoped_lock lock(this->state_mutex);
-      this->command_names = std::move(stage.command_names);
-      this->last_error.clear();
-    }
-    this->active_extensions.store(this->active_scopes.size());
-    this->running.store(true);
+    this->command_names = std::move(stage.command_names);
+    this->last_error.clear();
+    this->active_extensions = this->active_scopes.size();
+    this->running = true;
+    this->extension_paths = std::move(paths);
     this->refresh_memory();
+    this->reschedule_timer();
 
-    {
-      std::scoped_lock lock(this->mutex);
-      this->extension_paths = paths;
-    }
-
-    // Forward everything the staged realm queued (keybind/rule tables,
-    // spawns, geometry) to the compositor in one wakeup.
-    if (!stage.commands.empty()) {
-      {
-        std::scoped_lock lock(this->command_mutex);
-        for (auto& command : stage.commands)
-          this->commands.push_back(std::move(command));
-      }
-      if (this->command_fd != -1) {
-        uint64_t value = 1;
-        (void)write(this->command_fd, &value, sizeof(value));
-      }
-    }
+    // Replay every mutation recorded during staging onto the live host.
+    stage.host.replay(*this->active_host());
     this->destroy_stage(stage);
     return hierro::Ok();
   }
@@ -1010,7 +1109,6 @@ struct ScriptEngine::Impl {
     hierro::Status status = hierro::Ok();
     this->create_extension(path, status);
     if (status) {
-      std::scoped_lock lock(this->mutex);
       if (
         std::find(
           this->extension_paths.begin(),
@@ -1025,21 +1123,29 @@ struct ScriptEngine::Impl {
   }
 };
 
-ScriptEngine::ScriptEngine() : ScriptEngine(ScriptOptions {}) {}
+ScriptEngine::ScriptEngine() : ScriptEngine(nullptr, ScriptOptions {}, nullptr) {}
 
 ScriptEngine::ScriptEngine(ScriptOptions options) :
-  impl_(std::make_unique<Impl>(std::move(options))) {}
+  ScriptEngine(nullptr, std::move(options), nullptr) {}
+
+ScriptEngine::ScriptEngine(
+  ScriptHost* host,
+  ScriptOptions options,
+  wl_event_loop* event_loop
+) :
+  impl_(std::make_unique<Impl>(host, std::move(options), event_loop)) {}
 
 ScriptEngine::~ScriptEngine() = default;
 
-void ScriptEngine::update_snapshot(
-  std::shared_ptr<const WorldSnapshot> snapshot
-) {
-  this->impl_->snapshot.store(std::move(snapshot));
+void ScriptEngine::set_host(ScriptHost* host) {
+  this->impl_->set_host(host);
+}
+
+void ScriptEngine::set_event_loop(wl_event_loop* event_loop) {
+  this->impl_->set_event_loop(event_loop);
 }
 
 bool ScriptEngine::has_event_subscribers(std::string_view event) const {
-  std::scoped_lock lock(this->impl_->subscription_mutex);
   auto it = this->impl_->subscriptions.find(event);
   if (it != this->impl_->subscriptions.end() && it->second > 0)
     return true;
@@ -1052,24 +1158,15 @@ void ScriptEngine::eval_async(
   EvalCallback callback,
   std::chrono::milliseconds timeout
 ) {
-  this->impl_->enqueue([impl = this->impl_.get(),
-                        code = std::move(code),
-                        callback = std::move(callback),
-                        timeout] {
-    auto result = impl->eval_impl(code, timeout);
-    if (!result && !result.error().message.empty())
-      impl->append_error(result.error().message);
-    if (callback)
-      callback(std::move(result));
-  });
+  auto result = this->impl_->eval_impl(code, timeout);
+  if (!result && !result.error().message.empty())
+    this->impl_->append_error(result.error().message);
+  if (callback)
+    callback(std::move(result));
 }
 
 void ScriptEngine::emit_event(std::string event, glz::generic data) {
-  this->impl_->enqueue([impl = this->impl_.get(),
-                        event = std::move(event),
-                        data = std::move(data)] {
-    impl->emit_event_impl(event, data);
-  });
+  this->impl_->emit_event_impl(event, data);
 }
 
 void ScriptEngine::run_command_async(
@@ -1077,23 +1174,16 @@ void ScriptEngine::run_command_async(
   glz::generic args,
   EvalCallback callback
 ) {
-  this->impl_->enqueue([impl = this->impl_.get(),
-                        name = std::move(name),
-                        args = std::move(args),
-                        callback = std::move(callback)] {
-    auto result = impl->run_command_impl(name, args);
-    if (!result)
-      impl->append_error(result.error().message);
-    if (callback)
-      callback(std::move(result));
-  });
+  auto result = this->impl_->run_command_impl(name, args);
+  if (!result)
+    this->impl_->append_error(result.error().message);
+  if (callback)
+    callback(std::move(result));
 }
 
 hierro::Status ScriptEngine::load_extension_file(std::string path) {
   auto normalized = normalize_path(std::filesystem::path(path));
-  return this->impl_->run_sync_status([impl = this->impl_.get(), normalized] {
-    return impl->load_extension_impl(normalized);
-  });
+  return this->impl_->load_extension_impl(normalized);
 }
 
 hierro::Status
@@ -1115,9 +1205,6 @@ ScriptEngine::discover_extensions(const std::vector<std::string>& dirs) {
     }
   }
 
-  // Declared plugins contribute auto-loaded extensions. Only the plugins
-  // listed in plugins.json are scanned: sibling subdirectories of the same
-  // repository stay private until they are declared.
   for (const auto& plugin : load_declared_plugins(
          this->impl_->options.config_dir,
          this->impl_->options.packages_dir
@@ -1134,82 +1221,60 @@ ScriptEngine::discover_extensions(const std::vector<std::string>& dirs) {
     }
   }
 
-  {
-    std::scoped_lock lock(this->impl_->mutex);
-    for (auto& path : found) {
-      if (
-        std::find(
-          this->impl_->extension_paths.begin(),
-          this->impl_->extension_paths.end(),
-          path
-        )
-        == this->impl_->extension_paths.end()
+  for (auto& path : found) {
+    if (
+      std::find(
+        this->impl_->extension_paths.begin(),
+        this->impl_->extension_paths.end(),
+        path
       )
-        this->impl_->extension_paths.push_back(std::move(path));
-    }
+      == this->impl_->extension_paths.end()
+    )
+      this->impl_->extension_paths.push_back(std::move(path));
   }
   return hierro::Ok();
 }
 
 bool ScriptEngine::has_extensions() const {
-  std::scoped_lock lock(this->impl_->mutex);
   return !this->impl_->extension_paths.empty();
 }
 
 hierro::Status ScriptEngine::reload() {
   (void)this->discover_extensions({});
-  return this->impl_->run_sync_status([impl = this->impl_.get()] {
-    return impl->reload_impl();
-  });
+  return this->impl_->reload_impl();
 }
 
 void ScriptEngine::reload_async(std::function<void(hierro::Status)> callback) {
-  this->impl_->enqueue([impl = this->impl_.get(),
-                        callback = std::move(callback)] {
-    auto status = impl->reload_impl();
-    if (callback)
-      callback(std::move(status));
-  });
+  auto status = this->impl_->reload_impl();
+  if (callback)
+    callback(std::move(status));
+}
+
+void ScriptEngine::tick_timers() {
+  this->impl_->run_due_timers(steady_now_ns());
+}
+
+void ScriptEngine::tick_timers(int64_t now_ns) {
+  this->impl_->run_due_timers(now_ns);
 }
 
 void ScriptEngine::cancel_current() {
   this->impl_->cancel_requested.store(true);
 }
 
-bool ScriptEngine::wait_until_idle(std::chrono::milliseconds timeout) {
-  std::unique_lock lock(this->impl_->mutex);
-  return this->impl_->idle_cv.wait_for(lock, timeout, [&] {
-    return this->impl_->queue.empty() && !this->impl_->busy;
-  });
-}
-
-int ScriptEngine::command_event_fd() const {
-  return this->impl_->command_fd;
-}
-
-std::vector<CompositorCommand> ScriptEngine::drain_commands() {
-  if (this->impl_->command_fd != -1) {
-    uint64_t value = 0;
-    while (read(this->impl_->command_fd, &value, sizeof(value)) > 0) {}
-  }
-  std::vector<CompositorCommand> result;
-  {
-    std::scoped_lock lock(this->impl_->command_mutex);
-    result.swap(this->impl_->commands);
-  }
-  return result;
+bool ScriptEngine::wait_until_idle(std::chrono::milliseconds) {
+  this->impl_->drain_jobs();
+  this->impl_->run_due_timers(steady_now_ns());
+  return true;
 }
 
 ScriptStatus ScriptEngine::status() const {
   ScriptStatus result;
-  result.running = this->impl_->running.load();
-  result.active_extensions = this->impl_->active_extensions.load();
-  result.memory_usage = this->impl_->memory_usage.load();
-  {
-    std::scoped_lock lock(this->impl_->state_mutex);
-    result.commands = this->impl_->command_names;
-    result.last_error = this->impl_->last_error;
-  }
+  result.running = this->impl_->running;
+  result.active_extensions = this->impl_->active_extensions;
+  result.memory_usage = this->impl_->memory_usage;
+  result.commands = this->impl_->command_names;
+  result.last_error = this->impl_->last_error;
   return result;
 }
 

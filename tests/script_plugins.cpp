@@ -1,4 +1,5 @@
 #include "script/engine.hpp"
+#include "test_script_host.hpp"
 #include "script/events.hpp"
 #include "script/plugin.hpp"
 #include "util/keybinding.hpp"
@@ -18,7 +19,6 @@
 #include <iostream>
 #include <mutex>
 #include <optional>
-#include <poll.h>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -27,34 +27,34 @@
 namespace {
 
 using namespace std::chrono_literals;
-using ura::CompositorCommand;
-using ura::CompositorReload;
-using ura::OutputSnapshot;
-using ura::RegisterKeybindTable;
-using ura::ScriptEngine;
-using ura::SpawnProcess;
-using ura::WindowClose;
-using ura::WindowFocus;
-using ura::CursorSetShape;
-using ura::CursorSetTheme;
-using ura::CursorSetVisible;
-using ura::EnvSet;
-using ura::EnvUnset;
-using ura::IdleNotifyActivity;
-using ura::IdleSetInhibitor;
-using ura::InputSetKeyboard;
-using ura::InputSetPointer;
-using ura::InputSetTouchpad;
-using ura::WindowBeginMove;
-using ura::WindowBeginResize;
-using ura::WindowSetBorderColor;
-using ura::WindowSetGeometry;
-using ura::WindowSetOpacity;
-using ura::WindowSetTags;
-using ura::WindowSetZIndex;
-using ura::OutputSelectTags;
-using ura::WindowSnapshot;
-using ura::WorldSnapshot;
+using ura::test::RecordedAction;
+using ura::test::CompositorReload;
+using ura::OutputInfo;
+using ura::test::RegisterKeybindTable;
+using ura::test::TestEngine;
+using ura::test::SpawnProcess;
+using ura::test::WindowClose;
+using ura::test::WindowFocus;
+using ura::test::CursorSetShape;
+using ura::test::CursorSetTheme;
+using ura::test::CursorSetVisible;
+using ura::test::EnvSet;
+using ura::test::EnvUnset;
+using ura::test::IdleNotifyActivity;
+using ura::test::IdleSetInhibitor;
+using ura::test::InputSetKeyboard;
+using ura::test::InputSetPointer;
+using ura::test::InputSetTouchpad;
+using ura::test::WindowBeginMove;
+using ura::test::WindowBeginResize;
+using ura::test::WindowSetBorderColor;
+using ura::test::WindowSetGeometry;
+using ura::test::WindowSetOpacity;
+using ura::test::WindowSetTags;
+using ura::test::WindowSetZIndex;
+using ura::test::OutputSelectTags;
+using ura::WindowInfo;
+using ura::test::WorldState;
 
 struct EvalResult {
   std::mutex mutex;
@@ -66,7 +66,7 @@ struct EvalResult {
 };
 
 std::string evaluate(
-  ScriptEngine& engine,
+  TestEngine& engine,
   std::string code,
   std::chrono::milliseconds timeout = 2000ms
 ) {
@@ -92,20 +92,17 @@ std::string evaluate(
   return result->ok ? result->value : result->error;
 }
 
-bool expect(ScriptEngine& engine, std::string code, std::string_view expected) {
+bool expect(TestEngine& engine, std::string code, std::string_view expected) {
   return evaluate(engine, std::move(code)) == expected;
 }
 
-std::optional<std::vector<CompositorCommand>>
-drain_commands(ScriptEngine& engine, int timeout_ms = 1000) {
-  pollfd pfd { engine.command_event_fd(), POLLIN, 0 };
-  if (poll(&pfd, 1, timeout_ms) <= 0)
-    return {};
-  return engine.drain_commands();
+std::optional<std::vector<RecordedAction>>
+take_actions(TestEngine& engine, int = 0) {
+  return engine.take_actions();
 }
 
 std::string
-run_command(ScriptEngine& engine, std::string name, glz::generic args = {}) {
+run_command(TestEngine& engine, std::string name, glz::generic args = {}) {
   auto result = std::make_shared<EvalResult>();
   engine.run_command_async(
     std::move(name),
@@ -127,10 +124,10 @@ run_command(ScriptEngine& engine, std::string name, glz::generic args = {}) {
   result->cv.wait(lock, [&] { return result->done; });
   return result->ok ? result->value : result->error;
 }
-std::shared_ptr<WorldSnapshot>
+std::shared_ptr<WorldState>
 layout_snapshot(const std::vector<uint64_t>& ids) {
-  auto snapshot = std::make_shared<WorldSnapshot>();
-  snapshot->outputs = { OutputSnapshot {
+  auto snapshot = std::make_shared<WorldState>();
+  snapshot->outputs = { OutputInfo {
     .id = 1,
     .name = "OUT-1",
     .width = 1000,
@@ -142,7 +139,7 @@ layout_snapshot(const std::vector<uint64_t>& ids) {
     .tags = { ":1" },
   } };
   for (auto id : ids) {
-    snapshot->windows.push_back(WindowSnapshot {
+    snapshot->windows.push_back(WindowInfo {
       .id = id,
       .app_id = "app",
       .title = "app",
@@ -161,7 +158,7 @@ layout_snapshot(const std::vector<uint64_t>& ids) {
 }
 
 std::optional<WindowSetGeometry> geometry_for(
-  const std::vector<CompositorCommand>& commands,
+  const std::vector<RecordedAction>& commands,
   uint64_t id
 ) {
   std::optional<WindowSetGeometry> result;
@@ -173,8 +170,21 @@ std::optional<WindowSetGeometry> geometry_for(
   return result;
 }
 
+std::optional<ura::test::WindowAnimateClose> close_animation_for(
+  const std::vector<RecordedAction>& commands,
+  uint64_t id
+) {
+  std::optional<ura::test::WindowAnimateClose> result;
+  for (const auto& command : commands) {
+    auto* anim = std::get_if<ura::test::WindowAnimateClose>(&command);
+    if (anim && anim->id == id)
+      result = *anim;
+  }
+  return result;
+}
+
 std::vector<WindowSetGeometry> geometries_for(
-  const std::vector<CompositorCommand>& commands,
+  const std::vector<RecordedAction>& commands,
   uint64_t id
 ) {
   std::vector<WindowSetGeometry> result;
@@ -185,9 +195,9 @@ std::vector<WindowSetGeometry> geometries_for(
   }
   return result;
 }
-std::shared_ptr<WorldSnapshot> tag_snapshot() {
-  auto snapshot = std::make_shared<WorldSnapshot>();
-  snapshot->outputs = { OutputSnapshot {
+std::shared_ptr<WorldState> tag_snapshot() {
+  auto snapshot = std::make_shared<WorldState>();
+  snapshot->outputs = { OutputInfo {
     .id = 1,
     .name = "OUT-1",
     .width = 1000,
@@ -199,7 +209,7 @@ std::shared_ptr<WorldSnapshot> tag_snapshot() {
     .tags = { ":1" },
   } };
   snapshot->windows = {
-    WindowSnapshot {
+    WindowInfo {
       .id = 7,
       .app_id = "one",
       .title = "one",
@@ -209,7 +219,7 @@ std::shared_ptr<WorldSnapshot> tag_snapshot() {
       .mapped = true,
       .tags = { ":1" },
     },
-    WindowSnapshot {
+    WindowInfo {
       .id = 9,
       .app_id = "two",
       .title = "two",
@@ -226,8 +236,8 @@ std::shared_ptr<WorldSnapshot> tag_snapshot() {
 }
 
 bool test_tag_api() {
-  ScriptEngine engine;
-  engine.update_snapshot(tag_snapshot());
+  TestEngine engine;
+  engine.set_state(tag_snapshot());
 
   if (!expect(
         engine,
@@ -250,8 +260,8 @@ globalThis.__ura_eval_result = JSON.stringify({
   return true;
 }
 bool test_tag_marks() {
-  ScriptEngine engine;
-  engine.update_snapshot(tag_snapshot());
+  TestEngine engine;
+  engine.set_state(tag_snapshot());
 
   if (!expect(
         engine,
@@ -263,7 +273,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  if (drain_commands(engine, 100))
+  if (take_actions(engine, 100))
     return false;
 
   if (!expect(
@@ -276,7 +286,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto added = drain_commands(engine);
+  auto added = take_actions(engine);
   if (!added || added->size() != 1)
     return false;
   auto* add = std::get_if<WindowSetTags>(&added->front());
@@ -285,7 +295,7 @@ globalThis.__ura_eval_result = "ok";
 
   auto toggled_snapshot = tag_snapshot();
   toggled_snapshot->windows[0].tags = { ":1", ":2" };
-  engine.update_snapshot(toggled_snapshot);
+  engine.set_state(toggled_snapshot);
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -296,23 +306,23 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto removed = drain_commands(engine);
+  auto removed = take_actions(engine);
   if (!removed || removed->empty())
     return false;
   auto* remove = std::get_if<WindowSetTags>(&removed->front());
   return remove && remove->tags == std::vector<std::string> { ":2" };
 }
 
-std::shared_ptr<WorldSnapshot>
+std::shared_ptr<WorldState>
 tags_snapshot(std::vector<std::string> output_tags) {
   auto snapshot = tag_snapshot();
   snapshot->outputs[0].tags = std::move(output_tags);
   return snapshot;
 }
 bool test_output_tags() {
-  ScriptEngine engine;
+  TestEngine engine;
 
-  engine.update_snapshot(tags_snapshot({ ":1" }));
+  engine.set_state(tags_snapshot({ ":1" }));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -323,14 +333,14 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto toggled = drain_commands(engine);
+  auto toggled = take_actions(engine);
   if (!toggled || toggled->size() != 1)
     return false;
   auto* select = std::get_if<OutputSelectTags>(&toggled->front());
   if (!select || select->tags != std::vector<std::string> { ":1", "web:1" })
     return false;
 
-  engine.update_snapshot(tags_snapshot({ ":1", "web:1" }));
+  engine.set_state(tags_snapshot({ ":1", "web:1" }));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -341,14 +351,14 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto previous = drain_commands(engine);
+  auto previous = take_actions(engine);
   if (!previous || previous->size() != 1)
     return false;
   auto* back = std::get_if<OutputSelectTags>(&previous->front());
   if (!back || back->tags != std::vector<std::string> { ":1" })
     return false;
 
-  engine.update_snapshot(tags_snapshot({ "web:1" }));
+  engine.set_state(tags_snapshot({ "web:1" }));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -358,14 +368,14 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto stepped = drain_commands(engine);
+  auto stepped = take_actions(engine);
   if (!stepped || stepped->size() != 1)
     return false;
   auto* next = std::get_if<OutputSelectTags>(&stepped->front());
   if (!next || next->tags != std::vector<std::string> { "web:2" })
     return false;
 
-  engine.update_snapshot(tags_snapshot({ "web:2" }));
+  engine.set_state(tags_snapshot({ "web:2" }));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -375,14 +385,14 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto reversed = drain_commands(engine);
+  auto reversed = take_actions(engine);
   if (!reversed || reversed->size() != 1)
     return false;
   auto* prev = std::get_if<OutputSelectTags>(&reversed->front());
   if (!prev || prev->tags != std::vector<std::string> { "web:1" })
     return false;
 
-  engine.update_snapshot(tags_snapshot({ "web:1" }));
+  engine.set_state(tags_snapshot({ "web:1" }));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -392,14 +402,14 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto namespaces = drain_commands(engine);
+  auto namespaces = take_actions(engine);
   if (!namespaces || namespaces->size() != 1)
     return false;
   auto* wrapped = std::get_if<OutputSelectTags>(&namespaces->front());
   if (!wrapped || wrapped->tags != std::vector<std::string> { ":1" })
     return false;
 
-  engine.update_snapshot(tags_snapshot({ ":1" }));
+  engine.set_state(tags_snapshot({ ":1" }));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -409,7 +419,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto wrapped_back = drain_commands(engine);
+  auto wrapped_back = take_actions(engine);
   if (!wrapped_back || wrapped_back->size() != 1)
     return false;
   auto* previous_namespace =
@@ -418,7 +428,7 @@ globalThis.__ura_eval_result = "ok";
       || previous_namespace->tags != std::vector<std::string> { "web:1" })
     return false;
 
-  engine.update_snapshot(tags_snapshot({ ":1" }));
+  engine.set_state(tags_snapshot({ ":1" }));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -433,8 +443,8 @@ globalThis.__ura_eval_result = JSON.stringify({
   return true;
 }
 bool test_animation_fields() {
-  ScriptEngine engine;
-  engine.update_snapshot(tag_snapshot());
+  TestEngine engine;
+  engine.set_state(tag_snapshot());
 
   if (!expect(
         engine,
@@ -452,7 +462,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto commands = drain_commands(engine);
+  auto commands = take_actions(engine);
   if (!commands || commands->size() != 1)
     return false;
   auto* geometry = std::get_if<WindowSetGeometry>(&commands->front());
@@ -481,7 +491,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto invalid = drain_commands(engine);
+  auto invalid = take_actions(engine);
   if (!invalid || invalid->size() != 1)
     return false;
   auto* fallback = std::get_if<WindowSetGeometry>(&invalid->front());
@@ -505,7 +515,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto clamped = drain_commands(engine);
+  auto clamped = take_actions(engine);
   if (!clamped || clamped->size() != 1)
     return false;
   auto* clamped_geom = std::get_if<WindowSetGeometry>(&clamped->front());
@@ -514,8 +524,8 @@ globalThis.__ura_eval_result = "ok";
     && clamped_geom->from->x == INT_MAX && clamped_geom->from->y == INT_MIN;
 }
 bool test_transition_hook() {
-  ScriptEngine engine;
-  engine.update_snapshot(tag_snapshot());
+  TestEngine engine;
+  engine.set_state(tag_snapshot());
 
   if (!expect(
         engine,
@@ -532,7 +542,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto defaults = drain_commands(engine);
+  auto defaults = take_actions(engine);
   if (!defaults || defaults->size() != 1)
     return false;
   auto* resolved = std::get_if<WindowSetGeometry>(&defaults->front());
@@ -548,7 +558,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto explicit_options = drain_commands(engine);
+  auto explicit_options = take_actions(engine);
   if (!explicit_options || explicit_options->size() != 1)
     return false;
   auto* value = std::get_if<WindowSetGeometry>(&explicit_options->front());
@@ -565,7 +575,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto disposed = drain_commands(engine);
+  auto disposed = take_actions(engine);
   if (!disposed || disposed->size() != 1)
     return false;
   auto* fallback = std::get_if<WindowSetGeometry>(&disposed->front());
@@ -573,8 +583,8 @@ globalThis.__ura_eval_result = "ok";
 }
 
 bool test_layout_change_event() {
-  ScriptEngine engine;
-  engine.update_snapshot(layout_snapshot({ 7 }));
+  TestEngine engine;
+  engine.set_state(layout_snapshot({ 7 }));
   auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   if (auto status = engine.load_extension_file(plugin); !status)
     return false;
@@ -606,8 +616,8 @@ globalThis.__ura_eval_result = "listening";
 bool test_layout_keybinds() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  ScriptEngine engine;
-  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  TestEngine engine;
+  engine.set_state(layout_snapshot({ 7, 8 }));
   if (!expect(
         engine,
         "import layouts from \"" + plugin + "\";\n"
@@ -623,7 +633,7 @@ bool test_layout_keybinds() {
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -657,10 +667,10 @@ bool test_layout_pure_tiling() {
   // and there is no "floating" layout.
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  ScriptEngine engine;
+  TestEngine engine;
   auto snapshot = layout_snapshot({ 7, 8, 9 });
   snapshot->windows[2].fullscreen = true;
-  engine.update_snapshot(snapshot);
+  engine.set_state(snapshot);
   if (!expect(
         engine,
         "import layouts from \"" + plugin + "\";\n"
@@ -670,7 +680,7 @@ bool test_layout_pure_tiling() {
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   engine.emit_event(
     "window.floating", glz::generic { { "id", 8 }, { "floating", true } }
   );
@@ -679,12 +689,12 @@ bool test_layout_pure_tiling() {
   );
   if (!engine.wait_until_idle(1000ms))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   for (const char* name : { "columns", "rows", "master_stack",
                             "halves", "grid", "spiral", "monocle",
                             "scrolling" }) {
     (void)run_command(engine, "layout.set", glz::generic { { "name", name } });
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
     if (
@@ -694,7 +704,7 @@ bool test_layout_pure_tiling() {
       return false;
   }
   (void)run_command(engine, "layout.set", glz::generic { { "name", "floating" } });
-  (void)drain_commands(engine, 200);
+  (void)take_actions(engine, 200);
   return evaluate(engine,
              R"JS(import ura from 'ura';
 globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
@@ -705,7 +715,7 @@ globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
 bool test_layout_config_blocks() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  auto mount = [&](ScriptEngine& engine, const std::string& options) {
+  auto mount = [&](TestEngine& engine, const std::string& options) {
     return expect(
       engine,
       "import layouts from \"" + plugin + "\";\n"
@@ -719,45 +729,45 @@ bool test_layout_config_blocks() {
 
   // master_stack ratio from its own config block.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7, 8 }));
     if (!mount(engine, "{ master_stack: { ratio: 0.7 } }"))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     (void)run_command(engine, "layout.set",
       glz::generic { { "name", "master_stack" } });
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
     if (!g7 || g7->width != 679)
       return false;
   }
   // scrolling column_width from its block.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7, 8, 9 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7, 8, 9 }));
     if (!mount(engine,
                "{ default: 'scrolling', scrolling: { column_width: 0.25 } }"))
       return false;
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
     if (!g7 || g7->width != 245)
       return false;
   }
   // scrolling column_widths presets cycle through the block's list.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7, 8 }));
     if (!mount(engine,
                "{ default: 'scrolling',"
                " scrolling: { column_widths: [0.25, 0.75] } }"))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     if (!expect(engine,
           "globalThis.__ctl.dispatch('cycle_column_width');"
           " globalThis.__ura_eval_result = 'ok';",
           "ok"))
       return false;
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
     if (!g7 || g7->width != 735)
       return false;
@@ -766,15 +776,15 @@ bool test_layout_config_blocks() {
   // (The middle window is used because the last column cannot center
   // once the right-edge pan clamp engages.)
   {
-    ScriptEngine engine;
+    TestEngine engine;
     auto snapshot = layout_snapshot({ 7, 8, 9 });
     snapshot->focused_window_id = 8;
-    engine.update_snapshot(snapshot);
+    engine.set_state(snapshot);
     if (!mount(engine,
                "{ default: 'scrolling',"
                " scrolling: { center_focused: true } }"))
       return false;
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     auto g8 = rects ? geometry_for(*rects, 8) : std::nullopt;
     return g8 && g8->x + g8->width / 2 == 500;
   }
@@ -783,8 +793,8 @@ bool test_layout_config_blocks() {
 bool test_layout_keybind_routing() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  ScriptEngine engine;
-  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  TestEngine engine;
+  engine.set_state(layout_snapshot({ 7, 8 }));
   if (!expect(
         engine,
         "import layouts from \"" + plugin + "\";\n"
@@ -799,7 +809,7 @@ bool test_layout_keybind_routing() {
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   // One registration per unique chord, listing every layout mapping.
   if (!expect(
         engine,
@@ -829,8 +839,8 @@ globalThis.__ura_eval_result = [
 bool test_layout_dispatch_register() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  ScriptEngine engine;
-  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  TestEngine engine;
+  engine.set_state(layout_snapshot({ 7, 8 }));
   if (!expect(
         engine,
         "import layouts, { defineLayout } from \"" + plugin + "\";\n"
@@ -856,7 +866,7 @@ bool test_layout_dispatch_register() {
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   if (!expect(
         engine,
         "globalThis.__ura_eval_result ="
@@ -864,7 +874,7 @@ bool test_layout_dispatch_register() {
         "true"
       ))
     return false;
-  auto bumped = drain_commands(engine, 500);
+  auto bumped = take_actions(engine, 500);
   if (!bumped)
     return false;
   auto g8 = geometry_for(*bumped, 8);
@@ -880,7 +890,7 @@ bool test_layout_dispatch_register() {
   if (run_command(engine, "layout.dispatch",
         glz::generic { { "action", "bump" } }) != "true")
     return false;
-  auto via_command = drain_commands(engine, 500);
+  auto via_command = take_actions(engine, 500);
   if (!via_command)
     return false;
   auto c8 = geometry_for(*via_command, 8);
@@ -890,10 +900,10 @@ bool test_layout_dispatch_register() {
 bool test_scrolling_width_keys() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  ScriptEngine engine;
+  TestEngine engine;
   auto initial = layout_snapshot({ 7, 8, 9 });
   initial->focused_window_id = 9;
-  engine.update_snapshot(initial);
+  engine.set_state(initial);
   if (!expect(
         engine,
         "import layouts from \"" + plugin + "\";\n"
@@ -904,13 +914,13 @@ bool test_scrolling_width_keys() {
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   if (!expect(engine,
         "globalThis.__ctl.dispatch('cycle_column_width');"
         " globalThis.__ura_eval_result = 'ok';",
         "ok"))
     return false;
-  auto widened = drain_commands(engine, 500);
+  auto widened = take_actions(engine, 500);
   if (!widened)
     return false;
   auto w9 = geometry_for(*widened, 9);
@@ -922,11 +932,11 @@ bool test_scrolling_width_keys() {
   moved->focused_window_id = 9;
   moved->windows[2].tags = { ":2" };
   moved->outputs[0].tags = { ":1", ":2" };
-  engine.update_snapshot(moved);
+  engine.set_state(moved);
   engine.emit_event("window.tags", glz::generic { { "id", 9 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto after_move = drain_commands(engine, 500);
+  auto after_move = take_actions(engine, 500);
   if (!after_move)
     return false;
   auto m9 = geometry_for(*after_move, 9);
@@ -935,18 +945,18 @@ bool test_scrolling_width_keys() {
 
   // Closing prunes the width entry: a later window reusing the id
   // starts from the default column width again.
-  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  engine.set_state(layout_snapshot({ 7, 8 }));
   engine.emit_event("window.close", glz::generic { { "id", 9 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   auto reopened = layout_snapshot({ 7, 8, 9 });
   reopened->focused_window_id = 9;
-  engine.update_snapshot(reopened);
+  engine.set_state(reopened);
   engine.emit_event("window.map", glz::generic { { "id", 9 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto after_reopen = drain_commands(engine, 500);
+  auto after_reopen = take_actions(engine, 500);
   if (!after_reopen)
     return false;
   auto r9 = geometry_for(*after_reopen, 9);
@@ -956,8 +966,8 @@ bool test_scrolling_width_keys() {
 bool test_animation_dynamic_style() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
-  ScriptEngine engine;
-  engine.update_snapshot(layout_snapshot({ 7 }));
+  TestEngine engine;
+  engine.set_state(layout_snapshot({ 7 }));
   if (!expect(
         engine,
         "import animations, { defineStyle } from \"" + plugin + "\";\n"
@@ -987,7 +997,7 @@ globalThis.__ura_eval_result = entry?.description ?? 'missing';
         "Toggle animations"
       ))
     return false;
-  engine.update_snapshot(layout_snapshot({ 7, 11 }));
+  engine.set_state(layout_snapshot({ 7, 11 }));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -997,7 +1007,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto opened = drain_commands(engine, 500);
+  auto opened = take_actions(engine, 500);
   if (!opened)
     return false;
   auto geom = geometry_for(*opened, 11);
@@ -1031,8 +1041,8 @@ bool test_layout_animation_hooks() {
   // With options.apply, retile routes through the hook (with ctx.layout
   // and the per-entry animation) instead of setGeometry.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7, 8 }));
     if (!expect(
           engine,
           "import layouts from \"" + plugin + "\";\n"
@@ -1054,15 +1064,15 @@ bool test_layout_animation_hooks() {
           "7:111:diagx:777|8:111:diagx:777"
         ))
       return false;
-    auto intercepted = drain_commands(engine, 400);
+    auto intercepted = take_actions(engine, 400);
     if (intercepted && !intercepted->empty())
       return false;
   }
 
   // Without apply, { rect, animation } entries reach setGeometry as-is.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7, 8 }));
     if (!expect(
           engine,
           "import layouts from \"" + plugin + "\";\n"
@@ -1073,7 +1083,7 @@ bool test_layout_animation_hooks() {
           "ok"
         ))
       return false;
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
     auto g7 = geometry_for(*rects, 7);
@@ -1101,8 +1111,8 @@ bool test_animation_hooks() {
 
   // Function resolvers for open/move/close receive typed contexts.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7 }));
     if (!expect(
           engine,
           "import animations from \"" + plugin + "\";\n"
@@ -1124,7 +1134,7 @@ bool test_animation_hooks() {
           "ok"
         ))
       return false;
-    engine.update_snapshot(layout_snapshot({ 7, 11 }));
+    engine.set_state(layout_snapshot({ 7, 11 }));
     if (!expect(
           engine,
           R"JS(import ura from 'ura';
@@ -1134,7 +1144,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto opened = drain_commands(engine, 500);
+    auto opened = take_actions(engine, 500);
     if (!opened)
       return false;
     auto g11 = geometry_for(*opened, 11);
@@ -1149,12 +1159,12 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto moved = drain_commands(engine, 500);
+    auto moved = take_actions(engine, 500);
     if (!moved)
       return false;
     bool move_ok = false;
     for (auto& command : *moved) {
-      if (auto* mv = std::get_if<ura::WindowMove>(&command))
+      if (auto* mv = std::get_if<ura::test::WindowMove>(&command))
         move_ok = mv->id == 11 && mv->from && mv->from->width == 66
           && mv->duration == 654.0;
     }
@@ -1163,10 +1173,12 @@ globalThis.__ura_eval_result = "ok";
     engine.emit_event("window.pre_unmap", glz::generic { { "id", 11 } });
     if (!engine.wait_until_idle(1000ms))
       return false;
-    auto closed = drain_commands(engine, 500);
+    auto closed = take_actions(engine, 500);
     if (!closed)
       return false;
-    auto c11 = geometry_for(*closed, 11);
+    if (geometry_for(*closed, 11))
+      return false;
+    auto c11 = close_animation_for(*closed, 11);
     if (!c11 || c11->width != 55)
       return false;
     if (!expect(
@@ -1179,8 +1191,8 @@ globalThis.__ura_eval_result = "ok";
 
   // Custom strategy: window arg in open/close, move(ctx) via window_move.style.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7 }));
     if (!expect(
           engine,
           "import animations, { defineStyle } from \"" + plugin + "\";\n"
@@ -1196,7 +1208,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    engine.update_snapshot(layout_snapshot({ 7, 11 }));
+    engine.set_state(layout_snapshot({ 7, 11 }));
     if (!expect(
           engine,
           R"JS(import ura from 'ura';
@@ -1206,7 +1218,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto opened = drain_commands(engine, 500);
+    auto opened = take_actions(engine, 500);
     if (!opened)
       return false;
     auto g11 = geometry_for(*opened, 11);
@@ -1221,12 +1233,12 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto moved = drain_commands(engine, 500);
+    auto moved = take_actions(engine, 500);
     if (!moved)
       return false;
     bool move_ok = false;
     for (auto& command : *moved) {
-      if (auto* mv = std::get_if<ura::WindowMove>(&command))
+      if (auto* mv = std::get_if<ura::test::WindowMove>(&command))
         move_ok = mv->id == 11 && mv->from && mv->from->width == 61
           && mv->duration == 999.0;
     }
@@ -1235,10 +1247,12 @@ globalThis.__ura_eval_result = "ok";
     engine.emit_event("window.pre_unmap", glz::generic { { "id", 11 } });
     if (!engine.wait_until_idle(1000ms))
       return false;
-    auto closed = drain_commands(engine, 500);
+    auto closed = take_actions(engine, 500);
     if (!closed)
       return false;
-    auto c11 = geometry_for(*closed, 11);
+    if (geometry_for(*closed, 11))
+      return false;
+    auto c11 = close_animation_for(*closed, 11);
     if (!c11 || c11->width != 77)
       return false;
     return expect(
@@ -1252,13 +1266,13 @@ globalThis.__ura_eval_result = "ok";
 bool test_layout_command_sync() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  auto has_command = [](ScriptEngine& engine, const char* name) {
+  auto has_command = [](TestEngine& engine, const char* name) {
     auto status = engine.status();
     return std::find(status.commands.begin(), status.commands.end(), name)
       != status.commands.end();
   };
-  auto load = [&](ScriptEngine& engine) {
-    engine.update_snapshot(layout_snapshot({ 7, 8, 9 }));
+  auto load = [&](TestEngine& engine) {
+    engine.set_state(layout_snapshot({ 7, 8, 9 }));
     if (!expect(
           engine,
           "import layouts from \"" + plugin + "\";\n"
@@ -1269,10 +1283,10 @@ bool test_layout_command_sync() {
           "ok"
         ))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     return true;
   };
-  auto set_layout = [&](ScriptEngine& engine, const char* name) {
+  auto set_layout = [&](TestEngine& engine, const char* name) {
     return expect(
              engine,
              std::string("globalThis.__ctl.set('") + name
@@ -1285,7 +1299,7 @@ bool test_layout_command_sync() {
   // Under columns: resize/promote actions exist, scrolling-only
   // commands do not.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load(engine))
       return false;
     if (!has_command(engine, "layout.expand")
@@ -1300,7 +1314,7 @@ bool test_layout_command_sync() {
     // Scrolling gains its two actions as runnable commands.
     if (!set_layout(engine, "scrolling"))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     if (!has_command(engine, "layout.cycle_column_width")
         || !has_command(engine, "layout.center_column"))
       return false;
@@ -1310,7 +1324,7 @@ bool test_layout_command_sync() {
     // Monocle supports none of the strategy-scoped commands.
     if (!set_layout(engine, "monocle"))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     for (const auto* name : {
            "layout.expand", "layout.shrink", "layout.promote",
            "layout.cycle_column_width", "layout.center_column",
@@ -1322,11 +1336,11 @@ bool test_layout_command_sync() {
     // default (columns) strategy commands.
     auto snap = layout_snapshot({ 7, 8, 9 });
     snap->outputs[0].tags = { ":2" };
-    engine.update_snapshot(snap);
+    engine.set_state(snap);
     engine.emit_event("output.tags", glz::generic { { "id", 1 } });
     if (!engine.wait_until_idle(1000ms))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     if (!has_command(engine, "layout.expand")
         || !has_command(engine, "layout.promote")
         || has_command(engine, "layout.cycle_column_width"))
@@ -1336,11 +1350,11 @@ bool test_layout_command_sync() {
   // Directional swap: no-op at the tiling boundary under columns,
   // wraps through monocle's focus hook under monocle.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load(engine))
       return false;
-    auto columns_x = [&](ScriptEngine& engine) {
-      auto drained = drain_commands(engine, 500);
+    auto columns_x = [&](TestEngine& engine) {
+      auto drained = take_actions(engine, 500);
       std::array<double, 3> xs { -1, -1, -1 };
       if (!drained)
         return xs;
@@ -1358,7 +1372,7 @@ bool test_layout_command_sync() {
           "ok"
         ))
       return false;
-    (void)drain_commands(engine, 300);
+    (void)take_actions(engine, 300);
     if (!set_layout(engine, "columns"))
       return false;
     auto unchanged = columns_x(engine);
@@ -1368,7 +1382,7 @@ bool test_layout_command_sync() {
     // Monocle swaps through its focus hook: 7 <-> 8.
     if (!set_layout(engine, "monocle"))
       return false;
-    (void)drain_commands(engine, 300);
+    (void)take_actions(engine, 300);
     if (!expect(
           engine,
           "globalThis.__ctl.swap('right');"
@@ -1376,7 +1390,7 @@ bool test_layout_command_sync() {
           "ok"
         ))
       return false;
-    (void)drain_commands(engine, 300);
+    (void)take_actions(engine, 300);
     if (!set_layout(engine, "columns"))
       return false;
     auto swapped = columns_x(engine);
@@ -1389,9 +1403,9 @@ bool test_layout_command_sync() {
 
 bool test_layout_window_order() {
   auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  auto load = [&](ScriptEngine& engine,
-                  std::shared_ptr<const WorldSnapshot> snapshot) {
-    engine.update_snapshot(snapshot);
+  auto load = [&](TestEngine& engine,
+                  std::shared_ptr<const WorldState> snapshot) {
+    engine.set_state(snapshot);
     if (!expect(
           engine,
           "import layouts from \"" + plugin + "\";\n"
@@ -1402,11 +1416,11 @@ bool test_layout_window_order() {
           "ok"
         ))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     return true;
   };
-  auto columns_x = [&](ScriptEngine& engine) {
-    auto drained = drain_commands(engine, 500);
+  auto columns_x = [&](TestEngine& engine) {
+    auto drained = take_actions(engine, 500);
     std::array<double, 3> xs { -1, -1, -1 };
     if (!drained)
       return xs;
@@ -1416,13 +1430,13 @@ bool test_layout_window_order() {
         xs[i] = geom->x;
     return xs;
   };
-  auto settle = [&](ScriptEngine& engine) {
+  auto settle = [&](TestEngine& engine) {
     return engine.wait_until_idle(1000ms);
   };
 
   // 1) Floating round-trip preserves the slot (not appended at tail).
   {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load(engine, layout_snapshot({ 7, 8, 9 })))
       return false;
     engine.emit_event(
@@ -1445,7 +1459,7 @@ bool test_layout_window_order() {
 
   // 2) Tag views project from one global order across switches.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     auto snap = layout_snapshot({ 7, 8, 9 });
     snap->windows[2].tags = { ":2" };
     if (!load(engine, snap))
@@ -1465,7 +1479,7 @@ bool test_layout_window_order() {
     auto multi = layout_snapshot({ 7, 8, 9 });
     multi->windows[2].tags = { ":2" };
     multi->outputs[0].tags = { ":1", ":2" };
-    engine.update_snapshot(multi);
+    engine.set_state(multi);
     engine.emit_event("output.tags", glz::generic { { "id", 1 } });
     if (!settle(engine))
       return false;
@@ -1476,7 +1490,7 @@ bool test_layout_window_order() {
     auto away = layout_snapshot({ 7, 8, 9 });
     away->windows[1].tags = { ":2" };
     away->windows[2].tags = { ":2" };
-    engine.update_snapshot(away);
+    engine.set_state(away);
     engine.emit_event("output.tags", glz::generic { { "id", 1 } });
     if (!settle(engine))
       return false;
@@ -1485,7 +1499,7 @@ bool test_layout_window_order() {
       return false;
     auto back_snap = layout_snapshot({ 7, 8, 9 });
     back_snap->windows[2].tags = { ":2" };
-    engine.update_snapshot(back_snap);
+    engine.set_state(back_snap);
     engine.emit_event("output.tags", glz::generic { { "id", 1 } });
     if (!settle(engine))
       return false;
@@ -1497,7 +1511,7 @@ bool test_layout_window_order() {
   // 3) Promote moves before the first visible window, promote again
   // toggles slots 0 and 1.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     auto snap = layout_snapshot({ 7, 8, 9 });
     snap->focused_window_id = 8;
     if (!load(engine, snap))
@@ -1530,8 +1544,8 @@ bool test_layout_window_order() {
 bool test_layout_controller() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  ScriptEngine engine;
-  engine.update_snapshot(layout_snapshot({ 7, 8, 9, 10 }));
+  TestEngine engine;
+  engine.set_state(layout_snapshot({ 7, 8, 9, 10 }));
   if (!expect(
         engine,
         "import layouts from \"" + plugin + "\";\n"
@@ -1542,7 +1556,7 @@ bool test_layout_controller() {
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   auto ctl = [&](const char* code, std::string_view expected) {
     return expect(engine, code, expected);
   };
@@ -1554,7 +1568,7 @@ bool test_layout_controller() {
         "{\"layout\":\"columns\",\"scope\":\"tag:1::1\"}"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   if (!ctl(
         "globalThis.__ura_eval_result = globalThis.__ctl.list().join(',');",
         "columns,rows,master_stack,halves,grid,spiral,monocle,scrolling"
@@ -1569,19 +1583,19 @@ bool test_layout_controller() {
         "master_stack"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   if (!ctl(
         "globalThis.__ctl.set('columns');"
         " globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
 
   // promote() at index 0 swaps with index 1 (dwm zoom toggle).
   if (!expect(engine, "globalThis.__ctl.dispatch('promote'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
-  auto promoted = drain_commands(engine, 500);
+  auto promoted = take_actions(engine, 500);
   if (!promoted)
     return false;
   auto p8 = geometry_for(*promoted, 8);
@@ -1592,7 +1606,7 @@ bool test_layout_controller() {
   // swap('next') moves focused 7 behind 9; swap('prev') moves it back.
   if (!expect(engine, "globalThis.__ctl.swap('next'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
-  auto swapped = drain_commands(engine, 500);
+  auto swapped = take_actions(engine, 500);
   if (!swapped)
     return false;
   auto s9 = geometry_for(*swapped, 9);
@@ -1601,7 +1615,7 @@ bool test_layout_controller() {
     return false;
   if (!expect(engine, "globalThis.__ctl.swap('prev'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
-  auto swapped_back = drain_commands(engine, 500);
+  auto swapped_back = take_actions(engine, 500);
   if (!swapped_back)
     return false;
   auto b7 = geometry_for(*swapped_back, 7);
@@ -1612,8 +1626,8 @@ bool test_layout_controller() {
   // monocle directional focus steps through the order list.
   if (!ctl("globalThis.__ctl.set('monocle'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
-  (void)drain_commands(engine, 500);
-  auto focused_id = [&](const std::vector<CompositorCommand>& commands) {
+  (void)take_actions(engine, 500);
+  auto focused_id = [&](const std::vector<RecordedAction>& commands) {
     uint64_t found = 0;
     for (const auto& command : commands) {
       if (auto* focus = std::get_if<WindowFocus>(&command))
@@ -1623,28 +1637,28 @@ bool test_layout_controller() {
   };
   if (!expect(engine, "globalThis.__ctl.focus('right'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
-  auto right = drain_commands(engine, 500);
+  auto right = take_actions(engine, 500);
   if (!right || focused_id(*right) != 9)  // order [8,7,9,10], focused 7
     return false;
   if (!expect(engine, "globalThis.__ctl.focus('left'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
-  auto left = drain_commands(engine, 500);
+  auto left = take_actions(engine, 500);
   if (!left || focused_id(*left) != 8)
     return false;
 
   // scrolling: pan follows focus, clamps at the right edge after close.
   if (!ctl("globalThis.__ctl.set('scrolling'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   {
     auto snap = layout_snapshot({ 7, 8, 9, 10 });
     snap->focused_window_id = 10;
-    engine.update_snapshot(snap);
+    engine.set_state(snap);
   }
   engine.emit_event("window.focus", glz::generic { { "id", 10 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto panned = drain_commands(engine, 500);
+  auto panned = take_actions(engine, 500);
   if (!panned)
     return false;
   auto w10 = geometry_for(*panned, 10);
@@ -1653,12 +1667,12 @@ bool test_layout_controller() {
   {
     auto snap = layout_snapshot({ 7, 8, 9 });
     snap->focused_window_id = 9;
-    engine.update_snapshot(snap);
+    engine.set_state(snap);
   }
   engine.emit_event("window.close", glz::generic { { "id", 10 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto clamped = drain_commands(engine, 500);
+  auto clamped = take_actions(engine, 500);
   if (!clamped)
     return false;
   auto w9 = geometry_for(*clamped, 9);
@@ -1668,7 +1682,7 @@ bool test_layout_controller() {
   // cycleColumnWidth steps 0.5 -> 2/3 preset.
   if (!expect(engine, "globalThis.__ctl.dispatch('cycle_column_width'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
-  auto cycled = drain_commands(engine, 500);
+  auto cycled = take_actions(engine, 500);
   if (!cycled)
     return false;
   auto c9 = geometry_for(*cycled, 9);
@@ -1680,15 +1694,15 @@ bool test_layout_controller() {
   {
     auto snap = layout_snapshot({ 7, 8, 9 });
     snap->focused_window_id = 7;
-    engine.update_snapshot(snap);
+    engine.set_state(snap);
   }
   engine.emit_event("window.focus", glz::generic { { "id", 7 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   if (!expect(engine, "globalThis.__ctl.dispatch('center_column'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
-  auto centered = drain_commands(engine, 500);
+  auto centered = take_actions(engine, 500);
   if (!centered)
     return false;
   auto c7 = geometry_for(*centered, 7);
@@ -1698,8 +1712,8 @@ bool test_layout_controller() {
 bool test_animation_controller() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
-  ScriptEngine engine;
-  engine.update_snapshot(layout_snapshot({ 7 }));
+  TestEngine engine;
+  engine.set_state(layout_snapshot({ 7 }));
   if (!expect(
         engine,
         "import animations from \"" + plugin + "\";\n"
@@ -1716,7 +1730,7 @@ bool test_animation_controller() {
         "false"
       ))
     return false;
-  engine.update_snapshot(layout_snapshot({ 7, 11 }));
+  engine.set_state(layout_snapshot({ 7, 11 }));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -1726,7 +1740,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto plain = drain_commands(engine, 500);
+  auto plain = take_actions(engine, 500);
   if (!plain)
     return false;
   auto g11 = geometry_for(*plain, 11);
@@ -1740,7 +1754,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  engine.update_snapshot(layout_snapshot({ 7, 12 }));
+  engine.set_state(layout_snapshot({ 7, 12 }));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -1750,7 +1764,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto slowed = drain_commands(engine, 500);
+  auto slowed = take_actions(engine, 500);
   if (!slowed)
     return false;
   auto g12 = geometry_for(*slowed, 12);
@@ -1761,8 +1775,8 @@ bool test_layout_remount() {
   // Strategy state is per layouts() instance: disposing and remounting in
   // the same realm must not leak skewed column fractions.
   auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  ScriptEngine engine;
-  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  TestEngine engine;
+  engine.set_state(layout_snapshot({ 7, 8 }));
   auto mount =
     "import layouts from \"" + plugin + "\";\n"
     "import { createExtensionApi } from 'ura';\n"
@@ -1771,9 +1785,9 @@ bool test_layout_remount() {
     "globalThis.__ura_eval_result = 'ok';";
   if (!expect(engine, mount, "ok"))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   (void)run_command(engine, "layout.expand");
-  auto expanded = drain_commands(engine, 500);
+  auto expanded = take_actions(engine, 500);
   if (!expanded)
     return false;
   auto skewed = geometry_for(*expanded, 7);
@@ -1788,7 +1802,7 @@ bool test_layout_remount() {
     return false;
   if (!expect(engine, mount, "ok"))
     return false;
-  auto remounted = drain_commands(engine, 500);
+  auto remounted = take_actions(engine, 500);
   if (!remounted)
     return false;
   auto fresh = geometry_for(*remounted, 7);
@@ -1800,18 +1814,18 @@ bool test_layout_remount() {
 bool test_layout_strategies() {
   auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
 
-  auto load_with = [&](ScriptEngine& engine, std::vector<uint64_t> ids) {
-    engine.update_snapshot(layout_snapshot(ids));
+  auto load_with = [&](TestEngine& engine, std::vector<uint64_t> ids) {
+    engine.set_state(layout_snapshot(ids));
     return engine.load_extension_file(plugin).has_value();
   };
   // rows: full-width rows splitting height evenly.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load_with(engine, { 7, 8, 9, 10 }))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     (void)run_command(engine, "layout.set", glz::generic { { "name", "rows" } });
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
     auto r7 = geometry_for(*rects, 7);
@@ -1829,12 +1843,12 @@ bool test_layout_strategies() {
 
   // halves: first window left half, rest stacked on the right.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load_with(engine, { 7, 8, 9, 10 }))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     (void)run_command(engine, "layout.set", glz::generic { { "name", "halves" } });
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
     auto r7 = geometry_for(*rects, 7);
@@ -1849,12 +1863,12 @@ bool test_layout_strategies() {
 
   // grid: 2x2 cells.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load_with(engine, { 7, 8, 9, 10 }))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     (void)run_command(engine, "layout.set", glz::generic { { "name", "grid" } });
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
     auto r7 = geometry_for(*rects, 7);
@@ -1873,12 +1887,12 @@ bool test_layout_strategies() {
 
   // spiral: alternating half splits.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load_with(engine, { 7, 8, 9, 10 }))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     (void)run_command(engine, "layout.set", glz::generic { { "name", "spiral" } });
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
     auto r7 = geometry_for(*rects, 7);
@@ -1898,12 +1912,12 @@ bool test_layout_strategies() {
 
   // scrolling: offscreen strip pans to keep the focused window visible.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load_with(engine, { 7, 8, 9, 10 }))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     (void)run_command(engine, "layout.set", glz::generic { { "name", "scrolling" } });
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
     auto r7 = geometry_for(*rects, 7);
@@ -1913,12 +1927,12 @@ bool test_layout_strategies() {
     {
       auto focused9 = layout_snapshot({ 7, 8, 9, 10 });
       focused9->focused_window_id = 9;
-      engine.update_snapshot(focused9);
+      engine.set_state(focused9);
     }
     engine.emit_event("window.focus", glz::generic { { "id", 9 } });
     if (!engine.wait_until_idle(1000ms))
       return false;
-    auto panned = drain_commands(engine, 500);
+    auto panned = take_actions(engine, 500);
     if (!panned)
       return false;
     auto p9 = geometry_for(*panned, 9);
@@ -1927,12 +1941,12 @@ bool test_layout_strategies() {
     {
       auto focused7 = layout_snapshot({ 7, 8, 9, 10 });
       focused7->focused_window_id = 7;
-      engine.update_snapshot(focused7);
+      engine.set_state(focused7);
     }
     engine.emit_event("window.focus", glz::generic { { "id", 7 } });
     if (!engine.wait_until_idle(1000ms))
       return false;
-    auto back = drain_commands(engine, 500);
+    auto back = take_actions(engine, 500);
     if (!back)
       return false;
     auto b7 = geometry_for(*back, 7);
@@ -1942,8 +1956,8 @@ bool test_layout_strategies() {
 
   // Custom strategy from options.custom.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7, 8 }));
     auto code =
       "import layouts from \"" + plugin + "\";\n"
       "import { createExtensionApi } from 'ura';\n"
@@ -1957,7 +1971,7 @@ bool test_layout_strategies() {
       "globalThis.__ura_eval_result = 'ok';";
     if (!expect(engine, code, "ok"))
       return false;
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
     auto r7 = geometry_for(*rects, 7);
@@ -1969,14 +1983,14 @@ bool test_layout_strategies() {
 
   // floating/fullscreen events retile the remaining windows.
   for (int mode = 0; mode < 2; mode++) {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load_with(engine, { 7, 8 }))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     auto snapshot = layout_snapshot({ 7, 8 });
     if (mode == 1)
       snapshot->windows[0].fullscreen = true;
-    engine.update_snapshot(snapshot);
+    engine.set_state(snapshot);
     engine.emit_event(
       mode == 0 ? "window.floating" : "window.fullscreen",
       mode == 0
@@ -1985,7 +1999,7 @@ bool test_layout_strategies() {
     );
     if (!engine.wait_until_idle(1000ms))
       return false;
-    auto rects = drain_commands(engine, 500);
+    auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
     auto r8 = geometry_for(*rects, 8);
@@ -1995,12 +2009,12 @@ bool test_layout_strategies() {
 
   // Geometry dedup: reapplying the same layout emits no new geometry.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load_with(engine, { 7, 8 }))
       return false;
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     (void)run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
-    (void)drain_commands(engine, 500);
+    (void)take_actions(engine, 500);
     // Simulate the client committing the monocle geometry so the snapshot
     // rects match what arrange returns on the second set.
     auto settled = layout_snapshot({ 7, 8 });
@@ -2010,34 +2024,34 @@ bool test_layout_strategies() {
       window.width = 980;
       window.height = 580;
     }
-    engine.update_snapshot(settled);
+    engine.set_state(settled);
     (void)run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
-    auto again = drain_commands(engine, 400);
+    auto again = take_actions(engine, 400);
     if (again && !again->empty())
       return false;
   }
 
   // Close cleanup: fractions prune closed ids and survivors refill.
   {
-    ScriptEngine engine;
+    TestEngine engine;
     if (!load_with(engine, { 7, 8, 9 }))
       return false;
-    (void)drain_commands(engine, 500);
-    engine.update_snapshot(layout_snapshot({ 7, 9 }));
+    (void)take_actions(engine, 500);
+    engine.set_state(layout_snapshot({ 7, 9 }));
     engine.emit_event("window.close", glz::generic { { "id", 8 } });
     if (!engine.wait_until_idle(1000ms))
       return false;
-    auto after_close = drain_commands(engine, 500);
+    auto after_close = take_actions(engine, 500);
     if (!after_close || geometry_for(*after_close, 8))
       return false;
     auto r7 = geometry_for(*after_close, 7);
     if (!r7 || r7->width != 485)
       return false;
-    engine.update_snapshot(layout_snapshot({ 7, 9, 11 }));
+    engine.set_state(layout_snapshot({ 7, 9, 11 }));
     engine.emit_event("window.map", glz::generic { { "id", 11 } });
     if (!engine.wait_until_idle(1000ms))
       return false;
-    auto after_open = drain_commands(engine, 500);
+    auto after_open = take_actions(engine, 500);
     if (!after_open)
       return false;
     auto r11 = geometry_for(*after_open, 11);
@@ -2053,8 +2067,8 @@ bool test_animation_styles() {
 
   // Custom style object passed directly as window_open.style.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7 }));
     auto code =
       "import animations from \"" + plugin + "\";\n"
       "import { createExtensionApi } from 'ura';\n"
@@ -2066,7 +2080,7 @@ bool test_animation_styles() {
       "globalThis.__ura_eval_result = 'ok';";
     if (!expect(engine, code, "ok"))
       return false;
-    engine.update_snapshot(layout_snapshot({ 7, 11 }));
+    engine.set_state(layout_snapshot({ 7, 11 }));
     if (!expect(
           engine,
           R"JS(import ura from 'ura';
@@ -2076,7 +2090,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto opened = drain_commands(engine, 500);
+    auto opened = take_actions(engine, 500);
     if (!opened)
       return false;
     auto geom = geometry_for(*opened, 11);
@@ -2086,8 +2100,8 @@ globalThis.__ura_eval_result = "ok";
 
   // Built-in 'none' style settles instantly at the target.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7 }));
     auto code =
       "import animations from \"" + plugin + "\";\n"
       "import { createExtensionApi } from 'ura';\n"
@@ -2096,7 +2110,7 @@ globalThis.__ura_eval_result = "ok";
       "globalThis.__ura_eval_result = 'ok';";
     if (!expect(engine, code, "ok"))
       return false;
-    engine.update_snapshot(layout_snapshot({ 7, 11 }));
+    engine.set_state(layout_snapshot({ 7, 11 }));
     if (!expect(
           engine,
           R"JS(import ura from 'ura';
@@ -2106,7 +2120,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto opened = drain_commands(engine, 500);
+    auto opened = take_actions(engine, 500);
     if (!opened)
       return false;
     auto geom = geometry_for(*opened, 11);
@@ -2116,8 +2130,8 @@ globalThis.__ura_eval_result = "ok";
 
   // Custom style via options.styles registry name.
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7 }));
     auto code =
       "import animations from \"" + plugin + "\";\n"
       "import { createExtensionApi } from 'ura';\n"
@@ -2131,7 +2145,7 @@ globalThis.__ura_eval_result = "ok";
       "globalThis.__ura_eval_result = 'ok';";
     if (!expect(engine, code, "ok"))
       return false;
-    engine.update_snapshot(layout_snapshot({ 7, 11 }));
+    engine.set_state(layout_snapshot({ 7, 11 }));
     if (!expect(
           engine,
           R"JS(import ura from 'ura';
@@ -2141,7 +2155,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto opened = drain_commands(engine, 500);
+    auto opened = take_actions(engine, 500);
     if (!opened)
       return false;
     auto geom = geometry_for(*opened, 11);
@@ -2153,8 +2167,8 @@ globalThis.__ura_eval_result = "ok";
   // retroactively animate already-mapped windows, and must animate new ones.
   auto layouts_path = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   for (int order = 0; order < 2; order++) {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7, 8 }));
     auto code =
       "import animations from \"" + plugin + "\";\n"
       "import layouts from \"" + layouts_path + "\";\n"
@@ -2166,7 +2180,7 @@ globalThis.__ura_eval_result = "ok";
       "globalThis.__ura_eval_result = 'ok';";
     if (!expect(engine, code, "ok"))
       return false;
-    (void)drain_commands(engine, 300);
+    (void)take_actions(engine, 300);
     // Already-mapped window: first geometry after registration gets the
     // plain move transition, not a popin.
     if (!expect(
@@ -2178,14 +2192,14 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto moved = drain_commands(engine, 500);
+    auto moved = take_actions(engine, 500);
     if (!moved)
       return false;
     auto move7 = geometry_for(*moved, 7);
     if (!move7 || move7->from)
       return false;
     // Newly mapped window still gets exactly one popin.
-    engine.update_snapshot(layout_snapshot({ 7, 8, 11 }));
+    engine.set_state(layout_snapshot({ 7, 8, 11 }));
     if (!expect(
           engine,
           R"JS(import ura from 'ura';
@@ -2195,7 +2209,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto opened = drain_commands(engine, 500);
+    auto opened = take_actions(engine, 500);
     if (!opened)
       return false;
     auto geom11 = geometry_for(*opened, 11);
@@ -2207,13 +2221,13 @@ globalThis.__ura_eval_result = "ok";
 }
 
 bool test_official_layouts() {
-  ScriptEngine engine;
-  engine.update_snapshot(layout_snapshot({ 7, 8 }));
+  TestEngine engine;
+  engine.set_state(layout_snapshot({ 7, 8 }));
   auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   if (auto status = engine.load_extension_file(plugin); !status)
     return false;
 
-  auto first = drain_commands(engine, 500);
+  auto first = take_actions(engine, 500);
   if (!first)
     return false;
   auto win7 = geometry_for(*first, 7);
@@ -2225,19 +2239,19 @@ bool test_official_layouts() {
     return false;
 
   (void)run_command(engine, "layout.expand", glz::generic { { "step", 0.05 } });
-  auto expanded = drain_commands(engine, 500);
+  auto expanded = take_actions(engine, 500);
   if (!expanded)
     return false;
   auto expanded7 = geometry_for(*expanded, 7);
   if (!expanded7 || expanded7->width != 534)
     return false;
 
-  engine.update_snapshot(layout_snapshot({ 7, 8, 9, 10 }));
+  engine.set_state(layout_snapshot({ 7, 8, 9, 10 }));
   engine.emit_event("window.map", glz::generic { { "id", 9 } });
   engine.emit_event("window.map", glz::generic { { "id", 10 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto four = drain_commands(engine, 500);
+  auto four = take_actions(engine, 500);
   if (!four)
     return false;
   auto four7 = geometry_for(*four, 7);
@@ -2246,7 +2260,7 @@ bool test_official_layouts() {
   const auto four_before = four7->width;
 
   (void)run_command(engine, "layout.expand", glz::generic { { "step", 0.05 } });
-  auto four_expanded = drain_commands(engine, 500);
+  auto four_expanded = take_actions(engine, 500);
   if (!four_expanded)
     return false;
   auto four_expanded7 = geometry_for(*four_expanded, 7);
@@ -2261,7 +2275,7 @@ bool test_official_layouts() {
     "layout.set",
     glz::generic { { "name", "master_stack" } }
   );
-  auto master = drain_commands(engine, 500);
+  auto master = take_actions(engine, 500);
   if (!master)
     return false;
   auto master7 = geometry_for(*master, 7);
@@ -2273,7 +2287,7 @@ bool test_official_layouts() {
     return false;
 
   (void)run_command(engine, "layout.expand");
-  auto master_expanded = drain_commands(engine, 500);
+  auto master_expanded = take_actions(engine, 500);
   if (!master_expanded)
     return false;
   auto master_expanded7 = geometry_for(*master_expanded, 7);
@@ -2281,7 +2295,7 @@ bool test_official_layouts() {
     return false;
 
   (void)run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
-  auto monocle = drain_commands(engine, 500);
+  auto monocle = take_actions(engine, 500);
   if (!monocle)
     return false;
   auto monocle7 = geometry_for(*monocle, 7);
@@ -2309,7 +2323,7 @@ globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
       return false;
   }
 
-  auto toggled = drain_commands(engine, 500);
+  auto toggled = take_actions(engine, 500);
   if (!toggled)
     return false;
 
@@ -2319,9 +2333,9 @@ globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
   auto floating_snapshot = layout_snapshot({ 7, 8, 9, 10, 11 });
   floating_snapshot->windows.back().width = 200;
   floating_snapshot->windows.back().height = 100;
-  engine.update_snapshot(floating_snapshot);
+  engine.set_state(floating_snapshot);
   (void)run_command(engine, "layout.set", glz::generic { { "name", "floating" } });
-  drain_commands(engine, 200);
+  take_actions(engine, 200);
   auto still_columns = evaluate(engine,
       R"JS(import ura from 'ura';
 globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
@@ -2331,7 +2345,7 @@ globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
   engine.emit_event("window.map", glz::generic { { "id", 11 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto centered = drain_commands(engine, 500);
+  auto centered = take_actions(engine, 500);
   if (!centered)
     return false;
   auto centered11 = geometry_for(*centered, 11);
@@ -2343,11 +2357,11 @@ globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
   focus_snapshot->windows[0].width = 485;
   focus_snapshot->windows[1].x = 505;
   focus_snapshot->windows[1].width = 485;
-  engine.update_snapshot(focus_snapshot);
+  engine.set_state(focus_snapshot);
   (void)run_command(engine, "layout.set", glz::generic { { "name", "columns" } });
-  drain_commands(engine, 200);
+  take_actions(engine, 200);
   (void)run_command(engine, "layout.focus_right");
-  auto focused = drain_commands(engine, 500);
+  auto focused = take_actions(engine, 500);
   if (!focused)
     return false;
   for (const auto& command : *focused) {
@@ -2358,15 +2372,16 @@ globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
 }
 bool test_animation_tag_switch() {
   auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
-  ScriptEngine engine;
-  engine.update_snapshot(layout_snapshot({ 7, 11 }));
+  TestEngine engine;
+  engine.set_state(layout_snapshot({ 7, 11 }));
   if (auto status = engine.load_extension_file(plugin); !status)
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
 
   auto no_geometry_for = [&engine](uint64_t id) {
-    auto drained = drain_commands(engine, 500);
-    return !drained || !geometry_for(*drained, id);
+    auto drained = take_actions(engine, 500);
+    return !drained
+      || (!geometry_for(*drained, id) && !close_animation_for(*drained, id));
   };
 
   // Tag-switch hide/show must not replay the close or popin open
@@ -2391,23 +2406,25 @@ bool test_animation_tag_switch() {
     return false;
 
   // A genuinely new window still gets its popin.
-  engine.update_snapshot(layout_snapshot({ 7, 11, 12 }));
+  engine.set_state(layout_snapshot({ 7, 11, 12 }));
   engine.emit_event(
     "window.map",
     glz::generic { { "id", 12 }, { "initial", true } }
   );
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto opened = drain_commands(engine, 500);
+  auto opened = take_actions(engine, 500);
   if (!opened || !geometry_for(*opened, 12))
     return false;
 
-  // And a non-tag-switch unmap still plays the close animation.
+  // And a non-tag-switch unmap still plays the detached close animation
+  // without sending setGeometry/resize to the closing window.
   engine.emit_event("window.pre_unmap", glz::generic { { "id", 11 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto closed = drain_commands(engine, 500);
-  return closed && geometry_for(*closed, 11);
+  auto closed = take_actions(engine, 500);
+  return closed && !geometry_for(*closed, 11)
+    && close_animation_for(*closed, 11);
 }
 
 bool test_official_animations() {
@@ -2415,7 +2432,7 @@ bool test_official_animations() {
   auto layouts = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
 
   {
-    ScriptEngine engine;
+    TestEngine engine;
     auto code = "import ura from 'ura';\n"
         "const easings = ura.animation.easings;\n"
         "const spring = easings.spring();\n"
@@ -2426,13 +2443,13 @@ bool test_official_animations() {
   }
 
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7, 8 }));
     if (auto status = engine.load_extension_file(plugin); !status)
       return false;
-    drain_commands(engine, 100);
+    take_actions(engine, 100);
 
-    engine.update_snapshot(layout_snapshot({ 7, 8, 11 }));
+    engine.set_state(layout_snapshot({ 7, 8, 11 }));
     if (!expect(
           engine,
           R"JS(import ura from 'ura';
@@ -2442,7 +2459,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto opened = drain_commands(engine, 500);
+    auto opened = take_actions(engine, 500);
     if (!opened)
       return false;
     auto open11 = geometry_for(*opened, 11);
@@ -2464,7 +2481,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto moved = drain_commands(engine, 500);
+    auto moved = take_actions(engine, 500);
     if (!moved)
       return false;
     auto move11 = geometry_for(*moved, 11);
@@ -2477,10 +2494,12 @@ globalThis.__ura_eval_result = "ok";
     engine.emit_event("window.pre_unmap", glz::generic { { "id", 11 } });
     if (!engine.wait_until_idle(1000ms))
       return false;
-    auto closed = drain_commands(engine, 500);
+    auto closed = take_actions(engine, 500);
     if (!closed)
       return false;
-    auto close11 = geometry_for(*closed, 11);
+    if (geometry_for(*closed, 11))
+      return false;
+    auto close11 = close_animation_for(*closed, 11);
     if (
       !close11 || !close11->opacity || *close11->opacity != 0.0
       || close11->x != 0 || close11->y != 0 || close11->width != 100
@@ -2490,8 +2509,8 @@ globalThis.__ura_eval_result = "ok";
   }
 
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7 }));
     auto code = "import ura from 'ura';\n"
         "import animations from \"" + plugin
       + "\";\n"
@@ -2501,7 +2520,7 @@ globalThis.__ura_eval_result = "ok";
     if (!expect(engine, code, "ok"))
       return false;
 
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    engine.set_state(layout_snapshot({ 7, 8 }));
     if (!expect(
           engine,
           R"JS(import ura from 'ura';
@@ -2511,7 +2530,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto slow = drain_commands(engine, 500);
+    auto slow = take_actions(engine, 500);
     if (!slow)
       return false;
     auto slow8 = geometry_for(*slow, 8);
@@ -2528,7 +2547,7 @@ globalThis.__ura_eval_result = "ok";
         ))
       return false;
 
-    engine.update_snapshot(layout_snapshot({ 7, 8, 9 }));
+    engine.set_state(layout_snapshot({ 7, 8, 9 }));
     if (!expect(
           engine,
           R"JS(import ura from 'ura';
@@ -2538,7 +2557,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto plain = drain_commands(engine, 500);
+    auto plain = take_actions(engine, 500);
     if (!plain)
       return false;
     auto plain9 = geometry_for(*plain, 9);
@@ -2547,8 +2566,8 @@ globalThis.__ura_eval_result = "ok";
   }
 
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7 }));
     auto code = "import ura from 'ura';\n"
         "import animations from \"" + plugin
       + "\";\n"
@@ -2556,7 +2575,7 @@ globalThis.__ura_eval_result = "ok";
         "globalThis.__ura_eval_result = \"ok\";";
     if (!expect(engine, code, "ok"))
       return false;
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    engine.set_state(layout_snapshot({ 7, 8 }));
     if (!expect(
           engine,
           R"JS(import ura from 'ura';
@@ -2566,7 +2585,7 @@ globalThis.__ura_eval_result = "ok";
           "ok"
         ))
       return false;
-    auto disabled = drain_commands(engine, 500);
+    auto disabled = take_actions(engine, 500);
     if (!disabled)
       return false;
     auto disabled8 = geometry_for(*disabled, 8);
@@ -2575,19 +2594,19 @@ globalThis.__ura_eval_result = "ok";
   }
 
   {
-    ScriptEngine engine;
-    engine.update_snapshot(layout_snapshot({ 7, 8 }));
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7, 8 }));
     if (auto status = engine.load_extension_file(layouts); !status)
       return false;
-    drain_commands(engine, 200);
+    take_actions(engine, 200);
     if (auto status = engine.load_extension_file(plugin); !status)
       return false;
 
-    engine.update_snapshot(layout_snapshot({ 7, 8, 12 }));
+    engine.set_state(layout_snapshot({ 7, 8, 12 }));
     engine.emit_event("window.map", glz::generic { { "id", 12 } });
     if (!engine.wait_until_idle(1000ms))
       return false;
-    auto combined = drain_commands(engine, 500);
+    auto combined = take_actions(engine, 500);
     if (!combined)
       return false;
     auto all12 = geometries_for(*combined, 12);

@@ -83,7 +83,6 @@ void SeatState::clear_focus_state(const std::optional<Client>& current) {
 // this function only handles keyboard focus. pointer focus is handled by cursor
 void SeatState::unfocus() {
   this->clear_focus_state(this->focused_client());
-  mark_script_snapshot_dirty(*this->world);
   keyboard::sync_shortcuts_inhibitor(*this->world);
   if (this->locked)
     pointer::sync_constraint(*this->world);
@@ -117,7 +116,6 @@ void SeatState::focus(Client client) {
     this->logical_focused = client.entity;
   else
     this->logical_focused = entt::null;
-  mark_script_snapshot_dirty(*this->world);
   keyboard::sync_shortcuts_inhibitor(*this->world);
   if (this->locked)
     pointer::sync_constraint(*this->world);

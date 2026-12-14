@@ -1,4 +1,5 @@
 #include "script/engine.hpp"
+#include "test_script_host.hpp"
 #include "script/events.hpp"
 #include "script/plugin.hpp"
 #include "util/keybinding.hpp"
@@ -18,7 +19,6 @@
 #include <iostream>
 #include <mutex>
 #include <optional>
-#include <poll.h>
 #include <sys/stat.h>
 #include <string>
 #include <string_view>
@@ -28,41 +28,41 @@
 namespace {
 
 using namespace std::chrono_literals;
-using ura::CompositorCommand;
-using ura::CompositorReload;
-using ura::OutputSnapshot;
-using ura::RegisterKeybindTable;
-using ura::ScriptEngine;
-using ura::SpawnProcess;
-using ura::WindowClose;
-using ura::WindowFocus;
-using ura::CursorSetShape;
-using ura::CursorSetTheme;
-using ura::CursorSetVisible;
-using ura::EnvSet;
-using ura::EnvUnset;
-using ura::IdleAddTimeout;
-using ura::IdleClearTimeouts;
-using ura::IdleNotifyActivity;
-using ura::IdleRemoveTimeout;
-using ura::IdleSetInhibitor;
-using ura::InputSetKeyboard;
-using ura::InputSetPointer;
-using ura::InputSetTouchpad;
-using ura::WindowBeginMove;
-using ura::WindowBeginResize;
-using ura::WindowSetBorderColor;
-using ura::WindowSetFullscreen;
-using ura::WindowSetGeometry;
-using ura::WindowSetCornerRadius;
-using ura::WindowSetOpacity;
-using ura::WindowSetRotation;
-using ura::WindowSetTags;
-using ura::WindowSetZIndex;
-using ura::OutputSelectTags;
-using ura::OutputSetDpms;
-using ura::WindowSnapshot;
-using ura::WorldSnapshot;
+using ura::test::RecordedAction;
+using ura::test::CompositorReload;
+using ura::OutputInfo;
+using ura::test::RegisterKeybindTable;
+using ura::test::TestEngine;
+using ura::test::SpawnProcess;
+using ura::test::WindowClose;
+using ura::test::WindowFocus;
+using ura::test::CursorSetShape;
+using ura::test::CursorSetTheme;
+using ura::test::CursorSetVisible;
+using ura::test::EnvSet;
+using ura::test::EnvUnset;
+using ura::test::IdleAddTimeout;
+using ura::test::IdleClearTimeouts;
+using ura::test::IdleNotifyActivity;
+using ura::test::IdleRemoveTimeout;
+using ura::test::IdleSetInhibitor;
+using ura::test::InputSetKeyboard;
+using ura::test::InputSetPointer;
+using ura::test::InputSetTouchpad;
+using ura::test::WindowBeginMove;
+using ura::test::WindowBeginResize;
+using ura::test::WindowSetBorderColor;
+using ura::test::WindowSetFullscreen;
+using ura::test::WindowSetGeometry;
+using ura::test::WindowSetCornerRadius;
+using ura::test::WindowSetOpacity;
+using ura::test::WindowSetRotation;
+using ura::test::WindowSetTags;
+using ura::test::WindowSetZIndex;
+using ura::test::OutputSelectTags;
+using ura::test::OutputSetDpms;
+using ura::WindowInfo;
+using ura::test::WorldState;
 
 struct EvalResult {
   std::mutex mutex;
@@ -74,7 +74,7 @@ struct EvalResult {
 };
 
 std::string evaluate(
-  ScriptEngine& engine,
+  TestEngine& engine,
   std::string code,
   std::chrono::milliseconds timeout = 2000ms
 ) {
@@ -100,20 +100,17 @@ std::string evaluate(
   return result->ok ? result->value : result->error;
 }
 
-bool expect(ScriptEngine& engine, std::string code, std::string_view expected) {
+bool expect(TestEngine& engine, std::string code, std::string_view expected) {
   return evaluate(engine, std::move(code)) == expected;
 }
 
-std::optional<std::vector<CompositorCommand>>
-drain_commands(ScriptEngine& engine, int timeout_ms = 1000) {
-  pollfd pfd { engine.command_event_fd(), POLLIN, 0 };
-  if (poll(&pfd, 1, timeout_ms) <= 0)
-    return {};
-  return engine.drain_commands();
+std::optional<std::vector<RecordedAction>>
+take_actions(TestEngine& engine, int = 0) {
+  return engine.take_actions();
 }
 
 std::optional<WindowSetGeometry> geometry_for_opt(
-  const std::vector<CompositorCommand>& commands,
+  const std::vector<RecordedAction>& commands,
   uint64_t id
 ) {
   for (const auto& command : commands)
@@ -124,7 +121,7 @@ std::optional<WindowSetGeometry> geometry_for_opt(
 }
 
 std::string
-run_command(ScriptEngine& engine, std::string name, glz::generic args = {}) {
+run_command(TestEngine& engine, std::string name, glz::generic args = {}) {
   auto result = std::make_shared<EvalResult>();
   engine.run_command_async(
     std::move(name),
@@ -170,7 +167,7 @@ export default function (ura) {
   return path.string();
 }
 bool test_eval_isolation() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(engine, "1 + 2", "3") || !expect(engine, "6 * 7", "42"))
     return false;
 
@@ -197,7 +194,7 @@ bool test_eval_isolation() {
 }
 
 bool test_interrupt() {
-  ScriptEngine engine;
+  TestEngine engine;
   auto began = std::chrono::steady_clock::now();
   auto error = evaluate(engine, "while (true) {}", 50ms);
   auto elapsed = std::chrono::steady_clock::now() - began;
@@ -210,40 +207,98 @@ bool test_interrupt() {
     return false;
   return expect(engine, "40 + 2", "42");
 }
-bool test_snapshot_command() {
-  ScriptEngine engine;
-  auto snapshot = std::make_shared<WorldSnapshot>();
-  WindowSnapshot first {
+bool test_direct_queries() {
+  TestEngine engine;
+  auto state = std::make_shared<WorldState>();
+  WindowInfo first {
     .id = 7,
     .app_id = "app",
     .title = "focused",
     .output = 1,
+    .x = 10,
+    .y = 20,
     .width = 100,
     .height = 50,
     .focused = true,
     .mapped = true,
-    .tags = {},
+    .tags = { ":1" },
   };
-  WindowSnapshot second {
+  WindowInfo second {
     .id = 9,
     .app_id = "other",
     .title = "other",
     .output = 1,
+    .x = 200,
+    .y = 30,
+    .width = 120,
+    .height = 60,
     .mapped = true,
-    .tags = {},
+    .tags = { ":1" },
   };
-  snapshot->windows = { first, second };
-  snapshot->focused_window_id = 7;
-  snapshot->focused_output_id = 1;
-  engine.update_snapshot(snapshot);
+  OutputInfo output {
+    .id = 1,
+    .name = "DP-1",
+    .x = 0,
+    .y = 0,
+    .width = 1920,
+    .height = 1080,
+    .usable_width = 1920,
+    .usable_height = 1080,
+    .scale = 1.0,
+    .focused = true,
+    .dpms = true,
+    .tags = { ":1" },
+  };
+  state->windows = { first, second };
+  state->outputs = { output };
+  state->focused_window_id = 7;
+  state->focused_output_id = 1;
+  state->cursor_x = 150.5;
+  state->cursor_y = 225.25;
+  state->cursor_visible = true;
+  state->idle = false;
+  engine.set_state(state);
 
   if (!expect(
         engine,
-        "import ura from 'ura'; globalThis.__ura_eval_result = "
-        "ura.window.all().length;",
-        "2"
+        R"JS(import ura from 'ura';
+const pos = ura.cursor.pos();
+globalThis.__ura_eval_result = [
+  ura.window.all().length,
+  ura.window.get(9)?.app_id,
+  ura.window.get(999) === null,
+  ura.window.focused()?.id,
+  ura.output.all().length,
+  ura.output.get(1)?.name,
+  ura.output.focused()?.name,
+  pos.x,
+  pos.y,
+  ura.cursor.isVisible(),
+  ura.idle.isIdle(),
+].join('|');
+)JS",
+        "2|other|true|7|1|DP-1|DP-1|150.5|225.25|true|false"
       ))
     return false;
+
+  // Live host changes are visible immediately on the next JS query without
+  // rebuilding or publishing any snapshot.
+  engine.host.state.cursor_visible = false;
+  engine.host.state.idle = true;
+  engine.host.state.focused_window_id = 9;
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__ura_eval_result = [
+  ura.window.focused()?.id,
+  ura.cursor.isVisible(),
+  ura.idle.isIdle(),
+].join('|');
+)JS",
+        "9|false|true"
+      ))
+    return false;
+
   if (!expect(
         engine,
         "import ura from 'ura'; ura.window.focused().close(); "
@@ -252,17 +307,14 @@ bool test_snapshot_command() {
       ))
     return false;
 
-  pollfd pfd { engine.command_event_fd(), POLLIN, 0 };
-  if (poll(&pfd, 1, 1000) <= 0)
+  auto actions = engine.take_actions();
+  if (!actions || actions->size() != 1)
     return false;
-  auto commands = engine.drain_commands();
-  if (commands.size() != 1)
-    return false;
-  auto* close = std::get_if<WindowClose>(&commands.front());
-  return close && close->id == 7;
+  auto* close = std::get_if<WindowClose>(&actions->front());
+  return close && close->id == 9;
 }
 bool test_spawn_commands() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(
         engine,
         R"JS(
@@ -275,7 +327,7 @@ globalThis.__ura_eval_result = 'spawned';
       ))
     return false;
 
-  auto commands = drain_commands(engine);
+  auto commands = take_actions(engine);
   if (!commands || commands->size() != 2)
     return false;
   auto* list = std::get_if<SpawnProcess>(&commands->at(0));
@@ -286,9 +338,9 @@ globalThis.__ura_eval_result = 'spawned';
     && single->argv == std::vector<std::string> { "foot" };
 }
 bool test_easing_validation() {
-  ScriptEngine engine;
-  auto snapshot = std::make_shared<WorldSnapshot>();
-  WindowSnapshot window {
+  TestEngine engine;
+  auto snapshot = std::make_shared<WorldState>();
+  WindowInfo window {
     .id = 7,
     .app_id = "app",
     .title = "window",
@@ -302,7 +354,7 @@ bool test_easing_validation() {
   snapshot->windows = { window };
   snapshot->focused_window_id = 7;
   snapshot->focused_output_id = 1;
-  engine.update_snapshot(snapshot);
+  engine.set_state(snapshot);
 
   // NaN/Infinity/strings must fall back to a linear animation instead of
   // aborting the compositor in the native easing parser.
@@ -323,7 +375,7 @@ globalThis.__ura_eval_result = "done";
       ))
     return false;
 
-  auto commands = drain_commands(engine);
+  auto commands = take_actions(engine);
   if (!commands || commands->size() != 6)
     return false;
   for (std::size_t i = 0; i < 5; ++i) {
@@ -342,7 +394,7 @@ globalThis.__ura_eval_result = "done";
 }
 bool test_extension_lifecycle() {
   auto path = write_extension();
-  ScriptEngine engine;
+  TestEngine engine;
   if (auto load_status = engine.load_extension_file(path); !load_status)
     return false;
 
@@ -379,14 +431,14 @@ bool test_extension_lifecycle() {
   if (!command->ok || command->value != "\"hello ura\"")
     return false;
 
-  engine.drain_commands();
+  engine.host.take_actions();
   engine.emit_event("window.open", glz::generic { { "id", 11 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto events = engine.drain_commands();
+  auto events = engine.host.take_actions();
   if (events.empty())
     return false;
-  auto* notify = std::get_if<ura::Notify>(&events.front());
+  auto* notify = std::get_if<ura::test::Notify>(&events.front());
   if (!notify || notify->summary != "opened" || notify->body != "11")
     return false;
 
@@ -404,13 +456,13 @@ bool test_extension_lifecycle() {
   )
     return false;
 
-  engine.drain_commands();
+  engine.host.take_actions();
   engine.emit_event("window.open", glz::generic { { "id", 12 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto remaining = engine.drain_commands();
+  auto remaining = engine.host.take_actions();
   return remaining.size() == 1
-    && std::holds_alternative<ura::Notify>(remaining.front());
+    && std::holds_alternative<ura::test::Notify>(remaining.front());
 }
 
 bool test_module_loading() {
@@ -437,7 +489,7 @@ bool test_module_loading() {
 
   ura::ScriptOptions options;
   options.package_dirs = { (root / "packages").string() };
-  ScriptEngine engine(options);
+  TestEngine engine(options);
   if (
     auto status =
       engine.load_extension_file((extension / "relative.js").string());
@@ -456,7 +508,7 @@ bool test_module_loading() {
   return relative && package;
 }
 bool test_module_errors() {
-  ScriptEngine engine;
+  TestEngine engine;
 
   // Module evaluation errors (a top-level throw rejects the module promise)
   // must be reported, not silently turned into an empty success.
@@ -477,9 +529,9 @@ bool test_module_errors() {
   return status.error().message.find("ext-boom") != std::string::npos;
 }
 bool test_window_commands() {
-  ScriptEngine engine;
-  auto snapshot = std::make_shared<WorldSnapshot>();
-  snapshot->windows = { WindowSnapshot {
+  TestEngine engine;
+  auto snapshot = std::make_shared<WorldState>();
+  snapshot->windows = { WindowInfo {
     .id = 7,
     .app_id = "app",
     .title = "focused",
@@ -492,7 +544,7 @@ bool test_window_commands() {
   } };
   snapshot->focused_window_id = 7;
   snapshot->focused_output_id = 1;
-  engine.update_snapshot(snapshot);
+  engine.set_state(snapshot);
 
   if (!expect(
         engine,
@@ -508,7 +560,7 @@ globalThis.__ura_eval_result = 'ok';)JS",
       ))
     return false;
 
-  auto commands = drain_commands(engine);
+  auto commands = take_actions(engine);
   if (!commands || commands->size() != 3)
     return false;
   auto* geometry = std::get_if<WindowSetGeometry>(&(*commands)[0]);
@@ -540,17 +592,17 @@ globalThis.__ura_eval_result = 'ok';)JS",
         "ok"
       ))
     return false;
-  commands = drain_commands(engine);
+  commands = take_actions(engine);
   if (!commands || commands->size() != 1)
     return false;
-  auto* move = std::get_if<ura::WindowMove>(&commands->front());
+  auto* move = std::get_if<ura::test::WindowMove>(&commands->front());
   if (!move)
     return false;
   auto* bezier = std::get_if<std::array<float, 4>>(&move->easing);
   return bezier && (*bezier)[0] == 0.25f && (*bezier)[3] == 1.0f;
 }
 bool test_keybind_chords() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(
         engine,
         R"JS(import ura, { createExtensionApi } from 'ura';
@@ -564,7 +616,7 @@ globalThis.__ura_eval_result = 'registered';)JS",
       ))
     return false;
 
-  auto commands = drain_commands(engine);
+  auto commands = take_actions(engine);
   if (!commands || commands->size() != 1)
     return false;
   auto* table = std::get_if<RegisterKeybindTable>(&commands->front());
@@ -595,7 +647,7 @@ globalThis.__ura_eval_result = 'options-registered';)JS",
       ))
     return false;
 
-  auto opts_commands = drain_commands(engine);
+  auto opts_commands = take_actions(engine);
   if (!opts_commands || opts_commands->size() != 1)
     return false;
   table = std::get_if<RegisterKeybindTable>(&opts_commands->front());
@@ -658,7 +710,7 @@ globalThis.__ura_eval_result = 'disposed';)JS",
         "disposed"
       ))
     return false;
-  commands = drain_commands(engine);
+  commands = take_actions(engine);
   if (!commands || commands->size() != 1)
     return false;
   table = std::get_if<RegisterKeybindTable>(&commands->front());
@@ -666,7 +718,7 @@ globalThis.__ura_eval_result = 'disposed';)JS",
   return table && table->keybinds.size() == 3;
 }
 bool test_keybind_dispatch() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(
         engine,
         R"JS(import { createExtensionApi } from 'ura';
@@ -686,11 +738,11 @@ globalThis.__ura_eval_result = 'bound';
       ))
     return false;
 
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
 
   hierro::World world;
   auto& state = world.ensure_resource<ura::ScriptState>();
-  state.engine_alias = &engine;
+  state.engine_alias = engine.raw();
   auto bind = [&](const char* chord, const char* command, bool locked, bool release) {
     auto id = ura::util::get_keybinding_id(chord);
     if (!id)
@@ -748,10 +800,10 @@ globalThis.__ura_eval_result = 'bound';
     == "press,release,locked_press,locked_release";
 }
 bool test_layout_standalone() {
-  ScriptEngine engine;
-  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
-    auto snapshot = std::make_shared<WorldSnapshot>();
-    snapshot->outputs = { OutputSnapshot {
+  TestEngine engine;
+  engine.set_state(std::shared_ptr<const WorldState>([] {
+    auto snapshot = std::make_shared<WorldState>();
+    snapshot->outputs = { OutputInfo {
       .id = 1,
       .name = "OUT-1",
       .width = 1000,
@@ -762,7 +814,7 @@ bool test_layout_standalone() {
       .tags = { ":1" },
     } };
     auto window = [](uint64_t id, int x) {
-      return WindowSnapshot {
+      return WindowInfo {
         .id = id,
         .app_id = "app",
         .title = "app",
@@ -799,7 +851,7 @@ bool test_layout_standalone() {
         "ok"
       ))
     return false;
-  auto focused = drain_commands(engine, 500);
+  auto focused = take_actions(engine, 500);
   if (!focused)
     return false;
   bool saw_focus_right = false;
@@ -831,7 +883,7 @@ globalThis.__ura_eval_result = ura.layout.list().join(',');
         "solo"
       ))
     return false;
-  auto tiled = drain_commands(engine, 500);
+  auto tiled = take_actions(engine, 500);
   if (!tiled)
     return false;
   auto geom7 = geometry_for_opt(*tiled, 7);
@@ -848,7 +900,7 @@ globalThis.__ura_eval_result = ura.layout.list().join(',');
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   status = engine.status();
   if (std::find(status.commands.begin(), status.commands.end(), "layout.ping2")
       != status.commands.end())
@@ -874,7 +926,7 @@ globalThis.__ura_eval_result = ura.layout.list().join(',');
         "temp"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   status = engine.status();
   if (std::find(status.commands.begin(), status.commands.end(), "layout.zap")
       == status.commands.end())
@@ -886,17 +938,17 @@ globalThis.__ura_eval_result = ura.layout.list().join(',');
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   status = engine.status();
   return std::find(status.commands.begin(), status.commands.end(), "layout.zap")
     == status.commands.end();
 }
 
 bool test_animation_standalone() {
-  ScriptEngine engine;
-  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
-    auto snapshot = std::make_shared<WorldSnapshot>();
-    snapshot->outputs = { OutputSnapshot {
+  TestEngine engine;
+  engine.set_state(std::shared_ptr<const WorldState>([] {
+    auto snapshot = std::make_shared<WorldState>();
+    snapshot->outputs = { OutputInfo {
       .id = 1,
       .name = "OUT-1",
       .width = 1000,
@@ -906,7 +958,7 @@ bool test_animation_standalone() {
       .focused = true,
       .tags = { ":1" },
     } };
-    snapshot->windows = { WindowSnapshot {
+    snapshot->windows = { WindowInfo {
       .id = 7,
       .app_id = "app",
       .title = "app",
@@ -964,9 +1016,9 @@ globalThis.__ura_eval_result = [
     return false;
 
   // The custom style drives the open animation for a new window.
-  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
-    auto snapshot = std::make_shared<WorldSnapshot>();
-    snapshot->outputs = { OutputSnapshot {
+  engine.set_state(std::shared_ptr<const WorldState>([] {
+    auto snapshot = std::make_shared<WorldState>();
+    snapshot->outputs = { OutputInfo {
       .id = 1,
       .name = "OUT-1",
       .width = 1000,
@@ -977,11 +1029,11 @@ globalThis.__ura_eval_result = [
       .tags = { ":1" },
     } };
     snapshot->windows = {
-      WindowSnapshot {
+      WindowInfo {
         .id = 7, .app_id = "app", .title = "app", .output = 1,
         .width = 100, .height = 100, .mapped = true, .tags = { ":1" },
       },
-      WindowSnapshot {
+      WindowInfo {
         .id = 11, .app_id = "app", .title = "app", .output = 1,
         .x = 10, .y = 10, .width = 100, .height = 100,
         .mapped = true, .tags = { ":1" },
@@ -994,7 +1046,7 @@ globalThis.__ura_eval_result = [
   engine.emit_event("window.map", glz::generic { { "id", 11 }, { "initial", true } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto opened = drain_commands(engine, 500);
+  auto opened = take_actions(engine, 500);
   if (!opened)
     return false;
   auto geom11 = geometry_for_opt(*opened, 11);
@@ -1002,11 +1054,11 @@ globalThis.__ura_eval_result = [
 }
 
 bool test_runtime_commands() {
-  ScriptEngine engine;
-  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
-    auto snapshot = std::make_shared<WorldSnapshot>();
+  TestEngine engine;
+  engine.set_state(std::shared_ptr<const WorldState>([] {
+    auto snapshot = std::make_shared<WorldState>();
     snapshot->windows = {
-      WindowSnapshot {
+      WindowInfo {
         .id = 5,
         .app_id = "app",
         .title = "t",
@@ -1023,7 +1075,7 @@ bool test_runtime_commands() {
       },
     };
     snapshot->outputs = {
-      OutputSnapshot {
+      OutputInfo {
         .id = 1,
         .name = "eDP-1",
         .width = 1000,
@@ -1106,7 +1158,7 @@ globalThis.__ura_eval_result = err + '/' + err2;
       ))
     return false;
 
-  auto focus_cmds = drain_commands(engine, 500);
+  auto focus_cmds = take_actions(engine, 500);
   (void)focus_cmds;
   if (!expect(
         engine,
@@ -1119,7 +1171,7 @@ globalThis.__ura_eval_result = err + '/' + err2;
         "ok"
       ))
     return false;
-  auto applied = drain_commands(engine, 500);
+  auto applied = take_actions(engine, 500);
   if (!applied)
     return false;
   bool saw_focus = false;
@@ -1147,7 +1199,7 @@ globalThis.__ura_eval_result = err + '/' + err2;
 }
 
 bool test_command_dispose() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(
         engine,
         R"JS(import { createExtensionApi } from 'ura';
@@ -1236,7 +1288,7 @@ globalThis.__ura_eval_result = scoped + '/' + after;)JS",
     == status.commands.end();
 }
 bool test_use_scope() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -1269,7 +1321,7 @@ globalThis.__ura_eval_result = 'used';)JS",
   if (run_command(engine, "scoped-nested") != "\"nested\"")
     return false;
 
-  engine.drain_commands();
+  engine.host.take_actions();
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -1295,11 +1347,11 @@ globalThis.__ura_eval_result = 'disposed';)JS",
   )
     return false;
 
-  engine.drain_commands();
+  engine.host.take_actions();
   engine.emit_event("window.open", glz::generic { { "id", 11 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  return engine.drain_commands().empty();
+  return engine.host.take_actions().empty();
 }
 bool test_reload_from_disk() {
   auto root = std::filesystem::temp_directory_path()
@@ -1321,7 +1373,7 @@ bool test_reload_from_disk() {
   };
 
   write_extension("one");
-  ScriptEngine engine;
+  TestEngine engine;
   if (auto status = engine.load_extension_file(extension.string()); !status) {
     std::filesystem::remove_all(root);
     return false;
@@ -1353,7 +1405,7 @@ bool test_reload_validation() {
     "}\n"
   );
 
-  ScriptEngine engine;
+  TestEngine engine;
   if (auto status = engine.load_extension_file(init.string()); !status) {
     std::filesystem::remove_all(root);
     return false;
@@ -1364,7 +1416,7 @@ bool test_reload_validation() {
   }
   // Drop the initial registration commands (keybind table) so the staged
   // leak check below only sees commands queued by the failed reload.
-  (void)drain_commands(engine, 300);
+  (void)take_actions(engine, 300);
 
   // Missing import: the reload must fail without touching the live realm.
   write_text(
@@ -1411,7 +1463,7 @@ bool test_reload_validation() {
   auto exploded = engine.reload();
   auto after_exploded = engine.status();
   auto exploded_command = run_command(engine, "probe");
-  auto stray = drain_commands(engine, 300);
+  auto stray = take_actions(engine, 300);
   bool staged_leaked = false;
   if (stray) {
     for (auto& command : *stray)
@@ -1494,7 +1546,7 @@ bool test_init_script() {
   auto path = std::filesystem::temp_directory_path()
     / ("ura-init-script-" + std::to_string(getpid()) + ".js");
   write_text(path, ura::cli::init_js());
-  ScriptEngine engine;
+  TestEngine engine;
   auto status = engine.load_extension_file(path.string());
   std::filesystem::remove(path);
   if (!status)
@@ -1531,7 +1583,7 @@ bool test_init_errors() {
     return false;
   }
 
-  ScriptEngine engine;
+  TestEngine engine;
   auto first = engine.load_extension_file(missing_import.string());
   auto second = engine.load_extension_file(top_level_throw.string());
   auto third = engine.load_extension_file(async_throw.string());
@@ -1547,7 +1599,7 @@ bool test_init_errors() {
     && third.error().message.find("async exploded") != std::string::npos;
 }
 bool test_listener_options() {
-  ScriptEngine engine;
+  TestEngine engine;
   return expect(
     engine,
     R"JS(import ura, { createExtensionApi } from 'ura';
@@ -1579,7 +1631,7 @@ globalThis.__ura_eval_result = [
   );
 }
 bool test_lifecycle_events() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(
         engine,
         R"JS(import { createExtensionApi } from 'ura';
@@ -1605,7 +1657,7 @@ globalThis.__ura_eval_result = "listening";
     == "ready:true,shutdown:true";
 }
 bool test_input_namespaces() {
-  ScriptEngine engine;
+  TestEngine engine;
   bool ok = expect(
     engine,
     R"JS(import { createExtensionApi } from 'ura';
@@ -1624,7 +1676,7 @@ globalThis.__ura_eval_result = "done";
   );
   if (!ok)
     return false;
-  auto commands = drain_commands(engine, 500);
+  auto commands = take_actions(engine, 500);
   if (!commands || commands->size() != 8)
     return false;
   auto* kb = std::get_if<InputSetKeyboard>(&commands->at(0));
@@ -1664,7 +1716,7 @@ globalThis.__ura_eval_result = "done";
 }
 bool test_env_namespace() {
   setenv("URA_TEST_INHERITED", "base", 1);
-  ScriptEngine engine;
+  TestEngine engine;
   bool ok = expect(
     engine,
     R"JS(import { createExtensionApi } from 'ura';
@@ -1693,7 +1745,7 @@ globalThis.__ura_eval_result = [
   bool process_untouched = std::getenv("URA_TEST_SINGLE") == nullptr
     && std::getenv("URA_TEST_INHERITED")
     && std::string(std::getenv("URA_TEST_INHERITED")) == "base";
-  auto commands = drain_commands(engine, 500);
+  auto commands = take_actions(engine, 500);
   if (!ok || !process_untouched || !commands || commands->size() != 6)
     return false;
   auto* single = std::get_if<EnvSet>(&commands->at(0));
@@ -1714,16 +1766,16 @@ globalThis.__ura_eval_result = [
     && unset->name == "URA_TEST_SINGLE";
 }
 bool test_window_capabilities() {
-  ScriptEngine engine;
-  engine.update_snapshot(std::make_shared<const WorldSnapshot>(WorldSnapshot {
+  TestEngine engine;
+  engine.set_state(std::make_shared<const WorldState>(WorldState {
     .windows = {
-      WindowSnapshot {
+      WindowInfo {
         .id = 1, .app_id = "a", .title = "t", .output = 1,
         .x = 100, .y = 100, .width = 400, .height = 300,
         .mapped = true, .opacity = 1.0, .border_color = "#00000000",
         .z_index = 1, .tags = { ":1" },
       },
-      WindowSnapshot {
+      WindowInfo {
         .id = 2, .app_id = "a", .title = "t", .output = 1,
         .x = 200, .y = 200, .width = 400, .height = 300,
         .mapped = true, .opacity = 1.0, .border_color = "#00000000",
@@ -1731,7 +1783,7 @@ bool test_window_capabilities() {
       },
     },
     .outputs = {
-      OutputSnapshot {
+      OutputInfo {
         .id = 1, .name = "OUT", .width = 1000, .height = 600,
         .usable_x = 0, .usable_y = 0, .usable_width = 1000,
         .usable_height = 600, .focused = true, .tags = { ":1" },
@@ -1766,7 +1818,7 @@ globalThis.__ura_eval_result = [
   if (!ok)
     return false;
 
-  auto commands = drain_commands(engine, 500);
+  auto commands = take_actions(engine, 500);
   if (!commands || commands->size() != 4)
     return false;
   auto* border = std::get_if<WindowSetBorderColor>(&commands->at(0));
@@ -1784,10 +1836,10 @@ globalThis.__ura_eval_result = [
   return move->id == 1 && resize->id == 1;
 }
 bool test_regex_rules() {
-  ScriptEngine engine;
-  engine.update_snapshot(std::make_shared<const WorldSnapshot>(WorldSnapshot {
+  TestEngine engine;
+  engine.set_state(std::make_shared<const WorldState>(WorldState {
     .windows = {
-      WindowSnapshot {
+      WindowInfo {
         .id = 5, .app_id = "firefox", .title = "Mozilla Firefox",
         .output = 1, .x = 0, .y = 0, .width = 100, .height = 100,
         .mapped = true, .opacity = 1.0, .border_color = "",
@@ -1795,7 +1847,7 @@ bool test_regex_rules() {
       },
     },
     .outputs = {
-      OutputSnapshot {
+      OutputInfo {
         .id = 1, .name = "eDP-1", .width = 1000, .height = 600,
         .usable_width = 1000, .usable_height = 600, .focused = true,
         .tags = { ":1" },
@@ -1820,12 +1872,12 @@ globalThis.__ura_eval_result = "rules";
   // Rules are evaluated fully in JS now: registration pushes no
   // commands. The RegExp rule's floating field also puts the window on
   // SceneLayer::Floating, and opacity/border round-trip as commands.
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
 
   engine.emit_event("window.pre_map", glz::generic { { "id", 5 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto applied = drain_commands(engine, 500);
+  auto applied = take_actions(engine, 500);
   if (!applied || applied->size() != 3)
     return false;
   bool saw_opacity = false;
@@ -1850,7 +1902,7 @@ globalThis.__ura_eval_result = "rules";
     == "true";
 }
 bool test_timer_validation() {
-  ScriptEngine engine;
+  TestEngine engine;
   // Non-finite and negative delays throw RangeError synchronously.
   for (const char* delay : { "Number.NaN", "Number.POSITIVE_INFINITY", "-1" }) {
     auto code = std::string(
@@ -1892,7 +1944,13 @@ globalThis.__ura_eval_result = 'armed';
         "armed"
       ))
     return false;
-  std::this_thread::sleep_for(120ms);
+  // Headless engines have no wl_event_loop; tick due timers manually across a
+  // short window to verify the 1 ms clamp fires repeatedly without spinning.
+  auto deadline = std::chrono::steady_clock::now() + 40ms;
+  while (std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(2ms);
+    engine.tick_timers();
+  }
   auto count_text = evaluate(
     engine,
     "globalThis.__ura_eval_result = String(globalThis.__every_count ?? -1);"
@@ -1913,7 +1971,7 @@ globalThis.__ura_eval_result = 'armed';
 }
 
 bool test_ondispose() {
-  ScriptEngine engine;
+  TestEngine engine;
   return expect(
     engine,
     R"JS(import { createExtensionApi } from 'ura';
@@ -1947,7 +2005,7 @@ globalThis.__ura_eval_result =
 }
 
 bool test_multi_event() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(
         engine,
         R"JS(import { createExtensionApi } from 'ura';
@@ -1985,9 +2043,9 @@ globalThis.__ura_eval_result = 'subscribed';
 }
 
 bool test_rect_helpers() {
-  ScriptEngine engine;
-  auto snapshot = std::make_shared<WorldSnapshot>();
-  snapshot->windows = { WindowSnapshot {
+  TestEngine engine;
+  auto snapshot = std::make_shared<WorldState>();
+  snapshot->windows = { WindowInfo {
     .id = 7,
     .app_id = "app",
     .title = "rects",
@@ -2000,7 +2058,7 @@ bool test_rect_helpers() {
     .mapped = true,
     .tags = { ":1" },
   } };
-  snapshot->outputs = { OutputSnapshot {
+  snapshot->outputs = { OutputInfo {
     .id = 1,
     .name = "OUT-1",
     .x = 0,
@@ -2016,7 +2074,7 @@ bool test_rect_helpers() {
   } };
   snapshot->focused_window_id = 7;
   snapshot->focused_output_id = 1;
-  engine.update_snapshot(snapshot);
+  engine.set_state(snapshot);
 
   if (!expect(
         engine,
@@ -2033,7 +2091,7 @@ globalThis.__ura_eval_result = [
         "10,20,300,200,0,38,1280,762"
       ))
     return false;
-  auto commands = drain_commands(engine);
+  auto commands = take_actions(engine);
   if (!commands || commands->size() != 1)
     return false;
   auto* geometry = std::get_if<WindowSetGeometry>(&commands->front());
@@ -2042,7 +2100,7 @@ globalThis.__ura_eval_result = [
 }
 
 bool test_keybinds_introspection() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(
         engine,
         R"JS(import { createExtensionApi } from 'ura';
@@ -2087,7 +2145,7 @@ globalThis.__ura_eval_result = [
 }
 
 bool test_use_passthrough() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(
         engine,
         R"JS(import { createExtensionApi } from 'ura';
@@ -2137,10 +2195,10 @@ globalThis.__ura_eval_result = 'ok';
 }
 
 bool test_toggle_helpers() {
-  ScriptEngine engine;
+  TestEngine engine;
   auto make_snapshot = [](bool fullscreen) {
-    auto snapshot = std::make_shared<WorldSnapshot>();
-    snapshot->windows = { WindowSnapshot {
+    auto snapshot = std::make_shared<WorldState>();
+    snapshot->windows = { WindowInfo {
       .id = 7,
       .app_id = "app",
       .title = "toggle",
@@ -2150,7 +2208,7 @@ bool test_toggle_helpers() {
       .mapped = true,
       .tags = { ":1" },
     } };
-    snapshot->outputs = { OutputSnapshot {
+    snapshot->outputs = { OutputInfo {
       .id = 1,
       .name = "OUT-1",
       .width = 1280,
@@ -2168,7 +2226,7 @@ bool test_toggle_helpers() {
   // Floating is pure JS state: toggling updates the getter
   // synchronously and fires window.floating once per actual change
   // (the redundant setFloating(true) below must not re-fire).
-  engine.update_snapshot(make_snapshot(false));
+  engine.set_state(make_snapshot(false));
   if (!expect(
         engine,
         R"JS(import ura, { createExtensionApi } from 'ura';
@@ -2186,7 +2244,7 @@ globalThis.__ura_eval_result = win.floating + '/' + globalThis.__float_events.jo
         "true/true"
       ))
     return false;
-  auto on = drain_commands(engine, 500);
+  auto on = take_actions(engine, 500);
   if (!on)
     return false;
   bool fullscreen_on = false;
@@ -2211,7 +2269,7 @@ globalThis.__ura_eval_result = win.floating + '/' + globalThis.__float_events.jo
 
   // Toggling back off: fullscreen follows the snapshot, floating the
   // JS set (cleared above, so toggle turns it on again, one event).
-  engine.update_snapshot(make_snapshot(true));
+  engine.set_state(make_snapshot(true));
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -2224,7 +2282,7 @@ globalThis.__ura_eval_result = win.floating + '/' + globalThis.__float_events.jo
         "true/true,true"
       ))
     return false;
-  auto off = drain_commands(engine, 500);
+  auto off = take_actions(engine, 500);
   if (!off)
     return false;
   bool fullscreen_off = false;
@@ -2256,7 +2314,7 @@ struct FloatingProbe {
   std::vector<WindowSetGeometry> geometries;
   std::vector<WindowSetFullscreen> fullscreens;
 
-  explicit FloatingProbe(const std::vector<CompositorCommand>& commands) {
+  explicit FloatingProbe(const std::vector<RecordedAction>& commands) {
     for (const auto& command : commands) {
       if (auto* z = std::get_if<WindowSetZIndex>(&command))
         this->z_indexes.push_back(*z);
@@ -2305,11 +2363,11 @@ struct FloatingProbe {
 // left the window, tiling returns it to SceneLayer::Normal, and
 // client-initiated fullscreen works without configuration.
 bool test_floating_geometry_and_layers() {
-  ScriptEngine engine;
+  TestEngine engine;
   auto make_snapshot = [](double x, double y, double width, double height,
                           bool fullscreen) {
-    auto snapshot = std::make_shared<WorldSnapshot>();
-    snapshot->windows = { WindowSnapshot {
+    auto snapshot = std::make_shared<WorldState>();
+    snapshot->windows = { WindowInfo {
       .id = 7,
       .app_id = "app",
       .title = "float",
@@ -2324,7 +2382,7 @@ bool test_floating_geometry_and_layers() {
       .z_index = 100,
       .tags = { ":1" },
     } };
-    snapshot->outputs = { OutputSnapshot {
+    snapshot->outputs = { OutputInfo {
       .id = 1,
       .name = "OUT-1",
       .width = 1280,
@@ -2342,21 +2400,21 @@ bool test_floating_geometry_and_layers() {
     -> std::optional<FloatingProbe> {
     if (!expect(engine, std::string(code), "ok"))
       return std::nullopt;
-    auto commands = drain_commands(engine);
+    auto commands = take_actions(engine);
     if (!commands)
       return std::nullopt;
     return FloatingProbe { *commands };
   };
 
   // Initial map records the client's size before layout.js can retile it.
-  engine.update_snapshot(make_snapshot(100, 50, 600, 400, false));
+  engine.set_state(make_snapshot(100, 50, 600, 400, false));
   engine.emit_event(
     "window.map",
     glz::generic { { "id", 7 }, { "initial", true } }
   );
   if (!engine.wait_until_idle(2000ms))
     return false;
-  (void)engine.drain_commands();
+  (void)engine.host.take_actions();
 
   // First float: SceneLayer::Floating plus the initial size centered on the
   // output's usable area.
@@ -2376,11 +2434,11 @@ bool test_floating_geometry_and_layers() {
 
   // The user moves and resizes the floating window; the compositor reports it
   // back through window.resize.
-  engine.update_snapshot(make_snapshot(200, 100, 800, 500, false));
+  engine.set_state(make_snapshot(200, 100, 800, 500, false));
   engine.emit_event("window.resize", glz::generic { { "id", 7 } });
   if (!engine.wait_until_idle(2000ms))
     return false;
-  (void)engine.drain_commands();
+  (void)engine.host.take_actions();
 
   // Float -> tile: back to SceneLayer::Normal.
   auto tiled = probe(
@@ -2408,7 +2466,7 @@ bool test_floating_geometry_and_layers() {
     std::cerr << "failed to register the transition resolver\n";
     return false;
   }
-  (void)engine.drain_commands();
+  (void)engine.host.take_actions();
 
   auto again = probe(
     "import ura from 'ura'; const win = ura.window.get(7);"
@@ -2438,7 +2496,7 @@ bool test_floating_geometry_and_layers() {
   );
   if (!engine.wait_until_idle(2000ms))
     return false;
-  auto unfullscreen = drain_commands(engine);
+  auto unfullscreen = take_actions(engine);
   if (!unfullscreen || !FloatingProbe { *unfullscreen }.has_z(200)) {
     std::cerr << "fullscreen exit layer failed\n";
     return false;
@@ -2451,7 +2509,7 @@ bool test_floating_geometry_and_layers() {
   );
   if (!engine.wait_until_idle(2000ms))
     return false;
-  auto requested = drain_commands(engine);
+  auto requested = take_actions(engine);
   if (!requested || !FloatingProbe { *requested }.has_fullscreen(true)) {
     std::cerr << "requested fullscreen failed\n";
     return false;
@@ -2463,7 +2521,7 @@ bool test_floating_geometry_and_layers() {
   );
   if (!engine.wait_until_idle(2000ms))
     return false;
-  auto cleared = drain_commands(engine);
+  auto cleared = take_actions(engine);
   if (!cleared || !FloatingProbe { *cleared }.has_fullscreen(false)) {
     std::cerr << "requested fullscreen exit failed\n";
     return false;
@@ -2472,10 +2530,10 @@ bool test_floating_geometry_and_layers() {
 }
 
 bool test_script_api_parity() {
-  ScriptEngine engine;
+  TestEngine engine;
   auto make_snapshot = [](bool idle, bool cursor_visible) {
-    auto snapshot = std::make_shared<WorldSnapshot>();
-    snapshot->windows = { WindowSnapshot {
+    auto snapshot = std::make_shared<WorldState>();
+    snapshot->windows = { WindowInfo {
       .id = 7,
       .app_id = "app",
       .title = "t",
@@ -2492,7 +2550,7 @@ bool test_script_api_parity() {
       .rotation = 30.0,
       .tags = { ":1" },
     } };
-    snapshot->outputs = { OutputSnapshot {
+    snapshot->outputs = { OutputInfo {
       .id = 1,
       .name = "OUT-1",
       .width = 1280,
@@ -2509,7 +2567,7 @@ bool test_script_api_parity() {
     snapshot->cursor_visible = cursor_visible;
     return snapshot;
   };
-  engine.update_snapshot(make_snapshot(true, false));
+  engine.set_state(make_snapshot(true, false));
 
   // Field reads: pid/lru/rotation, dpms/byName, cursor visibility, idle.
   if (!expect(
@@ -2550,7 +2608,7 @@ globalThis.__ura_eval_result = "ok";
         "ok"
       ))
     return false;
-  auto acted = drain_commands(engine, 500);
+  auto acted = take_actions(engine, 500);
   if (!acted)
     return false;
   bool saw_rotation = false;
@@ -2570,7 +2628,7 @@ globalThis.__ura_eval_result = "ok";
     auto updated = make_snapshot(false, true);
     updated->windows[0].rotation = 45.0;
     updated->outputs[0].dpms = true;
-    engine.update_snapshot(updated);
+    engine.set_state(updated);
   }
   if (!expect(
         engine,
@@ -2582,7 +2640,7 @@ globalThis.__ura_eval_result = [
         "45/true"
       ))
     return false;
-  engine.update_snapshot(make_snapshot(true, false));
+  engine.set_state(make_snapshot(true, false));
 
   // Idle stages: validation, add/remove/clear commands, scoped cleanup.
   if (!expect(
@@ -2602,7 +2660,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  auto added = drain_commands(engine, 500);
+  auto added = take_actions(engine, 500);
   if (!added)
     return false;
   int add_count = 0;
@@ -2659,7 +2717,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   if (!expect(
         engine,
         "globalThis.__idle_scope_handle.dispose();"
@@ -2703,7 +2761,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  auto cleared = drain_commands(engine, 500);
+  auto cleared = take_actions(engine, 500);
   if (!cleared)
     return false;
   bool saw_clear = false;
@@ -2753,10 +2811,10 @@ globalThis.__ura_eval_result = 'ok';
 }
 
 bool test_config_ergonomics() {
-  ScriptEngine engine;
+  TestEngine engine;
   auto make_snapshot = [](const char* output_tag, const char* window_tag) {
-    auto snapshot = std::make_shared<WorldSnapshot>();
-    snapshot->windows = { WindowSnapshot {
+    auto snapshot = std::make_shared<WorldState>();
+    snapshot->windows = { WindowInfo {
       .id = 7,
       .app_id = "app",
       .title = "t",
@@ -2770,7 +2828,7 @@ bool test_config_ergonomics() {
       .opacity = 1.0,
       .tags = { window_tag },
     } };
-    snapshot->outputs = { OutputSnapshot {
+    snapshot->outputs = { OutputInfo {
       .id = 1,
       .name = "OUT-1",
       .width = 1280,
@@ -2784,7 +2842,7 @@ bool test_config_ergonomics() {
     snapshot->focused_output_id = 1;
     return snapshot;
   };
-  engine.update_snapshot(make_snapshot("web:1", "web:2"));
+  engine.set_state(make_snapshot("web:1", "web:2"));
 
   // ura.shell(command) == spawn(["sh", "-c", command])
   if (!expect(
@@ -2795,7 +2853,7 @@ bool test_config_ergonomics() {
         "ok"
       ))
     return false;
-  auto spawned = drain_commands(engine, 500);
+  auto spawned = take_actions(engine, 500);
   if (!spawned || spawned->size() != 1)
     return false;
   auto* spawn = std::get_if<SpawnProcess>(&spawned->front());
@@ -2820,7 +2878,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   if (!expect(
         engine,
         R"JS(import ura from 'ura';
@@ -2837,7 +2895,7 @@ globalThis.__ura_eval_result = ura.keybinds().map((e) => e.combo).join(',');
         "0"
       ))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
 
   // registerRule accepts an array; pure-JS rules produce no native entry.
   if (!expect(
@@ -2853,7 +2911,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  auto registered = drain_commands(engine, 500);
+  auto registered = take_actions(engine, 500);
   if (registered && !registered->empty())
     return false;
   if (!expect(
@@ -2863,7 +2921,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  auto unregistered = drain_commands(engine, 500);
+  auto unregistered = take_actions(engine, 500);
   if (unregistered && !unregistered->empty())
     return false;
 
@@ -2876,7 +2934,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  auto envs = drain_commands(engine, 500);
+  auto envs = take_actions(engine, 500);
   if (!envs)
     return false;
   int env_count = 0;
@@ -2889,7 +2947,7 @@ globalThis.__ura_eval_result = 'ok';
   auto last_select_tags = [&](const char* code) -> std::string {
     if (!expect(engine, code, "ok"))
       return "";
-    auto commands = drain_commands(engine, 500);
+    auto commands = take_actions(engine, 500);
     if (!commands)
       return "";
     std::string result;
@@ -2931,7 +2989,7 @@ globalThis.__ura_eval_result = 'ok';
         " globalThis.__ura_eval_result = 'ok';"
       ) != "web:3")
     return false;
-  engine.update_snapshot(make_snapshot("web:10", "web:2"));
+  engine.set_state(make_snapshot("web:10", "web:2"));
   if (last_select_tags(
         "import ura from 'ura';"
         " ura.output.focused().nextIndex({ wrap: 10 });"
@@ -2951,7 +3009,7 @@ globalThis.__ura_eval_result = 'ok';
     return false;
 
   // WindowHandle tag navigation with wrap + follow.
-  engine.update_snapshot(make_snapshot("web:2", "web:2"));
+  engine.set_state(make_snapshot("web:2", "web:2"));
   if (!expect(
         engine,
         "import ura from 'ura';"
@@ -2960,7 +3018,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  auto shifted = drain_commands(engine, 500);
+  auto shifted = take_actions(engine, 500);
   if (!shifted)
     return false;
   bool saw_window_tag = false;
@@ -2983,7 +3041,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  auto selected = drain_commands(engine, 500);
+  auto selected = take_actions(engine, 500);
   if (!selected)
     return false;
   saw_window_tag = false;
@@ -2999,7 +3057,7 @@ globalThis.__ura_eval_result = 'ok';
     return false;
 
   // nextIndex/prevIndex sugars on WindowHandle (snapshot still web:2).
-  engine.update_snapshot(make_snapshot("web:2", "web:2"));
+  engine.set_state(make_snapshot("web:2", "web:2"));
   if (!expect(
         engine,
         "import ura from 'ura';"
@@ -3008,7 +3066,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  auto nexted = drain_commands(engine, 500);
+  auto nexted = take_actions(engine, 500);
   if (!nexted)
     return false;
   bool saw_next = false;
@@ -3027,7 +3085,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  auto preved = drain_commands(engine, 500);
+  auto preved = take_actions(engine, 500);
   if (!preved)
     return false;
   bool saw_prev = false;
@@ -3040,7 +3098,7 @@ globalThis.__ura_eval_result = 'ok';
     return false;
 
   // Wrap on shiftIndex: web:1 - 1 wraps to web:10.
-  engine.update_snapshot(make_snapshot("web:1", "web:1"));
+  engine.set_state(make_snapshot("web:1", "web:1"));
   if (!expect(
         engine,
         "import ura from 'ura';"
@@ -3049,7 +3107,7 @@ globalThis.__ura_eval_result = 'ok';
         "ok"
       ))
     return false;
-  auto wrapped = drain_commands(engine, 500);
+  auto wrapped = take_actions(engine, 500);
   if (!wrapped)
     return false;
   for (auto& command : *wrapped) {
@@ -3061,12 +3119,12 @@ globalThis.__ura_eval_result = 'ok';
 }
 
 bool test_window_rule_geometry() {
-  ScriptEngine engine;
-  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>(
+  TestEngine engine;
+  engine.set_state(std::shared_ptr<const WorldState>(
     [] {
-      auto snapshot = std::make_shared<WorldSnapshot>();
+      auto snapshot = std::make_shared<WorldState>();
       snapshot->windows = {
-        WindowSnapshot {
+        WindowInfo {
           .id = 5,
           .app_id = "app",
           .title = "t",
@@ -3082,7 +3140,7 @@ bool test_window_rule_geometry() {
           .tags = { ":1" },
         },
       };
-      snapshot->outputs = { OutputSnapshot {
+      snapshot->outputs = { OutputInfo {
         .id = 1,
         .name = "eDP-1",
         .width = 1000,
@@ -3113,14 +3171,14 @@ globalThis.__ura_eval_result = "ok";
     return false;
   // Registration is JS-side only now; nothing is shipped to the
   // compositor until pre_map applies the rule.
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
 
   auto apply_and_collect = [&]() {
     engine.emit_event("window.pre_map", glz::generic { { "id", 5 } });
     if (!engine.wait_until_idle(1000ms))
-      return std::vector<CompositorCommand> {};
-    auto drained = drain_commands(engine, 500);
-    return drained ? std::move(*drained) : std::vector<CompositorCommand> {};
+      return std::vector<RecordedAction> {};
+    auto drained = take_actions(engine, 500);
+    return drained ? std::move(*drained) : std::vector<RecordedAction> {};
   };
   auto applied = apply_and_collect();
   bool saw_geometry = false;
@@ -3163,7 +3221,7 @@ globalThis.__ura_eval_result = "ok";
   engine.emit_event("window.map", glz::generic { { "id", 5 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  auto remapped = drain_commands(engine, 500);
+  auto remapped = take_actions(engine, 500);
   if (!remapped)
     return false;
   bool remap_geometry = false;
@@ -3196,7 +3254,7 @@ globalThis.__ura_eval_result = "ok";
   engine.emit_event("window.close", glz::generic { { "id", 5 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   auto after_close = apply_and_collect();
   if (after_close.empty())
     return false;
@@ -3204,10 +3262,10 @@ globalThis.__ura_eval_result = "ok";
   // Deferred application: pre_map fires before the window reaches the
   // snapshot (first window after startup); the full rule then applies
   // at window.map instead of the geometry-only pass.
-  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
-    auto snapshot = std::make_shared<WorldSnapshot>();
+  engine.set_state(std::shared_ptr<const WorldState>([] {
+    auto snapshot = std::make_shared<WorldState>();
     snapshot->outputs = {
-      OutputSnapshot {
+      OutputInfo {
         .id = 1,
         .name = "eDP-1",
         .width = 1000,
@@ -3224,11 +3282,11 @@ globalThis.__ura_eval_result = "ok";
   engine.emit_event("window.pre_map", glz::generic { { "id", 5 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
-  (void)drain_commands(engine, 500);
-  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
-    auto snapshot = std::make_shared<WorldSnapshot>();
+  (void)take_actions(engine, 500);
+  engine.set_state(std::shared_ptr<const WorldState>([] {
+    auto snapshot = std::make_shared<WorldState>();
     snapshot->windows = {
-      WindowSnapshot {
+      WindowInfo {
         .id = 5,
         .app_id = "app",
         .title = "t",
@@ -3244,7 +3302,7 @@ globalThis.__ura_eval_result = "ok";
       },
     };
     snapshot->outputs = {
-      OutputSnapshot {
+      OutputInfo {
         .id = 1,
         .name = "eDP-1",
         .width = 1000,
@@ -3264,7 +3322,7 @@ globalThis.__ura_eval_result = "ok";
   );
   if (!engine.wait_until_idle(1000ms))
     return false;
-  (void)drain_commands(engine, 500);
+  (void)take_actions(engine, 500);
   return expect(
     engine,
     "import ura from 'ura';"
@@ -3274,7 +3332,7 @@ globalThis.__ura_eval_result = "ok";
 }
 
 bool test_state_events() {
-  ScriptEngine engine;
+  TestEngine engine;
   if (!expect(
         engine,
         R"JS(import { createExtensionApi } from 'ura';
@@ -3337,8 +3395,8 @@ int main(int argc, char** argv) {
     passed = test_eval_isolation();
   else if (name == "interrupt")
     passed = test_interrupt();
-  else if (name == "snapshot-command")
-    passed = test_snapshot_command();
+  else if (name == "direct-queries")
+    passed = test_direct_queries();
   else if (name == "spawn-commands")
     passed = test_spawn_commands();
   else if (name == "easing-validation")

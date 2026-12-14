@@ -19,6 +19,7 @@ struct CursorState {
   wlr_xcursor_manager* cursor_mgr = nullptr;
   bool visible = true;
   uint32_t pressed_buttons = 0;
+  uint32_t last_pressed_button = 0;
   std::string xcursor_name = "left_ptr";
   wlr::Timer focus_timer;
 
@@ -38,10 +39,13 @@ struct CursorState {
   int get_size();
   std::pair<double, double> position();
 
-  // Interactive move/resize grab, active while a pointer button is held.
+  // Interactive move/resize grab, active while the initiating pointer button
+  // is held. Move translates the visual rect smoothly; resize anchors the
+  // top-left corner and only adjusts the bottom-right corner.
   struct Interactive {
     entt::entity entity = entt::null;
     uint64_t window_id = 0;
+    uint32_t button = 0;
     bool resizing = false;
     double origin_x = 0;
     double origin_y = 0;
@@ -49,12 +53,6 @@ struct CursorState {
     double start_y = 0;
     double start_width = 0;
     double start_height = 0;
-    bool edge_left = false;
-    bool edge_right = false;
-    bool edge_top = false;
-    bool edge_bottom = false;
-    int preview_x = 0;
-    int preview_y = 0;
     int preview_width = 0;
     int preview_height = 0;
   };

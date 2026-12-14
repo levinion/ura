@@ -53,20 +53,6 @@ public:
   );
   void animate_opacity(float opacity, const AnimationOptions& options);
   void animate_rotation(float radians, const AnimationOptions& options);
-  void animate_open(
-    const AnimationOptions& options,
-    float from_scale,
-    float from_opacity,
-    float from_rotation,
-    float to_scale,
-    float to_opacity,
-    float to_rotation
-  );
-  void request_close_animation(
-    const AnimationOptions& options,
-    float to_scale,
-    float to_opacity
-  );
   void center();
   void close();
   bool mapped();
@@ -147,11 +133,6 @@ private:
   bool committed_fullscreen = false;
   bool committed_maximized = false;
   bool initial_map = true;
-  uint64_t pending_close_target = 0;
-  AnimationOptions pending_close_options;
-  Rect<double> pending_close_bounds;
-  float pending_close_scale = 1.f;
-  float pending_close_opacity = 0.f;
   float corner_radius_ = 0.f;
 };
 

@@ -47,7 +47,7 @@ ura_add_test_executable(ura-script-engine-tests
   ${PROJECT_SOURCE_DIR}/src/script/keybind_dispatch.cpp
 )
 add_test(NAME ura-script-interrupt COMMAND ura-script-engine-tests interrupt)
-add_test(NAME ura-script-snapshot-command COMMAND ura-script-engine-tests snapshot-command)
+add_test(NAME ura-script-direct-queries COMMAND ura-script-engine-tests direct-queries)
 add_test(NAME ura-script-extension COMMAND ura-script-engine-tests extension)
 add_test(NAME ura-script-modules COMMAND ura-script-engine-tests modules)
 add_test(NAME ura-script-module-errors COMMAND ura-script-engine-tests module-errors)

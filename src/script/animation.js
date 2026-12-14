@@ -195,9 +195,12 @@ export function createAnimationEngine(host) {
       : resolveStyle(close.style)?.close?.(from, close, base, window);
     if (!closed?.from)
       return;
+    const duration = closed.duration ?? base.duration;
+    if (!(duration > 0))
+      return;
     const dest = closed.from;
-    window.setGeometry(dest, {
-      duration: closed.duration ?? base.duration,
+    window.animateClose(dest, {
+      duration,
       easing: closed.easing ?? base.easing,
       ...(closed.opacity === undefined ? {} : { opacity: closed.opacity }),
       ...(closed.rotation === undefined

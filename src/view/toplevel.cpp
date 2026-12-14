@@ -60,20 +60,6 @@ namespace {
     wlr_foreign_toplevel_handle_v1_minimized_event* event
   );
 
-  Rect<double>
-  scale_rect_around_center(const Rect<double>& bounds, float scale) {
-    if (scale == 1.f || bounds.empty())
-      return bounds;
-    auto width = bounds.width * static_cast<double>(scale);
-    auto height = bounds.height * static_cast<double>(scale);
-    return Rect<double> {
-      .x = bounds.x + (bounds.width - width) / 2.0,
-      .y = bounds.y + (bounds.height - height) / 2.0,
-      .width = width,
-      .height = height,
-    };
-  }
-
 } // namespace
 
 Scene& Toplevel::scene_model() {
@@ -267,63 +253,6 @@ void Toplevel::destroy() {
     glz::generic { { "id", this->id() } }
   );
 
-  // Close animations are opt-in. A plugin requests one from the window-close
-  // hook with ura.api.animate_window_close(); the request captured the final
-  // committed content while it was still alive.
-  auto* animations = &this->world->resource<Animator>();
-  auto close_target = this->pending_close_target;
-  auto close_bounds = this->pending_close_bounds;
-  auto close_options = this->pending_close_options;
-  auto close_scale = this->pending_close_scale;
-  auto close_opacity = this->pending_close_opacity;
-
-  if (animations && close_target != 0 && close_options.duration.count() > 0) {
-    auto ghost = spawn_entity(*this->world);
-    auto& registry = (*this->world);
-    auto& scene = this->scene_model();
-    registry.emplace_or_replace<WindowLayout>(ghost, this->layout());
-    registry.emplace_or_replace<SurfaceContent>(ghost, this->content());
-    auto node = this->node();
-    node.bounds = close_bounds;
-    registry.emplace_or_replace<SceneNode>(ghost, node);
-    registry.emplace_or_replace<Visibility>(
-      ghost,
-      Visibility { .visible = true }
-    );
-    registry.emplace_or_replace<ZOrder>(ghost, this->z_order());
-    registry.emplace_or_replace<Opacity>(ghost, this->opacity());
-    registry.emplace_or_replace<RenderTarget>(
-      ghost,
-      RenderTarget { .resource = close_target }
-    );
-    registry.emplace_or_replace<WindowTransition>(ghost, WindowTransition {});
-    registry.emplace_or_replace<WindowAnimation>(ghost, WindowAnimation {});
-    scene.invalidate();
-
-    auto from = close_bounds;
-    auto to = scale_rect_around_center(from, close_scale);
-    auto options = close_options;
-    options.animate_opacity = true;
-    options.opacity = close_opacity;
-    animations->animate_from(ghost, from, to, options);
-    if (
-      auto* animation = registry.try_get_mut<WindowAnimation>(ghost);
-      animation && animation->running
-    ) {
-      animation->destroy_on_finish = true;
-    } else {
-      this->world->resource<FrozenSurfaceStore>().destroy_scene_entity(
-        *this->world,
-        ghost
-      );
-    }
-  } else if (close_target != 0) {
-    this->world->resource<FrozenSurfaceStore>().release_render_target(
-      close_target
-    );
-  }
-  this->pending_close_target = 0;
-
   if (this->handle && this->handle->base) {
     this->handle->base->data = nullptr;
     if (this->handle->base->surface)
@@ -366,14 +295,12 @@ void Toplevel::commit() {
   }
 
   const bool content_changed = this->update_surface_content_from_surface();
-  // The client just committed new fullscreen/maximized/geometry state;
-  // the JS snapshot must not stay one commit behind.
+  // The client just committed new fullscreen/maximized/geometry state.
   if (
     content_changed
     || this->handle->current.fullscreen != this->committed_fullscreen
     || this->handle->current.maximized != this->committed_maximized
   ) {
-    mark_script_snapshot_dirty(*this->world);
     if (this->handle->current.fullscreen != this->committed_fullscreen) {
       emit_compositor_event(
         *this->world,
@@ -879,69 +806,6 @@ void Toplevel::animate_rotation(float radians, const AnimationOptions& options) 
   animations->animate_from(this->entity, bounds, bounds, animation_options);
 }
 
-void Toplevel::animate_open(
-  const AnimationOptions& options,
-  float from_scale,
-  float from_opacity,
-  float from_rotation,
-  float to_scale,
-  float to_opacity,
-  float to_rotation
-) {
-  auto* animations = &this->world->resource<Animator>();
-  auto* scene = &this->scene_model();
-  if (!animations || !this->prepared || !this->visibility().visible)
-    return;
-
-  auto base = scene->node_bounds(this->entity);
-  if (base.empty())
-    return;
-
-  auto from = scale_rect_around_center(base, from_scale);
-  auto to = scale_rect_around_center(base, to_scale);
-  auto animation_options = options;
-  animation_options.animate_opacity = true;
-  animation_options.opacity = std::clamp(to_opacity, 0.f, 1.f);
-  animation_options.animate_rotation = from_rotation != to_rotation;
-  animation_options.rotation = to_rotation;
-
-  scene->set_opacity(this->entity, std::clamp(from_opacity, 0.f, 1.f));
-  scene->set_node_rotation(this->entity, from_rotation);
-  animations->animate_from(this->entity, from, to, animation_options);
-}
-
-void Toplevel::request_close_animation(
-  const AnimationOptions& options,
-  float to_scale,
-  float to_opacity
-) {
-  if (
-    !this->prepared || !this->handle->base->surface
-    || options.duration.count() <= 0
-  )
-    return;
-
-  if (this->pending_close_target != 0)
-    this->world->resource<FrozenSurfaceStore>().release_render_target(
-      this->pending_close_target
-    );
-
-  auto content = this->content();
-  auto handle = this->world->resource<FrozenSurfaceStore>().capture_surface(
-    this->handle->base->surface,
-    content.geometry.x,
-    content.geometry.y
-  );
-  if (handle == 0)
-    return;
-
-  this->pending_close_target = handle;
-  this->pending_close_bounds = this->node().bounds;
-  this->pending_close_options = options;
-  this->pending_close_scale = to_scale;
-  this->pending_close_opacity = std::clamp(to_opacity, 0.f, 1.f);
-}
-
 void Toplevel::close() {
   wlr_xdg_toplevel_send_close(this->handle);
   this->set_output(entt::null);
@@ -964,14 +828,6 @@ void Toplevel::map(bool focus_on_map) {
 
   this->scene_model().set_visible(this->entity, true);
   this->scene_model().sync_scene_node(this->entity);
-  if (this->pending_close_target != 0) {
-    this->world->resource<FrozenSurfaceStore>().release_render_target(
-      this->pending_close_target
-    );
-    this->pending_close_target = 0;
-    this->pending_close_options = {};
-    this->pending_close_bounds = {};
-  }
 
   // Newly mapped windows take logical + keyboard focus immediately;
   // without this they stay unfocused until pointer motion or a script
@@ -1295,7 +1151,6 @@ void Toplevel::set_fullscreen(bool flag) {
   // (and so a second toggle sees the first one).
   if (this->committed_fullscreen != flag) {
     this->committed_fullscreen = flag;
-    mark_script_snapshot_dirty(*this->world);
     emit_compositor_event(
       *this->world,
       "window.fullscreen",
@@ -1543,7 +1398,6 @@ void Toplevel::set_corner_radius(float radius) {
   if (radius == this->corner_radius_)
     return;
   this->corner_radius_ = radius;
-  mark_script_snapshot_dirty(*this->world);
   request_all_output_frames(*this->world);
 }
 

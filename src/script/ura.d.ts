@@ -90,6 +90,14 @@ declare module "ura" {
       options?: AnimationOptions
     ): void;
     setGeometry(rect: Rect, options?: AnimationOptions): void;
+    animateClose(
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      options?: AnimationOptions
+    ): void;
+    animateClose(rect: Rect, options?: AnimationOptions): void;
     setOpacity(value: number, options?: AnimationOptions): void;
     setRotation(degrees: number, options?: AnimationOptions): void;
     setZIndex(z: number): void;

@@ -3,26 +3,23 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cmath>
 #include <climits>
+#include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <print>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <unistd.h>
 #include <glaze/json/generic.hpp>
 #include <quickjs.h>
-#include "script/commands.hpp"
-#include "script/js_value.hpp"
-#include "script/snapshot.hpp"
 #include "scene/components.hpp"
+#include "script/host.hpp"
+#include "script/js_value.hpp"
 #include "util/keybinding.hpp"
 
 namespace ura::script {
@@ -38,30 +35,30 @@ namespace {
       .count();
   }
 
-  static RawBridge* self(JSContext* ctx) {
+  RawBridge* self(JSContext* ctx) {
     return static_cast<RawBridge*>(JS_GetContextOpaque(ctx));
   }
 
-  static uint64_t arg_u64(JSContext* ctx, JSValueConst value) {
+  uint64_t arg_u64(JSContext* ctx, JSValueConst value) {
     int64_t result = 0;
     if (JS_ToInt64(ctx, &result, value) < 0 || result < 0)
       return 0;
     return static_cast<uint64_t>(result);
   }
 
-  static double arg_double(JSContext* ctx, JSValueConst value) {
+  double arg_double(JSContext* ctx, JSValueConst value) {
     double result = 0;
     JS_ToFloat64(ctx, &result, value);
     return result;
   }
 
-  static std::string arg_string(JSContext* ctx, JSValueConst value) {
+  std::string arg_string(JSContext* ctx, JSValueConst value) {
     return js_string(ctx, value);
   }
 
   // Finite-checked, range-clamped integer argument. NaN/Infinity and
   // out-of-range doubles must never reach a narrowing cast (UB).
-  static int arg_int(JSContext* ctx, JSValueConst value) {
+  int arg_int(JSContext* ctx, JSValueConst value) {
     double number = arg_double(ctx, value);
     if (!std::isfinite(number))
       return 0;
@@ -70,95 +67,195 @@ namespace {
     );
   }
 
-  static void push_command(RawBridge* bridge, CompositorCommand command) {
-    {
-      std::scoped_lock lock(*bridge->command_mutex);
-      bridge->commands->push_back(std::move(command));
+  std::vector<std::string> arg_string_array(JSContext* ctx, JSValueConst value) {
+    std::vector<std::string> result;
+    if (!JS_IsArray(value))
+      return result;
+    auto len_val = JsValue(ctx, JS_GetPropertyStr(ctx, value, "length"));
+    uint32_t length = 0;
+    if (JS_ToUint32(ctx, &length, len_val.get()) < 0)
+      return result;
+    result.reserve(length);
+    for (uint32_t i = 0; i < length; ++i) {
+      auto item = JsValue(ctx, JS_GetPropertyUint32(ctx, value, i));
+      if (JS_IsString(item.get()))
+        result.push_back(js_string(ctx, item.get()));
     }
-    if (*bridge->command_fd != -1) {
-      uint64_t value = 1;
-      (void)write(*bridge->command_fd, &value, sizeof(value));
-    }
+    return result;
   }
 
-  static JSValue
-  raw_snapshot(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    auto* bridge = self(ctx);
-    auto snapshot = bridge->snapshot->load();
-    if (!snapshot)
-      return JS_NewString(ctx, R"({"windows":[],"outputs":[]})");
-
-    Json root;
-    root["focused_window_id"] = snapshot->focused_window_id
-      ? Json(*snapshot->focused_window_id)
-      : Json(nullptr);
-    root["focused_output_id"] = snapshot->focused_output_id
-      ? Json(*snapshot->focused_output_id)
-      : Json(nullptr);
-
-    Json::array_t windows;
-    for (const auto& window : snapshot->windows) {
-      Json item;
-      item["id"] = window.id;
-      item["app_id"] = window.app_id;
-      item["title"] = window.title;
-      item["output"] = window.output;
-      item["x"] = window.x;
-      item["y"] = window.y;
-      item["width"] = window.width;
-      item["height"] = window.height;
-      item["focused"] = window.focused;
-      item["fullscreen"] = window.fullscreen;
-      item["maximized"] = window.maximized;
-      item["mapped"] = window.mapped;
-      item["opacity"] = window.opacity;
-      item["pid"] = window.pid;
-      item["lru"] = window.lru;
-      item["rotation"] = window.rotation;
-      item["border_color"] = window.border_color;
-      item["corner_radius"] = window.corner_radius;
-      item["z_index"] = window.z_index;
-      Json::array_t tags;
-      for (const auto& tag : window.tags) tags.emplace_back(tag);
-      item["tags"] = Json(std::move(tags));
-      windows.push_back(std::move(item));
+  JSValue string_array_to_js(
+    JSContext* ctx,
+    const std::vector<std::string>& items
+  ) {
+    JSValue array = JS_NewArray(ctx);
+    for (uint32_t i = 0; i < items.size(); ++i) {
+      JS_SetPropertyUint32(
+        ctx,
+        array,
+        i,
+        JS_NewStringLen(ctx, items[i].data(), items[i].size())
+      );
     }
-    root["windows"] = Json(std::move(windows));
-
-    Json::array_t outputs;
-    for (const auto& output : snapshot->outputs) {
-      Json item;
-      item["id"] = output.id;
-      item["name"] = output.name;
-      item["x"] = output.x;
-      item["y"] = output.y;
-      item["width"] = output.width;
-      item["height"] = output.height;
-      item["usable_x"] = output.usable_x;
-      item["usable_y"] = output.usable_y;
-      item["usable_width"] = output.usable_width;
-      item["usable_height"] = output.usable_height;
-      item["scale"] = output.scale;
-      item["focused"] = output.focused;
-      item["dpms"] = output.dpms;
-      Json::array_t tags;
-      for (const auto& tag : output.tags) tags.emplace_back(tag);
-      item["tags"] = Json(std::move(tags));
-      outputs.push_back(std::move(item));
-    }
-    root["outputs"] = Json(std::move(outputs));
-    root["idle"] = snapshot->idle;
-    root["cursor_visible"] = snapshot->cursor_visible;
-    root["cursor_x"] = snapshot->cursor_x;
-    root["cursor_y"] = snapshot->cursor_y;
-
-    std::string text;
-    if (glz::write_json(root, text))
-      return JS_NewString(ctx, "{}");
-    return JS_NewStringLen(ctx, text.data(), text.size());
+    return array;
   }
 
-  static std::optional<double> finite_number(const Json& value) {
+  JSValue window_to_js(JSContext* ctx, const WindowInfo& window) {
+    JSValue obj = JS_NewObject(ctx);
+    auto set_str = [&](const char* key, const std::string& val) {
+      JS_SetPropertyStr(
+        ctx, obj, key, JS_NewStringLen(ctx, val.data(), val.size())
+      );
+    };
+    JS_SetPropertyStr(
+      ctx, obj, "id", JS_NewInt64(ctx, static_cast<int64_t>(window.id))
+    );
+    set_str("app_id", window.app_id);
+    set_str("title", window.title);
+    JS_SetPropertyStr(
+      ctx, obj, "output", JS_NewInt64(ctx, static_cast<int64_t>(window.output))
+    );
+    JS_SetPropertyStr(ctx, obj, "x", JS_NewFloat64(ctx, window.x));
+    JS_SetPropertyStr(ctx, obj, "y", JS_NewFloat64(ctx, window.y));
+    JS_SetPropertyStr(ctx, obj, "width", JS_NewFloat64(ctx, window.width));
+    JS_SetPropertyStr(ctx, obj, "height", JS_NewFloat64(ctx, window.height));
+    JS_SetPropertyStr(ctx, obj, "focused", JS_NewBool(ctx, window.focused));
+    JS_SetPropertyStr(
+      ctx, obj, "fullscreen", JS_NewBool(ctx, window.fullscreen)
+    );
+    JS_SetPropertyStr(ctx, obj, "maximized", JS_NewBool(ctx, window.maximized));
+    JS_SetPropertyStr(ctx, obj, "mapped", JS_NewBool(ctx, window.mapped));
+    JS_SetPropertyStr(ctx, obj, "opacity", JS_NewFloat64(ctx, window.opacity));
+    JS_SetPropertyStr(ctx, obj, "pid", JS_NewInt64(ctx, window.pid));
+    JS_SetPropertyStr(
+      ctx, obj, "lru", JS_NewInt64(ctx, static_cast<int64_t>(window.lru))
+    );
+    JS_SetPropertyStr(
+      ctx, obj, "rotation", JS_NewFloat64(ctx, window.rotation)
+    );
+    set_str("border_color", window.border_color);
+    JS_SetPropertyStr(
+      ctx,
+      obj,
+      "corner_radius",
+      JS_NewFloat64(ctx, static_cast<double>(window.corner_radius))
+    );
+    JS_SetPropertyStr(ctx, obj, "z_index", JS_NewInt32(ctx, window.z_index));
+    JS_SetPropertyStr(ctx, obj, "tags", string_array_to_js(ctx, window.tags));
+    return obj;
+  }
+
+  JSValue output_to_js(JSContext* ctx, const OutputInfo& output) {
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(
+      ctx, obj, "id", JS_NewInt64(ctx, static_cast<int64_t>(output.id))
+    );
+    JS_SetPropertyStr(
+      ctx,
+      obj,
+      "name",
+      JS_NewStringLen(ctx, output.name.data(), output.name.size())
+    );
+    JS_SetPropertyStr(ctx, obj, "x", JS_NewFloat64(ctx, output.x));
+    JS_SetPropertyStr(ctx, obj, "y", JS_NewFloat64(ctx, output.y));
+    JS_SetPropertyStr(ctx, obj, "width", JS_NewFloat64(ctx, output.width));
+    JS_SetPropertyStr(ctx, obj, "height", JS_NewFloat64(ctx, output.height));
+    JS_SetPropertyStr(
+      ctx, obj, "usable_x", JS_NewFloat64(ctx, output.usable_x)
+    );
+    JS_SetPropertyStr(
+      ctx, obj, "usable_y", JS_NewFloat64(ctx, output.usable_y)
+    );
+    JS_SetPropertyStr(
+      ctx, obj, "usable_width", JS_NewFloat64(ctx, output.usable_width)
+    );
+    JS_SetPropertyStr(
+      ctx, obj, "usable_height", JS_NewFloat64(ctx, output.usable_height)
+    );
+    JS_SetPropertyStr(ctx, obj, "scale", JS_NewFloat64(ctx, output.scale));
+    JS_SetPropertyStr(ctx, obj, "focused", JS_NewBool(ctx, output.focused));
+    JS_SetPropertyStr(ctx, obj, "dpms", JS_NewBool(ctx, output.dpms));
+    JS_SetPropertyStr(ctx, obj, "tags", string_array_to_js(ctx, output.tags));
+    return obj;
+  }
+
+  // Direct query bindings
+  JSValue
+  raw_window_get(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1)
+      return JS_NULL;
+    auto info = self(ctx)->host->window(arg_u64(ctx, argv[0]));
+    if (!info)
+      return JS_NULL;
+    return window_to_js(ctx, *info);
+  }
+
+  JSValue raw_window_all(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    auto list = self(ctx)->host->windows();
+    JSValue array = JS_NewArray(ctx);
+    for (uint32_t i = 0; i < list.size(); ++i)
+      JS_SetPropertyUint32(ctx, array, i, window_to_js(ctx, list[i]));
+    return array;
+  }
+
+  JSValue raw_window_focused(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    auto* host = self(ctx)->host;
+    auto id = host->focused_window_id();
+    if (!id)
+      return JS_NULL;
+    auto info = host->window(*id);
+    if (!info)
+      return JS_NULL;
+    return window_to_js(ctx, *info);
+  }
+
+  JSValue
+  raw_output_get(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1)
+      return JS_NULL;
+    auto info = self(ctx)->host->output(arg_u64(ctx, argv[0]));
+    if (!info)
+      return JS_NULL;
+    return output_to_js(ctx, *info);
+  }
+
+  JSValue raw_output_all(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    auto list = self(ctx)->host->outputs();
+    JSValue array = JS_NewArray(ctx);
+    for (uint32_t i = 0; i < list.size(); ++i)
+      JS_SetPropertyUint32(ctx, array, i, output_to_js(ctx, list[i]));
+    return array;
+  }
+
+  JSValue raw_output_focused(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    auto* host = self(ctx)->host;
+    auto id = host->focused_output_id();
+    if (!id)
+      return JS_NULL;
+    auto info = host->output(*id);
+    if (!info)
+      return JS_NULL;
+    return output_to_js(ctx, *info);
+  }
+
+  JSValue
+  raw_cursor_position(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    auto info = self(ctx)->host->cursor();
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "x", JS_NewFloat64(ctx, info.x));
+    JS_SetPropertyStr(ctx, obj, "y", JS_NewFloat64(ctx, info.y));
+    return obj;
+  }
+
+  JSValue raw_cursor_visible(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    return JS_NewBool(ctx, self(ctx)->host->cursor().visible);
+  }
+
+  JSValue raw_is_idle(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    return JS_NewBool(ctx, self(ctx)->host->is_idle());
+  }
+
+  std::optional<double> finite_number(const Json& value) {
     if (!value.is_number())
       return std::nullopt;
     auto number = value.get<double>();
@@ -167,7 +264,7 @@ namespace {
     return number;
   }
 
-  static EasingParam easing_arg(JSContext* ctx, JSValueConst value) {
+  EasingParam easing_arg(JSContext* ctx, JSValueConst value) {
     Json parsed;
     if (JS_IsString(value)) {
       if (glz::read_json(parsed, js_string(ctx, value)))
@@ -182,9 +279,8 @@ namespace {
     }
     if (!parsed.is_array())
       return std::monostate {};
-    // `Json::as<double>()` aborts (glaze type_mismatch) on null/strings, so
-    // every element is validated before it is used. Invalid easing values fall
-    // back to a linear animation instead of taking the compositor down.
+    // Validate every element before extraction; invalid easing falls back to
+    // linear instead of aborting on type mismatch.
     auto values = parsed.get<Json::array_t>();
     if (values.size() == 4) {
       std::array<float, 4> bezier {};
@@ -209,7 +305,7 @@ namespace {
     return samples;
   }
 
-  static std::optional<Rect<int>> rect_arg(const Json& value) {
+  std::optional<Rect<int>> rect_arg(const Json& value) {
     auto* object = value.get_if<Json::object_t>();
     if (!object)
       return std::nullopt;
@@ -234,9 +330,11 @@ namespace {
     return Rect<int> { *x, *y, std::max(0, *width), std::max(0, *height) };
   }
 
-  template<typename T>
-  static void
-  animation_fields_arg(JSContext* ctx, JSValueConst value, T& command) {
+  void animation_fields_arg(
+    JSContext* ctx,
+    JSValueConst value,
+    WindowAnimParams& anim
+  ) {
     Json parsed;
     if (!JS_IsString(value) || glz::read_json(parsed, js_string(ctx, value)))
       return;
@@ -248,48 +346,50 @@ namespace {
       return it == object->end() ? nullptr : &it->second;
     };
     if (auto* from = member("from"))
-      command.from = rect_arg(*from);
+      anim.from = rect_arg(*from);
     if (auto* from_opacity = member("from_opacity"))
-      command.from_opacity = finite_number(*from_opacity);
+      anim.from_opacity = finite_number(*from_opacity);
     if (auto* opacity = member("opacity"))
-      command.opacity = finite_number(*opacity);
+      anim.opacity = finite_number(*opacity);
     if (auto* rotation = member("rotation"))
-      command.rotation = finite_number(*rotation);
+      anim.rotation = finite_number(*rotation);
   }
 
-  static JSValue
+  JSValue
   raw_window_close(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1)
       return JS_UNDEFINED;
-    push_command(self(ctx), WindowClose { arg_u64(ctx, argv[0]) });
+    self(ctx)->host->close_window(arg_u64(ctx, argv[0]));
     return JS_UNDEFINED;
   }
 
-  static JSValue
+  JSValue
   raw_window_focus(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1)
       return JS_UNDEFINED;
-    push_command(self(ctx), WindowFocus { arg_u64(ctx, argv[0]) });
+    self(ctx)->host->focus_window(arg_u64(ctx, argv[0]));
     return JS_UNDEFINED;
   }
 
-  static JSValue
+  JSValue
   raw_window_move(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 5)
       return JS_UNDEFINED;
-    WindowMove command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.x = arg_int(ctx, argv[1]);
-    command.y = arg_int(ctx, argv[2]);
-    command.duration = arg_double(ctx, argv[3]);
-    command.easing = easing_arg(ctx, argv[4]);
+    WindowAnimParams anim;
+    anim.duration = arg_double(ctx, argv[3]);
+    anim.easing = easing_arg(ctx, argv[4]);
     if (argc >= 6)
-      animation_fields_arg(ctx, argv[5], command);
-    push_command(self(ctx), std::move(command));
+      animation_fields_arg(ctx, argv[5], anim);
+    self(ctx)->host->move_window(
+      arg_u64(ctx, argv[0]),
+      arg_int(ctx, argv[1]),
+      arg_int(ctx, argv[2]),
+      anim
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_window_resize(
+  JSValue raw_window_resize(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -297,19 +397,21 @@ namespace {
   ) {
     if (argc < 5)
       return JS_UNDEFINED;
-    WindowResize command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.width = arg_int(ctx, argv[1]);
-    command.height = arg_int(ctx, argv[2]);
-    command.duration = arg_double(ctx, argv[3]);
-    command.easing = easing_arg(ctx, argv[4]);
+    WindowAnimParams anim;
+    anim.duration = arg_double(ctx, argv[3]);
+    anim.easing = easing_arg(ctx, argv[4]);
     if (argc >= 6)
-      animation_fields_arg(ctx, argv[5], command);
-    push_command(self(ctx), std::move(command));
+      animation_fields_arg(ctx, argv[5], anim);
+    self(ctx)->host->resize_window(
+      arg_u64(ctx, argv[0]),
+      arg_int(ctx, argv[1]),
+      arg_int(ctx, argv[2]),
+      anim
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_window_opacity(
+  JSValue raw_window_opacity(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -317,16 +419,33 @@ namespace {
   ) {
     if (argc < 4)
       return JS_UNDEFINED;
-    WindowSetOpacity command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.opacity = arg_double(ctx, argv[1]);
-    command.duration = arg_double(ctx, argv[2]);
-    command.easing = easing_arg(ctx, argv[3]);
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->set_window_opacity(
+      arg_u64(ctx, argv[0]),
+      arg_double(ctx, argv[1]),
+      arg_double(ctx, argv[2]),
+      easing_arg(ctx, argv[3])
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_window_geometry(
+  JSValue raw_window_set_rotation(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 4)
+      return JS_UNDEFINED;
+    self(ctx)->host->set_window_rotation(
+      arg_u64(ctx, argv[0]),
+      arg_double(ctx, argv[1]),
+      arg_double(ctx, argv[2]),
+      easing_arg(ctx, argv[3])
+    );
+    return JS_UNDEFINED;
+  }
+
+  JSValue raw_window_geometry(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -334,21 +453,47 @@ namespace {
   ) {
     if (argc < 7)
       return JS_UNDEFINED;
-    WindowSetGeometry command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.x = arg_int(ctx, argv[1]);
-    command.y = arg_int(ctx, argv[2]);
-    command.width = arg_int(ctx, argv[3]);
-    command.height = arg_int(ctx, argv[4]);
-    command.duration = arg_double(ctx, argv[5]);
-    command.easing = easing_arg(ctx, argv[6]);
+    WindowAnimParams anim;
+    anim.duration = arg_double(ctx, argv[5]);
+    anim.easing = easing_arg(ctx, argv[6]);
     if (argc >= 8)
-      animation_fields_arg(ctx, argv[7], command);
-    push_command(self(ctx), std::move(command));
+      animation_fields_arg(ctx, argv[7], anim);
+    self(ctx)->host->set_window_geometry(
+      arg_u64(ctx, argv[0]),
+      arg_int(ctx, argv[1]),
+      arg_int(ctx, argv[2]),
+      arg_int(ctx, argv[3]),
+      arg_int(ctx, argv[4]),
+      anim
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_window_zindex(
+  JSValue raw_window_animate_close(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 7)
+      return JS_UNDEFINED;
+    WindowAnimParams anim;
+    anim.duration = arg_double(ctx, argv[5]);
+    anim.easing = easing_arg(ctx, argv[6]);
+    if (argc >= 8)
+      animation_fields_arg(ctx, argv[7], anim);
+    self(ctx)->host->animate_window_close(
+      arg_u64(ctx, argv[0]),
+      arg_int(ctx, argv[1]),
+      arg_int(ctx, argv[2]),
+      arg_int(ctx, argv[3]),
+      arg_int(ctx, argv[4]),
+      anim
+    );
+    return JS_UNDEFINED;
+  }
+
+  JSValue raw_window_zindex(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -356,42 +501,28 @@ namespace {
   ) {
     if (argc < 2)
       return JS_UNDEFINED;
-    WindowSetZIndex command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.z_index = arg_int(ctx, argv[1]);
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->set_window_z_index(
+      arg_u64(ctx, argv[0]), arg_int(ctx, argv[1])
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_reload(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    push_command(self(ctx), CompositorReload {});
+  JSValue raw_reload(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    self(ctx)->host->reload();
     return JS_UNDEFINED;
   }
 
-  static JSValue
+  JSValue
   raw_window_tags(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2)
       return JS_UNDEFINED;
-    WindowSetTags command;
-    command.id = arg_u64(ctx, argv[0]);
-    auto json =
-      JsValue(ctx, JS_JSONStringify(ctx, argv[1], JS_UNDEFINED, JS_UNDEFINED));
-    Json value;
-    if (
-      !json.is_exception() && !glz::read_json(value, js_string(ctx, json.get()))
-    ) {
-      if (value.is_array()) {
-        for (auto& item : value.get<Json::array_t>()) {
-          if (item.is_string())
-            command.tags.push_back(item.get<std::string>());
-        }
-      }
-    }
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->set_window_tags(
+      arg_u64(ctx, argv[0]), arg_string_array(ctx, argv[1])
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_window_fullscreen(
+  JSValue raw_window_fullscreen(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -399,14 +530,13 @@ namespace {
   ) {
     if (argc < 2)
       return JS_UNDEFINED;
-    WindowSetFullscreen command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.fullscreen = JS_ToBool(ctx, argv[1]) > 0;
-    push_command(self(ctx), command);
+    self(ctx)->host->set_window_fullscreen(
+      arg_u64(ctx, argv[0]), JS_ToBool(ctx, argv[1]) > 0
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_window_corner_radius(
+  JSValue raw_window_corner_radius(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -414,75 +544,58 @@ namespace {
   ) {
     if (argc < 2)
       return JS_UNDEFINED;
-    WindowSetCornerRadius command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.radius = static_cast<float>(arg_double(ctx, argv[1]));
-    push_command(self(ctx), command);
+    self(ctx)->host->set_window_corner_radius(
+      arg_u64(ctx, argv[0]), static_cast<float>(arg_double(ctx, argv[1]))
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue
+  JSValue
   raw_output_tags(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2)
       return JS_UNDEFINED;
-    OutputSelectTags command;
-    command.id = arg_u64(ctx, argv[0]);
-    auto json =
-      JsValue(ctx, JS_JSONStringify(ctx, argv[1], JS_UNDEFINED, JS_UNDEFINED));
-    Json value;
-    if (
-      !json.is_exception() && !glz::read_json(value, js_string(ctx, json.get()))
-    ) {
-      if (value.is_array()) {
-        for (auto& item : value.get<Json::array_t>()) {
-          if (item.is_string())
-            command.tags.push_back(item.get<std::string>());
-        }
-      }
-    }
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->select_output_tags(
+      arg_u64(ctx, argv[0]), arg_string_array(ctx, argv[1])
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue
+  JSValue raw_output_set_dpms(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 2)
+      return JS_UNDEFINED;
+    self(ctx)->host->set_output_dpms(
+      arg_u64(ctx, argv[0]), JS_ToBool(ctx, argv[1]) > 0
+    );
+    return JS_UNDEFINED;
+  }
+
+  JSValue
   raw_spawn(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1)
       return JS_UNDEFINED;
-    auto json =
-      JsValue(ctx, JS_JSONStringify(ctx, argv[0], JS_UNDEFINED, JS_UNDEFINED));
-    Json value;
-    SpawnProcess command;
-    if (
-      !json.is_exception() && !glz::read_json(value, js_string(ctx, json.get()))
-    ) {
-      if (value.is_array()) {
-        for (auto& item : value.get<Json::array_t>()) {
-          if (item.is_string())
-            command.argv.push_back(item.get<std::string>());
-        }
-      }
-    }
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->spawn(arg_string_array(ctx, argv[0]));
     return JS_UNDEFINED;
   }
 
-  static JSValue
+  JSValue
   raw_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2)
       return JS_UNDEFINED;
-    Notify command;
-    command.summary = arg_string(ctx, argv[0]);
-    command.body = arg_string(ctx, argv[1]);
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->notify(arg_string(ctx, argv[0]), arg_string(ctx, argv[1]));
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    push_command(self(ctx), CompositorQuit {});
+  JSValue raw_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    self(ctx)->host->quit();
     return JS_UNDEFINED;
   }
 
-  static JSValue
+  JSValue
   raw_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::string text;
     for (int i = 0; i < argc; ++i) {
@@ -494,7 +607,7 @@ namespace {
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_register_command(
+  JSValue raw_register_command(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -506,16 +619,17 @@ namespace {
     if (name.starts_with("__ura_"))
       return JS_UNDEFINED;
     auto* bridge = self(ctx);
-    std::scoped_lock lock(*bridge->state_mutex);
     if (
-      std::find(bridge->command_names->begin(), bridge->command_names->end(), name)
+      std::find(
+        bridge->command_names->begin(), bridge->command_names->end(), name
+      )
       == bridge->command_names->end()
     )
       bridge->command_names->push_back(std::move(name));
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_unregister_command(
+  JSValue raw_unregister_command(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -525,12 +639,11 @@ namespace {
       return JS_UNDEFINED;
     auto name = arg_string(ctx, argv[0]);
     auto* bridge = self(ctx);
-    std::scoped_lock lock(*bridge->state_mutex);
     std::erase(*bridge->command_names, name);
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_replace_keybinds(
+  JSValue raw_replace_keybinds(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -540,7 +653,7 @@ namespace {
       return JS_UNDEFINED;
     auto text = arg_string(ctx, argv[0]);
     Json value;
-    RegisterKeybindTable table;
+    std::vector<KeybindSpec> keybinds;
     if (!glz::read_json(value, text) && value.is_array()) {
       for (auto& item : value.get<Json::array_t>()) {
         if (!item.is_object())
@@ -572,14 +685,14 @@ namespace {
         spec.repeat = bool_field("repeat");
         spec.locked = bool_field("locked");
         spec.release = bool_field("release");
-        table.keybinds.push_back(std::move(spec));
+        keybinds.push_back(std::move(spec));
       }
     }
-    push_command(self(ctx), std::move(table));
+    self(ctx)->host->replace_keybinds(keybinds);
     return JS_UNDEFINED;
   }
 
-  static std::optional<int> int_field(const Json& value, std::string_view key) {
+  std::optional<int> int_field(const Json& value, std::string_view key) {
     auto* object = value.get_if<Json::object_t>();
     if (!object)
       return {};
@@ -589,7 +702,7 @@ namespace {
     return static_cast<int>(std::lround(it->second.get<double>()));
   }
 
-  static std::optional<double> number_field(const Json& value, std::string_view key) {
+  std::optional<double> number_field(const Json& value, std::string_view key) {
     auto* object = value.get_if<Json::object_t>();
     if (!object)
       return {};
@@ -599,7 +712,7 @@ namespace {
     return it->second.get<double>();
   }
 
-  static std::optional<bool> bool_field(const Json& value, std::string_view key) {
+  std::optional<bool> bool_field(const Json& value, std::string_view key) {
     auto* object = value.get_if<Json::object_t>();
     if (!object)
       return {};
@@ -609,7 +722,7 @@ namespace {
     return it->second.get<bool>();
   }
 
-  static std::string string_field(const Json& value, std::string_view key) {
+  std::string string_field(const Json& value, std::string_view key) {
     auto* object = value.get_if<Json::object_t>();
     if (!object)
       return {};
@@ -619,15 +732,17 @@ namespace {
     return it->second.get<std::string>();
   }
 
-  static bool parse_config(JSContext* ctx, JSValueConst value, Json& parsed) {
+  bool parse_config(JSContext* ctx, JSValueConst value, Json& parsed) {
     auto json =
       JsValue(ctx, JS_JSONStringify(ctx, value, JS_UNDEFINED, JS_UNDEFINED));
-    if (json.is_exception() || glz::read_json(parsed, js_string(ctx, json.get())))
+    if (
+      json.is_exception() || glz::read_json(parsed, js_string(ctx, json.get()))
+    )
       return false;
     return true;
   }
 
-  static JSValue raw_validate_keybind(
+  JSValue raw_validate_keybind(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -639,7 +754,7 @@ namespace {
     return JS_NewBool(ctx, util::get_keybinding_id(chord).has_value());
   }
 
-  static JSValue raw_window_border_color(
+  JSValue raw_window_border_color(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -647,14 +762,13 @@ namespace {
   ) {
     if (argc < 2)
       return JS_UNDEFINED;
-    WindowSetBorderColor command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.color = arg_string(ctx, argv[1]);
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->set_window_border_color(
+      arg_u64(ctx, argv[0]), arg_string(ctx, argv[1])
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_window_begin_move(
+  JSValue raw_window_begin_move(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -662,11 +776,11 @@ namespace {
   ) {
     if (argc < 1)
       return JS_UNDEFINED;
-    push_command(self(ctx), WindowBeginMove { arg_u64(ctx, argv[0]) });
+    self(ctx)->host->begin_window_move(arg_u64(ctx, argv[0]));
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_window_begin_resize(
+  JSValue raw_window_begin_resize(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -674,32 +788,11 @@ namespace {
   ) {
     if (argc < 1)
       return JS_UNDEFINED;
-    push_command(self(ctx), WindowBeginResize { arg_u64(ctx, argv[0]) });
+    self(ctx)->host->begin_window_resize(arg_u64(ctx, argv[0]));
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_input_set_keyboard(
-    JSContext* ctx,
-    JSValueConst,
-    int argc,
-    JSValueConst* argv
-  ) {
-    if (argc < 1)
-      return JS_UNDEFINED;
-    Json value;
-    InputSetKeyboard command;
-    if (parse_config(ctx, argv[0], value)) {
-      command.repeat_rate = int_field(value, "repeat_rate");
-      command.repeat_delay = int_field(value, "repeat_delay");
-      command.layout = string_field(value, "layout");
-      command.variant = string_field(value, "variant");
-      command.options = string_field(value, "options");
-    }
-    push_command(self(ctx), std::move(command));
-    return JS_UNDEFINED;
-  }
-
-  static JSValue raw_input_set_pointer(
+  JSValue raw_input_set_keyboard(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -708,17 +801,19 @@ namespace {
     if (argc < 1)
       return JS_UNDEFINED;
     Json value;
-    InputSetPointer command;
+    KeyboardConfig config;
     if (parse_config(ctx, argv[0], value)) {
-      command.accel_speed = number_field(value, "accel_speed");
-      command.accel_profile = string_field(value, "accel_profile");
-      command.natural_scroll = bool_field(value, "natural_scroll");
+      config.repeat_rate = int_field(value, "repeat_rate");
+      config.repeat_delay = int_field(value, "repeat_delay");
+      config.layout = string_field(value, "layout");
+      config.variant = string_field(value, "variant");
+      config.options = string_field(value, "options");
     }
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->set_keyboard_config(config);
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_input_set_touchpad(
+  JSValue raw_input_set_pointer(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -727,19 +822,37 @@ namespace {
     if (argc < 1)
       return JS_UNDEFINED;
     Json value;
-    InputSetTouchpad command;
+    PointerConfig config;
     if (parse_config(ctx, argv[0], value)) {
-      command.tap_to_click = bool_field(value, "tap_to_click");
-      command.natural_scroll = bool_field(value, "natural_scroll");
-      command.disable_while_typing =
-        bool_field(value, "disable_while_typing");
-      command.accel_speed = number_field(value, "accel_speed");
+      config.accel_speed = number_field(value, "accel_speed");
+      config.accel_profile = string_field(value, "accel_profile");
+      config.natural_scroll = bool_field(value, "natural_scroll");
     }
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->set_pointer_config(config);
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_cursor_set_theme(
+  JSValue raw_input_set_touchpad(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    Json value;
+    TouchpadConfig config;
+    if (parse_config(ctx, argv[0], value)) {
+      config.tap_to_click = bool_field(value, "tap_to_click");
+      config.natural_scroll = bool_field(value, "natural_scroll");
+      config.disable_while_typing = bool_field(value, "disable_while_typing");
+      config.accel_speed = number_field(value, "accel_speed");
+    }
+    self(ctx)->host->set_touchpad_config(config);
+    return JS_UNDEFINED;
+  }
+
+  JSValue raw_cursor_set_theme(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -747,14 +860,13 @@ namespace {
   ) {
     if (argc < 2)
       return JS_UNDEFINED;
-    CursorSetTheme command;
-    command.name = arg_string(ctx, argv[0]);
-    command.size = arg_double(ctx, argv[1]);
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->set_cursor_theme(
+      arg_string(ctx, argv[0]), arg_double(ctx, argv[1])
+    );
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_cursor_set_shape(
+  JSValue raw_cursor_set_shape(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -762,13 +874,11 @@ namespace {
   ) {
     if (argc < 1)
       return JS_UNDEFINED;
-    CursorSetShape command;
-    command.name = arg_string(ctx, argv[0]);
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->set_cursor_shape(arg_string(ctx, argv[0]));
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_cursor_set_visible(
+  JSValue raw_cursor_set_visible(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -776,73 +886,28 @@ namespace {
   ) {
     if (argc < 1)
       return JS_UNDEFINED;
-    CursorSetVisible command;
-    command.visible = JS_ToBool(ctx, argv[0]) > 0;
-    push_command(self(ctx), std::move(command));
+    self(ctx)->host->set_cursor_visible(JS_ToBool(ctx, argv[0]) > 0);
     return JS_UNDEFINED;
   }
 
-  static JSValue
+  JSValue
   raw_env_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2)
       return JS_UNDEFINED;
-    EnvSet command;
-    command.name = arg_string(ctx, argv[0]);
-    command.value = arg_string(ctx, argv[1]);
-    // The overlay is worker-local; plugin.cpp applies setenv on the main
-    // thread. setenv from here would race with command handling.
+    auto name = arg_string(ctx, argv[0]);
+    auto value = arg_string(ctx, argv[1]);
     auto* bridge = self(ctx);
-    if (bridge && bridge->env_overlay && !command.name.empty()
-        && command.name.find('=') == std::string::npos) {
-      (*bridge->env_overlay)[command.name] = command.value;
+    if (
+      bridge && bridge->env_overlay && !name.empty()
+      && name.find('=') == std::string::npos
+    ) {
+      (*bridge->env_overlay)[name] = value;
     }
-    push_command(self(ctx), std::move(command));
+    bridge->host->set_env(name, value);
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_env_unset(
-    JSContext* ctx,
-    JSValueConst,
-    int argc,
-    JSValueConst* argv
-  ) {
-    if (argc < 1)
-      return JS_UNDEFINED;
-    EnvUnset command;
-    command.name = arg_string(ctx, argv[0]);
-    auto* bridge = self(ctx);
-    if (bridge && bridge->env_overlay)
-      (*bridge->env_overlay)[command.name] = std::nullopt;
-    push_command(self(ctx), std::move(command));
-    return JS_UNDEFINED;
-  }
-
-  static JSValue raw_idle_set_inhibitor(
-    JSContext* ctx,
-    JSValueConst,
-    int argc,
-    JSValueConst* argv
-  ) {
-    if (argc < 1)
-      return JS_UNDEFINED;
-    IdleSetInhibitor command;
-    command.enabled = JS_ToBool(ctx, argv[0]) > 0;
-    push_command(self(ctx), std::move(command));
-    return JS_UNDEFINED;
-  }
-
-  static JSValue raw_idle_notify_activity(
-    JSContext* ctx,
-    JSValueConst,
-    int,
-    JSValueConst*
-  ) {
-    push_command(self(ctx), IdleNotifyActivity {});
-    return JS_UNDEFINED;
-  }
-
-
-  static JSValue raw_env_get(
+  JSValue raw_env_unset(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -852,12 +917,24 @@ namespace {
       return JS_UNDEFINED;
     auto name = arg_string(ctx, argv[0]);
     auto* bridge = self(ctx);
+    if (bridge && bridge->env_overlay)
+      (*bridge->env_overlay)[name] = std::nullopt;
+    bridge->host->unset_env(name);
+    return JS_UNDEFINED;
+  }
+
+  JSValue
+  raw_env_get(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    auto name = arg_string(ctx, argv[0]);
+    auto* bridge = self(ctx);
     if (bridge && bridge->env_overlay) {
       auto it = bridge->env_overlay->find(name);
       if (it != bridge->env_overlay->end()) {
         if (!it->second)
           return JS_UNDEFINED;
-        return JS_NewString(ctx, it->second->c_str());
+        return JS_NewStringLen(ctx, it->second->data(), it->second->size());
       }
     }
     const char* value = std::getenv(name.c_str());
@@ -866,7 +943,7 @@ namespace {
     return JS_NewString(ctx, value);
   }
 
-  static JSValue raw_subscribe_event(
+  JSValue raw_idle_set_inhibitor(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -874,14 +951,49 @@ namespace {
   ) {
     if (argc < 1)
       return JS_UNDEFINED;
-    auto* bridge = self(ctx);
-    auto event = arg_string(ctx, argv[0]);
-    std::scoped_lock lock(*bridge->subscription_mutex);
-    (*bridge->subscriptions)[event]++;
+    self(ctx)->host->set_idle_inhibitor(JS_ToBool(ctx, argv[0]) > 0);
     return JS_UNDEFINED;
   }
 
-  static JSValue raw_unsubscribe_event(
+  JSValue
+  raw_idle_notify_activity(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    self(ctx)->host->notify_idle_activity();
+    return JS_UNDEFINED;
+  }
+
+  JSValue raw_idle_add_timeout(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 2)
+      return JS_UNDEFINED;
+    self(ctx)->host->add_idle_timeout(
+      arg_string(ctx, argv[0]), static_cast<int64_t>(arg_double(ctx, argv[1]))
+    );
+    return JS_UNDEFINED;
+  }
+
+  JSValue raw_idle_remove_timeout(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    self(ctx)->host->remove_idle_timeout(arg_string(ctx, argv[0]));
+    return JS_UNDEFINED;
+  }
+
+  JSValue
+  raw_idle_clear_timeouts(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    self(ctx)->host->clear_idle_timeouts();
+    return JS_UNDEFINED;
+  }
+
+  JSValue raw_subscribe_event(
     JSContext* ctx,
     JSValueConst,
     int argc,
@@ -890,9 +1002,20 @@ namespace {
     if (argc < 1)
       return JS_UNDEFINED;
     auto* bridge = self(ctx);
-    auto event = arg_string(ctx, argv[0]);
-    std::scoped_lock lock(*bridge->subscription_mutex);
-    auto it = bridge->subscriptions->find(event);
+    (*bridge->subscriptions)[arg_string(ctx, argv[0])]++;
+    return JS_UNDEFINED;
+  }
+
+  JSValue raw_unsubscribe_event(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1)
+      return JS_UNDEFINED;
+    auto* bridge = self(ctx);
+    auto it = bridge->subscriptions->find(arg_string(ctx, argv[0]));
     if (it == bridge->subscriptions->end())
       return JS_UNDEFINED;
     if (--it->second <= 0)
@@ -900,21 +1023,7 @@ namespace {
     return JS_UNDEFINED;
   }
 
-  static JSValue
-  add_timer(JSContext* ctx, int argc, JSValueConst* argv, bool repeat);
-
-  static JSValue
-  raw_set_timeout(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    return add_timer(ctx, argc, argv, false);
-  }
-
-  static JSValue
-  raw_set_interval(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    return add_timer(ctx, argc, argv, true);
-  }
-
-  static JSValue
-  add_timer(JSContext* ctx, int argc, JSValueConst* argv, bool repeat) {
+  JSValue add_timer(JSContext* ctx, int argc, JSValueConst* argv, bool repeat) {
     if (argc < 2 || !JS_IsFunction(ctx, argv[0]))
       return JS_UNDEFINED;
     auto* bridge = self(ctx);
@@ -927,10 +1036,22 @@ namespace {
     timer.interval_ns = interval * 1000000LL;
     timer.repeat = repeat;
     bridge->timers->emplace(id, timer);
+    if (bridge->on_timers_changed)
+      bridge->on_timers_changed();
     return JS_NewInt64(ctx, id);
   }
 
-  static JSValue
+  JSValue
+  raw_set_timeout(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return add_timer(ctx, argc, argv, false);
+  }
+
+  JSValue
+  raw_set_interval(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return add_timer(ctx, argc, argv, true);
+  }
+
+  JSValue
   raw_clear_timer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1)
       return JS_UNDEFINED;
@@ -942,82 +1063,13 @@ namespace {
     if (it != bridge->timers->end()) {
       JS_FreeValue(ctx, it->second.callback);
       bridge->timers->erase(it);
+      if (bridge->on_timers_changed)
+        bridge->on_timers_changed();
     }
     return JS_UNDEFINED;
   }
 
 } // namespace
-
-  static JSValue raw_window_set_rotation(
-    JSContext* ctx,
-    JSValueConst,
-    int argc,
-    JSValueConst* argv
-  ) {
-    if (argc < 4)
-      return JS_UNDEFINED;
-    WindowSetRotation command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.rotation = arg_double(ctx, argv[1]);
-    command.duration = arg_double(ctx, argv[2]);
-    command.easing = easing_arg(ctx, argv[3]);
-    push_command(self(ctx), std::move(command));
-    return JS_UNDEFINED;
-  }
-
-  static JSValue raw_idle_add_timeout(
-    JSContext* ctx,
-    JSValueConst,
-    int argc,
-    JSValueConst* argv
-  ) {
-    if (argc < 2)
-      return JS_UNDEFINED;
-    IdleAddTimeout command;
-    command.name = arg_string(ctx, argv[0]);
-    command.timeout_ms = static_cast<int64_t>(arg_double(ctx, argv[1]));
-    push_command(self(ctx), std::move(command));
-    return JS_UNDEFINED;
-  }
-
-  static JSValue raw_idle_remove_timeout(
-    JSContext* ctx,
-    JSValueConst,
-    int argc,
-    JSValueConst* argv
-  ) {
-    if (argc < 1)
-      return JS_UNDEFINED;
-    IdleRemoveTimeout command;
-    command.name = arg_string(ctx, argv[0]);
-    push_command(self(ctx), std::move(command));
-    return JS_UNDEFINED;
-  }
-
-  static JSValue raw_idle_clear_timeouts(
-    JSContext* ctx,
-    JSValueConst,
-    int,
-    JSValueConst*
-  ) {
-    push_command(self(ctx), IdleClearTimeouts {});
-    return JS_UNDEFINED;
-  }
-
-  static JSValue raw_output_set_dpms(
-    JSContext* ctx,
-    JSValueConst,
-    int argc,
-    JSValueConst* argv
-  ) {
-    if (argc < 2)
-      return JS_UNDEFINED;
-    OutputSetDpms command;
-    command.id = arg_u64(ctx, argv[0]);
-    command.enabled = JS_ToBool(ctx, argv[1]) > 0;
-    push_command(self(ctx), std::move(command));
-    return JS_UNDEFINED;
-  }
 
 void install_raw_api(JSContext* ctx) {
   auto global_object = JsValue(ctx, JS_GetGlobalObject(ctx));
@@ -1030,7 +1082,16 @@ void install_raw_api(JSContext* ctx) {
       JS_NewCFunction(ctx, function, name, length)
     );
   };
-  add("snapshot", &raw_snapshot, 0);
+  add("windowGet", &raw_window_get, 1);
+  add("windowAll", &raw_window_all, 0);
+  add("windowFocused", &raw_window_focused, 0);
+  add("outputGet", &raw_output_get, 1);
+  add("outputAll", &raw_output_all, 0);
+  add("outputFocused", &raw_output_focused, 0);
+  add("cursorPosition", &raw_cursor_position, 0);
+  add("cursorVisible", &raw_cursor_visible, 0);
+  add("isIdle", &raw_is_idle, 0);
+
   add("windowClose", &raw_window_close, 1);
   add("windowFocus", &raw_window_focus, 1);
   add("windowMove", &raw_window_move, 5);
@@ -1038,6 +1099,7 @@ void install_raw_api(JSContext* ctx) {
   add("windowSetOpacity", &raw_window_opacity, 4);
   add("windowSetRotation", &raw_window_set_rotation, 4);
   add("windowSetGeometry", &raw_window_geometry, 7);
+  add("windowAnimateClose", &raw_window_animate_close, 7);
   add("windowSetZIndex", &raw_window_zindex, 2);
   add("windowSetTags", &raw_window_tags, 2);
   add("windowSetFullscreen", &raw_window_fullscreen, 2);

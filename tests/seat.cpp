@@ -19,11 +19,10 @@
 #include "core/wlr_headers.hpp"
 #include "scene/scene.hpp"
 #include "scene/animator.hpp"
-#include "script/commands.hpp"
 #include "script/engine.hpp"
 #include "script/events.hpp"
+#include "script/host.hpp"
 #include "script/plugin.hpp"
-#include "script/snapshot.hpp"
 #include "seat/cursor.hpp"
 #include "seat/keyboard.hpp"
 #include "seat/seat.hpp"
@@ -330,8 +329,7 @@ globalThis.__ura_eval_result = 'bound';
     [](hierro::StatusOr<std::string>) {},
     std::chrono::milliseconds(2000)
   );
-  std::this_thread::sleep_for(50ms);
-  (void)fx.engine_ptr->drain_commands();
+  // Engine is synchronous on the main thread.
 
   if (
     !bind("super+a", "hit.press", false, false, false)
@@ -430,134 +428,6 @@ globalThis.__ura_eval_result = 'bound';
     && count("unshifted") == 1 && count("repeat") >= 3 && repeat_stopped;
 }
 
-bool test_cursor_drag_and_theme() {
-  Fixture fx;
-  if (!setup(fx))
-    return false;
-  auto& world = *fx.world;
-  auto& cursor = world.resource<ura::CursorState>();
-  auto& seat = world.resource<ura::SeatState>();
-
-  cursor.set_theme("default", 24);
-  bool theme_ok = cursor.visible && cursor.get_size() == 24;
-
-  cursor.set_theme("default", 0);
-  theme_ok = theme_ok && cursor.visible && cursor.get_size() == 24;
-
-  cursor.set_theme("default", -5);
-  theme_ok = theme_ok && cursor.visible && cursor.get_size() == 24;
-  if (!theme_ok)
-    return false;
-
-  // A scene-backed toplevel so layout targets are observable. mapped()
-  // reads handle->base->surface->mapped, so provide zeroed stand-ins.
-  auto fake_toplevel = static_cast<wlr_xdg_toplevel*>(
-    std::calloc(1, sizeof(wlr_xdg_toplevel)));
-  auto fake_surface = static_cast<wlr_surface*>(
-    std::calloc(1, sizeof(wlr_surface)));
-  auto fake_role = static_cast<wlr_xdg_surface*>(
-    std::calloc(1, sizeof(wlr_xdg_surface)));
-  if (!fake_toplevel || !fake_surface || !fake_role)
-    return false;
-  fake_surface->mapped = true;
-  fake_role->surface = fake_surface;
-  fake_role->role = WLR_XDG_SURFACE_ROLE_TOPLEVEL;
-  fake_role->initialized = true;
-  fake_toplevel->base = fake_role;
-  fake_toplevel->base->initialized = false;
-
-  auto entity = ura::spawn_entity(world);
-  auto& toplevel = world.emplace<ura::Toplevel>(entity);
-  toplevel.entity = entity;
-  toplevel.world = &world;
-  toplevel.handle = fake_toplevel;
-  world.emplace<ura::SceneNode>(entity);
-  world.emplace<ura::SurfaceContent>(entity);
-  world.emplace<ura::Visibility>(entity, ura::Visibility { .visible = true });
-  world.emplace<ura::Opacity>(entity);
-  world.emplace<ura::ZOrder>(
-    entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 });
-  world.emplace<ura::WindowTags>(entity);
-  auto& scene = world.resource<ura::Scene>();
-  scene.attach_toplevel(
-    entity,
-    ura::Rect<double> {
-      .x = 100, .y = 100, .width = 400, .height = 300 },
-    ura::WindowTags {},
-    ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
-  );
-  (void)seat;
-  scene.set_visible(entity, true);
-
-  cursor.cursor->x = 300;
-  cursor.cursor->y = 250;
-
-  // Press without a mouse keybind consuming it increments the counter.
-  wlr_pointer_button_event press {
-    .pointer = nullptr,
-    .time_msec = 0,
-    .button = BTN_LEFT,
-    .state = WL_POINTER_BUTTON_STATE_PRESSED,
-  };
-  cursor.process_button(&press);
-  if (cursor.pressed_buttons != 1)
-    return false;
-
-  cursor.begin_move(entity);
-  if (cursor.grab.entity != entity || cursor.grab.resizing)
-    return false;
-
-  cursor.cursor->x = 360;
-  cursor.cursor->y = 290;
-  ura::cursor::process_motion(world, 0, 60, 40, 60, 40);
-  auto target = toplevel.layout().target;
-  if (target.x != 160 || target.y != 140)
-    return false;
-
-  // Release ends the grab and does not leak to the client path (returns
-  // early, so pressed count returns to zero and no iteration continues).
-  wlr_pointer_button_event release = press;
-  release.state = WL_POINTER_BUTTON_STATE_RELEASED;
-  cursor.process_button(&release);
-  if (cursor.pressed_buttons != 0 || cursor.grab.entity != entt::null)
-    return false;
-
-  // Resize path: press again, begin resize, drag right edge. During the drag
-  // only the visual SceneNode bounds update (scaling/cropping the existing
-  // surface); the client layout/buffer resize is deferred until release.
-  cursor.process_button(&press);
-  cursor.cursor->x = 560; // right edge of the 160..560 window
-  cursor.cursor->y = 290; // 140 + middle 150
-  cursor.begin_resize(entity);
-  if (cursor.grab.entity != entity || !cursor.grab.resizing)
-    return false;
-  cursor.cursor->x = 620;
-  ura::cursor::process_motion(world, 0, 60, 0, 60, 0);
-  if (scene.node_bounds(entity).width != 460)
-    return false;
-  if (toplevel.layout().target.width != 400)
-    return false;
-  cursor.process_button(&release);
-  if (cursor.grab.entity != entt::null)
-    return false;
-  target = toplevel.layout().target;
-  if (target.width != 460)
-    return false;
-
-  // Unmap clears an active grab on the next motion.
-  cursor.process_button(&press);
-  cursor.begin_move(entity);
-  if (cursor.grab.entity != entity)
-    return false;
-  world.get_mut<ura::Visibility>(entity).visible = false;
-  cursor.cursor->x += 10;
-  ura::cursor::process_motion(world, 0, 10, 0, 10, 0);
-  if (cursor.grab.entity != entt::null)
-    return false;
-  cursor.process_button(&release);
-  return cursor.pressed_buttons == 0;
-}
-
 entt::entity spawn_fake_toplevel(Fixture& fx) {
   auto& world = *fx.world;
   auto fake_toplevel = static_cast<wlr_xdg_toplevel*>(
@@ -569,11 +439,34 @@ entt::entity spawn_fake_toplevel(Fixture& fx) {
   if (!fake_toplevel || !fake_surface || !fake_role)
     return entt::null;
   fake_surface->mapped = true;
+  fake_surface->current.width = 400;
+  fake_surface->current.height = 300;
+  wl_list_init(&fake_surface->current.subsurfaces_below);
+  wl_list_init(&fake_surface->current.subsurfaces_above);
+  pixman_region32_init_rect(&fake_surface->input_region, 0, 0, 400, 300);
   fake_role->surface = fake_surface;
   fake_role->role = WLR_XDG_SURFACE_ROLE_TOPLEVEL;
   fake_role->initialized = true;
+  wl_list_init(&fake_role->popups);
   fake_toplevel->base = fake_role;
   fake_toplevel->base->initialized = false;
+  wl_signal_init(&fake_surface->events.destroy);
+  wl_signal_init(&fake_surface->events.commit);
+  wl_signal_init(&fake_surface->events.map);
+  wl_signal_init(&fake_surface->events.unmap);
+  wl_signal_init(&fake_surface->events.new_subsurface);
+
+  int fds[2] = { -1, -1 };
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
+    return entt::null;
+  auto* client = wl_client_create(fx.display, fds[0]);
+  if (!client)
+    return entt::null;
+  fake_surface->resource =
+    wl_resource_create(client, &wl_surface_interface, 4, 0);
+  if (!fake_surface->resource)
+    return entt::null;
+  wl_resource_set_user_data(fake_surface->resource, fake_surface);
 
   auto entity = ura::spawn_entity(world);
   auto& toplevel = world.emplace<ura::Toplevel>(entity);
@@ -597,6 +490,148 @@ entt::entity spawn_fake_toplevel(Fixture& fx) {
   );
   scene.set_visible(entity, true);
   return entity;
+}
+
+bool test_cursor_drag_and_theme() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& cursor = world.resource<ura::CursorState>();
+  auto& seat = world.resource<ura::SeatState>();
+
+  cursor.set_theme("default", 24);
+  bool theme_ok = cursor.visible && cursor.get_size() == 24;
+
+  cursor.set_theme("default", 0);
+  theme_ok = theme_ok && cursor.visible && cursor.get_size() == 24;
+
+  cursor.set_theme("default", -5);
+  theme_ok = theme_ok && cursor.visible && cursor.get_size() == 24;
+  if (!theme_ok)
+    return false;
+
+  auto entity = spawn_fake_toplevel(fx);
+  if (entity == entt::null)
+    return false;
+  auto& toplevel = world.get_mut<ura::Toplevel>(entity);
+  auto& scene = world.resource<ura::Scene>();
+
+  cursor.cursor->x = 300;
+  cursor.cursor->y = 250;
+  ura::cursor::process_motion(world, 0, 0, 0, 0, 0);
+  if (
+    seat.seat->pointer_state.focused_surface != toplevel.handle->base->surface
+  )
+    return false;
+
+  // Press without a mouse keybind consuming it increments the counter.
+  wlr_pointer_button_event press {
+    .pointer = nullptr,
+    .time_msec = 0,
+    .button = BTN_LEFT,
+    .state = WL_POINTER_BUTTON_STATE_PRESSED,
+  };
+  cursor.process_button(&press);
+  if (cursor.pressed_buttons != 1)
+    return false;
+
+  cursor.begin_move(entity);
+  if (
+    cursor.grab.entity != entity || cursor.grab.resizing
+    || cursor.grab.button != BTN_LEFT
+    || seat.seat->pointer_state.focused_surface != nullptr
+  )
+    return false;
+
+  // Move updates visual SceneNode bounds at subpixel precision and defers the
+  // layout target commit until button release.
+  cursor.cursor->x = 360.5;
+  cursor.cursor->y = 290.25;
+  ura::cursor::process_motion(world, 0, 60.5, 40.25, 60.5, 40.25);
+  auto visual = scene.node_bounds(entity);
+  if (visual.x != 160.5 || visual.y != 140.25)
+    return false;
+  auto target = toplevel.layout().target;
+  if (target.x != 100 || target.y != 100)
+    return false;
+
+  // Releasing an unrelated button must not terminate the grab.
+  wlr_pointer_button_event right_press = press;
+  right_press.button = BTN_RIGHT;
+  cursor.process_button(&right_press);
+  wlr_pointer_button_event right_release = right_press;
+  right_release.state = WL_POINTER_BUTTON_STATE_RELEASED;
+  cursor.process_button(&right_release);
+  if (cursor.grab.entity != entity)
+    return false;
+
+  // Release of the initiating button commits the final integer position once
+  // and ends the grab without leaking to the client path.
+  cursor.cursor->x = 360;
+  cursor.cursor->y = 290;
+  ura::cursor::process_motion(world, 0, -0.5, -0.25, -0.5, -0.25);
+  wlr_pointer_button_event release = press;
+  release.state = WL_POINTER_BUTTON_STATE_RELEASED;
+  cursor.process_button(&release);
+  if (
+    cursor.pressed_buttons != 0 || cursor.grab.entity != entt::null
+    || seat.seat->pointer_state.focused_surface
+      != toplevel.handle->base->surface
+  )
+    return false;
+  target = toplevel.layout().target;
+  if (target.x != 160 || target.y != 140)
+    return false;
+
+  // Resize path: press in the top-left quadrant and drag. Top-left MUST stay
+  // completely anchored at (160, 140) and only bottom-right moves; client
+  // buffer resize is deferred until release.
+  cursor.process_button(&press);
+  cursor.cursor->x = 180; // top-left quadrant of 160..560 x 140..440
+  cursor.cursor->y = 160;
+  cursor.begin_resize(entity);
+  if (
+    cursor.grab.entity != entity || !cursor.grab.resizing
+    || cursor.grab.button != BTN_LEFT
+  )
+    return false;
+  cursor.cursor->x = 240; // +60 dx
+  cursor.cursor->y = 200; // +40 dy
+  ura::cursor::process_motion(world, 0, 60, 40, 60, 40);
+  visual = scene.node_bounds(entity);
+  if (
+    visual.x != 160 || visual.y != 140 || visual.width != 460
+    || visual.height != 340
+  )
+    return false;
+  if (
+    toplevel.layout().target.width != 400
+    || toplevel.layout().target.height != 300
+  )
+    return false;
+  cursor.process_button(&release);
+  if (cursor.grab.entity != entt::null)
+    return false;
+  target = toplevel.layout().target;
+  if (
+    target.x != 160 || target.y != 140 || target.width != 460
+    || target.height != 340
+  )
+    return false;
+
+  // Unmap clears an active grab on the next motion.
+  cursor.process_button(&press);
+  cursor.begin_move(entity);
+  if (cursor.grab.entity != entity)
+    return false;
+  world.get_mut<ura::Visibility>(entity).visible = false;
+  cursor.cursor->x += 10;
+  ura::cursor::process_motion(world, 0, 10, 0, 10, 0);
+  if (cursor.grab.entity != entt::null)
+    return false;
+  cursor.process_button(&release);
+  return cursor.pressed_buttons == 0;
 }
 
 auto make_eval_sync(Fixture& fx) {
@@ -907,18 +942,13 @@ bool test_input_partial_config() {
     return false;
   auto& seat = fx.world->resource<ura::SeatState>();
 
-  auto apply = [&](ura::CompositorCommand command) {
-    (void)command;
-  };
-  (void)apply;
-
-  // The partial-merge policy lives in plugin.cpp's command handlers. Mirror
-  // it here against SeatState directly: handlers only assign present fields.
+  // The partial-merge policy lives in WorldScriptHost. Mirror it here against
+  // SeatState directly: handlers only assign present fields.
   seat.pointer_accel_speed = 0.5;
   seat.pointer_accel_profile = "flat";
   seat.pointer_natural_scroll = false;
 
-  ura::InputSetPointer first;
+  ura::PointerConfig first;
   first.accel_speed = 0.25;
   if (first.accel_speed)
     seat.pointer_accel_speed = first.accel_speed;
@@ -930,7 +960,7 @@ bool test_input_partial_config() {
     && seat.pointer_accel_profile == "flat"
     && seat.pointer_natural_scroll && !*seat.pointer_natural_scroll;
 
-  ura::InputSetPointer second;
+  ura::PointerConfig second;
   second.accel_profile = "adaptive";
   second.natural_scroll = true;
   if (second.accel_speed)
@@ -948,7 +978,7 @@ bool test_input_partial_config() {
   seat.touchpad_disable_while_typing = false;
   seat.touchpad_accel_speed = 0.0;
 
-  ura::InputSetTouchpad pad_first;
+  ura::TouchpadConfig pad_first;
   pad_first.natural_scroll = false;
   if (pad_first.tap_to_click)
     seat.touchpad_tap_to_click = pad_first.tap_to_click;
@@ -964,7 +994,7 @@ bool test_input_partial_config() {
     && !*seat.touchpad_disable_while_typing
     && seat.touchpad_accel_speed && *seat.touchpad_accel_speed == 0.0;
 
-  ura::InputSetTouchpad pad_second;
+  ura::TouchpadConfig pad_second;
   pad_second.accel_speed = 0.75;
   if (pad_second.tap_to_click)
     seat.touchpad_tap_to_click = pad_second.tap_to_click;
@@ -1073,14 +1103,6 @@ bool test_virtual_keyboard_enter() {
   return capability && entered;
 }
 
-bool g_flush_called = false;
-
-void record_flush(hierro::World& world) {
-  g_flush_called = true;
-  if (auto* state = world.try_resource<ura::ScriptState>())
-    state->snapshot_dirty = false;
-}
-
 bool test_keybind_dispatch_flush() {
   Fixture fx;
   if (!setup(fx))
@@ -1089,24 +1111,15 @@ bool test_keybind_dispatch_flush() {
   auto& state = world.resource<ura::ScriptState>();
 
   auto eval_sync = [&](const char* code) {
-    auto result = std::make_shared<std::pair<bool, std::string>>(false, "");
-    auto mutex = std::make_shared<std::mutex>();
-    auto cv = std::make_shared<std::condition_variable>();
+    std::string out;
     fx.engine_ptr->eval_async(
       code,
-      [result, mutex, cv](hierro::StatusOr<std::string> value) {
-        {
-          std::scoped_lock lock(*mutex);
-          result->first = value.has_value();
-          result->second = value ? *value : value.error().message;
-        }
-        cv->notify_one();
+      [&out](hierro::StatusOr<std::string> value) {
+        out = value ? *value : value.error().message;
       },
       std::chrono::milliseconds(2000)
     );
-    std::unique_lock lock(*mutex);
-    cv->wait_for(lock, std::chrono::seconds(5), [&] { return result->first; });
-    return result->second;
+    return out;
   };
 
   auto bound = eval_sync(
@@ -1128,17 +1141,14 @@ bool test_keybind_dispatch_flush() {
     .locked = false,
     .release = false,
   };
-  state.flush_snapshot = &record_flush;
-  state.snapshot_dirty = true;
-  g_flush_called = false;
 
+  // Keybind dispatch runs synchronously on the main thread with live queries
+  // (no snapshot flush required).
   if (!ura::dispatch_script_keybinding(world, *id))
     return false;
-  if (!g_flush_called || state.snapshot_dirty)
-    return false;
-  if (!fx.engine_ptr->wait_until_idle(1000ms))
-    return false;
-  return eval_sync("globalThis.__ura_eval_result = (globalThis.__flush_hits || []).join(',');")
+  return eval_sync(
+           "globalThis.__ura_eval_result = (globalThis.__flush_hits || []).join(',');"
+         )
     == "hit";
 }
 

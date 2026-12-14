@@ -7,8 +7,11 @@
 #include "core/entity.hpp"
 #include "core/wlr.hpp"
 #include "core/wlr_fwd.hpp"
+#include "scene/components.hpp"
 
 namespace ura {
+
+class Toplevel;
 
 // One immutable surface captured from a client surface tree. Positions are in
 // window-content coordinates (relative to the xdg window geometry origin).
@@ -36,6 +39,12 @@ public:
   const RenderTargetResource* render_target(uint64_t handle) const;
   uint64_t allocate_content_id();
   void release_render_target(uint64_t handle);
+  bool spawn_close_animation(
+    hierro::World& world,
+    Toplevel& toplevel,
+    const Rect<double>& to,
+    const AnimationOptions& options
+  );
   void clear();
   void destroy_scene_entity(hierro::World& world, entt::entity entity);
 

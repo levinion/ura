@@ -316,77 +316,52 @@ void CursorState::process_motion(
   if (this->grab.entity != entt::null) {
     auto* toplevel = this->world->try_get_mut<Toplevel>(this->grab.entity);
     if (!toplevel || !toplevel->mapped()) {
-      emit_drag_event(
-        *this->world, this->grab.window_id, this->grab.resizing, "window.drag_end"
-      );
-      mark_script_snapshot_dirty(*this->world);
+      auto grab = this->grab;
       this->grab = {};
+      emit_drag_event(
+        *this->world, grab.window_id, grab.resizing, "window.drag_end"
+      );
     } else {
+      const double delta_x = this->cursor->x - this->grab.origin_x;
+      const double delta_y = this->cursor->y - this->grab.origin_y;
       if (this->grab.resizing) {
-        int width = static_cast<int>(std::lround(this->grab.start_width));
-        int height = static_cast<int>(std::lround(this->grab.start_height));
-        int x = static_cast<int>(std::lround(this->grab.start_x));
-        int y = static_cast<int>(std::lround(this->grab.start_y));
-        auto cur_x = this->cursor->x;
-        auto cur_y = this->cursor->y;
-        if (this->grab.edge_right)
-          width = static_cast<int>(
-            std::lround(this->grab.start_width + cur_x - this->grab.origin_x)
-          );
-        if (this->grab.edge_left)
-          width = static_cast<int>(
-            std::lround(this->grab.start_width - (cur_x - this->grab.origin_x))
-          );
-        if (this->grab.edge_bottom)
-          height = static_cast<int>(
-            std::lround(this->grab.start_height + cur_y - this->grab.origin_y)
-          );
-        if (this->grab.edge_top)
-          height = static_cast<int>(
-            std::lround(this->grab.start_height - (cur_y - this->grab.origin_y))
-          );
-        int min_w = 64;
-        int min_h = 64;
+        double min_w = 64.0;
+        double min_h = 64.0;
         if (toplevel->handle) {
           if (toplevel->handle->current.min_width > min_w)
-            min_w = toplevel->handle->current.min_width;
+            min_w = static_cast<double>(toplevel->handle->current.min_width);
           if (toplevel->handle->current.min_height > min_h)
-            min_h = toplevel->handle->current.min_height;
+            min_h = static_cast<double>(toplevel->handle->current.min_height);
         }
-        if (width < min_w)
-          width = min_w;
-        if (height < min_h)
-          height = min_h;
-        auto right = x + static_cast<int>(std::lround(this->grab.start_width));
-        auto bottom = y + static_cast<int>(std::lround(this->grab.start_height));
-        if (this->grab.edge_left)
-          x = right - width;
-        if (this->grab.edge_top)
-          y = bottom - height;
-        this->grab.preview_x = x;
-        this->grab.preview_y = y;
-        this->grab.preview_width = width;
-        this->grab.preview_height = height;
+        // Anchor top-left completely and only move the bottom-right corner.
+        const double width = std::max(min_w, this->grab.start_width + delta_x);
+        const double height = std::max(min_h, this->grab.start_height + delta_y);
+        this->grab.preview_width = static_cast<int>(std::lround(width));
+        this->grab.preview_height = static_cast<int>(std::lround(height));
         // Scale/crop the existing surface visually during the drag and defer
         // the client buffer resize until button release so the client only
         // re-renders once at the end.
         this->world->resource<Scene>().set_node_bounds(
           this->grab.entity,
           Rect<double> {
-            .x = static_cast<double>(x),
-            .y = static_cast<double>(y),
-            .width = static_cast<double>(width),
-            .height = static_cast<double>(height),
+            .x = this->grab.start_x,
+            .y = this->grab.start_y,
+            .width = width,
+            .height = height,
           }
         );
       } else {
-        auto x = static_cast<int>(std::lround(
-          this->grab.start_x + this->cursor->x - this->grab.origin_x
-        ));
-        auto y = static_cast<int>(std::lround(
-          this->grab.start_y + this->cursor->y - this->grab.origin_y
-        ));
-        (void)toplevel->move(x, y, AnimationOptions {});
+        // Translate visual bounds directly at full subpixel precision and
+        // commit the final integer layout position once on button release.
+        this->world->resource<Scene>().set_node_bounds(
+          this->grab.entity,
+          Rect<double> {
+            .x = this->grab.start_x + delta_x,
+            .y = this->grab.start_y + delta_y,
+            .width = this->grab.start_width,
+            .height = this->grab.start_height,
+          }
+        );
       }
       // The pointer is captured by the drag: motion and focus-follow must not
       // leak to the surfaces underneath.
@@ -495,37 +470,59 @@ void CursorState::process_motion(
 void CursorState::process_button(wlr_pointer_button_event* event) {
   if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
     this->pressed_buttons += 1;
+    this->last_pressed_button = event->button;
   } else if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
     if (this->pressed_buttons > 0)
       this->pressed_buttons -= 1;
+    if (this->pressed_buttons == 0)
+      this->last_pressed_button = 0;
   }
 
-  if (this->grab.entity != entt::null
-      && event->state == WL_POINTER_BUTTON_STATE_RELEASED
-      && this->pressed_buttons == 0) {
-    if (this->grab.resizing) {
-      if (auto* toplevel = this->world->try_get_mut<Toplevel>(this->grab.entity);
-          toplevel && toplevel->mapped()) {
-        // Commit the client buffer resize once at the end of the drag; call
-        // resize() before move() so WaitingForCommit keeps node_bounds pinned
-        // at the preview rect while applying any top/left edge shift.
-        (void)toplevel->resize(
-          this->grab.preview_width,
-          this->grab.preview_height,
+  const bool release_ends_grab = this->grab.entity != entt::null
+    && event->state == WL_POINTER_BUTTON_STATE_RELEASED
+    && ((this->grab.button != 0 && event->button == this->grab.button)
+        || (this->grab.button == 0 && this->pressed_buttons == 0));
+
+  if (release_ends_grab) {
+    auto grab = this->grab;
+    this->grab = {};
+    if (auto* toplevel = this->world->try_get_mut<Toplevel>(grab.entity);
+        toplevel && toplevel->mapped()) {
+      auto& scene = this->world->resource<Scene>();
+      if (grab.resizing) {
+        // Commit the client buffer resize once at the end of the drag; keep
+        // top-left anchored at start_x/start_y.
+        const bool resized = toplevel->resize(
+          grab.preview_width,
+          grab.preview_height,
           AnimationOptions {}
         );
-        (void)toplevel->move(
-          this->grab.preview_x,
-          this->grab.preview_y,
+        const int anchor_x = static_cast<int>(std::lround(grab.start_x));
+        const int anchor_y = static_cast<int>(std::lround(grab.start_y));
+        const bool moved = toplevel->move(
+          anchor_x,
+          anchor_y,
           AnimationOptions {}
         );
+        if (!resized && !moved)
+          scene.sync_scene_node(grab.entity);
+      } else {
+        const double final_x = grab.start_x + this->cursor->x - grab.origin_x;
+        const double final_y = grab.start_y + this->cursor->y - grab.origin_y;
+        const bool moved = toplevel->move(
+          static_cast<int>(std::lround(final_x)),
+          static_cast<int>(std::lround(final_y)),
+          AnimationOptions {}
+        );
+        if (!moved)
+          scene.sync_scene_node(grab.entity);
       }
     }
     emit_drag_event(
-      *this->world, this->grab.window_id, this->grab.resizing, "window.drag_end"
+      *this->world, grab.window_id, grab.resizing, "window.drag_end"
     );
-    mark_script_snapshot_dirty(*this->world);
-    this->grab = {};
+    // Re-sync pointer enter/focus immediately under the current cursor.
+    this->process_motion(event->time_msec, 0, 0, 0, 0);
     return;
   }
 
@@ -594,18 +591,30 @@ void CursorState::begin_move(entt::entity entity) {
   auto* toplevel = this->world->try_get_mut<Toplevel>(entity);
   if (!toplevel)
     return;
-  auto target = toplevel->layout().target;
+  if (auto* animations = this->world->try_resource<Animator>())
+    animations->settle(entity);
+  auto& scene = this->world->resource<Scene>();
+  auto bounds = scene.node_bounds(entity);
+  if (bounds.empty())
+    bounds = toplevel->layout().target;
+  scene.raise(entity);
+  if (auto* seat = this->world->try_resource<SeatState>(); seat && seat->seat)
+    wlr_seat_pointer_notify_clear_focus(seat->seat);
+
   this->grab = {};
   this->grab.entity = entity;
   this->grab.window_id = toplevel->id();
+  this->grab.button = this->last_pressed_button;
   this->grab.resizing = false;
   this->grab.origin_x = this->cursor->x;
   this->grab.origin_y = this->cursor->y;
-  this->grab.start_x = target.x;
-  this->grab.start_y = target.y;
-  this->grab.start_width = target.width;
-  this->grab.start_height = target.height;
-  emit_drag_event(*this->world, this->grab.window_id, false, "window.drag_start");
+  this->grab.start_x = bounds.x;
+  this->grab.start_y = bounds.y;
+  this->grab.start_width = bounds.width;
+  this->grab.start_height = bounds.height;
+  emit_drag_event(
+    *this->world, this->grab.window_id, false, "window.drag_start"
+  );
 }
 
 void CursorState::begin_resize(entt::entity entity) {
@@ -614,29 +623,29 @@ void CursorState::begin_resize(entt::entity entity) {
   auto* toplevel = this->world->try_get_mut<Toplevel>(entity);
   if (!toplevel)
     return;
-  auto target = toplevel->layout().target;
+  if (auto* animations = this->world->try_resource<Animator>())
+    animations->settle(entity);
+  auto& scene = this->world->resource<Scene>();
+  auto bounds = scene.node_bounds(entity);
+  if (bounds.empty())
+    bounds = toplevel->layout().target;
+  scene.raise(entity);
+  if (auto* seat = this->world->try_resource<SeatState>(); seat && seat->seat)
+    wlr_seat_pointer_notify_clear_focus(seat->seat);
+
   this->grab = {};
   this->grab.entity = entity;
   this->grab.window_id = toplevel->id();
+  this->grab.button = this->last_pressed_button;
   this->grab.resizing = true;
   this->grab.origin_x = this->cursor->x;
   this->grab.origin_y = this->cursor->y;
-  this->grab.start_x = target.x;
-  this->grab.start_y = target.y;
-  this->grab.start_width = target.width;
-  this->grab.start_height = target.height;
-  auto center_x = target.x + target.width / 2.0;
-  auto center_y = target.y + target.height / 2.0;
-  this->grab.edge_right = this->cursor->x >= center_x;
-  this->grab.edge_left = !this->grab.edge_right;
-  this->grab.edge_bottom = this->cursor->y >= center_y;
-  this->grab.edge_top = !this->grab.edge_bottom;
-  this->grab.preview_x = static_cast<int>(std::lround(target.x));
-  this->grab.preview_y = static_cast<int>(std::lround(target.y));
-  this->grab.preview_width = static_cast<int>(std::lround(target.width));
-  this->grab.preview_height = static_cast<int>(std::lround(target.height));
-  if (auto* animations = this->world->try_resource<Animator>())
-    animations->settle(entity);
+  this->grab.start_x = bounds.x;
+  this->grab.start_y = bounds.y;
+  this->grab.start_width = bounds.width;
+  this->grab.start_height = bounds.height;
+  this->grab.preview_width = static_cast<int>(std::lround(bounds.width));
+  this->grab.preview_height = static_cast<int>(std::lround(bounds.height));
   emit_drag_event(*this->world, this->grab.window_id, true, "window.drag_start");
 }
 

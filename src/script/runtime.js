@@ -20,16 +20,12 @@ let nextKeybind = 1;
 let nextTimer = 1;
 let nextScope = 1;
 
-function snapshot() {
-  return JSON.parse(raw.snapshot());
-}
-
 function windowFrom(data) {
-  return new WindowHandle(data);
+  return data ? new WindowHandle(data) : null;
 }
 
 function outputFrom(data) {
-  return new OutputHandle(data);
+  return data ? new OutputHandle(data) : null;
 }
 
 function finite_or_null(value) {
@@ -128,11 +124,10 @@ function compare_tags(lhs, rhs) {
 }
 
 function active_tags() {
-  const data = snapshot();
   const tags = [];
-  for (const output of data.outputs)
+  for (const output of raw.outputAll())
     for (const tag of output.tags) tags.push(tag);
-  for (const window of data.windows) {
+  for (const window of raw.windowAll()) {
     if (!window.mapped) continue;
     for (const tag of window.tags) tags.push(tag);
   }
@@ -188,8 +183,9 @@ const tag_api = {
   windows(tag) {
     const wanted = canonical_tag(tag);
     if (!wanted) return [];
-    return snapshot()
-      .windows.filter((window) => window.mapped && window.tags.includes(wanted))
+    return raw
+      .windowAll()
+      .filter((window) => window.mapped && window.tags.includes(wanted))
       .map(windowFrom);
   },
 };
@@ -334,6 +330,37 @@ class WindowHandle {
       : optsArg;
     const value = opts ?? {};
     raw.windowSetGeometry(
+      this.id,
+      rect.x,
+      rect.y,
+      rect.width,
+      rect.height,
+      Number(value.duration ?? 0),
+      easingJson(value.easing),
+      animation_extras(value)
+    );
+  }
+  animateClose(x, y, width, height, options) {
+    let rect;
+    let optsArg = options;
+    if (x && typeof x === "object") {
+      rect = {
+        x: Number(x.x),
+        y: Number(x.y),
+        width: Number(x.width),
+        height: Number(x.height),
+      };
+      optsArg = y;
+    } else {
+      rect = {
+        x: Number(x),
+        y: Number(y),
+        width: Number(width),
+        height: Number(height),
+      };
+    }
+    const value = optsArg ?? {};
+    raw.windowAnimateClose(
       this.id,
       rect.x,
       rect.y,
@@ -621,8 +648,9 @@ class OutputHandle {
   }
   windows() {
     const tags = this.tags;
-    return snapshot()
-      .windows.filter(
+    return raw
+      .windowAll()
+      .filter(
         (window) =>
           window.mapped && window.tags.some((tag) => tags.includes(tag))
       )
@@ -695,28 +723,20 @@ function clear_idle_timeouts(scope) {
 const ura = {
   window: {
     all() {
-      return snapshot().windows.map(windowFrom);
+      return raw.windowAll().map(windowFrom);
     },
     focused() {
-      const data = snapshot();
-      if (data.focused_window_id == null) return null;
-      const found = data.windows.find(
-        (item) => item.id === data.focused_window_id
-      );
-      return found ? windowFrom(found) : null;
+      return windowFrom(raw.windowFocused());
     },
     get(id) {
-      const found = snapshot().windows.find(
-        (item) => item.id === Number(id)
-      );
-      return found ? windowFrom(found) : null;
+      return windowFrom(raw.windowGet(Number(id)));
     },
     atCursor() {
-      const data = snapshot();
-      const px = data.cursor_x ?? 0;
-      const py = data.cursor_y ?? 0;
+      const pos = raw.cursorPosition();
+      const px = pos.x ?? 0;
+      const py = pos.y ?? 0;
       let best = null;
-      for (const item of data.windows) {
+      for (const item of raw.windowAll()) {
         if (!item.mapped) continue;
         if (
           px < item.x || px >= item.x + item.width
@@ -725,32 +745,23 @@ const ura = {
           continue;
         if (!best || item.z_index > best.z_index) best = item;
       }
-      return best ? windowFrom(best) : null;
+      return windowFrom(best);
     },
   },
   output: {
     all() {
-      return snapshot().outputs.map(outputFrom);
+      return raw.outputAll().map(outputFrom);
     },
     focused() {
-      const data = snapshot();
-      if (data.focused_output_id == null) return null;
-      const found = data.outputs.find(
-        (item) => item.id === data.focused_output_id
-      );
-      return found ? outputFrom(found) : null;
+      return outputFrom(raw.outputFocused());
     },
     get(id) {
-      const found = snapshot().outputs.find(
-        (item) => item.id === Number(id)
-      );
-      return found ? outputFrom(found) : null;
+      return outputFrom(raw.outputGet(Number(id)));
     },
     byName(name) {
-      const found = snapshot().outputs.find(
-        (item) => item.name === String(name)
-      );
-      return found ? outputFrom(found) : null;
+      const target = String(name);
+      const found = raw.outputAll().find((item) => item.name === target);
+      return outputFrom(found);
     },
   },
   tag: tag_api,
@@ -768,8 +779,8 @@ const ura = {
   },
   cursor: {
     pos() {
-      const data = snapshot();
-      return { x: data.cursor_x ?? 0, y: data.cursor_y ?? 0 };
+      const pos = raw.cursorPosition();
+      return { x: pos.x ?? 0, y: pos.y ?? 0 };
     },
     setTheme(name, size) {
       raw.cursorSetTheme(String(name), Number(size ?? 24));
@@ -778,7 +789,7 @@ const ura = {
       raw.cursorSetVisible(Boolean(visible));
     },
     isVisible() {
-      return snapshot().cursor_visible ?? true;
+      return Boolean(raw.cursorVisible());
     },
     setShape(name) {
       raw.cursorSetShape(String(name));
@@ -809,7 +820,7 @@ const ura = {
       raw.idleNotifyActivity();
     },
     isIdle() {
-      return Boolean(snapshot().idle);
+      return Boolean(raw.isIdle());
     },
     addTimeout(name, seconds, onIdle, onResume) {
       return add_idle_timeout("global", name, seconds, onIdle, onResume);
@@ -1094,22 +1105,28 @@ function deliverEvent(name, data) {
 function dispatchEvent(event, dataJson) {
   const name = String(event);
   let data = JSON.parse(dataJson);
+  const hasId = data && typeof data === "object" && typeof data.id === "number";
+  let cachedWindow;
+  const getEventWindow = () => {
+    if (cachedWindow === undefined)
+      cachedWindow = hasId ? ura.window.get(data.id) : null;
+    return cachedWindow;
+  };
+  let mutatedWindow = false;
   // Rules (including RegExp ones) run before user window.pre_map handlers so
   // handlers observe the final tags, floating, opacity, and border color.
-  if (name === "window.pre_map" && data && typeof data === "object") {
-    const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
-    if (window) apply_rules_for_window(ura, window);
+  if (name === "window.pre_map" && hasId) {
+    const window = getEventWindow();
+    if (window) {
+      apply_rules_for_window(ura, window);
+      mutatedWindow = true;
+    }
   }
-  if (
-    name === "window.map" && data && typeof data === "object"
-    && data.initial !== false
-  ) {
+  if (name === "window.map" && hasId && data.initial !== false) {
     // Clients may override pre_map geometry with their initial commit
     // size, and mapping resets the scene ZOrder; re-assert rule
-    // geometry and z_index once the window is mapped. If the pre_map
-    // pass could not see the window in the snapshot yet (first window
-    // after startup), apply the full rule here instead.
-    const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
+    // geometry and z_index once the window is mapped.
+    const window = getEventWindow();
     if (window) {
       // Remember the initial mapped size before layout.js retiles it, so the
       // first toggleFloating() can restore something meaningful.
@@ -1127,9 +1144,12 @@ function dispatchEvent(event, dataJson) {
       }
       // Mapping resets ZOrder to Normal: put a floating window back on top.
       // A matching rule with an explicit z_index re-asserts itself below.
-      if (floatingWindows.has(window.id) && !window.fullscreen)
+      if (floatingWindows.has(window.id) && !window.fullscreen) {
         window.setZIndex(ura.layer.floating);
+        mutatedWindow = true;
+      }
       apply_rules_for_window(ura, window, ura_applied_rules.has(window.id));
+      mutatedWindow = true;
     }
   }
   if (name === "idle.timeout" && data && typeof data === "object") {
@@ -1161,52 +1181,48 @@ function dispatchEvent(event, dataJson) {
       }
     }
   }
-  if (
-    name === "window.floating" && data && typeof data === "object"
-    && typeof data.id === "number"
-  ) {
+  if (name === "window.floating" && hasId) {
     if (data.floating) floatingWindows.add(data.id);
     else floatingWindows.delete(data.id);
   }
-  if (
-    (name === "window.move" || name === "window.resize")
-    && data && typeof data === "object" && typeof data.id === "number"
-  ) {
-    const window = ura.window.get(data.id);
+  if ((name === "window.move" || name === "window.resize") && hasId) {
+    const window = getEventWindow();
     if (window) remember_floating_geometry(window);
   }
-  if (
-    name === "window.fullscreen" && data && typeof data === "object"
-    && typeof data.id === "number"
-  ) {
+  if (name === "window.fullscreen" && hasId) {
     // Leaving fullscreen returns a floating window to its own layer (C++
     // restores the pre-fullscreen layer; the JS set must agree).
     if (!data.fullscreen && floatingWindows.has(data.id)) {
-      const window = ura.window.get(data.id);
-      if (window && window.z_index !== ura.layer.floating)
+      const window = getEventWindow();
+      if (window && window.z_index !== ura.layer.floating) {
         window.setZIndex(ura.layer.floating);
+        mutatedWindow = true;
+      }
     }
   }
-  if (
-    name === "window.request_fullscreen" && data && typeof data === "object"
-    && typeof data.id === "number"
-  ) {
+  if (name === "window.request_fullscreen" && hasId) {
     // Client-initiated fullscreen (video players, games) works without a
     // user handler; registerCommand/on overrides still run afterwards.
     const requested = data.requested_fullscreen ?? data.fullscreen;
     if (requested !== undefined) {
-      const window = ura.window.get(data.id);
-      if (window) window.setFullscreen(Boolean(requested));
+      const window = getEventWindow();
+      if (window) {
+        window.setFullscreen(Boolean(requested));
+        mutatedWindow = true;
+      }
     }
   }
-  if (data && typeof data === "object" && typeof data.id === "number") {
-    if (name.startsWith("window."))
-      data = { ...data, window: ura.window.get(data.id) };
-    else if (name.startsWith("output."))
+  if (hasId) {
+    if (name.startsWith("window.")) {
+      // Refresh if built-in pre-handlers mutated the window synchronously.
+      const window = mutatedWindow ? ura.window.get(data.id) : getEventWindow();
+      data = { ...data, window };
+    } else if (name.startsWith("output.")) {
       data = { ...data, output: ura.output.get(data.id) };
+    }
   }
   deliverEvent(name, data);
-  if (name === "window.close" && data && typeof data.id === "number") {
+  if (name === "window.close" && hasId) {
     ura_applied_rules.delete(data.id);
     floatingWindows.delete(data.id);
     floatingGeometry.delete(data.id);
