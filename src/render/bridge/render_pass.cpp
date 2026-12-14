@@ -253,10 +253,15 @@ namespace {
     info.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
     int fd = -1;
     auto fd_result = export_function(static_cast<VkDevice>(device), &info, &fd);
-    if (fd_result != VK_SUCCESS || fd < 0) {
+    if (fd_result != VK_SUCCESS) {
       ura::log::error("Failed to export render signal semaphore");
       return false;
     }
+    // Per VK_KHR_external_semaphore_fd, a SYNC_FD export may return
+    // VK_SUCCESS with fd == -1 when the semaphore is already signaled:
+    // there is no sync file to import, so signal the timeline directly.
+    if (fd < 0)
+      return wlr_drm_syncobj_timeline_signal(timeline, point);
     bool ok = wlr_drm_syncobj_timeline_import_sync_file(timeline, point, fd);
     close(fd);
     return ok;
