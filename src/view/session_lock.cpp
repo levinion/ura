@@ -304,6 +304,10 @@ namespace {
         );
       }
       session_lock::update_visibility(world, entity);
+      // The lock surface is the only keyboard target while locked: take
+      // focus as soon as it maps so typing works without another event.
+      if (lock->surface->surface->mapped)
+        session_lock::focus(world, entity);
     }
 
     auto* out = lock->output != entt::null

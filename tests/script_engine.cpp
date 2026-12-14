@@ -2274,6 +2274,13 @@ struct FloatingProbe {
     return false;
   }
 
+  std::optional<double> geometry_duration() const {
+    for (const auto& entry : this->geometries)
+      if (entry.id == 7)
+        return entry.duration;
+    return std::nullopt;
+  }
+
   bool has_geometry(int x, int y, int width, int height) const {
     for (const auto& entry : this->geometries)
       if (
@@ -2386,7 +2393,23 @@ bool test_floating_geometry_and_layers() {
     return false;
   }
 
-  // Tile -> float again: the moved/resized geometry comes back.
+  // Tile -> float again: the moved/resized geometry comes back, and the
+  // restore goes through the registered transition resolver (no forced
+  // duration: 0).
+  if (!expect(
+        engine,
+        "import { createExtensionApi } from 'ura';"
+        " const api = createExtensionApi('float-anim');"
+        " api.registerTransition((context) =>"
+        "   context.kind === 'geometry' ? { duration: 42 } : null);"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      )) {
+    std::cerr << "failed to register the transition resolver\n";
+    return false;
+  }
+  (void)engine.drain_commands();
+
   auto again = probe(
     "import ura from 'ura'; const win = ura.window.get(7);"
     " win.setFloating(true);"
@@ -2398,6 +2421,13 @@ bool test_floating_geometry_and_layers() {
   }
   if (!again->has_z(200) || !again->has_geometry(200, 100, 800, 500)) {
     std::cerr << "restored floating geometry failed\n";
+    return false;
+  }
+  auto duration = again->geometry_duration();
+  if (!duration || *duration != 42.0) {
+    std::cerr << "floating restore ignored the transition resolver (duration="
+              << (duration ? std::to_string(*duration) : std::string("none"))
+              << ")\n";
     return false;
   }
 

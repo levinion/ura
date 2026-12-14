@@ -383,6 +383,13 @@ struct Renderer {
   uint64_t retire_serial = 0;
   std::deque<RetiredEntry> retired;
 
+  // Polls the retire timeline while `retired` is non-empty. Without it a
+  // completed-but-uncollected entry (an unlocked wlr_buffer) would wait for
+  // the next frame that happens to render, which may never come: DMA-BUF
+  // clients then block on release_timeline forever.
+  wlr::Timer retire_timer;
+  wl_event_loop* retire_loop = nullptr;
+
   // Pool of asynchronous SHM upload slots, each retired through the
   // shared retire timeline. Capped so a stalled GPU cannot grow it
   // without bound; beyond the cap the oldest slot waits (backpressure).
@@ -463,7 +470,14 @@ struct Renderer {
   void destroy_upload_slot(UploadSlot& slot);
   void destroy_upload_slots();
   void retire(RetiredEntry entry);
-  void collect_retired();
+  // Defers `buffer`'s unlock until the current retire serial completes.
+  void retire_buffer(wlr_buffer* buffer);
+  void set_event_loop(wl_event_loop* loop);
+  void arm_retire_timer();
+  bool collect_retired();
+  [[nodiscard]] bool has_retired() const {
+    return !this->retired.empty();
+  }
   bool wait_retire_serial(uint64_t serial);
   // Allocates the retire timeline value for the submission about to be
   // queued. Call it immediately before signal_retire_timeline(): the counter

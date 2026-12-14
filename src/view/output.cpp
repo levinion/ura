@@ -58,6 +58,26 @@ namespace {
     wlr_surface_send_frame_done(surface, &now);
   }
 
+  // Releases the wp_linux_drm_syncobj_v1 release timeline of every surface the
+  // frame sampled (or skipped). Clients reuse their buffers on this signal;
+  // without it DMA-BUF clients block forever.
+  void signal_release_timelines(const FramePlan& plan) {
+    for (const auto& frame_surface : plan.surfaces) {
+      auto* surface = frame_surface.surface;
+      if (!surface)
+        continue;
+      auto* sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface);
+      if (
+        sync && surface->buffer && surface->buffer->base.n_locks > 0
+        && !wlr_linux_drm_syncobj_v1_state_signal_release_with_buffer(
+          sync,
+          &surface->buffer->base
+        )
+      )
+        ura::log::error("Failed to signal surface release timeline");
+    }
+  }
+
   // Opt-in slow-frame diagnostics. Read once; unset means zero overhead on
   // the hot path (a single predictable branch).
   bool frame_trace_enabled() {
@@ -679,6 +699,12 @@ namespace output {
       // forces a full redraw above), so clear the flag to keep the
       // protocol unstuck.
       out->handle->needs_frame = false;
+      // No frame is submitted here, so nothing else would release GPU
+      // resources that finished earlier or wake the clients whose buffers
+      // this skipped frame did not sample.
+      if (auto* render_state = world.try_resource<RenderState>())
+        (void)collect_retired(*render_state);
+      signal_release_timelines(plan);
       // The client that committed frame callbacks (or an empty update)
       // still waits for frame_done before drawing again; skipping the
       // present must not stall it.
@@ -740,20 +766,7 @@ namespace output {
 
     timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    for (auto& frame_surface : plan.surfaces) {
-      auto* surface = frame_surface.surface;
-      if (!surface)
-        continue;
-      auto* sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface);
-      if (
-        sync && surface->buffer && surface->buffer->base.n_locks > 0
-        && !wlr_linux_drm_syncobj_v1_state_signal_release_with_buffer(
-          sync,
-          &surface->buffer->base
-        )
-      )
-        log::error("Failed to signal surface release timeline");
-    }
+    signal_release_timelines(plan);
     deliver_frame_done(plan, now, send_frame_done);
     state->spare_plan = std::move(plan);
   }

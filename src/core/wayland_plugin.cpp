@@ -5,10 +5,21 @@
 #include "core/log.hpp"
 #include "core/process.hpp"
 #include "core/wlr_headers.hpp"
+#include "render/renderer.hpp"
 
 namespace ura {
 
 namespace {
+
+  // Unlocks wlr_buffers whose GPU work finished so wl_buffer.release reaches
+  // the client on the flush that follows. Without this a completed retirement
+  // would wait for the next rendered frame, which may never come.
+  void drain_retired_gpu_resources(hierro::World& world) {
+    auto* render = world.try_resource<RenderState>();
+    if (!render || !render->renderer || !has_retired(*render))
+      return;
+    (void)collect_retired(*render);
+  }
 
   int handle_runtime_wakeup(int fd, uint32_t, void*) {
     uint64_t value = 0;
@@ -109,6 +120,7 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       }
 
       auto* loop = wl_display_get_event_loop(wayland->display);
+      drain_retired_gpu_resources(world);
       wl_display_flush_clients(wayland->display);
       if (wl_event_loop_dispatch(loop, -1) == -1 && errno != EINTR)
         return hierro::IoError("failed to dispatch Wayland event loop");
@@ -130,6 +142,7 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       if (!wayland || !wayland->display || !runtime)
         return hierro::NotInitialized("Wayland plugin is not initialized");
 
+      drain_retired_gpu_resources(world);
       wl_display_flush_clients(wayland->display);
       if (runtime->quit)
         world.send_event(hierro::AppExit {});

@@ -271,6 +271,9 @@ Renderer::Renderer() {
 }
 
 Renderer::~Renderer() {
+  // The retire poller must never fire while the device is being torn down.
+  this->retire_timer.reset();
+
   wlr::for_each_safe<Texture>(
     &this->textures,
     &Texture::link,
@@ -812,25 +815,75 @@ void Renderer::retire(RetiredEntry entry) {
     this->destroy_retired(entry);
     return;
   }
+  // Retirement is deferred by definition: queue it and let the poller, the
+  // next frame or the event-loop flush collect it. Collecting here would also
+  // make "is it still pending" depend on how fast the GPU happens to be.
   this->retired.push_back(std::move(entry));
-  this->collect_retired();
+  this->arm_retire_timer();
 }
 
-void Renderer::collect_retired() {
-  if (!this->engine || !this->retire_timeline || this->retired.empty())
+void Renderer::retire_buffer(wlr_buffer* buffer) {
+  if (!buffer)
     return;
+  // Consumes the caller's lock (destroy_retired() unlocks it), exactly like a
+  // Texture deferral.
+  RetiredEntry entry;
+  entry.serial = this->retire_serial;
+  entry.wlr_buf = buffer;
+  this->retire(std::move(entry));
+}
+
+void Renderer::set_event_loop(wl_event_loop* loop) {
+  this->retire_loop = loop;
+  if (this->has_retired())
+    this->arm_retire_timer();
+}
+
+void Renderer::arm_retire_timer() {
+  if (!this->retire_loop || this->retired.empty())
+    return;
+  if (!this->retire_timer) {
+    if (!this->retire_timer.create(this->retire_loop, [this] {
+          (void)this->collect_retired();
+          // Entries may still be in flight; keep polling until the deque
+          // drains. collect_retired() disarms once it is empty.
+          if (!this->retired.empty())
+            this->arm_retire_timer();
+        })) {
+      return;
+    }
+  }
+  // 2 ms: short enough that wl_buffer.release reaches a client on the next
+  // event-loop iteration, long enough not to spin on an idle desktop.
+  this->retire_timer.arm(std::chrono::milliseconds(2));
+}
+
+bool Renderer::collect_retired() {
+  if (!this->engine || !this->retire_timeline || this->retired.empty())
+    return false;
   auto result = this->device().getSemaphoreCounterValue(this->retire_timeline);
   if (result.result != vk::Result::eSuccess)
-    return;
-  while (
-    !this->retired.empty() && this->retired.front().serial <= result.value
-  ) {
-    auto entry = std::move(this->retired.front());
-    // Pop before destroying/unlocking: wlr_buffer_unlock can re-enter
-    // Buffer destruction, which must not corrupt the deque iteration.
-    this->retired.pop_front();
-    this->destroy_retired(entry);
+    return false;
+
+  // A higher serial at the front must not starve completed entries behind it:
+  // split the deque and release everything whose serial has passed. Doing it
+  // in two phases also keeps wlr_buffer_unlock (which can re-enter Buffer
+  // destruction and push new entries) away from the live deque iteration.
+  std::deque<RetiredEntry> waiting;
+  std::vector<RetiredEntry> ready;
+  for (auto& entry : this->retired) {
+    if (entry.serial <= result.value)
+      ready.push_back(std::move(entry));
+    else
+      waiting.push_back(std::move(entry));
   }
+  this->retired.swap(waiting);
+  if (ready.empty())
+    return false;
+  for (auto& entry : ready) this->destroy_retired(entry);
+  if (this->retired.empty())
+    this->retire_timer.disarm();
+  return true;
 }
 
 bool Renderer::wait_retire_serial(uint64_t serial) {
@@ -838,8 +891,19 @@ bool Renderer::wait_retire_serial(uint64_t serial) {
     return true;
   vk::SemaphoreWaitInfo info;
   info.setSemaphores(this->retire_timeline).setValues(serial);
-  return this->device().waitSemaphores(info, UINT64_MAX)
-    == vk::Result::eSuccess;
+  auto result = this->device().waitSemaphores(
+    info,
+    ura::kRetireWaitTimeoutNs
+  );
+  if (result == vk::Result::eTimeout) {
+    ura::log::error(
+      "Timed out waiting for GPU work (retire serial {}, {} ms)",
+      serial,
+      ura::kRetireWaitTimeoutNs / 1'000'000ULL
+    );
+    return false;
+  }
+  return result == vk::Result::eSuccess;
 }
 
 bool Renderer::signal_retire_timeline(uint64_t serial) {
@@ -1220,6 +1284,37 @@ ura_hierro_renderer_create(struct wlr_backend* backend) {
   }
   return &renderer->base;
 }
+
+namespace ura {
+
+void bind_render_event_loop(RenderState& state, wl_event_loop* loop) {
+  if (!state.renderer)
+    return;
+  auto* renderer = render::hierro_backend::Renderer::from(state.renderer);
+  renderer->set_event_loop(loop);
+}
+
+bool has_retired(RenderState& state) {
+  if (!state.renderer)
+    return false;
+  return render::hierro_backend::Renderer::from(state.renderer)->has_retired();
+}
+
+void retire_buffer(RenderState& state, wlr_buffer* buffer) {
+  if (!state.renderer || !buffer)
+    return;
+  render::hierro_backend::Renderer::from(state.renderer)
+    ->retire_buffer(buffer);
+}
+
+bool collect_retired(RenderState& state) {
+  if (!state.renderer)
+    return false;
+  return render::hierro_backend::Renderer::from(state.renderer)
+    ->collect_retired();
+}
+
+} // namespace ura
 
 extern "C" struct wlr_renderer*
 ura_renderer_create(struct wlr_backend* backend) {

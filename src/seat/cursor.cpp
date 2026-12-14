@@ -512,30 +512,33 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
     return;
   }
 
-  if (this->world->resource<SeatState>().locked)
-    return;
+  // While the session is locked the only bindings that may run are the
+  // locked ones; mouse clicks still have to reach the focused lock surface
+  // or the lock screen is unusable.
+  const bool locked = this->world->resource<SeatState>().locked;
+  if (!locked) {
+    auto modifiers = this->world->resource<SeatState>().get_modifiers();
+    auto id = util::construct_keybinding_id(
+      modifiers,
+      util::KeybindingDeviceType::Mouse | event->button
+    );
 
-  auto modifiers = this->world->resource<SeatState>().get_modifiers();
-  auto id = util::construct_keybinding_id(
-    modifiers,
-    util::KeybindingDeviceType::Mouse | event->button
-  );
+    emit_compositor_event(*this->world, "seat.mouse_button", [=] {
+      return glz::generic {
+        { "id", id },
+        { "state",
+          event->state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed"
+                                                          : "released" },
+      };
+    });
 
-  emit_compositor_event(*this->world, "seat.mouse_button", [=] {
-    return glz::generic {
-      { "id", id },
-      { "state",
-        event->state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed"
-                                                        : "released" },
-    };
-  });
-
-  if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    if (dispatch_script_keybinding(*this->world, id))
-      return;
-  } else if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
-    if (dispatch_script_keybinding(*this->world, id, false, true))
-      return;
+    if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+      if (dispatch_script_keybinding(*this->world, id))
+        return;
+    } else if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+      if (dispatch_script_keybinding(*this->world, id, false, true))
+        return;
+    }
   }
 
   // notify focused client with button pressed event
@@ -549,8 +552,12 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
   // focus pressed toplevel if focus_follow_mouse is not enabled
   auto* script = this->world->try_resource<ScriptState>();
   auto focus_follow_mouse = script ? script->focus_follow_mouse : true;
-  // only works when focus_follow_mouse is disabled
-  if (!focus_follow_mouse && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+  // only works when focus_follow_mouse is disabled; never move keyboard focus
+  // away from the lock surface while the session is locked.
+  if (
+    !locked && !focus_follow_mouse
+    && event->state == WL_POINTER_BUTTON_STATE_PRESSED
+  ) {
     auto client = Client::foreground(*this->world);
     // unfocus if there's no surface under cursor
     if ((!client || !client.value().surface)) {

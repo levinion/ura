@@ -14,6 +14,8 @@
 #include "view/frozen_surface_store.hpp"
 #include "view/output.hpp"
 #include "view/surface_extensions.hpp"
+#include "view/toplevel.hpp"
+#include "seat/seat.hpp"
 
 namespace ura {
 
@@ -38,6 +40,8 @@ hierro::Status HierroRenderPlugin::build(hierro::App& app) {
   state.allocator = wlr_allocator_autocreate(wayland->backend, state.renderer);
   if (!state.allocator)
     return hierro::ResourceExhausted("failed to create wlroots allocator");
+
+  bind_render_event_loop(state, wl_display_get_event_loop(wayland->display));
 
   wlr_compositor_create(wayland->display, 5, state.renderer);
   wlr_subcompositor_create(wayland->display);
@@ -206,9 +210,38 @@ void request_all_output_frames(hierro::World& world, bool invalidate_world) {
   for (auto entity : world.view<Output>()) request_output_frame(world, entity);
 }
 
+// A surface that committed a buffer the compositor will not sample this frame
+// has to release its explicit-sync timeline immediately: otherwise the client
+// blocks on release_timeline forever (other-tag and hidden windows, unmapped
+// surfaces, everything behind the session lock).
+void release_unrendered_surface(hierro::World& world, wlr_surface* surface) {
+  if (!surface || !surface->mapped || !surface->buffer)
+    return;
+  auto* sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface);
+  if (!sync || surface->buffer->base.n_locks == 0)
+    return;
+
+  bool rendered = true;
+  if (auto* toplevel = toplevel::from_surface(world, surface))
+    rendered = toplevel->is_tag_matched();
+  // While the session is locked only lock surfaces are composed, so every
+  // other client buffer would stay unreleased.
+  auto* seat = world.try_resource<SeatState>();
+  if (rendered && seat && seat->locked)
+    rendered = false;
+  if (rendered)
+    return;
+  if (!wlr_linux_drm_syncobj_v1_state_signal_release_with_buffer(
+        sync,
+        &surface->buffer->base
+      ))
+    log::error("Failed to signal surface release timeline");
+}
+
 void schedule_surface(hierro::World& world, wlr_surface* surface) {
   if (!surface)
     return;
+  release_unrendered_surface(world, surface);
 
   bool scheduled = false;
   wlr::for_each<wlr_surface_output>(

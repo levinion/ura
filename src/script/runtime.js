@@ -1047,11 +1047,9 @@ function restore_floating_geometry(window) {
     };
   }
   const placed = clamp_floating_geometry(output, rect);
-  // Explicit zero duration: a registered transition resolver must not animate
-  // the float toggle.
-  window.setGeometry(placed.x, placed.y, placed.width, placed.height, {
-    duration: 0,
-  });
+  // No explicit options: a registered transition resolver may animate the
+  // floating toggle like any other geometry change.
+  window.setGeometry(placed.x, placed.y, placed.width, placed.height);
   floatingGeometry.set(window.id, { ...placed, hasPos: true });
   return true;
 }

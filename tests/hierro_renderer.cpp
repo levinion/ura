@@ -774,6 +774,55 @@ int main() {
     return 1;
   }
 
+  // A retired wlr_buffer must be unlocked by the retire poller alone: no
+  // further render_frame() is allowed to run here. Without it the client
+  // never sees wl_buffer.release and DMA-BUF clients (firefox, dms) stall.
+  {
+    ura::RenderState render_state {
+      .renderer = renderer,
+      .allocator = allocator,
+    };
+    ura::bind_render_event_loop(render_state, loop);
+    if (ura::kRetireWaitTimeoutNs == 0 || ura::kRetireWaitTimeoutNs > 5'000'000'000ULL) {
+      fprintf(stderr, "retire wait timeout is not bounded: %llu ns\n",
+              static_cast<unsigned long long>(ura::kRetireWaitTimeoutNs));
+      return 1;
+    }
+
+    TestBuffer* retired_source = create_test_buffer(8, 8, 0xFF00FF00u);
+    if (!retired_source) {
+      fprintf(stderr, "failed to create retirement test buffer\n");
+      return 1;
+    }
+    // Hold one lock; retirement consumes it and releases it once the GPU is
+    // done.
+    wlr_buffer_lock(&retired_source->base);
+    ura::retire_buffer(render_state, &retired_source->base);
+    if (!ura::has_retired(render_state)) {
+      fprintf(stderr, "retired buffer was not deferred\n");
+      return 1;
+    }
+
+    // Only the event loop runs: the 2 ms poller has to drain the queue and
+    // unlock the client buffer.
+    for (int attempt = 0; attempt < 200 && ura::has_retired(render_state);
+         attempt++)
+      wl_event_loop_dispatch(loop, 5);
+    if (retired_source->base.n_locks != 0) {
+      fprintf(
+        stderr,
+        "retired buffer was never unlocked (n_locks=%zu)\n",
+        retired_source->base.n_locks
+      );
+      return 1;
+    }
+    if (ura::has_retired(render_state)) {
+      fprintf(stderr, "retired queue did not drain\n");
+      return 1;
+    }
+    wlr_buffer_drop(&retired_source->base);
+  }
+
   if (signal_timeline) {
     wlr_drm_syncobj_timeline_signal(signal_timeline, UINT64_MAX);
     wlr_drm_syncobj_timeline_unref(signal_timeline);
