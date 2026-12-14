@@ -12,7 +12,7 @@ namespace ura {
 struct SessionLockProtocolState;
 
 struct SessionLockSurface {
-  wlr::SignalGroup listeners;
+  wlr::SignalGroup listeners {};
   wlr_session_lock_surface_v1* surface = nullptr;
   entt::entity output = entt::null;
 };

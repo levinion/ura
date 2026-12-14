@@ -767,7 +767,7 @@ bool test_layout_standalone() {
         .app_id = "app",
         .title = "app",
         .output = 1,
-        .x = x,
+        .x = static_cast<double>(x),
         .y = 0,
         .width = 200,
         .height = 100,

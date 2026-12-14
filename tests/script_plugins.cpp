@@ -127,11 +127,6 @@ run_command(ScriptEngine& engine, std::string name, glz::generic args = {}) {
   result->cv.wait(lock, [&] { return result->done; });
   return result->ok ? result->value : result->error;
 }
-void write_text(const std::filesystem::path& path, std::string_view text) {
-  std::filesystem::create_directories(path.parent_path());
-  std::ofstream file(path);
-  file << text;
-}
 std::shared_ptr<WorldSnapshot>
 layout_snapshot(const std::vector<uint64_t>& ids) {
   auto snapshot = std::make_shared<WorldSnapshot>();

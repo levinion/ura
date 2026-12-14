@@ -16,7 +16,7 @@ namespace ura {
 struct LayerShellProtocolState;
 
 struct LayerShell {
-  wlr::SignalGroup listeners;
+  wlr::SignalGroup listeners {};
   wlr_layer_surface_v1* surface = nullptr;
   std::string output_name;
   entt::entity output = entt::null;

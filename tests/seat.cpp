@@ -142,7 +142,8 @@ bool setup(Fixture& fx) {
   wl_signal_init(&fx.kb->events.repeat_info);
   wl_signal_init(&fx.kb->base.events.destroy);
   fx.kb->base.type = WLR_INPUT_DEVICE_KEYBOARD;
-  fx.kb->base.name = "test-keyboard";
+  static char keyboard_name[] = "test-keyboard";
+  fx.kb->base.name = keyboard_name;
 
   fx.cursor = wlr_cursor_create();
   if (!fx.cursor)
@@ -303,7 +304,6 @@ bool test_keyboard_locked_and_repeat() {
   constexpr uint32_t kKeyB = 48;
   constexpr uint32_t kKeyC = 46;
   constexpr uint32_t kKeyD = 32;
-  constexpr uint32_t kKeyE = 18;
   constexpr uint32_t kKeyR = 19; // libinput keycode; xkeycode = 27 = "r"
   constexpr uint32_t kKey3 = 4;
 
@@ -713,16 +713,23 @@ bool test_swipe_events() {
       ) != "ok")
     return false;
 
-  wlr_pointer_swipe_begin_event begin { .time_msec = 1, .fingers = 3 };
+  wlr_pointer_swipe_begin_event begin {
+    .pointer = nullptr, .time_msec = 1, .fingers = 3 };
   wlr_pointer_swipe_update_event update {
-    .time_msec = 2, .fingers = 3, .dx = 12.5, .dy = -4.0 };
-  wlr_pointer_swipe_end_event end { .time_msec = 3, .cancelled = false };
+    .pointer = nullptr,
+    .time_msec = 2,
+    .fingers = 3,
+    .dx = 12.5,
+    .dy = -4.0 };
+  wlr_pointer_swipe_end_event end {
+    .pointer = nullptr, .time_msec = 3, .cancelled = false };
   cursor.handle_swipe_begin(&begin);
   cursor.handle_swipe_update(&update);
   cursor.handle_swipe_end(&end);
 
   seat.locked = true;
-  wlr_pointer_swipe_begin_event locked_begin { .time_msec = 4, .fingers = 2 };
+  wlr_pointer_swipe_begin_event locked_begin {
+    .pointer = nullptr, .time_msec = 4, .fingers = 2 };
   cursor.handle_swipe_begin(&locked_begin);
   seat.locked = false;
 

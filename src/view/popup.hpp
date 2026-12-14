@@ -10,7 +10,7 @@
 namespace ura {
 
 struct Popup {
-  wlr::SignalGroup listeners;
+  wlr::SignalGroup listeners {};
   wlr_xdg_popup* xdg_popup = nullptr;
   entt::entity parent = entt::null;
 };
