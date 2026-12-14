@@ -207,6 +207,10 @@ struct Texture {
   vk::DeviceMemory memory = nullptr;
   vk::ImageView view = nullptr;
   vk::ImageLayout layout = vk::ImageLayout::eUndefined;
+  // Retire timeline value of the most recent asynchronous SHM upload into
+  // `image`. CPU readbacks must wait on it before reading the image, since
+  // the upload (including its layout transitions) is still in flight.
+  uint64_t pending_upload_serial = 0;
   hierro::TextureHandle shm_handle {};
   hierro::TextureHandles shm_bindless {};
 
@@ -306,6 +310,21 @@ private:
   bool render_shm();
 };
 
+// One reusable staging slot for asynchronous SHM texture uploads. Each slot
+// owns its command pool/buffer and host-visible staging buffer, so uploads
+// no longer serialise on a single shared staging allocation or on a blocking
+// vkWaitForFences. `pending_serial` is the retire timeline value that must be
+// completed before the slot may be reused.
+struct UploadSlot {
+  vk::CommandPool pool = nullptr;
+  vk::CommandBuffer cmd = nullptr;
+  vk::Buffer staging = nullptr;
+  vk::DeviceMemory memory = nullptr;
+  void* mapped = nullptr;
+  vk::DeviceSize capacity = 0;
+  uint64_t pending_serial = 0;
+};
+
 // Vulkan handles whose GPU work may still be in flight, destroyed once
 // the retire timeline semaphore passes `serial` (or at renderer drain).
 struct RetiredEntry {
@@ -354,12 +373,11 @@ struct Renderer {
   uint64_t retire_serial = 0;
   std::deque<RetiredEntry> retired;
 
-  // Reusable host-visible staging buffer for SHM texture uploads; grows
-  // on demand and is kept mapped for the renderer's lifetime.
-  vk::Buffer upload_staging = nullptr;
-  vk::DeviceMemory upload_staging_memory = nullptr;
-  void* upload_staging_mapped = nullptr;
-  vk::DeviceSize upload_staging_size = 0;
+  // Pool of asynchronous SHM upload slots, each retired through the
+  // shared retire timeline. Capped so a stalled GPU cannot grow it
+  // without bound; beyond the cap the oldest slot waits (backpressure).
+  static constexpr size_t kMaxUploadSlots = 8;
+  std::vector<UploadSlot> upload_slots;
 
   Renderer();
   ~Renderer();
@@ -422,7 +440,10 @@ struct Renderer {
     uint32_t width,
     uint32_t height
   );
-  bool ensure_upload_staging(vk::DeviceSize required_size);
+  UploadSlot* acquire_upload_slot(vk::DeviceSize bytes);
+  bool create_upload_slot(UploadSlot& slot);
+  void destroy_upload_slot(UploadSlot& slot);
+  void destroy_upload_slots();
   void retire(RetiredEntry entry);
   void collect_retired();
   bool wait_retire_serial(uint64_t serial);

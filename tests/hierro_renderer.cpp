@@ -574,6 +574,64 @@ int main() {
     }
   }
 
+  // Consecutive SHM uploads into the same texture plus immediate destruction.
+  // The asynchronous staging pool must keep every upload ordered, a texture
+  // destroyed while an upload is still in flight must leave the GPU alone,
+  // and the readback proves CPU reads wait for the pending upload.
+  {
+    TestBuffer* upload_buffer = create_test_buffer(64, 64, 0xFF00FF00u);
+    wlr_texture* upload_texture = upload_buffer
+      ? wlr_texture_from_buffer(renderer, &upload_buffer->base)
+      : nullptr;
+    if (!upload_texture) {
+      fprintf(stderr, "failed to create repeatedly updated SHM texture\n");
+      return 1;
+    }
+
+    uint32_t expected = 0xFF00FF00u;
+    for (int i = 0; i < 5; i++) {
+      expected = 0xFF000000u | (0x11u * static_cast<uint32_t>(i + 1));
+      memcpy(upload_buffer->data, &expected, sizeof(expected));
+      pixman_region32_t damage;
+      pixman_region32_init_rect(&damage, 0, 0, 32, 32);
+      const bool updated = wlr_texture_update_from_buffer(
+        upload_texture,
+        &upload_buffer->base,
+        &damage
+      );
+      pixman_region32_fini(&damage);
+      if (!updated) {
+        fprintf(stderr, "SHM texture update %d failed\n", i);
+        return 1;
+      }
+    }
+
+    uint32_t upload_readback[4][4] {};
+    wlr_texture_read_pixels_options upload_read_options {
+      .data = upload_readback,
+      .format = DRM_FORMAT_ARGB8888,
+      .stride = 4 * 4,
+      .dst_x = 0,
+      .dst_y = 0,
+      .src_box = { .x = 0, .y = 0, .width = 4, .height = 4 },
+    };
+    if (
+      !wlr_texture_read_pixels(upload_texture, &upload_read_options)
+      || upload_readback[0][0] != expected
+    ) {
+      fprintf(
+        stderr,
+        "unexpected pixels after consecutive SHM uploads: 0x%08x (want 0x%08x)\n",
+        upload_readback[0][0],
+        expected
+      );
+      return 1;
+    }
+
+    wlr_texture_destroy(upload_texture);
+    wlr_buffer_drop(&upload_buffer->base);
+  }
+
   wlr_texture_destroy(texture);
   wlr_buffer_drop(&source->base);
   wlr_buffer_drop(&target->base);

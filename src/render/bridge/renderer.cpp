@@ -285,19 +285,9 @@ Renderer::~Renderer() {
 
   this->drain_retired();
 
-  if (this->engine && this->upload_staging) {
-    auto device = this->device();
-    if (this->upload_staging_mapped)
-      device.unmapMemory(this->upload_staging_memory);
-    device.destroyBuffer(this->upload_staging);
-    this->upload_staging = nullptr;
-    this->upload_staging_mapped = nullptr;
-  }
-  if (this->engine && this->upload_staging_memory) {
-    this->device().freeMemory(this->upload_staging_memory);
-    this->upload_staging_memory = nullptr;
-  }
-  this->upload_staging_size = 0;
+  // Slots must be destroyed after drain_retired() above, which waits for
+  // every submitted upload to complete before their resources go away.
+  this->destroy_upload_slots();
 
   if (this->engine && this->retire_timeline) {
     this->device().destroySemaphore(this->retire_timeline);
@@ -866,37 +856,144 @@ void Renderer::drain_retired() {
   }
 }
 
-bool Renderer::ensure_upload_staging(vk::DeviceSize required_size) {
-  if (this->upload_staging && required_size <= this->upload_staging_size)
-    return true;
+bool Renderer::create_upload_slot(UploadSlot& slot) {
+  if (!this->engine || !this->retire_timeline)
+    return false;
+  auto device = this->device();
 
-  const auto old_size = this->upload_staging_size;
-  if (this->upload_staging) {
-    auto device = this->device();
-    if (this->upload_staging_mapped)
-      device.unmapMemory(this->upload_staging_memory);
-    device.destroyBuffer(this->upload_staging);
-    this->upload_staging = nullptr;
-    this->upload_staging_mapped = nullptr;
-  }
-  if (this->upload_staging_memory) {
-    this->device().freeMemory(this->upload_staging_memory);
-    this->upload_staging_memory = nullptr;
-  }
-  this->upload_staging_size = 0;
+  vk::CommandPoolCreateInfo pool_info;
+  pool_info
+    .setFlags(
+      vk::CommandPoolCreateFlagBits::eTransient
+      | vk::CommandPoolCreateFlagBits::eResetCommandBuffer
+    )
+    .setQueueFamilyIndex(
+      hierro::native::vulkan::queue_family_index(*this->engine)
+    );
+  auto pool_result = device.createCommandPool(pool_info);
+  if (pool_result.result != vk::Result::eSuccess)
+    return false;
+  slot.pool = pool_result.value;
 
-  const auto grow = std::max<vk::DeviceSize>(required_size, old_size * 2);
-  if (!this->create_host_buffer(
-        grow,
-        this->upload_staging,
-        this->upload_staging_memory,
-        &this->upload_staging_mapped,
-        vk::BufferUsageFlagBits::eTransferSrc
-      )) {
+  vk::CommandBufferAllocateInfo allocate;
+  allocate.setCommandPool(slot.pool)
+    .setLevel(vk::CommandBufferLevel::ePrimary)
+    .setCommandBufferCount(1);
+  auto buffer_result = device.allocateCommandBuffers(allocate);
+  if (
+    buffer_result.result != vk::Result::eSuccess || buffer_result.value.empty()
+  ) {
+    device.destroyCommandPool(slot.pool);
+    slot.pool = nullptr;
     return false;
   }
-  this->upload_staging_size = grow;
+  slot.cmd = buffer_result.value.front();
+  slot.pending_serial = 0;
   return true;
+}
+
+void Renderer::destroy_upload_slot(UploadSlot& slot) {
+  if (!this->engine)
+    return;
+  auto device = this->device();
+  if (slot.mapped && slot.memory) {
+    device.unmapMemory(slot.memory);
+    slot.mapped = nullptr;
+  }
+  if (slot.staging) {
+    device.destroyBuffer(slot.staging);
+    slot.staging = nullptr;
+  }
+  if (slot.memory) {
+    device.freeMemory(slot.memory);
+    slot.memory = nullptr;
+  }
+  if (slot.pool) {
+    device.destroyCommandPool(slot.pool);
+    slot.pool = nullptr;
+  }
+  slot.cmd = nullptr;
+  slot.capacity = 0;
+  slot.pending_serial = 0;
+}
+
+void Renderer::destroy_upload_slots() {
+  for (auto& slot : this->upload_slots) this->destroy_upload_slot(slot);
+  this->upload_slots.clear();
+}
+
+UploadSlot* Renderer::acquire_upload_slot(vk::DeviceSize bytes) {
+  if (!this->engine || !this->retire_timeline)
+    return nullptr;
+  auto device = this->device();
+
+  uint64_t completed = 0;
+  auto counter = device.getSemaphoreCounterValue(this->retire_timeline);
+  if (counter.result == vk::Result::eSuccess)
+    completed = counter.value;
+
+  UploadSlot* slot = nullptr;
+  for (auto& candidate : this->upload_slots) {
+    if (candidate.pending_serial <= completed) {
+      slot = &candidate;
+      break;
+    }
+  }
+
+  // No idle slot: grow the pool while under the cap, otherwise apply
+  // bounded backpressure by waiting for the least recently submitted
+  // slot. Only a fully saturated pool can block the caller.
+  if (!slot && this->upload_slots.size() < Renderer::kMaxUploadSlots) {
+    UploadSlot fresh;
+    if (this->create_upload_slot(fresh)) {
+      this->upload_slots.push_back(std::move(fresh));
+      slot = &this->upload_slots.back();
+    }
+  }
+  if (!slot && !this->upload_slots.empty()) {
+    slot = &this->upload_slots.front();
+    for (auto& candidate : this->upload_slots) {
+      if (candidate.pending_serial < slot->pending_serial)
+        slot = &candidate;
+    }
+    if (slot->pending_serial > completed)
+      (void)this->wait_retire_serial(slot->pending_serial);
+  }
+  if (!slot)
+    return nullptr;
+
+  // The slot is idle on the GPU (pending_serial <= completed), so the old
+  // staging buffer can be destroyed immediately when it must grow.
+  if (!slot->staging || slot->capacity < bytes) {
+    const auto grow = std::max<vk::DeviceSize>(bytes, slot->capacity * 2);
+    if (slot->mapped && slot->memory) {
+      device.unmapMemory(slot->memory);
+      slot->mapped = nullptr;
+    }
+    if (slot->staging) {
+      device.destroyBuffer(slot->staging);
+      slot->staging = nullptr;
+    }
+    if (slot->memory) {
+      device.freeMemory(slot->memory);
+      slot->memory = nullptr;
+    }
+    slot->capacity = 0;
+    if (!this->create_host_buffer(
+          grow,
+          slot->staging,
+          slot->memory,
+          &slot->mapped,
+          vk::BufferUsageFlagBits::eTransferSrc
+        )) {
+      return nullptr;
+    }
+    slot->capacity = grow;
+  }
+
+  if (device.resetCommandPool(slot->pool) != vk::Result::eSuccess)
+    return nullptr;
+  return slot;
 }
 
 bool Renderer::copy_image_to_host(
@@ -910,20 +1007,24 @@ bool Renderer::copy_image_to_host(
   uint32_t height
 ) {
   return this->immediate([&](vk::CommandBuffer command) {
-    if (current_layout != vk::ImageLayout::eTransferSrcOptimal) {
-      vk::ImageMemoryBarrier2 to_transfer;
-      to_transfer.setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-        .setSrcAccessMask(vk::AccessFlagBits2::eMemoryWrite)
-        .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-        .setDstAccessMask(vk::AccessFlagBits2::eTransferRead)
-        .setOldLayout(current_layout)
-        .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
-        .setImage(image)
-        .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
-      command.pipelineBarrier2(
-        vk::DependencyInfo {}.setImageMemoryBarriers(to_transfer)
-      );
-    }
+    // Always emit this dependency, even when the image already sits in
+    // eTransferSrcOptimal: the frame that produced it (or an asynchronous
+    // SHM upload) may still be in flight on this queue, and its writes --
+    // including the final layout transition -- must be made available to
+    // the transfer read below. With oldLayout == newLayout this is a pure
+    // memory dependency and performs no transition.
+    vk::ImageMemoryBarrier2 to_transfer;
+    to_transfer.setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+      .setSrcAccessMask(vk::AccessFlagBits2::eMemoryWrite)
+      .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+      .setDstAccessMask(vk::AccessFlagBits2::eTransferRead)
+      .setOldLayout(current_layout)
+      .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
+      .setImage(image)
+      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+    command.pipelineBarrier2(
+      vk::DependencyInfo {}.setImageMemoryBarriers(to_transfer)
+    );
 
     vk::BufferImageCopy region;
     region.setBufferOffset(0)
