@@ -451,8 +451,10 @@ bool Texture::upload_shm_pixels(
       return false;
 
     // Signal on a separate submit (same queue) after the copy; mixing the
-    // timeline signal into the upload submit crashes lavapipe.
-    const uint64_t serial = this->owner->retire_serial + 1;
+    // timeline signal into the upload submit crashes lavapipe. The serial is
+    // allocated here, immediately before signalling, so it cannot collide
+    // with a frame that is being recorded at the same time.
+    const uint64_t serial = this->owner->next_retire_serial();
     if (this->owner->signal_retire_timeline(serial)) {
       slot->pending_serial = this->owner->retire_serial;
     } else {

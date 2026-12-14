@@ -734,7 +734,6 @@ bool RenderPass::render_dmabuf() {
 
   renderer.collect_retired();
 
-  const uint64_t serial = renderer.retire_serial + 1;
   auto device = renderer.device();
   vk::Semaphore signal_semaphore = nullptr;
   std::vector<vk::SemaphoreSubmitInfo> signal_infos;
@@ -822,7 +821,11 @@ bool RenderPass::render_dmabuf() {
   // frame submit (same queue, so the counter only reaches `serial`
   // once this frame's GPU work is done). Mixing the timeline signal
   // into the frame submit crashes lavapipe. The helper only advances
-  // retire_serial on successful submission.
+  // retire_serial on successful submission. The serial is allocated here,
+  // not at the top of the function: an SHM texture upload interleaved with
+  // frame rendering would otherwise reserve the same value and retire this
+  // frame's buffers one signal too early.
+  const uint64_t serial = renderer.next_retire_serial();
   const bool retire_signaled = renderer.signal_retire_timeline(serial);
   if (!signaled) {
     // No explicit syncobj timeline was exported for KMS to wait on
@@ -880,7 +883,6 @@ bool RenderPass::render_shm() {
     return false;
 
   renderer.collect_retired();
-  const uint64_t serial = renderer.retire_serial + 1;
 
   renderer.current_commands = &this->commands;
   renderer.current_extent.width = static_cast<uint32_t>(this->width);
@@ -918,7 +920,9 @@ bool RenderPass::render_shm() {
     destroy_waits(renderer, waits);
     return false;
   }
-  (void)renderer.signal_retire_timeline(serial);
+  // Allocate at submission time, like render_dmabuf: reserving early would
+  // let an interleaved SHM upload claim the same timeline value.
+  (void)renderer.signal_retire_timeline(renderer.next_retire_serial());
 
   bool ok = renderer.copy_image_to_host(
     this->target->image,

@@ -447,6 +447,16 @@ struct Renderer {
   void retire(RetiredEntry entry);
   void collect_retired();
   bool wait_retire_serial(uint64_t serial);
+  // Allocates the retire timeline value for the submission about to be
+  // queued. Call it immediately before signal_retire_timeline(): the counter
+  // only advances on a successful signal, so a failed submit never leaves the
+  // timeline below a value a waiter is blocked on. Numbering at submission
+  // time (instead of reserving a serial early and signalling it much later)
+  // also keeps two submissions on this queue -- e.g. an SHM texture upload
+  // racing a frame -- from sharing one timeline value.
+  uint64_t next_retire_serial() const {
+    return this->retire_serial + 1;
+  }
   bool signal_retire_timeline(uint64_t serial);
   void drain_retired();
   void destroy_retired(RetiredEntry& entry);
