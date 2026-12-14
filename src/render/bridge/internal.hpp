@@ -87,8 +87,11 @@ enum QuadFlags : uint32_t {
 };
 
 // Must stay in sync with src/render/bridge/shaders/ura_quad.slang.
-// Slang lays this struct out with scalar packing (natural offsets, no
-// trailing padding), so the C++ side must not add alignment padding.
+// Field order keeps every vector naturally aligned under the standard
+// (std430) layout Slang emits for the physical-storage-buffer access:
+// a float4 must start at a 16-byte offset, so `shape` sits before the
+// trailing scalars instead of straddling at offset 92 (VUID-
+// VkShaderModuleCreateInfo-pCode-08737 without scalarBlockLayout).
 struct QuadInstance {
   float dst[4] = {};
   float color[4] = {};
@@ -97,12 +100,12 @@ struct QuadInstance {
   float uvx[2] = {};
   float uvy[2] = {};
   float tex_size[2] = {};
+  // Rounded-shape parameters in physical pixels: xy = corner_radius,
+  // border_width.
+  float shape[4] = {};
   uint32_t tex_index = UINT32_MAX;
   uint32_t samp_index = UINT32_MAX;
   uint32_t flags = 0;
-  // Rounded-shape parameters in physical pixels: xy = corner_radius,
-  // border_width. Scalar-packed at offset 92 to match the Slang layout.
-  float shape[4] = {};
 };
 
 // Must stay in sync with the Push struct in ura_quad.slang.
@@ -114,10 +117,12 @@ struct QuadPush {
 };
 
 static_assert(sizeof(QuadInstance) == 108);
-static_assert(offsetof(QuadInstance, shape) == 92);
+static_assert(offsetof(QuadInstance, shape) == 80);
 static_assert(offsetof(QuadInstance, transform) == 32);
 static_assert(offsetof(QuadInstance, uv0) == 48);
-static_assert(offsetof(QuadInstance, tex_index) == 80);
+static_assert(offsetof(QuadInstance, tex_index) == 96);
+static_assert(offsetof(QuadInstance, samp_index) == 100);
+static_assert(offsetof(QuadInstance, flags) == 104);
 static_assert(sizeof(QuadPush) == 24);
 static_assert(offsetof(QuadPush, first) == 16);
 

@@ -1,5 +1,9 @@
 #include "hierro_bindless.slang"
 
+// Field order must match QuadInstance in internal.hpp and keep every
+// vector naturally aligned for standard (std430) layout: `shape`
+// precedes the trailing scalars so its float4 starts at offset 80
+// instead of straddling a 16-byte boundary at offset 92.
 struct QuadInstance {
   float4 dst;
   float4 color;
@@ -8,10 +12,10 @@ struct QuadInstance {
   float2 uvx;
   float2 uvy;
   float2 tex_size;
+  float4 shape; // corner_radius, border_width (physical pixels)
   uint tex_index;
   uint samp_index;
   uint flags;
-  float4 shape; // corner_radius, border_width (physical pixels)
 };
 
 struct Push {
