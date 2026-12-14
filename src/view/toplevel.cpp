@@ -376,6 +376,11 @@ void Toplevel::commit() {
     }
     this->committed_fullscreen = this->handle->current.fullscreen;
     this->committed_maximized = this->handle->current.maximized;
+    // Adopt the committed state when it is the one that was asked for (a
+    // client-initiated fullscreen with no script handling). While a newer
+    // configure is still in flight, keep reporting the requested state.
+    if (this->handle->scheduled.fullscreen == this->handle->current.fullscreen)
+      this->fullscreen_intended = this->handle->current.fullscreen;
   }
   // first commit
   if (this->handle->base->initial_commit) {
@@ -1321,16 +1326,45 @@ void Toplevel::restore_fullscreen_geometry() {
 }
 
 void Toplevel::set_fullscreen(bool flag) {
+  this->fullscreen_intended = flag;
   if (flag) {
     this->save_fullscreen_restore_geometry();
+    if (!this->fullscreen_restore_layer_valid) {
+      auto layer = this->z_order().layer;
+      if (layer != SceneLayer::Fullscreen) {
+        this->fullscreen_restore_layer = layer;
+        this->fullscreen_restore_layer_valid = true;
+      }
+    }
+    // Cover bars (SceneLayer::Top) and floating windows.
+    this->set_z_index(SceneLayer::Fullscreen);
+    this->scene_model().raise(this->entity);
   } else {
     this->pending_fullscreen_output.clear();
     this->restore_fullscreen_output();
+    // Restore the layer first: restore_fullscreen_geometry() asks floating()
+    // whether the window keeps its own geometry.
+    if (this->fullscreen_restore_layer_valid) {
+      this->set_z_index(this->fullscreen_restore_layer);
+      this->fullscreen_restore_layer_valid = false;
+    }
   }
   if (this->handle && this->handle->base && this->handle->base->initialized) {
     wlr_xdg_toplevel_set_fullscreen(this->handle, flag);
     if (this->foreign_handle)
       wlr_foreign_toplevel_handle_v1_set_fullscreen(this->foreign_handle, flag);
+  }
+  // The client only acks the configure on a later commit. Publish the
+  // intended state now so layout.js sees !fullscreen and retiles on exit
+  // (and so a second toggle sees the first one).
+  if (this->committed_fullscreen != flag) {
+    this->committed_fullscreen = flag;
+    mark_script_snapshot_dirty(*this->world);
+    emit_compositor_event(
+      *this->world,
+      "window.fullscreen",
+      glz::generic { { "id", this->id() }, { "fullscreen", flag } }
+    );
   }
   // The flag alone changes nothing visible: the window has to be moved and
   // resized to the output, and restored when it leaves fullscreen.
@@ -1413,7 +1447,9 @@ void Toplevel::restore_fullscreen_output() {
 }
 
 bool Toplevel::is_fullscreen() {
-  return this->handle->current.fullscreen;
+  // Intended state: `current` only follows once the client acks and commits
+  // the configure, which may be delayed or never happen at all.
+  return this->fullscreen_intended;
 }
 
 void Toplevel::set_resizing(bool flag) {

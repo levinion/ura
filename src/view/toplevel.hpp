@@ -163,6 +163,15 @@ private:
   // again on set_fullscreen(false) for floating windows.
   bool fullscreen_restore_valid = false;
   Rect<int> fullscreen_restore_geometry;
+  // Layer the window had before going fullscreen. Fullscreen windows sit on
+  // SceneLayer::Fullscreen (and are raised) so they cover bars and floating
+  // windows; leaving fullscreen puts the old layer back.
+  bool fullscreen_restore_layer_valid = false;
+  int fullscreen_restore_layer = SceneLayer::Normal;
+  // Last requested fullscreen state. `wlr_xdg_toplevel` only flips
+  // `current` after the client acks and commits, so scripts would otherwise
+  // see a stale value and retile a window that is already leaving.
+  bool fullscreen_intended = false;
   std::vector<Tag> fullscreen_output_restore_tags;
   std::string pending_fullscreen_output;
   std::string cached_title;

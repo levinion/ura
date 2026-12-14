@@ -1160,44 +1160,83 @@ bool test_toplevel_fullscreen_geometry() {
   auto output_entity = ura::spawn_entity(world);
   world.emplace<ura::Output>(output_entity).handle = fx.output;
 
-  auto entity = ura::spawn_entity(world);
-  auto& toplevel = world.registry().emplace<ura::Toplevel>(entity);
-  toplevel.world = &world;
-  toplevel.entity = entity;
-
   const ura::Rect<double> original { 100, 100, 400, 300 };
-  scene.attach_toplevel(
-    entity,
-    original,
-    ura::WindowTags { { *ura::Tag::parse_or_default("1") } },
-    ura::ZOrder { ura::SceneLayer::Normal, 0 }
-  );
-  scene.set_visible(entity, true);
-  // Floating windows own their geometry, so the restore path applies here.
-  scene.set_layer(entity, ura::SceneLayer::Floating);
+  auto make_toplevel = [&](ura::SceneLayer layer) -> ura::Toplevel& {
+    auto entity = ura::spawn_entity(world);
+    auto& toplevel = world.registry().emplace<ura::Toplevel>(entity);
+    toplevel.world = &world;
+    toplevel.entity = entity;
+    scene.attach_toplevel(
+      entity,
+      original,
+      ura::WindowTags { { *ura::Tag::parse_or_default("1") } },
+      ura::ZOrder { ura::SceneLayer::Normal, 0 }
+    );
+    scene.set_visible(entity, true);
+    scene.set_layer(entity, layer);
+    return toplevel;
+  };
+  auto layer_of = [&scene](ura::Toplevel& toplevel) {
+    return scene.get<ura::ZOrder>(toplevel.entity).layer;
+  };
+  auto fullscreen_target = [](ura::Toplevel& toplevel) {
+    auto target = toplevel.layout().target;
+    return target.x == 0 && target.y == 0 && target.width == 1280
+      && target.height == 800;
+  };
+  auto original_target = [&](ura::Toplevel& toplevel) {
+    auto target = toplevel.layout().target;
+    return target.x == original.x && target.y == original.y
+      && target.width == original.width && target.height == original.height;
+  };
 
-  toplevel.set_fullscreen(true);
-  auto fullscreen = toplevel.layout().target;
+  // Tiled window: fullscreen covers the output on SceneLayer::Fullscreen;
+  // leaving puts it back on Normal (the layout plugin retiles it).
+  auto& tiled = make_toplevel(ura::SceneLayer::Normal);
+  tiled.set_fullscreen(true);
   if (
-    fullscreen.x != 0 || fullscreen.y != 0 || fullscreen.width != 1280
-    || fullscreen.height != 800
+    !tiled.is_fullscreen()
+    || layer_of(tiled) != ura::SceneLayer::Fullscreen
+    || !fullscreen_target(tiled)
   ) {
-    std::cerr << "fullscreen geometry: " << fullscreen.x << "," << fullscreen.y
-              << " " << fullscreen.width << "x" << fullscreen.height << '\n';
+    std::cerr << "tiled fullscreen layer/geometry failed\n";
+    return false;
+  }
+  tiled.set_fullscreen(false);
+  // Tiled geometry is the layout plugin's job (layout.js retiles on the
+  // window.fullscreen event); C++ only restores the layer.
+  if (tiled.is_fullscreen() || layer_of(tiled) != ura::SceneLayer::Normal) {
+    std::cerr << "tiled restore layer failed\n";
     return false;
   }
 
-  toplevel.set_fullscreen(false);
-  auto restored = toplevel.layout().target;
+  // Floating window: the pre-fullscreen layer and its own geometry come back.
+  auto& floating = make_toplevel(ura::SceneLayer::Floating);
+  floating.set_fullscreen(true);
   if (
-    restored.x != original.x || restored.y != original.y
-    || restored.width != original.width || restored.height != original.height
+    !floating.is_fullscreen()
+    || layer_of(floating) != ura::SceneLayer::Fullscreen
+    || !fullscreen_target(floating)
   ) {
-    std::cerr << "restored geometry: " << restored.x << "," << restored.y << " "
-              << restored.width << "x" << restored.height << '\n';
+    std::cerr << "floating fullscreen layer/geometry failed\n";
     return false;
   }
-  return true;
+  floating.set_fullscreen(false);
+  if (
+    floating.is_fullscreen() || layer_of(floating) != ura::SceneLayer::Floating
+    || !original_target(floating)
+  ) {
+    std::cerr << "floating restore layer/geometry failed\n";
+    return false;
+  }
+
+  // A second cycle re-saves state instead of reusing the first snapshot.
+  floating.set_fullscreen(true);
+  if (layer_of(floating) != ura::SceneLayer::Fullscreen)
+    return false;
+  floating.set_fullscreen(false);
+  return layer_of(floating) == ura::SceneLayer::Floating
+    && original_target(floating);
 }
 
 int main(int argc, char** argv) {

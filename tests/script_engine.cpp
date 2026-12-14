@@ -1818,26 +1818,29 @@ globalThis.__ura_eval_result = "rules";
     return false;
 
   // Rules are evaluated fully in JS now: registration pushes no
-  // commands, and the RegExp rule's floating field lands in JS state
-  // while opacity/border still round-trip as commands.
+  // commands. The RegExp rule's floating field also puts the window on
+  // SceneLayer::Floating, and opacity/border round-trip as commands.
   (void)drain_commands(engine, 500);
 
   engine.emit_event("window.pre_map", glz::generic { { "id", 5 } });
   if (!engine.wait_until_idle(1000ms))
     return false;
   auto applied = drain_commands(engine, 500);
-  if (!applied || applied->size() != 2)
+  if (!applied || applied->size() != 3)
     return false;
   bool saw_opacity = false;
   bool saw_border = false;
+  bool saw_layer = false;
   for (auto& command : *applied) {
     if (auto* opacity = std::get_if<WindowSetOpacity>(&command)) {
       saw_opacity = opacity->opacity == 0.75 && opacity->id == 5;
     } else if (auto* border = std::get_if<WindowSetBorderColor>(&command)) {
       saw_border = border->color == "#112233" && border->id == 5;
+    } else if (auto* z = std::get_if<WindowSetZIndex>(&command)) {
+      saw_layer = z->id == 5 && z->z_index == 200;
     }
   }
-  if (!saw_opacity || !saw_border)
+  if (!saw_opacity || !saw_border || !saw_layer)
     return false;
   return evaluate(
            engine,
@@ -2244,6 +2247,197 @@ globalThis.__ura_eval_result = win.floating + '/' + globalThis.__float_events.jo
         "false/true,true,false"
       ))
     return false;
+  return true;
+}
+
+namespace {
+struct FloatingProbe {
+  std::vector<WindowSetZIndex> z_indexes;
+  std::vector<WindowSetGeometry> geometries;
+  std::vector<WindowSetFullscreen> fullscreens;
+
+  explicit FloatingProbe(const std::vector<CompositorCommand>& commands) {
+    for (const auto& command : commands) {
+      if (auto* z = std::get_if<WindowSetZIndex>(&command))
+        this->z_indexes.push_back(*z);
+      else if (auto* g = std::get_if<WindowSetGeometry>(&command))
+        this->geometries.push_back(*g);
+      else if (auto* f = std::get_if<WindowSetFullscreen>(&command))
+        this->fullscreens.push_back(*f);
+    }
+  }
+
+  bool has_z(int z) const {
+    for (const auto& entry : this->z_indexes)
+      if (entry.id == 7 && entry.z_index == z)
+        return true;
+    return false;
+  }
+
+  bool has_geometry(int x, int y, int width, int height) const {
+    for (const auto& entry : this->geometries)
+      if (
+        entry.id == 7 && entry.x == x && entry.y == y && entry.width == width
+        && entry.height == height
+      )
+        return true;
+    return false;
+  }
+
+  bool has_fullscreen(bool value) const {
+    for (const auto& entry : this->fullscreens)
+      if (entry.id == 7 && entry.fullscreen == value)
+        return true;
+    return false;
+  }
+};
+} // namespace
+
+// Floating windows keep their own geometry and scene layer: the first float
+// centers the initial mapped size, later floats restore wherever the user
+// left the window, tiling returns it to SceneLayer::Normal, and
+// client-initiated fullscreen works without configuration.
+bool test_floating_geometry_and_layers() {
+  ScriptEngine engine;
+  auto make_snapshot = [](double x, double y, double width, double height,
+                          bool fullscreen) {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->windows = { WindowSnapshot {
+      .id = 7,
+      .app_id = "app",
+      .title = "float",
+      .output = 1,
+      .x = x,
+      .y = y,
+      .width = width,
+      .height = height,
+      .focused = true,
+      .fullscreen = fullscreen,
+      .mapped = true,
+      .z_index = 100,
+      .tags = { ":1" },
+    } };
+    snapshot->outputs = { OutputSnapshot {
+      .id = 1,
+      .name = "OUT-1",
+      .width = 1280,
+      .height = 800,
+      .usable_width = 1280,
+      .usable_height = 762,
+      .focused = true,
+      .tags = { ":1" },
+    } };
+    snapshot->focused_window_id = 7;
+    snapshot->focused_output_id = 1;
+    return snapshot;
+  };
+  auto probe = [&engine](std::string_view code)
+    -> std::optional<FloatingProbe> {
+    if (!expect(engine, std::string(code), "ok"))
+      return std::nullopt;
+    auto commands = drain_commands(engine);
+    if (!commands)
+      return std::nullopt;
+    return FloatingProbe { *commands };
+  };
+
+  // Initial map records the client's size before layout.js can retile it.
+  engine.update_snapshot(make_snapshot(100, 50, 600, 400, false));
+  engine.emit_event(
+    "window.map",
+    glz::generic { { "id", 7 }, { "initial", true } }
+  );
+  if (!engine.wait_until_idle(2000ms))
+    return false;
+  (void)engine.drain_commands();
+
+  // First float: SceneLayer::Floating plus the initial size centered on the
+  // output's usable area.
+  auto first = probe(
+    "import ura from 'ura'; const win = ura.window.get(7);"
+    " win.toggleFloating();"
+    " globalThis.__ura_eval_result = 'ok';"
+  );
+  if (!first) {
+    std::cerr << "first float produced no commands\n";
+    return false;
+  }
+  if (!first->has_z(200) || !first->has_geometry(340, 181, 600, 400)) {
+    std::cerr << "first float layer/centered geometry failed\n";
+    return false;
+  }
+
+  // The user moves and resizes the floating window; the compositor reports it
+  // back through window.resize.
+  engine.update_snapshot(make_snapshot(200, 100, 800, 500, false));
+  engine.emit_event("window.resize", glz::generic { { "id", 7 } });
+  if (!engine.wait_until_idle(2000ms))
+    return false;
+  (void)engine.drain_commands();
+
+  // Float -> tile: back to SceneLayer::Normal.
+  auto tiled = probe(
+    "import ura from 'ura'; const win = ura.window.get(7);"
+    " win.setFloating(false);"
+    " globalThis.__ura_eval_result = 'ok';"
+  );
+  if (!tiled || !tiled->has_z(100)) {
+    std::cerr << "tile layer failed\n";
+    return false;
+  }
+
+  // Tile -> float again: the moved/resized geometry comes back.
+  auto again = probe(
+    "import ura from 'ura'; const win = ura.window.get(7);"
+    " win.setFloating(true);"
+    " globalThis.__ura_eval_result = 'ok';"
+  );
+  if (!again) {
+    std::cerr << "second float produced no commands\n";
+    return false;
+  }
+  if (!again->has_z(200) || !again->has_geometry(200, 100, 800, 500)) {
+    std::cerr << "restored floating geometry failed\n";
+    return false;
+  }
+
+  // Leaving fullscreen re-asserts the floating layer.
+  engine.emit_event(
+    "window.fullscreen",
+    glz::generic { { "id", 7 }, { "fullscreen", false } }
+  );
+  if (!engine.wait_until_idle(2000ms))
+    return false;
+  auto unfullscreen = drain_commands(engine);
+  if (!unfullscreen || !FloatingProbe { *unfullscreen }.has_z(200)) {
+    std::cerr << "fullscreen exit layer failed\n";
+    return false;
+  }
+
+  // Client-initiated fullscreen (e.g. a video player) needs no handler.
+  engine.emit_event(
+    "window.request_fullscreen",
+    glz::generic { { "id", 7 }, { "requested_fullscreen", true } }
+  );
+  if (!engine.wait_until_idle(2000ms))
+    return false;
+  auto requested = drain_commands(engine);
+  if (!requested || !FloatingProbe { *requested }.has_fullscreen(true)) {
+    std::cerr << "requested fullscreen failed\n";
+    return false;
+  }
+
+  engine.emit_event(
+    "window.request_fullscreen",
+    glz::generic { { "id", 7 }, { "requested_fullscreen", false } }
+  );
+  if (!engine.wait_until_idle(2000ms))
+    return false;
+  auto cleared = drain_commands(engine);
+  if (!cleared || !FloatingProbe { *cleared }.has_fullscreen(false)) {
+    std::cerr << "requested fullscreen exit failed\n";
+    return false;
+  }
   return true;
 }
 
@@ -3141,6 +3335,8 @@ int main(int argc, char** argv) {
     passed = test_rect_helpers();
   else if (name == "toggle-helpers")
     passed = test_toggle_helpers();
+  else if (name == "floating-geometry")
+    passed = test_floating_geometry_and_layers();
   else if (name == "use-passthrough")
     passed = test_use_passthrough();
   else if (name == "keybinds-introspection")

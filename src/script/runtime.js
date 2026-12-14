@@ -420,14 +420,29 @@ class WindowHandle {
   setFloating(flag) {
     const next = !!flag;
     const prev = floatingWindows.has(this.id);
+    if (next === prev) {
+      // Re-asserting keeps the scene layer in sync after a rule/map reset.
+      if (next && !this.fullscreen) this.setZIndex(ura.layer.floating);
+      return;
+    }
+    // Capture before leaving the set: remember_floating_geometry() only
+    // tracks windows that are currently floating.
+    if (!next) remember_floating_geometry(this);
     if (next) floatingWindows.add(this.id);
     else floatingWindows.delete(this.id);
-    if (next !== prev)
-      deliverEvent("window.floating", {
-        id: this.id,
-        floating: next,
-        window: this,
-      });
+    if (!this.fullscreen) {
+      if (next) {
+        this.setZIndex(ura.layer.floating);
+        restore_floating_geometry(this);
+      } else {
+        this.setZIndex(ura.layer.normal);
+      }
+    }
+    deliverEvent("window.floating", {
+      id: this.id,
+      floating: next,
+      window: this,
+    });
   }
   setFullscreen(flag) {
     raw.windowSetFullscreen(this.id, Boolean(flag));
@@ -950,6 +965,97 @@ const ura_applied_rules = new Set();
 // and fires window.floating; external window.floating events sync it.
 const floatingWindows = new Set();
 
+// Last known geometry of each floating window. It seeds from the initial
+// mapped size (before layout.js retiles the window), so the first
+// toggleFloating() can restore a sensible size instead of the tiled slot.
+const floatingGeometry = new Map();
+
+// Subscribe the runtime to client-initiated fullscreen requests so
+// dispatchEvent() handles them even when no user handler listens. The work
+// happens there (before user handlers) rather than in a listener, so
+// overrides still observe the final state.
+raw.subscribeEvent("window.request_fullscreen");
+// Floating geometry has to follow interactive moves/resizes, which have no
+// built-in listener of their own.
+raw.subscribeEvent("window.move");
+raw.subscribeEvent("window.resize");
+
+function floating_bounds(rect) {
+  return rect
+    && Number.isFinite(rect.x) && Number.isFinite(rect.y)
+    && rect.width > 0 && rect.height > 0;
+}
+
+function clamp_floating_geometry(output, rect) {
+  if (!output) return { ...rect };
+  const width = Math.min(
+    Math.max(1, Math.round(rect.width)),
+    Math.max(1, Math.round(output.usable_width))
+  );
+  const height = Math.min(
+    Math.max(1, Math.round(rect.height)),
+    Math.max(1, Math.round(output.usable_height))
+  );
+  const max_x = output.usable_x + Math.max(0, output.usable_width - width);
+  const max_y = output.usable_y + Math.max(0, output.usable_height - height);
+  return {
+    x: Math.round(Math.min(Math.max(rect.x, output.usable_x), max_x)),
+    y: Math.round(Math.min(Math.max(rect.y, output.usable_y), max_y)),
+    width,
+    height,
+  };
+}
+
+function floating_output_for(window) {
+  return ura.output.get(window.output) ?? ura.output.focused() ?? null;
+}
+
+function remember_floating_geometry(window) {
+  if (!window || window.fullscreen) return;
+  if (!floatingWindows.has(window.id)) return;
+  if (!(window.width > 0 && window.height > 0)) return;
+  floatingGeometry.set(window.id, {
+    x: window.x,
+    y: window.y,
+    width: window.width,
+    height: window.height,
+    hasPos: true,
+  });
+}
+
+// Restores the remembered floating rectangle (first float centers the initial
+// mapped size on the output; later floats keep where the user left it).
+function restore_floating_geometry(window) {
+  const saved = floatingGeometry.get(window.id);
+  if (!floating_bounds(saved)) return false;
+  const output = floating_output_for(window);
+  let rect = {
+    x: saved.x,
+    y: saved.y,
+    width: saved.width,
+    height: saved.height,
+  };
+  if (!saved.hasPos) {
+    if (!output) return false;
+    const width = Math.min(saved.width, output.usable_width);
+    const height = Math.min(saved.height, output.usable_height);
+    rect = {
+      x: Math.round(output.usable_x + (output.usable_width - width) / 2),
+      y: Math.round(output.usable_y + (output.usable_height - height) / 2),
+      width,
+      height,
+    };
+  }
+  const placed = clamp_floating_geometry(output, rect);
+  // Explicit zero duration: a registered transition resolver must not animate
+  // the float toggle.
+  window.setGeometry(placed.x, placed.y, placed.width, placed.height, {
+    duration: 0,
+  });
+  floatingGeometry.set(window.id, { ...placed, hasPos: true });
+  return true;
+}
+
 function apply_rules_for_window(ura, window, geometryOnly = false) {
   if (!geometryOnly) {
     if (ura_applied_rules.has(window.id)) return;
@@ -1006,8 +1112,27 @@ function dispatchEvent(event, dataJson) {
     // pass could not see the window in the snapshot yet (first window
     // after startup), apply the full rule here instead.
     const window = windowFrom(snapshot().windows.find((w) => w.id === data.id));
-    if (window)
+    if (window) {
+      // Remember the initial mapped size before layout.js retiles it, so the
+      // first toggleFloating() can restore something meaningful.
+      if (
+        !floatingGeometry.has(window.id) && window.width > 0
+        && window.height > 0
+      ) {
+        floatingGeometry.set(window.id, {
+          x: window.x,
+          y: window.y,
+          width: window.width,
+          height: window.height,
+          hasPos: floatingWindows.has(window.id),
+        });
+      }
+      // Mapping resets ZOrder to Normal: put a floating window back on top.
+      // A matching rule with an explicit z_index re-asserts itself below.
+      if (floatingWindows.has(window.id) && !window.fullscreen)
+        window.setZIndex(ura.layer.floating);
       apply_rules_for_window(ura, window, ura_applied_rules.has(window.id));
+    }
   }
   if (name === "idle.timeout" && data && typeof data === "object") {
     const stage = idle_stages.get(data.name);
@@ -1045,6 +1170,37 @@ function dispatchEvent(event, dataJson) {
     if (data.floating) floatingWindows.add(data.id);
     else floatingWindows.delete(data.id);
   }
+  if (
+    (name === "window.move" || name === "window.resize")
+    && data && typeof data === "object" && typeof data.id === "number"
+  ) {
+    const window = ura.window.get(data.id);
+    if (window) remember_floating_geometry(window);
+  }
+  if (
+    name === "window.fullscreen" && data && typeof data === "object"
+    && typeof data.id === "number"
+  ) {
+    // Leaving fullscreen returns a floating window to its own layer (C++
+    // restores the pre-fullscreen layer; the JS set must agree).
+    if (!data.fullscreen && floatingWindows.has(data.id)) {
+      const window = ura.window.get(data.id);
+      if (window && window.z_index !== ura.layer.floating)
+        window.setZIndex(ura.layer.floating);
+    }
+  }
+  if (
+    name === "window.request_fullscreen" && data && typeof data === "object"
+    && typeof data.id === "number"
+  ) {
+    // Client-initiated fullscreen (video players, games) works without a
+    // user handler; registerCommand/on overrides still run afterwards.
+    const requested = data.requested_fullscreen ?? data.fullscreen;
+    if (requested !== undefined) {
+      const window = ura.window.get(data.id);
+      if (window) window.setFullscreen(Boolean(requested));
+    }
+  }
   if (data && typeof data === "object" && typeof data.id === "number") {
     if (name.startsWith("window."))
       data = { ...data, window: ura.window.get(data.id) };
@@ -1055,6 +1211,7 @@ function dispatchEvent(event, dataJson) {
   if (name === "window.close" && data && typeof data.id === "number") {
     ura_applied_rules.delete(data.id);
     floatingWindows.delete(data.id);
+    floatingGeometry.delete(data.id);
   }
 }
 

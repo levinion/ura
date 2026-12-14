@@ -270,6 +270,8 @@ void Animator::sync_commit_deadline(
     }
     return;
   }
+  if (!loop)
+    return;
   if (!this->commit_timer) {
     if (!this->commit_timer.create(loop, [this] {
           this->deadline_hits++;

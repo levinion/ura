@@ -1,16 +1,11 @@
 #include "view/output.hpp"
 #include <algorithm>
 #include <array>
-#include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <ranges>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
-#include <string>
 #include <utility>
 #include <vector>
 #include "view/protocols.hpp"
@@ -621,7 +616,8 @@ namespace output {
     }
 
     const bool trace = frame_trace_enabled();
-    const auto trace_start = std::chrono::steady_clock::now();
+    const auto trace_start = trace ? std::chrono::steady_clock::now()
+                                   : std::chrono::steady_clock::time_point {};
     auto plan = build_frame_plan(
       *frame_state,
       *state,
@@ -629,7 +625,8 @@ namespace output {
       std::move(state->spare_plan)
     );
     finish_frame_plan(world, entity, *frame_state, *state, plan);
-    const auto trace_planned = std::chrono::steady_clock::now();
+    const auto trace_planned = trace ? std::chrono::steady_clock::now()
+                                     : std::chrono::steady_clock::time_point {};
 
     if (out->handle->attach_render_locks > 0 && !plan.full_redraw) {
       plan.full_redraw = true;
@@ -699,7 +696,8 @@ namespace output {
       plan,
       trace ? &timings : nullptr
     );
-    const auto trace_rendered = std::chrono::steady_clock::now();
+    const auto trace_rendered = trace ? std::chrono::steady_clock::now()
+                                      : std::chrono::steady_clock::time_point {};
     if (trace) {
       const auto total_ms = std::chrono::duration<double, std::milli>(
                               trace_rendered - trace_start

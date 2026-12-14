@@ -547,7 +547,13 @@ RenderPass::record_layout_transitions(vk::CommandBuffer command) {
           ? vk::PipelineStageFlagBits2::eTopOfPipe
           : vk::PipelineStageFlagBits2::eAllCommands
       )
-      .setSrcAccessMask(vk::AccessFlags2 {})
+      // An undefined image has no prior writes to make available; any other
+      // layout was written by a previous frame, which must be flushed.
+      .setSrcAccessMask(
+        old_layout == vk::ImageLayout::eUndefined
+          ? vk::AccessFlags2 {}
+          : vk::AccessFlagBits2::eMemoryWrite
+      )
       .setDstStageMask(
         vk::PipelineStageFlagBits2::eVertexShader
         | vk::PipelineStageFlagBits2::eFragmentShader
