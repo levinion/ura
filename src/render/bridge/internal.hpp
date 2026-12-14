@@ -388,6 +388,9 @@ struct Renderer {
   // the next frame that happens to render, which may never come: DMA-BUF
   // clients then block on release_timeline forever.
   wlr::Timer retire_timer;
+  // True while the poller is armed; re-arming an armed 2 ms timer every
+  // retire() would only repeat timerfd_settime().
+  bool retire_timer_armed = false;
   wl_event_loop* retire_loop = nullptr;
 
   // Pool of asynchronous SHM upload slots, each retired through the

@@ -844,6 +844,8 @@ void Renderer::arm_retire_timer() {
     return;
   if (!this->retire_timer) {
     if (!this->retire_timer.create(this->retire_loop, [this] {
+          // One-shot: the source is no longer pending once it fires.
+          this->retire_timer_armed = false;
           (void)this->collect_retired();
           // Entries may still be in flight; keep polling until the deque
           // drains. collect_retired() disarms once it is empty.
@@ -853,9 +855,13 @@ void Renderer::arm_retire_timer() {
       return;
     }
   }
+  // Already armed: the pending 2 ms tick collects the new entry as well.
+  if (this->retire_timer_armed)
+    return;
   // 2 ms: short enough that wl_buffer.release reaches a client on the next
   // event-loop iteration, long enough not to spin on an idle desktop.
-  this->retire_timer.arm(std::chrono::milliseconds(2));
+  if (this->retire_timer.arm(std::chrono::milliseconds(2)))
+    this->retire_timer_armed = true;
 }
 
 bool Renderer::collect_retired() {
@@ -881,8 +887,10 @@ bool Renderer::collect_retired() {
   if (ready.empty())
     return false;
   for (auto& entry : ready) this->destroy_retired(entry);
-  if (this->retired.empty())
+  if (this->retired.empty()) {
     this->retire_timer.disarm();
+    this->retire_timer_armed = false;
+  }
   return true;
 }
 

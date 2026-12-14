@@ -225,9 +225,14 @@ void release_unrendered_surface(hierro::World& world, wlr_surface* surface) {
   if (auto* toplevel = toplevel::from_surface(world, surface))
     rendered = toplevel->is_tag_matched();
   // While the session is locked only lock surfaces are composed, so every
-  // other client buffer would stay unreleased.
+  // other client buffer would stay unreleased. Lock surfaces themselves (and
+  // their subsurfaces/popups) keep their release for the frame that draws
+  // them.
   auto* seat = world.try_resource<SeatState>();
-  if (rendered && seat && seat->locked)
+  if (
+    rendered && seat && seat->locked
+    && !wlr_session_lock_surface_v1_try_from_wlr_surface(surface)
+  )
     rendered = false;
   if (rendered)
     return;
