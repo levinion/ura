@@ -28,6 +28,13 @@ using IpcJson = glz::generic;
 // refuses to replace a path that a live process is still serving.
 std::string resolve_ipc_socket_path(std::string_view wayland_display);
 
+// Server-side variant: prefers $URA_SOCKET, but falls back to the path derived
+// from this compositor's own display name when another live process already
+// serves the override (typically an inherited value pointing at the session
+// that spawned a nested instance). IpcServer::listen still refuses to replace
+// a socket that a live process serves.
+std::string resolve_ipc_server_path(std::string_view wayland_display);
+
 class IpcServer;
 
 class IpcReplyFn {

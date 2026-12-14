@@ -280,7 +280,14 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
           if (const auto* env = std::getenv("WAYLAND_DISPLAY"); env && *env)
             display_name = env;
         }
-        auto path = resolve_ipc_socket_path(display_name);
+        auto path = resolve_ipc_server_path(display_name);
+        const auto requested = resolve_ipc_socket_path(display_name);
+        if (path != requested)
+          log::info(
+            "IPC path {} is served by another process, using {}",
+            requested,
+            path
+          );
 
         auto server = std::make_unique<IpcServer>();
         auto status = server->listen(path);

@@ -97,6 +97,15 @@ namespace {
     return error != ECONNREFUSED && error != ENOENT;
   }
 
+  std::string derive_ipc_socket_path(std::string_view wayland_display) {
+    auto display = display_name(wayland_display);
+    auto runtime = runtime_dir();
+    if (!runtime.empty())
+      return runtime + "/ura-" + display + ".sock";
+    return "/tmp/ura-" + std::to_string(static_cast<unsigned long>(getuid()))
+      + "-" + display + ".sock";
+  }
+
 } // namespace
 
 struct IpcServer::Mutex {
@@ -110,12 +119,37 @@ std::string resolve_ipc_socket_path(std::string_view wayland_display) {
   )
     return configured;
 
-  auto display = display_name(wayland_display);
-  auto runtime = runtime_dir();
-  if (!runtime.empty())
-    return runtime + "/ura-" + display + ".sock";
-  return "/tmp/ura-" + std::to_string(static_cast<unsigned long>(getuid()))
-    + "-" + display + ".sock";
+  return derive_ipc_socket_path(wayland_display);
+}
+
+std::string resolve_ipc_server_path(std::string_view wayland_display) {
+  auto own = derive_ipc_socket_path(wayland_display);
+  const auto* configured = std::getenv("URA_SOCKET");
+  if (!configured || !*configured)
+    return own;
+
+  std::string override_path { configured };
+  if (override_path == own)
+    return own;
+
+  sockaddr_un address {};
+  address.sun_family = AF_UNIX;
+  if (override_path.size() >= sizeof(address.sun_path))
+    return own;
+  std::memcpy(
+    address.sun_path,
+    override_path.data(),
+    override_path.size()
+  );
+
+  // An inherited URA_SOCKET usually points at the session that launched this
+  // process (nested compositors, dev runs, test harnesses). Binding it would
+  // be wrong, and stealing it is worse, so fall back to the path derived from
+  // our own display name. An override that is free (or stale) is still
+  // honoured, which keeps explicit headless/test paths working.
+  if (ipc_socket_is_live(address))
+    return own;
+  return override_path;
 }
 
 IpcServer::IpcServer() : mutex_(std::make_unique<Mutex>()) {}
