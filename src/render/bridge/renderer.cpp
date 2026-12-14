@@ -394,6 +394,17 @@ bool Renderer::init(wlr_backend* backend) {
   this->timeline_supported =
     this->dmabuf_supported && this->sync_file_supported;
 
+  if (this->sync_file_supported) {
+    this->import_semaphore_fd =
+      reinterpret_cast<PFN_vkImportSemaphoreFdKHR>(vkGetDeviceProcAddr(
+        static_cast<VkDevice>(device),
+        "vkImportSemaphoreFdKHR"
+      ));
+    this->get_semaphore_fd = reinterpret_cast<PFN_vkGetSemaphoreFdKHR>(
+      vkGetDeviceProcAddr(static_cast<VkDevice>(device), "vkGetSemaphoreFdKHR")
+    );
+  }
+
   // SHM is always available: it is the fallback for headless and nested
   // backends and the readback path for screencopy.
   for (uint32_t format : {
@@ -934,7 +945,7 @@ UploadSlot* Renderer::acquire_upload_slot(vk::DeviceSize bytes) {
 
   UploadSlot* slot = nullptr;
   for (auto& candidate : this->upload_slots) {
-    if (candidate.pending_serial <= completed) {
+    if (!candidate.poisoned && candidate.pending_serial <= completed) {
       slot = &candidate;
       break;
     }
@@ -950,13 +961,14 @@ UploadSlot* Renderer::acquire_upload_slot(vk::DeviceSize bytes) {
       slot = &this->upload_slots.back();
     }
   }
-  if (!slot && !this->upload_slots.empty()) {
-    slot = &this->upload_slots.front();
+  if (!slot) {
     for (auto& candidate : this->upload_slots) {
-      if (candidate.pending_serial < slot->pending_serial)
+      if (candidate.poisoned)
+        continue;
+      if (!slot || candidate.pending_serial < slot->pending_serial)
         slot = &candidate;
     }
-    if (slot->pending_serial > completed) {
+    if (slot && slot->pending_serial > completed) {
       // Waiting can only fail on device loss/timeout. Do not hand the slot
       // out in that case: its staging buffer may still be read by the GPU.
       if (!this->wait_retire_serial(slot->pending_serial))
@@ -1146,7 +1158,8 @@ hierro::Status Renderer::record_quads(hierro::RenderContext& context) {
   if (!this->current_commands || this->current_commands->empty())
     return hierro::Ok();
 
-  std::vector<QuadInstance> instances;
+  std::vector<QuadInstance>& instances = this->quad_instances;
+  instances.clear();
   instances.reserve(this->current_commands->size());
   for (const auto& command : *this->current_commands)
     instances.push_back(command.instance);

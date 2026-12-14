@@ -112,6 +112,10 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       wl_display_flush_clients(wayland->display);
       if (wl_event_loop_dispatch(loop, -1) == -1 && errno != EINTR)
         return hierro::IoError("failed to dispatch Wayland event loop");
+      // Events dispatched above (keyboard, pointer, IME) must reach clients
+      // before FrameExtract/FrameRender run in this same tick, otherwise a
+      // keystroke waits for the post-render WaylandFlush.
+      wl_display_flush_clients(wayland->display);
 
       if (runtime->quit)
         world.send_event(hierro::AppExit {});

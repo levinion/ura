@@ -1,6 +1,7 @@
 #include "render/planner.hpp"
 
 #include <iostream>
+#include <vector>
 #include "core/wlr_headers.hpp"
 
 namespace {
@@ -484,6 +485,135 @@ bool test_corner_radius_damage_and_scanout() {
   return settled.damage.empty();
 }
 
+// Partial surface damage: when only `seq` changes and the placement is
+// identical, the plan must damage just the client's damaged sub-boxes instead
+// of the whole dst_box. Geometry, opacity and corner-radius changes keep
+// damaging the full box.
+bool test_partial_surface_damage() {
+  auto output = fake_output(0x22000);
+  ura::OutputCompositorState state;
+  ura::OutputFrameState output_state {
+    .output = output,
+    .enabled = true,
+    .name = "OUT-1",
+    .logical_box = { 0, 0, 200, 200 },
+  };
+
+  ura::FrameScene world;
+  auto surface = surface_at(0x22100, 20, 30, 100, 100, 1);
+  surface.has_surface_damage = true;
+  world.surfaces.push_back(surface);
+  world.operations.push_back({ ura::FrameOperationKind::Surface, 0 });
+
+  auto first = ura::build_frame_plan(output_state, state, world);
+  if (!first.full_redraw)
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // A cursor blink: two tiny boxes, same geometry.
+  world.surfaces[0].seq = 2;
+  world.surfaces[0].surface_damage = {
+    wlr_box { 24, 40, 10, 18 },
+    wlr_box { 40, 40, 10, 18 },
+  };
+  auto partial = ura::build_frame_plan(output_state, state, world);
+  if (partial.full_redraw || partial.damage.size() != 2)
+    return false;
+  for (const auto& box : partial.damage) {
+    if (
+      box.x < 24 || box.y < 40 || box.x + box.width > 50
+      || box.y + box.height > 58
+    )
+      return false;
+  }
+  ura::commit_frame_state(state, output_state);
+
+  // An empty damage commit repaints nothing at all.
+  world.surfaces[0].seq = 3;
+  world.surfaces[0].surface_damage.clear();
+  auto empty = ura::build_frame_plan(output_state, state, world);
+  if (empty.full_redraw || !empty.damage.empty())
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // Unknown damage (e.g. a rotated surface) still repaints the whole box.
+  world.surfaces[0].seq = 4;
+  world.surfaces[0].has_surface_damage = false;
+  auto unknown = ura::build_frame_plan(output_state, state, world);
+  if (unknown.damage.size() != 1)
+    return false;
+  const auto& full = unknown.damage.front();
+  if (
+    full.x != 20 || full.y != 30 || full.width != 100 || full.height != 100
+  )
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // A geometry change damages the old and the new box regardless of the
+  // sub-box damage the client reported.
+  world.surfaces[0].seq = 5;
+  world.surfaces[0].has_surface_damage = true;
+  world.surfaces[0].surface_damage = { wlr_box { 24, 40, 10, 18 } };
+  world.surfaces[0].dst_box = { 40, 30, 100, 100 };
+  auto moved = ura::build_frame_plan(output_state, state, world);
+  if (moved.damage.size() != 2)
+    return false;
+  bool saw_old = false;
+  bool saw_new = false;
+  for (const auto& box : moved.damage) {
+    if (box.x == 20 && box.y == 30 && box.width == 100)
+      saw_old = true;
+    if (box.x == 40 && box.y == 30 && box.width == 100)
+      saw_new = true;
+  }
+  if (!saw_old || !saw_new)
+    return false;
+  ura::commit_frame_state(state, output_state);
+
+  // Corner-radius changes are still full-box damage, never sub-box damage.
+  world.surfaces[0].seq = 6;
+  world.surfaces[0].corner_radius = 12.f;
+  auto radius = ura::build_frame_plan(output_state, state, world);
+  if (radius.damage.empty())
+    return false;
+  for (const auto& box : radius.damage) {
+    if (box.width != 100 || box.height != 100)
+      return false;
+  }
+  return true;
+}
+
+// The skipped-present path must still answer frame callbacks: a surface that
+// committed no damage would otherwise wait forever for frame_done.
+bool test_skip_present_delivers_frame_done() {
+  ura::FramePlan plan;
+  plan.surfaces.push_back(surface_at(0x23100, 0, 0, 50, 50, 1));
+  plan.surfaces.back().primary_output = true;
+  plan.surfaces.push_back(surface_at(0x23200, 0, 0, 50, 50, 1));
+  plan.surfaces.back().primary_output = false;
+  // A frozen surface has no wlr_surface and must never be passed through.
+  plan.surfaces.push_back(frozen_at(3, 0, 0, 50, 50));
+  plan.surfaces.back().primary_output = true;
+
+  timespec now { 12, 34 };
+  std::vector<wlr_surface*> delivered;
+  std::vector<timespec> stamps;
+  ura::deliver_frame_done(
+    plan,
+    now,
+    [&](wlr_surface* surface, const timespec& time) {
+      delivered.push_back(surface);
+      stamps.push_back(time);
+    }
+  );
+
+  if (delivered.size() != 1 || stamps.size() != 1)
+    return false;
+  if (delivered[0] != plan.surfaces[0].surface)
+    return false;
+  return stamps[0].tv_sec == now.tv_sec && stamps[0].tv_nsec == now.tv_nsec;
+}
+
 // Regression: the per-surface damage check compared the OUTPUT transform
 // against the surface transform, forcing damage (and a full repaint) on
 // every surface every frame on rotated outputs. A steady surface on a
@@ -560,6 +690,14 @@ int main() {
   }
   if (!test_corner_radius_damage_and_scanout()) {
     std::cerr << "corner radius damage/scanout test failed\n";
+    return 1;
+  }
+  if (!test_partial_surface_damage()) {
+    std::cerr << "partial surface damage test failed\n";
+    return 1;
+  }
+  if (!test_skip_present_delivers_frame_done()) {
+    std::cerr << "skip-present frame_done test failed\n";
     return 1;
   }
   return 0;

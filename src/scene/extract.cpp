@@ -83,6 +83,55 @@ void RenderSceneExtractor::collect_surface_cb(
   };
   wlr_surface_get_buffer_source_box(surface, &item.src_box);
 
+  // Effective damage is in surface-local logical coordinates. A rotated
+  // surface maps its damage through a rotated quad, so fall back to the
+  // whole dst_box there instead of reporting a bogus local box.
+  if (context->rotation == 0.f) {
+    pixman_region32_t effective;
+    pixman_region32_init(&effective);
+    wlr_surface_get_effective_damage(surface, &effective);
+    int damage_count = 0;
+    const auto* damage_rects =
+      pixman_region32_rectangles(&effective, &damage_count);
+    item.has_surface_damage = true;
+    item.surface_damage.reserve(static_cast<size_t>(damage_count));
+    for (int i = 0; i < damage_count; i++) {
+      const auto& rect = damage_rects[i];
+      wlr_box box {
+        .x = scaled_edge(
+          context->bounds_x,
+          local_x + static_cast<double>(rect.x1),
+          context->scale_x
+        ),
+        .y = scaled_edge(
+          context->bounds_y,
+          local_y + static_cast<double>(rect.y1),
+          context->scale_y
+        ),
+        .width = 0,
+        .height = 0,
+      };
+      const int box_right = scaled_edge(
+        context->bounds_x,
+        local_x + static_cast<double>(rect.x2),
+        context->scale_x
+      );
+      const int box_bottom = scaled_edge(
+        context->bounds_y,
+        local_y + static_cast<double>(rect.y2),
+        context->scale_y
+      );
+      box.width = box_right - box.x;
+      box.height = box_bottom - box.y;
+      if (box.width <= 0 || box.height <= 0)
+        continue;
+      wlr_box clipped;
+      if (wlr_box_intersection(&clipped, &box, &item.dst_box))
+        item.surface_damage.push_back(clipped);
+    }
+    pixman_region32_fini(&effective);
+  }
+
   if (auto* alpha = wlr_alpha_modifier_v1_get_surface_state(surface))
     item.opacity = alpha->multiplier;
 

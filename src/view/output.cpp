@@ -51,6 +51,11 @@ namespace {
     entt::entity entity,
     wlr_output_event_damage* event
   );
+
+  void send_frame_done(wlr_surface* surface, const timespec& now) {
+    wlr_surface_send_frame_done(surface, &now);
+  }
+
   void handle_output_needs_frame(hierro::World& world, entt::entity entity);
   void handle_output_destroy(hierro::World& world, entt::entity entity);
 
@@ -657,6 +662,12 @@ namespace output {
       // forces a full redraw above), so clear the flag to keep the
       // protocol unstuck.
       out->handle->needs_frame = false;
+      // The client that committed frame callbacks (or an empty update)
+      // still waits for frame_done before drawing again; skipping the
+      // present must not stall it.
+      timespec now;
+      clock_gettime(CLOCK_MONOTONIC, &now);
+      deliver_frame_done(plan, now, send_frame_done);
       commit_frame_state(*state, *frame_state);
       state->spare_plan = std::move(plan);
       return;
@@ -688,9 +699,8 @@ namespace output {
         )
       )
         log::error("Failed to signal surface release timeline");
-      if (frame_surface.primary_output)
-        wlr_surface_send_frame_done(surface, &now);
     }
+    deliver_frame_done(plan, now, send_frame_done);
     state->spare_plan = std::move(plan);
   }
 

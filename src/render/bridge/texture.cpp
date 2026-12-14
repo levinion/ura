@@ -58,16 +58,33 @@ namespace {
       } else {
         int count = 0;
         const auto* rects = pixman_region32_rectangles(damage, &count);
-        if (count <= 8) {
+        // Uploading each rectangle separately is only a win while the
+        // rectangles stay sparse. Collapse to the bounding box when there
+        // are too many of them to copy individually, or when the box is
+        // nearly full anyway (a multi-rect TUI refresh is neither: it is a
+        // handful of thin rows spread over the whole surface).
+        const auto rect_area = [](const pixman_box32_t& box) {
+          return static_cast<int64_t>(box.x2 - box.x1)
+            * static_cast<int64_t>(box.y2 - box.y1);
+        };
+        bool collapse = count > 64;
+        if (!collapse) {
+          int64_t dirty_area = 0;
+          for (int i = 0; i < count; i++) dirty_area += rect_area(rects[i]);
+          const int64_t extents_area =
+            rect_area(*pixman_region32_extents(damage));
+          collapse = extents_area <= dirty_area * 3 / 2;
+        }
+        if (collapse) {
+          const pixman_box32_t extents = *pixman_region32_extents(damage);
+          const std::array<pixman_box32_t, 1> box { { extents } };
+          ok = texture->upload_shm_pixels(pixels, stride, box);
+        } else {
           ok = texture->upload_shm_pixels(
             pixels,
             stride,
             std::span<const pixman_box32_t>(rects, static_cast<size_t>(count))
           );
-        } else {
-          const pixman_box32_t extents = *pixman_region32_extents(damage);
-          const std::array<pixman_box32_t, 1> box { { extents } };
-          ok = texture->upload_shm_pixels(pixels, stride, box);
         }
       }
     }
@@ -407,10 +424,17 @@ bool Texture::upload_shm_pixels(
       image,
       start_layout,
       vk::ImageLayout::eTransferDstOptimal,
+      // Re-uploading into a sampled image is a write-after-read: it only
+      // needs an execution dependency on the sampling stages, not a global
+      // eAllCommands cache flush.
+      start_layout == vk::ImageLayout::eShaderReadOnlyOptimal
+        ? vk::PipelineStageFlagBits2::eVertexShader
+          | vk::PipelineStageFlagBits2::eFragmentShader
+        : (start_layout == vk::ImageLayout::eUndefined
+             ? vk::PipelineStageFlagBits2::eTopOfPipe
+             : vk::PipelineStageFlagBits2::eAllCommands),
       start_layout == vk::ImageLayout::eUndefined
-        ? vk::PipelineStageFlagBits2::eTopOfPipe
-        : vk::PipelineStageFlagBits2::eAllCommands,
-      start_layout == vk::ImageLayout::eUndefined
+          || start_layout == vk::ImageLayout::eShaderReadOnlyOptimal
         ? vk::AccessFlags2 {}
         : vk::AccessFlagBits2::eMemoryWrite,
       vk::PipelineStageFlagBits2::eTransfer,
@@ -458,9 +482,12 @@ bool Texture::upload_shm_pixels(
     if (this->owner->signal_retire_timeline(serial)) {
       slot->pending_serial = this->owner->retire_serial;
     } else {
-      // The copy is in flight but nothing will retire it into the timeline,
-      // so block once to keep the slot from being reused too early.
-      (void)this->owner->queue().waitIdle();
+      // Nothing will retire this slot through the timeline, so quarantine
+      // it: the copy is in flight and its staging buffer must never be
+      // handed out again. Blocking here would stall the main loop on a
+      // broken device.
+      ura::log::error("Failed to signal retire timeline for SHM upload");
+      slot->poisoned = true;
       slot->pending_serial = 0;
     }
     // Recorded so CPU-side readbacks can wait for this upload before

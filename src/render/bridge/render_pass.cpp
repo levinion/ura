@@ -195,11 +195,7 @@ namespace {
       }
       auto semaphore = semaphore_result.value;
 
-      auto import_function =
-        reinterpret_cast<PFN_vkImportSemaphoreFdKHR>(vkGetDeviceProcAddr(
-          static_cast<VkDevice>(device),
-          "vkImportSemaphoreFdKHR"
-        ));
+      auto import_function = renderer.import_semaphore_fd;
       if (!import_function) {
         close(fd);
         ura::log::error("VK_KHR_external_semaphore_fd is not available");
@@ -240,9 +236,7 @@ namespace {
     if (!renderer.engine || !timeline || point == 0)
       return false;
     auto device = renderer.device();
-    auto export_function = reinterpret_cast<PFN_vkGetSemaphoreFdKHR>(
-      vkGetDeviceProcAddr(static_cast<VkDevice>(device), "vkGetSemaphoreFdKHR")
-    );
+    auto export_function = renderer.get_semaphore_fd;
     if (!export_function) {
       ura::log::error("VK_KHR_external_semaphore_fd is not available");
       return false;

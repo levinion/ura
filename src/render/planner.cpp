@@ -276,9 +276,16 @@ FramePlan build_frame_plan(
           )
         );
         add_damage(plan, surface_damage_box(*surface));
+      } else if (previous.seq != surface->seq) {
+        // Same placement, only new content: repaint just what the client
+        // actually damaged. Without this a cursor blink or a single
+        // character repaints the whole surface (a 4K window at scale 2).
+        if (surface->has_surface_damage) {
+          for (const auto& box : surface->surface_damage) add_damage(plan, box);
+        } else {
+          add_damage(plan, surface_damage_box(*surface));
+        }
       }
-      if (previous.seq != surface->seq)
-        add_damage(plan, surface_damage_box(*surface));
     }
 
     for (auto& surface : current) {

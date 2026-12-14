@@ -57,6 +57,12 @@ struct FrameSurface {
   // Logical-pixel corner radius; > 0 disables direct scanout and makes
   // the surface non-opaque for occlusion purposes.
   float corner_radius = 0.f;
+  // Surface damage in output-layout (global logical) coordinates, already
+  // clipped to `dst_box`. `has_surface_damage` distinguishes "the client
+  // committed with no damage" (true with an empty vector) from "damage is
+  // unknown, repaint the whole surface" (false, e.g. rotated surfaces).
+  bool has_surface_damage = false;
+  std::vector<wlr_box> surface_damage {};
 };
 
 // Clamp a texture source box to the texture bounds so it always
@@ -206,6 +212,24 @@ using RenderSurface = FrameSurface;
 using RenderRect = FrameRect;
 using RenderOp = FrameOperation;
 using RenderScene = FrameScene;
+
+// Delivers `now` to every surface that owns its frame callbacks on this
+// output. Both the presented and the skipped-present paths in output::commit
+// must run this: a surface that committed only frame callbacks (or an empty
+// buffer update) produces no damage, but its client still waits for
+// frame_done before it draws the next frame.
+template<typename Send>
+void deliver_frame_done(
+  const FramePlan& plan,
+  const timespec& now,
+  Send&& send
+) {
+  for (const auto& frame_surface : plan.surfaces) {
+    if (!frame_surface.surface || !frame_surface.primary_output)
+      continue;
+    send(frame_surface.surface, now);
+  }
+}
 
 struct PreviousSurface {
   wlr_surface* surface = nullptr;

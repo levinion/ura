@@ -632,6 +632,117 @@ int main() {
     wlr_buffer_drop(&upload_buffer->base);
   }
 
+  // Sparse multi-rect SHM damage (a multi-line TUI refresh) must upload only
+  // the damaged rectangles. Collapsing >8 rects into their bounding box --
+  // what this used to do -- would copy the whole surface into the staging
+  // buffer and overwrite untouched rows with pixels the client never claimed.
+  {
+    constexpr uint32_t initial = 0xFF000000u;
+    constexpr uint32_t elsewhere = 0xFF0000FFu;
+    constexpr uint32_t changed = 0xFF00FF00u;
+    constexpr int rows = 12;
+    const auto sparse_x = [](int row) { return (row % 2) * 32; };
+    const auto sparse_y = [](int row) { return row * 5; };
+
+    TestBuffer* sparse = create_test_buffer(64, 64, initial);
+    wlr_texture* sparse_texture =
+      sparse ? wlr_texture_from_buffer(renderer, &sparse->base) : nullptr;
+    if (!sparse_texture) {
+      fprintf(stderr, "failed to create sparse-damage SHM texture\n");
+      return 1;
+    }
+
+    // Diverge the client buffer from the texture everywhere, then claim only
+    // the diagonal pixels as damage.
+    for (int y = 0; y < 64; y++) {
+      for (int x = 0; x < 64; x++) {
+        memcpy(
+          sparse->data + static_cast<size_t>(y) * sparse->stride
+            + static_cast<size_t>(x) * 4,
+          &elsewhere,
+          sizeof(elsewhere)
+        );
+      }
+    }
+    for (int i = 0; i < rows; i++) {
+      memcpy(
+        sparse->data + static_cast<size_t>(sparse_y(i)) * sparse->stride
+          + static_cast<size_t>(sparse_x(i)) * 4,
+        &changed,
+        sizeof(changed)
+      );
+    }
+
+    pixman_region32_t damage;
+    pixman_region32_init(&damage);
+    for (int i = 0; i < rows; i++) {
+      // Disjoint 1x1 rects on a diagonal: 12 pixels whose bounding box
+      // covers the whole 64x64 surface.
+      pixman_region32_union_rect(
+        &damage,
+        &damage,
+        sparse_x(i),
+        sparse_y(i),
+        1,
+        1
+      );
+    }
+    int damage_count = 0;
+    (void)pixman_region32_rectangles(&damage, &damage_count);
+    const bool updated = wlr_texture_update_from_buffer(
+      sparse_texture,
+      &sparse->base,
+      &damage
+    );
+    pixman_region32_fini(&damage);
+    if (!updated || damage_count < 9) {
+      fprintf(
+        stderr,
+        "sparse SHM update failed (updated=%d rects=%d)\n",
+        (int)updated,
+        damage_count
+      );
+      return 1;
+    }
+
+    uint32_t sparse_readback[64][64] {};
+    wlr_texture_read_pixels_options sparse_read_options {
+      .data = sparse_readback,
+      .format = DRM_FORMAT_ARGB8888,
+      .stride = 64 * 4,
+      .dst_x = 0,
+      .dst_y = 0,
+      .src_box = { .x = 0, .y = 0, .width = 64, .height = 64 },
+    };
+    if (!wlr_texture_read_pixels(sparse_texture, &sparse_read_options)) {
+      fprintf(stderr, "sparse SHM readback failed\n");
+      return 1;
+    }
+    for (int y = 0; y < 64; y++) {
+      for (int x = 0; x < 64; x++) {
+        bool damaged = false;
+        for (int i = 0; i < rows && !damaged; i++)
+          damaged = x == sparse_x(i) && y == sparse_y(i);
+        const uint32_t want = damaged ? changed : initial;
+        if (sparse_readback[y][x] != want) {
+          fprintf(
+            stderr,
+            "sparse SHM upload wrote undamaged pixel %d,%d: 0x%08x "
+            "(want 0x%08x)\n",
+            x,
+            y,
+            sparse_readback[y][x],
+            want
+          );
+          return 1;
+        }
+      }
+    }
+
+    wlr_texture_destroy(sparse_texture);
+    wlr_buffer_drop(&sparse->base);
+  }
+
   wlr_texture_destroy(texture);
   wlr_buffer_drop(&source->base);
   wlr_buffer_drop(&target->base);

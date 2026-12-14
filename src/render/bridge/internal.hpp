@@ -323,6 +323,9 @@ struct UploadSlot {
   void* mapped = nullptr;
   vk::DeviceSize capacity = 0;
   uint64_t pending_serial = 0;
+  // Set when the submission's retire-timeline signal failed. The copy may
+  // still be in flight, so the slot is never reused or waited on again.
+  bool poisoned = false;
 };
 
 // Vulkan handles whose GPU work may still be in flight, destroyed once
@@ -378,6 +381,14 @@ struct Renderer {
   // without bound; beyond the cap the oldest slot waits (backpressure).
   static constexpr size_t kMaxUploadSlots = 8;
   std::vector<UploadSlot> upload_slots;
+
+  // Cached once in init(): vkGetDeviceProcAddr per frame is measurable on
+  // the explicit-sync path.
+  PFN_vkImportSemaphoreFdKHR import_semaphore_fd = nullptr;
+  PFN_vkGetSemaphoreFdKHR get_semaphore_fd = nullptr;
+
+  // Reused per-frame instance staging for record_quads().
+  std::vector<QuadInstance> quad_instances;
 
   Renderer();
   ~Renderer();

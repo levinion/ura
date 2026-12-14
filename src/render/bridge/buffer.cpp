@@ -291,18 +291,34 @@ bool Buffer::ensure_dmabuf(wlr_buffer* wlr_buffer) {
   this->layout = vk::ImageLayout::eGeneral;
   this->initialized = false;
 
+  // A sampled-only import can enter the sampling layout right away: asking
+  // ensure_sampled_layout() for it later would submit a second blocking
+  // immediate() transition for every newly imported DMA-BUF.
+  const bool sampled_only = this->supports_sampled && !this->supports_color;
+  const vk::ImageLayout target_layout = sampled_only
+    ? vk::ImageLayout::eShaderReadOnlyOptimal
+    : vk::ImageLayout::eGeneral;
+  const vk::PipelineStageFlags2 target_stage = sampled_only
+    ? vk::PipelineStageFlagBits2::eVertexShader
+      | vk::PipelineStageFlagBits2::eFragmentShader
+    : vk::PipelineStageFlagBits2::eAllCommands;
+  const vk::AccessFlags2 target_access = sampled_only
+    ? vk::AccessFlagBits2::eShaderRead
+    : vk::AccessFlagBits2::eMemoryWrite;
   if (!this->renderer->transition_image(
         this->image,
         vk::ImageLayout::eUndefined,
-        vk::ImageLayout::eGeneral,
+        target_layout,
         vk::PipelineStageFlagBits2::eTopOfPipe,
         vk::AccessFlags2 {},
-        vk::PipelineStageFlagBits2::eAllCommands,
-        vk::AccessFlagBits2::eMemoryWrite
+        target_stage,
+        target_access
       )) {
     ura::log::error("Failed to initialize imported DMA-BUF layout");
     return false;
   }
+  if (sampled_only)
+    this->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
 
   ura::log::debug(
     "Imported DMA-BUF {}x{} (format 0x{:x}, modifier 0x{:x}, "
