@@ -671,21 +671,27 @@ namespace output {
     const bool ring_dirty =
       ring && pixman_region32_not_empty(&ring->current);
     if (!plan.full_redraw && plan.damage.empty() && !ring_dirty) {
-      // Skipping the present leaves wlroots' needs_frame flag set (it is
-      // only cleared by a real commit), which would suppress every future
-      // needs_frame emission -- including screencopy/ext-image-copy
-      // capture requests, which rely on that signal alone to schedule
-      // their frame. No capture can be waiting here (a held attach lock
-      // forces a full redraw above), so clear the flag to keep the
-      // protocol unstuck.
-      out->handle->needs_frame = false;
-      // No frame is submitted here, so nothing else would release GPU
-      // resources that finished earlier.
+      // Hardware cursor moves/buffer updates and backend requests set
+      // output->needs_frame without touching the primary damage ring: DRM
+      // (both atomic and legacy in wlroots 0.20) defers cursor plane updates
+      // until wlr_output_commit_state(). Commit an empty state (no swapchain
+      // acquire or GPU work) whenever needs_frame is set so hardware cursors
+      // update at full native refresh rate on a static desktop and empty
+      // frame-callback commits remain vblank-paced.
+      if (out->handle->needs_frame) {
+        wlr_output_state empty_state {};
+        wlr_output_state_init(&empty_state);
+        if (!wlr_output_commit_state(out->handle, &empty_state))
+          out->handle->needs_frame = false;
+        wlr_output_state_finish(&empty_state);
+      }
+      // No GPU render pass was submitted here, so collect any earlier GPU
+      // retirements before delivering frame_done.
       if (auto* render_state = world.try_resource<RenderState>())
         (void)collect_retired(*render_state);
       // The client that committed frame callbacks (or an empty update)
       // still waits for frame_done before drawing again; skipping the
-      // present must not stall it.
+      // render must not stall it.
       timespec now;
       clock_gettime(CLOCK_MONOTONIC, &now);
       deliver_frame_done(plan, now, send_frame_done);

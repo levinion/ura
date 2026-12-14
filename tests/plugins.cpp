@@ -264,8 +264,12 @@ public:
   struct State {
     bool dispatched_idle_scheduled = false;
     bool dispatched_idle_rendered = false;
+    bool empty_needs_frame_committed = false;
+    bool idle_skip_preserved_seq = false;
     bool drain_idle_requested = false;
     bool drain_idle_rendered = false;
+    uint32_t seq_before_empty_commit = 0;
+    uint32_t seq_after_empty_commit = 0;
   };
 
   std::string_view name() const override {
@@ -309,7 +313,7 @@ public:
         hierro::Stage::Update,
         [](hierro::World& world) -> hierro::Status {
           auto& state = world.resource<State>();
-          if (state.dispatched_idle_rendered && !state.drain_idle_requested) {
+          if (state.idle_skip_preserved_seq && !state.drain_idle_requested) {
             // Phase 2: output is idle (frame_pending == false) and needs_render
             // is false. Request a frame via ECS; drain_output_frame_requests()
             // in PostUpdate must dispatch idle callbacks in this same tick.
@@ -322,7 +326,8 @@ public:
     app
       .add_system<ura::FrameRender>([](hierro::World& world) -> hierro::Status {
         auto& state = world.resource<State>();
-        for (auto entity : world.view<ura::OutputCompositorState>()) {
+        for (auto entity :
+             world.view<ura::Output, ura::OutputCompositorState>()) {
           if (!world.get<ura::OutputCompositorState>(entity).needs_render)
             continue;
           if (
@@ -357,17 +362,49 @@ public:
               out.handle && out.handle->enabled && comp.initialized
               && !out.handle->frame_pending
             ) {
+              state.seq_before_empty_commit = out.handle->commit_seq;
               wlr_output_schedule_frame(out.handle);
               state.dispatched_idle_scheduled = true;
               break;
             }
           }
         } else if (
-          state.dispatched_idle_rendered && !state.drain_idle_requested
+          state.dispatched_idle_rendered && !state.empty_needs_frame_committed
         ) {
-          // Wake one clean idle tick to exercise Phase 2 in Stage::Update.
-          if (auto* runtime = world.try_resource<ura::RuntimeState>())
-            runtime->wakeup();
+          // Regression: an empty-damage frame with needs_frame=true (such as a
+          // hardware cursor move on a static desktop) must still call
+          // wlr_output_commit_state(), advancing commit_seq and clearing
+          // needs_frame.
+          for (auto entity : world.view<ura::Output>()) {
+            auto& out = world.get<ura::Output>(entity);
+            if (
+              out.handle && !out.handle->needs_frame
+              && out.handle->commit_seq == state.seq_before_empty_commit + 1
+            ) {
+              state.empty_needs_frame_committed = true;
+              state.seq_after_empty_commit = out.handle->commit_seq;
+              break;
+            }
+          }
+        } else if (
+          state.empty_needs_frame_committed && !state.idle_skip_preserved_seq
+        ) {
+          // Once the vblank after that empty commit completes with no new
+          // cursor/scene changes, output::commit() must NOT commit again,
+          // returning cleanly to idle (frame_pending == false).
+          for (auto entity : world.view<ura::Output>()) {
+            auto& out = world.get<ura::Output>(entity);
+            if (
+              out.handle && !out.handle->frame_pending
+              && !out.handle->needs_frame
+              && out.handle->commit_seq == state.seq_after_empty_commit
+            ) {
+              state.idle_skip_preserved_seq = true;
+              if (auto* runtime = world.try_resource<ura::RuntimeState>())
+                runtime->wakeup();
+              break;
+            }
+          }
         }
         return hierro::Ok();
       })
@@ -407,13 +444,16 @@ int test_idle_frame_does_not_block() {
   const auto& probe = app.world().resource<IdleFrameProbePlugin::State>();
   if (
     !probe.dispatched_idle_scheduled || !probe.dispatched_idle_rendered
+    || !probe.empty_needs_frame_committed || !probe.idle_skip_preserved_seq
     || !probe.drain_idle_requested || !probe.drain_idle_rendered
   ) {
     fprintf(
       stderr,
-      "idle-frame probe incomplete (sched=%d disp_rend=%d drain_req=%d drain_rend=%d)\n",
+      "idle-frame probe incomplete (sched=%d disp_rend=%d empty_commit=%d idle_skip=%d drain_req=%d drain_rend=%d)\n",
       static_cast<int>(probe.dispatched_idle_scheduled),
       static_cast<int>(probe.dispatched_idle_rendered),
+      static_cast<int>(probe.empty_needs_frame_committed),
+      static_cast<int>(probe.idle_skip_preserved_seq),
       static_cast<int>(probe.drain_idle_requested),
       static_cast<int>(probe.drain_idle_rendered)
     );

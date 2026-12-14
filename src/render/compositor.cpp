@@ -235,10 +235,18 @@ namespace {
       if (!this->build_damage()) {
         if (pixman_region32_empty(&this->damage)) {
           // Damage rounded/clipped down to an empty region after rotating
-          // the damage ring: skip the present cleanly rather than treating it
-          // as a render failure (which would drop frame_done, force a full
-          // redraw, and stall for 16 ms in schedule_output_retry).
-          this->output->needs_frame = false;
+          // the damage ring: skip GPU rendering cleanly rather than treating
+          // it as a render failure, still committing an empty output state if
+          // needs_frame is set (e.g. a pending hardware cursor move).
+          if (this->buffer_locked && this->buffer) {
+            wlr_buffer_unlock(this->buffer);
+            this->buffer = nullptr;
+            this->buffer_locked = false;
+          }
+          if (this->output->needs_frame) {
+            if (!wlr_output_commit_state(this->output, &this->state))
+              this->output->needs_frame = false;
+          }
           return true;
         }
         ura::log::error(
