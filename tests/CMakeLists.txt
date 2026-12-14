@@ -137,6 +137,7 @@ add_test(NAME ura-ipc-async-reply COMMAND ura-ipc-tests async-reply)
 add_test(NAME ura-ipc-events COMMAND ura-ipc-tests events)
 add_test(NAME ura-ipc-socket-path COMMAND ura-ipc-tests socket-path)
 add_test(NAME ura-ipc-socket-cleanup COMMAND ura-ipc-tests socket-cleanup)
+add_test(NAME ura-ipc-socket-already-live COMMAND ura-ipc-tests socket-already-live)
 
 
 ura_add_test_executable(ura-scene-tests

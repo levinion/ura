@@ -22,6 +22,10 @@ namespace ura {
 
 using IpcJson = glz::generic;
 
+// Resolves the IPC socket path. $URA_SOCKET wins when set (the server binds
+// to it, clients connect to it), otherwise the path is derived from
+// XDG_RUNTIME_DIR and the Wayland display name. IpcServer::listen additionally
+// refuses to replace a path that a live process is still serving.
 std::string resolve_ipc_socket_path(std::string_view wayland_display);
 
 class IpcServer;

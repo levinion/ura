@@ -310,6 +310,65 @@ bool test_socket_cleanup() {
   return access(path.c_str(), F_OK) != 0;
 }
 
+// A second server must not steal a path that a live process still serves, and
+// the file it refuses to replace must stay intact. A socket file left behind
+// by a dead process (ECONNREFUSED) is stale and may be replaced.
+bool test_socket_already_live() {
+  auto live_path = socket_path("live");
+  ::unlink(live_path.c_str());
+  {
+    IpcServer first;
+    if (!first.listen(live_path))
+      return false;
+
+    IpcServer second;
+    if (second.listen(live_path)) {
+      std::cerr << "second listen() unexpectedly succeeded\n";
+      return false;
+    }
+    // The refusal must not have unlinked or rebound the live server's path.
+    if (access(live_path.c_str(), F_OK) != 0) {
+      std::cerr << "live socket path was removed by the refused listen\n";
+      return false;
+    }
+    if (second.path() == live_path) {
+      std::cerr << "refused server still claimed the path\n";
+      return false;
+    }
+
+    // Clients must still reach the surviving server.
+    auto client = IpcClient::connect(live_path.c_str());
+    if (!client) {
+      std::cerr << "client cannot reach the surviving server\n";
+      return false;
+    }
+  }
+  ::unlink(live_path.c_str());
+
+  // Stale socket: bind one by hand, close the fd, leave the file behind.
+  auto stale_path = socket_path("stale");
+  ::unlink(stale_path.c_str());
+  {
+    sockaddr_un address {};
+    address.sun_family = AF_UNIX;
+    std::memcpy(address.sun_path, stale_path.data(), stale_path.size());
+    int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd == -1)
+      return false;
+    const bool bound =
+      ::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0;
+    ::close(fd);
+    if (!bound)
+      return false;
+  }
+
+  IpcServer replacement;
+  const bool replaced = replacement.listen(stale_path).has_value();
+  if (!replaced)
+    std::cerr << "stale socket was not replaced\n";
+  return replaced;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -334,6 +393,8 @@ int main(int argc, char** argv) {
     passed = test_socket_path();
   else if (name == "socket-cleanup")
     passed = test_socket_cleanup();
+  else if (name == "socket-already-live")
+    passed = test_socket_already_live();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;

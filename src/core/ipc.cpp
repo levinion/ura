@@ -74,6 +74,29 @@ namespace {
     };
   }
 
+  // Reports whether some process is currently accepting connections on
+  // `address`. A socket file whose owner died (crash, SIGKILL) refuses the
+  // connection with ECONNREFUSED and may be replaced; anything we cannot
+  // prove dead -- EACCES, a full backlog -- counts as live so a second
+  // compositor can never take over a running session's socket.
+  bool ipc_socket_is_live(const sockaddr_un& address) {
+    int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    // Fail closed: without a probe socket we cannot prove the path is dead,
+    // so refuse to replace it rather than risk stealing a live session.
+    if (fd == -1)
+      return true;
+    const int connected = ::connect(
+      fd,
+      reinterpret_cast<const sockaddr*>(&address),
+      sizeof(address)
+    );
+    const int error = errno;
+    ::close(fd);
+    if (connected == 0)
+      return true;
+    return error != ECONNREFUSED && error != ENOENT;
+  }
+
 } // namespace
 
 struct IpcServer::Mutex {
@@ -112,6 +135,23 @@ hierro::Status IpcServer::listen(std::string path) {
     return hierro::InvalidArgument("IPC socket path is too long");
   std::memcpy(address.sun_path, path.data(), path.size());
   address.sun_path[path.size()] = '\0';
+
+  // Refuse to replace a socket that a live process still serves. The
+  // unconditional unlink() this replaces let a headless/second instance steal
+  // a running session's path, leaving the first compositor listening on an
+  // unlinked inode that no client could reach.
+  struct stat existing {};
+  if (::lstat(path.c_str(), &existing) == 0) {
+    if (!S_ISSOCK(existing.st_mode))
+      return hierro::IoError(
+        "refusing to replace non-socket IPC path " + path
+      );
+    if (ipc_socket_is_live(address))
+      return hierro::IoError(
+        "IPC socket is already served by a live process: " + path
+        + " (set URA_SOCKET to use a different path)"
+      );
+  }
 
   int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
   if (fd == -1)
