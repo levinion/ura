@@ -810,9 +810,12 @@ bool RenderPass::render_dmabuf() {
   // retire_serial on successful submission.
   const bool retire_signaled = renderer.signal_retire_timeline(serial);
   if (!signaled) {
-    if (
-      retire_signaled && this->signal_timeline && this->signal_point != 0
-    )
+    // No explicit syncobj timeline was exported for KMS to wait on
+    // (common without an output wait timeline), so the DMA-BUF could
+    // be scanned out before this frame's GPU work finished. Wait for
+    // the retire timeline on the CPU before returning; the caller
+    // commits the output immediately after.
+    if (retire_signaled)
       (void)renderer.wait_retire_serial(renderer.retire_serial);
     signaled = this->signal_render_timeline();
   }

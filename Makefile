@@ -21,7 +21,8 @@ setup:
 test: build
 	$(CTEST) --test-dir "$(BUILD_DIR)" --output-on-failure
 
-install: build
+install:
+	@test -d "$(BUILD_DIR)" || { echo "error: $(BUILD_DIR) does not exist; run 'make build' first"; exit 1; }
 	DESTDIR="$(DESTDIR)" $(CMAKE) --install "$(BUILD_DIR)"
 
 clean:
