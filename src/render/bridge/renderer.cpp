@@ -956,8 +956,12 @@ UploadSlot* Renderer::acquire_upload_slot(vk::DeviceSize bytes) {
       if (candidate.pending_serial < slot->pending_serial)
         slot = &candidate;
     }
-    if (slot->pending_serial > completed)
-      (void)this->wait_retire_serial(slot->pending_serial);
+    if (slot->pending_serial > completed) {
+      // Waiting can only fail on device loss/timeout. Do not hand the slot
+      // out in that case: its staging buffer may still be read by the GPU.
+      if (!this->wait_retire_serial(slot->pending_serial))
+        return nullptr;
+    }
   }
   if (!slot)
     return nullptr;
