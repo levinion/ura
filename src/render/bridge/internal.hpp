@@ -262,6 +262,10 @@ struct RenderPass {
   int height = 0;
   std::vector<DrawCommand> commands;
   std::vector<WaitPoint> waits;
+  // Sampled DMA-BUFs that still sit in an unfinalised layout. Their
+  // eShaderReadOnlyOptimal transition is recorded into the frame's own
+  // command buffer (pre_render) instead of blocking on Renderer::immediate().
+  std::vector<Buffer*> pending_layout_transitions;
 
   wlr_drm_syncobj_timeline* signal_timeline = nullptr;
   uint64_t signal_point = 0;
@@ -304,6 +308,9 @@ struct RenderPass {
   bool submit();
 
 private:
+  void queue_layout_transition(Buffer* buffer);
+  hierro::Status record_layout_transitions(vk::CommandBuffer command);
+  void finish_layout_transitions();
   bool signal_render_timeline();
   bool readback_shm();
   bool render_dmabuf();

@@ -519,6 +519,60 @@ void RenderPass::add_rect_rotated(
     this->commands.pop_back();
 }
 
+void RenderPass::queue_layout_transition(Buffer* buffer) {
+  if (!buffer || !buffer->image)
+    return;
+  if (
+    std::ranges::find(this->pending_layout_transitions, buffer)
+    != this->pending_layout_transitions.end()
+  )
+    return;
+  this->pending_layout_transitions.push_back(buffer);
+}
+
+hierro::Status
+RenderPass::record_layout_transitions(vk::CommandBuffer command) {
+  std::vector<vk::ImageMemoryBarrier2> barriers;
+  barriers.reserve(this->pending_layout_transitions.size());
+  for (auto* buffer : this->pending_layout_transitions) {
+    if (!buffer->image)
+      continue;
+    auto old_layout = buffer->layout;
+    if (old_layout == vk::ImageLayout::eShaderReadOnlyOptimal)
+      continue;
+    vk::ImageMemoryBarrier2 barrier;
+    barrier
+      .setSrcStageMask(
+        old_layout == vk::ImageLayout::eUndefined
+          ? vk::PipelineStageFlagBits2::eTopOfPipe
+          : vk::PipelineStageFlagBits2::eAllCommands
+      )
+      .setSrcAccessMask(vk::AccessFlags2 {})
+      .setDstStageMask(
+        vk::PipelineStageFlagBits2::eVertexShader
+        | vk::PipelineStageFlagBits2::eFragmentShader
+      )
+      .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
+      .setOldLayout(old_layout)
+      .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+      .setImage(buffer->image)
+      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+    barriers.push_back(barrier);
+  }
+  if (!barriers.empty()) {
+    command.pipelineBarrier2(
+      vk::DependencyInfo {}.setImageMemoryBarriers(barriers)
+    );
+  }
+  return hierro::Ok();
+}
+
+void RenderPass::finish_layout_transitions() {
+  for (auto* buffer : this->pending_layout_transitions)
+    buffer->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+  this->pending_layout_transitions.clear();
+}
+
 void RenderPass::add_texture(const wlr_render_texture_options* options) {
   if (!options || !options->texture)
     return;
@@ -537,8 +591,13 @@ void RenderPass::add_texture(const wlr_render_texture_options* options) {
 
   Buffer* buffer = texture->buffer;
   if (buffer) {
-    if (!buffer->ensure_sampled() || !buffer->ensure_sampled_layout())
+    if (!buffer->ensure_sampled())
       return;
+    // The image may still be VK_IMAGE_LAYOUT_UNDEFINED: the import path no
+    // longer transitions it synchronously. Record the barrier into this
+    // frame instead.
+    if (buffer->layout != vk::ImageLayout::eShaderReadOnlyOptimal)
+      this->queue_layout_transition(buffer);
     handles = &buffer->bindless;
   } else if (texture->is_shm) {
     if (!texture->ensure_sampled_layout())
@@ -778,6 +837,9 @@ bool RenderPass::render_dmabuf() {
   sync.wait_semaphores = waits.infos;
   sync.signal_semaphores = signal_infos;
   sync.wait_idle = false;
+  sync.pre_render = [this](vk::CommandBuffer command) {
+    return this->record_layout_transitions(command);
+  };
 
   auto status = hierro::native::vulkan::render_frame_to_external(
     *renderer.engine,
@@ -787,6 +849,9 @@ bool RenderPass::render_dmabuf() {
   renderer.current_commands = nullptr;
   renderer.current_extent.width = 0;
   renderer.current_extent.height = 0;
+
+  if (status)
+    this->finish_layout_transitions();
 
   bool signaled = false;
   if (status && signal_semaphore) {
@@ -899,6 +964,9 @@ bool RenderPass::render_shm() {
   sync.wait_semaphores = waits.infos;
 
   sync.wait_idle = false;
+  sync.pre_render = [this](vk::CommandBuffer command) {
+    return this->record_layout_transitions(command);
+  };
 
   auto status = hierro::native::vulkan::render_frame_to_external(
     *renderer.engine,
@@ -914,6 +982,7 @@ bool RenderPass::render_shm() {
     destroy_waits(renderer, waits);
     return false;
   }
+  this->finish_layout_transitions();
   // Allocate at submission time, like render_dmabuf: reserving early would
   // let an interleaved SHM upload claim the same timeline value.
   (void)renderer.signal_retire_timeline(renderer.next_retire_serial());

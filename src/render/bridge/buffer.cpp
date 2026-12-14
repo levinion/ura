@@ -288,37 +288,14 @@ bool Buffer::ensure_dmabuf(wlr_buffer* wlr_buffer) {
     supports_sampled && bool(usage & vk::ImageUsageFlagBits::eSampled);
   this->supports_color =
     supports_color && bool(usage & vk::ImageUsageFlagBits::eColorAttachment);
-  this->layout = vk::ImageLayout::eGeneral;
+  // The image stays in VK_IMAGE_LAYOUT_UNDEFINED until the frame that first
+  // consumes it: render targets are transitioned by the frame's own
+  // initial_layout, sampled textures by RenderPass::pre_render. Transitioning
+  // here would need Renderer::immediate(), which blocks the main thread on
+  // vkWaitForFences for every new DMA-BUF (window open, resize, popup,
+  // swapchain buffer allocation).
+  this->layout = vk::ImageLayout::eUndefined;
   this->initialized = false;
-
-  // A sampled-only import can enter the sampling layout right away: asking
-  // ensure_sampled_layout() for it later would submit a second blocking
-  // immediate() transition for every newly imported DMA-BUF.
-  const bool sampled_only = this->supports_sampled && !this->supports_color;
-  const vk::ImageLayout target_layout = sampled_only
-    ? vk::ImageLayout::eShaderReadOnlyOptimal
-    : vk::ImageLayout::eGeneral;
-  const vk::PipelineStageFlags2 target_stage = sampled_only
-    ? vk::PipelineStageFlagBits2::eVertexShader
-      | vk::PipelineStageFlagBits2::eFragmentShader
-    : vk::PipelineStageFlagBits2::eAllCommands;
-  const vk::AccessFlags2 target_access = sampled_only
-    ? vk::AccessFlagBits2::eShaderRead
-    : vk::AccessFlagBits2::eMemoryWrite;
-  if (!this->renderer->transition_image(
-        this->image,
-        vk::ImageLayout::eUndefined,
-        target_layout,
-        vk::PipelineStageFlagBits2::eTopOfPipe,
-        vk::AccessFlags2 {},
-        target_stage,
-        target_access
-      )) {
-    ura::log::error("Failed to initialize imported DMA-BUF layout");
-    return false;
-  }
-  if (sampled_only)
-    this->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
 
   ura::log::debug(
     "Imported DMA-BUF {}x{} (format 0x{:x}, modifier 0x{:x}, "
@@ -337,8 +314,6 @@ bool Buffer::ensure_sampled() {
   if (this->sampled)
     return true;
   if (!this->renderer || !this->renderer->engine || !this->supports_sampled)
-    return false;
-  if (!this->ensure_sampled_layout())
     return false;
 
   auto name =
@@ -388,6 +363,8 @@ bool Buffer::ensure_sampled() {
   return true;
 }
 
+// Only for CPU readbacks (wlr_texture_read_pixels). The render path records
+// its transitions inside the frame command buffer instead of blocking here.
 bool Buffer::ensure_sampled_layout() {
   if (!this->renderer || !this->image)
     return false;

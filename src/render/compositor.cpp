@@ -5,6 +5,7 @@
 #include "render/renderer.hpp"
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
@@ -190,10 +191,15 @@ namespace {
 
   class FrameRenderer {
   public:
-    FrameRenderer(wlr_renderer* renderer, const FramePlan& plan) :
+    FrameRenderer(
+      wlr_renderer* renderer,
+      const FramePlan& plan,
+      FrameTimings* timings
+    ) :
       renderer(renderer),
       plan(plan),
-      output(plan.output) {
+      output(plan.output),
+      timings(timings) {
       pixman_region32_init(&this->damage);
       this->damage_initialized = true;
       wlr_output_state_init(&this->state);
@@ -290,6 +296,7 @@ namespace {
     wlr_renderer* renderer;
     const FramePlan& plan;
     wlr_output* output;
+    FrameTimings* timings = nullptr;
     wlr_buffer* buffer = nullptr;
     wlr_render_pass* pass = nullptr;
     pixman_region32_t damage {};
@@ -663,7 +670,15 @@ namespace {
       this->buffer = nullptr;
       this->buffer_locked = false;
 
+      const auto commit_start = std::chrono::steady_clock::now();
       bool ok = wlr_output_commit_state(this->output, &this->state);
+      if (this->timings) {
+        this->timings->commit_state_ms +=
+          std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - commit_start
+          )
+            .count();
+      }
       if (!ok && use_timeline && plan.timeline_supported)
         *plan.timeline_supported = false;
       if (ok && plan.retained_buffers) {
@@ -710,8 +725,12 @@ void destroy_logo_texture(wlr_renderer* renderer) {
   destroy_cached_logo_texture(renderer);
 }
 
-bool render_frame(wlr_renderer* renderer, const FramePlan& plan) {
-  return FrameRenderer(renderer, plan).execute();
+bool render_frame(
+  wlr_renderer* renderer,
+  const FramePlan& plan,
+  FrameTimings* timings
+) {
+  return FrameRenderer(renderer, plan, timings).execute();
 }
 
 } // namespace ura

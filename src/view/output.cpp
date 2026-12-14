@@ -1,8 +1,15 @@
 #include "view/output.hpp"
 #include <algorithm>
 #include <array>
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdlib>
 #include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,6 +61,16 @@ namespace {
 
   void send_frame_done(wlr_surface* surface, const timespec& now) {
     wlr_surface_send_frame_done(surface, &now);
+  }
+
+  // Opt-in slow-frame diagnostics. Read once; unset means zero overhead on
+  // the hot path (a single predictable branch).
+  bool frame_trace_enabled() {
+    static const bool enabled = [] {
+      const auto* value = std::getenv("URA_FRAME_TRACE");
+      return value && std::string_view(value) == "1";
+    }();
+    return enabled;
   }
 
   void handle_output_needs_frame(hierro::World& world, entt::entity entity);
@@ -603,6 +620,8 @@ namespace output {
       return;
     }
 
+    const bool trace = frame_trace_enabled();
+    const auto trace_start = std::chrono::steady_clock::now();
     auto plan = build_frame_plan(
       *frame_state,
       *state,
@@ -610,6 +629,7 @@ namespace output {
       std::move(state->spare_plan)
     );
     finish_frame_plan(world, entity, *frame_state, *state, plan);
+    const auto trace_planned = std::chrono::steady_clock::now();
 
     if (out->handle->attach_render_locks > 0 && !plan.full_redraw) {
       plan.full_redraw = true;
@@ -673,7 +693,43 @@ namespace output {
       return;
     }
 
-    bool rendered = render_frame(world.resource<RenderState>().renderer, plan);
+    FrameTimings timings;
+    bool rendered = render_frame(
+      world.resource<RenderState>().renderer,
+      plan,
+      trace ? &timings : nullptr
+    );
+    const auto trace_rendered = std::chrono::steady_clock::now();
+    if (trace) {
+      const auto total_ms = std::chrono::duration<double, std::milli>(
+                              trace_rendered - trace_start
+      )
+                              .count();
+      if (total_ms > 6.0) {
+        const auto plan_ms = std::chrono::duration<double, std::milli>(
+                               trace_planned - trace_start
+        )
+                               .count();
+        const auto render_ms = std::chrono::duration<double, std::milli>(
+                                 trace_rendered - trace_planned
+        )
+                                 .count();
+        int64_t damage_px = 0;
+        for (const auto& box : plan.damage)
+          damage_px += static_cast<int64_t>(box.width) * box.height;
+        ura::log::warn(
+          "slow commit: output {} total {:.1f} ms (plan {:.1f}, render {:.1f}, "
+          "commit_state {:.1f}), damage {} rects / {} px",
+          out->handle->name,
+          total_ms,
+          plan_ms,
+          render_ms,
+          timings.commit_state_ms,
+          plan.damage.size(),
+          damage_px
+        );
+      }
+    }
     if (!rendered) {
       log::error("Ura frame renderer failed");
       abort_frame(*state);
@@ -1003,6 +1059,25 @@ namespace {
 
   void handle_output_frame(hierro::World& world, entt::entity entity) {
     if (auto* state = (world).try_get_mut<OutputCompositorState>(entity)) {
+      if (frame_trace_enabled()) {
+        // `needs_render` is still set when the previous frame never reached
+        // output::commit(): the compositor was behind, not idle.
+        const bool pending = state->needs_render;
+        const auto interval_ms = state->frame_trace.observe(
+          std::chrono::steady_clock::now(),
+          true
+        );
+        if (interval_ms > 0.0) {
+          auto* out = world.try_get_mut<Output>(entity);
+          ura::log::warn(
+            "slow frame: output {} interval {:.1f} ms (previous frame "
+            "still pending: {})",
+            out && out->handle ? out->handle->name : std::string_view("?"),
+            interval_ms,
+            pending ? "yes" : "no"
+          );
+        }
+      }
       state->needs_render = true;
       state->damage_dirty = true;
       // A client is reading the output back (screencopy / image copy capture).

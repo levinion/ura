@@ -1144,6 +1144,62 @@ bool test_keybind_dispatch_flush() {
     == "hit";
 }
 
+// `window.toggle_fullscreen` must change the window geometry, not just the
+// flag: move/resize to the output's full logical geometry and restore the
+// previous target when leaving fullscreen (floating windows restore
+// immediately; tiled ones are retiled by the layout plugin).
+bool test_toplevel_fullscreen_geometry() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& scene = world.resource<ura::Scene>();
+  world.ensure_resource<ura::Animator>(scene);
+
+  // The fixture's headless output is 1280x800 at 0,0 in the layout.
+  auto output_entity = ura::spawn_entity(world);
+  world.emplace<ura::Output>(output_entity).handle = fx.output;
+
+  auto entity = ura::spawn_entity(world);
+  auto& toplevel = world.registry().emplace<ura::Toplevel>(entity);
+  toplevel.world = &world;
+  toplevel.entity = entity;
+
+  const ura::Rect<double> original { 100, 100, 400, 300 };
+  scene.attach_toplevel(
+    entity,
+    original,
+    ura::WindowTags { { *ura::Tag::parse_or_default("1") } },
+    ura::ZOrder { ura::SceneLayer::Normal, 0 }
+  );
+  scene.set_visible(entity, true);
+  // Floating windows own their geometry, so the restore path applies here.
+  scene.set_layer(entity, ura::SceneLayer::Floating);
+
+  toplevel.set_fullscreen(true);
+  auto fullscreen = toplevel.layout().target;
+  if (
+    fullscreen.x != 0 || fullscreen.y != 0 || fullscreen.width != 1280
+    || fullscreen.height != 800
+  ) {
+    std::cerr << "fullscreen geometry: " << fullscreen.x << "," << fullscreen.y
+              << " " << fullscreen.width << "x" << fullscreen.height << '\n';
+    return false;
+  }
+
+  toplevel.set_fullscreen(false);
+  auto restored = toplevel.layout().target;
+  if (
+    restored.x != original.x || restored.y != original.y
+    || restored.width != original.width || restored.height != original.height
+  ) {
+    std::cerr << "restored geometry: " << restored.x << "," << restored.y << " "
+              << restored.width << "x" << restored.height << '\n';
+    return false;
+  }
+  return true;
+}
+
 int main(int argc, char** argv) {
   if (argc != 2) {
     std::cerr << "Expected one test case name\n";
@@ -1170,6 +1226,8 @@ int main(int argc, char** argv) {
     passed = test_virtual_keyboard_enter();
   else if (name == "keybind-flush")
     passed = test_keybind_dispatch_flush();
+  else if (name == "toplevel-fullscreen")
+    passed = test_toplevel_fullscreen_geometry();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;

@@ -430,6 +430,66 @@ bool test_destroy_on_animation_finish() {
 
 } // namespace
 
+// The compositor main loop sleeps in wl_event_loop_dispatch(-1). A
+// WindowTransition that is WaitingForCommit has a deadline; the Animator must
+// arm an event-loop timer for it so the loop wakes up and settles the
+// transition without waiting for unrelated input.
+bool test_commit_deadline_timer_wakes_loop() {
+  Fixture fixture;
+  wl_display* display = wl_display_create();
+  if (!display)
+    return false;
+  auto* loop = wl_display_get_event_loop(display);
+
+  auto now = ura::AnimationClock::now();
+  fixture.scene.set_layout_target(
+    fixture.entity,
+    ura::Rect<double> { .x = 200, .y = 100, .width = 400, .height = 300 }
+  );
+
+  auto& transition = fixture.scene.ensure_window_transition(fixture.entity);
+  transition.phase = ura::WindowTransitionPhase::WaitingForCommit;
+  transition.from = { 10, 20, 100, 100 };
+  transition.requested_target = { 200, 100, 400, 300 };
+  transition.generation = 1;
+  transition.deadline = now + std::chrono::milliseconds(40);
+  transition.options = ura::AnimationOptions {
+    .duration = std::chrono::milliseconds(100),
+    .easing = ura::EasingCurve::linear(),
+  };
+
+  fixture.animations.sync_commit_deadline(loop, now);
+  if (!fixture.animations.commit_deadline_armed())
+    return false;
+
+  // Nothing else is pending on the loop: the only thing that can wake
+  // dispatch is the deadline timer.
+  auto start = std::chrono::steady_clock::now();
+  wl_event_loop_dispatch(loop, 1000);
+  auto woke_after = std::chrono::duration_cast<std::chrono::milliseconds>(
+    std::chrono::steady_clock::now() - start
+  );
+  if (fixture.animations.commit_deadline_hits() != 1)
+    return false;
+  if (woke_after > std::chrono::milliseconds(500))
+    return false;
+
+  // The tick that follows the wake-up settles the transition.
+  if (fixture.animations.next_commit_deadline() != transition.deadline)
+    return false;
+  fixture.animations.tick(ura::AnimationClock::now());
+  if (transition.phase != ura::WindowTransitionPhase::Animating)
+    return false;
+
+  // Nothing waits any more, so the timer is disarmed.
+  fixture.animations.sync_commit_deadline(loop, ura::AnimationClock::now());
+  if (fixture.animations.commit_deadline_armed())
+    return false;
+
+  wl_display_destroy(display);
+  return true;
+}
+
 int main(int argc, char** argv) {
   auto test = argc > 1 ? std::string(argv[1]) : std::string {};
   if (test == "easing")
@@ -454,6 +514,8 @@ int main(int argc, char** argv) {
     return test_transition_inherits_move_animation() ? 0 : 1;
   if (test == "destroy-on-finish")
     return test_destroy_on_animation_finish() ? 0 : 1;
+  if (test == "commit-deadline-timer")
+    return test_commit_deadline_timer_wakes_loop() ? 0 : 1;
 
   std::cerr << "unknown test: " << test << '\n';
   return 2;

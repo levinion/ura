@@ -718,8 +718,7 @@ bool Toplevel::resize(int width, int height) {
 }
 
 bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
-  if (!this->handle || !this->handle->base)
-    return false;
+  const bool has_client = this->handle && this->handle->base;
 
   if (width <= 0 || height <= 0)
     return false;
@@ -727,13 +726,13 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
   // if (this->handle->current.max_width > 0) {
   //   width = std::min(width, this->handle->current.max_width);
   // }
-  if (this->handle->current.min_width > 0) {
+  if (has_client && this->handle->current.min_width > 0) {
     width = std::max(width, this->handle->current.min_width);
   }
   // if (this->handle->current.max_height > 0) {
   //   height = std::min(height, this->handle->current.max_height);
   // }
-  if (this->handle->current.min_height > 0) {
+  if (has_client && this->handle->current.min_height > 0) {
     height = std::max(height, this->handle->current.min_height);
   }
 
@@ -764,7 +763,7 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
       transition->phase = WindowTransitionPhase::Idle;
       transition->generation++;
     }
-    if (this->handle->base->initialized)
+    if (has_client && this->handle->base->initialized)
       wlr_xdg_toplevel_set_size(this->handle, width, height);
     scene->sync_scene_node(this->entity);
 
@@ -820,7 +819,7 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
     }
   } else {
     transition->phase = WindowTransitionPhase::WaitingForCommit;
-    if (!same_pending_size) {
+    if (!same_pending_size && has_client) {
       transition->base_configure_serial =
         this->handle->base->current.configure_serial;
       transition->base_seq = this->handle->base->surface->current.seq;
@@ -1274,16 +1273,71 @@ uint64_t Toplevel::id() const {
   return to_id(this->entity);
 }
 
+bool Toplevel::floating() {
+  auto* order = this->scene_model().try_get<ZOrder>(this->entity);
+  return order && order->layer == SceneLayer::Floating;
+}
+
+void Toplevel::save_fullscreen_restore_geometry() {
+  if (this->fullscreen_restore_valid)
+    return;
+  auto target = this->layout().target;
+  if (target.width <= 0 || target.height <= 0)
+    return;
+  this->fullscreen_restore_geometry = Rect<int> {
+    static_cast<int>(std::lround(target.x)),
+    static_cast<int>(std::lround(target.y)),
+    static_cast<int>(std::lround(target.width)),
+    static_cast<int>(std::lround(target.height)),
+  };
+  this->fullscreen_restore_valid = true;
+}
+
+void Toplevel::apply_fullscreen_geometry() {
+  auto output = this->output_entity();
+  if (output == entt::null)
+    output = output::current(*this->world);
+  if (output == entt::null)
+    return;
+  // Full output geometry, not the usable area: fullscreen covers bars.
+  auto geometry = output::logical_geometry(*this->world, output);
+  if (geometry.width <= 0 || geometry.height <= 0)
+    return;
+  this->move(geometry.x, geometry.y);
+  this->resize(geometry.width, geometry.height);
+}
+
+void Toplevel::restore_fullscreen_geometry() {
+  if (!this->fullscreen_restore_valid)
+    return;
+  this->fullscreen_restore_valid = false;
+  // Tiled windows are re-arranged by the layout plugin on the
+  // window.fullscreen event; restoring here would fight it.
+  if (!this->floating())
+    return;
+  auto geometry = this->fullscreen_restore_geometry;
+  this->move(geometry.x, geometry.y);
+  this->resize(geometry.width, geometry.height);
+}
+
 void Toplevel::set_fullscreen(bool flag) {
-  if (!flag) {
+  if (flag) {
+    this->save_fullscreen_restore_geometry();
+  } else {
     this->pending_fullscreen_output.clear();
     this->restore_fullscreen_output();
   }
-  if (!this->handle->base->initialized)
-    return;
-  wlr_xdg_toplevel_set_fullscreen(this->handle, flag);
-  if (this->foreign_handle)
-    wlr_foreign_toplevel_handle_v1_set_fullscreen(this->foreign_handle, flag);
+  if (this->handle && this->handle->base && this->handle->base->initialized) {
+    wlr_xdg_toplevel_set_fullscreen(this->handle, flag);
+    if (this->foreign_handle)
+      wlr_foreign_toplevel_handle_v1_set_fullscreen(this->foreign_handle, flag);
+  }
+  // The flag alone changes nothing visible: the window has to be moved and
+  // resized to the output, and restored when it leaves fullscreen.
+  if (flag)
+    this->apply_fullscreen_geometry();
+  else
+    this->restore_fullscreen_geometry();
 }
 
 void Toplevel::set_fullscreen_output(entt::entity output) {

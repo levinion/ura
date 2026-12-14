@@ -173,6 +173,7 @@ add_test(NAME ura-animation-opacity-retarget COMMAND ura-animation-tests opacity
 add_test(NAME ura-animation-transition-move-merge COMMAND ura-animation-tests transition-move-merge)
 add_test(NAME ura-animation-destroy-on-finish COMMAND ura-animation-tests destroy-on-finish)
 add_test(NAME ura-animation-rotation COMMAND ura-animation-tests rotation)
+add_test(NAME ura-animation-commit-deadline-timer COMMAND ura-animation-tests commit-deadline-timer)
 
 ura_add_test_executable(ura-frame-planner-tests
   ${URA_TEST_SOURCE_DIR}/frame_planner.cpp
@@ -224,6 +225,7 @@ add_test(NAME ura-seat-input-partial-config COMMAND ura-seat-tests input-partial
 add_test(NAME ura-seat-tag-switch-lru COMMAND ura-seat-tests tag-switch-lru)
 add_test(NAME ura-seat-virtual-keyboard-enter COMMAND ura-seat-tests virtual-keyboard-enter)
 add_test(NAME ura-seat-keybind-flush COMMAND ura-seat-tests keybind-flush)
+add_test(NAME ura-seat-toplevel-fullscreen COMMAND ura-seat-tests toplevel-fullscreen)
 
 ura_add_test_executable(ura-plugins-tests
   ${URA_TEST_SOURCE_DIR}/plugins.cpp

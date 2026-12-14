@@ -92,6 +92,14 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
         auto now = AnimationClock::now();
         if (animations->has_active() && animations->tick(now))
           request_all_output_frames(w, false);
+        // Wake the main loop at the earliest WindowTransition deadline:
+        // otherwise a transition waiting for a client configure sleeps in
+        // wl_event_loop_dispatch(-1) until unrelated input arrives.
+        auto* wayland = w.try_resource<WaylandState>();
+        auto* loop =
+          wayland && wayland->display ? wl_display_get_event_loop(wayland->display)
+                                      : nullptr;
+        animations->sync_commit_deadline(loop, now);
         return hierro::Ok();
       }
     )

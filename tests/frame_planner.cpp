@@ -643,6 +643,38 @@ bool test_rotated_output_steady_surface() {
     && second.surfaces.size() == 1;
 }
 
+// URA_FRAME_TRACE: only gaps between one and ~15 frames are reported; idle
+// and suspended stretches are filtered out.
+bool test_frame_trace_thresholds() {
+  using clock = std::chrono::steady_clock;
+  ura::FrameTrace trace;
+  const auto t0 = clock::time_point {};
+
+  // Disabled: never reports, even for a huge gap.
+  if (trace.observe(t0, false) != 0.0)
+    return false;
+  if (trace.observe(t0 + std::chrono::milliseconds(500), false) != 0.0)
+    return false;
+
+  // Enabled: the first sample only primes the window.
+  if (trace.observe(t0, true) != 0.0)
+    return false;
+  // 8.3 ms (120 Hz) is not a hitch.
+  if (trace.observe(t0 + std::chrono::milliseconds(8), true) != 0.0)
+    return false;
+  // 16 ms is exactly the threshold and stays silent.
+  if (trace.observe(t0 + std::chrono::milliseconds(24), true) != 0.0)
+    return false;
+  // 26 ms is reported and carries the measured interval.
+  auto reported = trace.observe(t0 + std::chrono::milliseconds(50), true);
+  if (reported < 25.0 || reported > 27.0)
+    return false;
+  // An idle stretch is not a hitch.
+  if (trace.observe(t0 + std::chrono::milliseconds(400), true) != 0.0)
+    return false;
+  return true;
+}
+
 int main() {
   if (!test_damage_and_commit_state()) {
     std::cerr << "damage and commit state test failed\n";
@@ -698,6 +730,10 @@ int main() {
   }
   if (!test_skip_present_delivers_frame_done()) {
     std::cerr << "skip-present frame_done test failed\n";
+    return 1;
+  }
+  if (!test_frame_trace_thresholds()) {
+    std::cerr << "frame trace threshold test failed\n";
     return 1;
   }
   return 0;

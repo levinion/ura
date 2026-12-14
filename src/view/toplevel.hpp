@@ -148,12 +148,21 @@ private:
   void schedule_transition_timeout(uint64_t generation);
   Rect<double> layout_target_rect();
   void apply_fullscreen_output(entt::entity output, bool save_restore);
+  void save_fullscreen_restore_geometry();
+  void apply_fullscreen_geometry();
+  void restore_fullscreen_geometry();
+  [[nodiscard]] bool floating();
   void apply_pending_fullscreen_output();
   void restore_fullscreen_output();
   entt::entity foreign_output = entt::null;
   double preferred_scale = -1.0;
   bool fullscreen_output_restore_valid = false;
   Rect<int> fullscreen_output_restore_geometry;
+  // Pre-fullscreen geometry of the window itself (as opposed to the
+  // cross-output restore above). Saved on set_fullscreen(true) and applied
+  // again on set_fullscreen(false) for floating windows.
+  bool fullscreen_restore_valid = false;
+  Rect<int> fullscreen_restore_geometry;
   std::vector<Tag> fullscreen_output_restore_tags;
   std::string pending_fullscreen_output;
   std::string cached_title;

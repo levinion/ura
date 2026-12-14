@@ -245,6 +245,53 @@ Animator::sample(entt::entity entity, AnimationTimePoint now) const {
   return lerp(animation->from, animation->to, eased);
 }
 
+std::optional<AnimationTimePoint> Animator::next_commit_deadline() const {
+  std::optional<AnimationTimePoint> earliest;
+  auto transitions = this->scene.world().view<WindowTransition>();
+  for (auto [entity, transition] : transitions.each()) {
+    (void)entity;
+    if (transition.phase != WindowTransitionPhase::WaitingForCommit)
+      continue;
+    if (!earliest || transition.deadline < *earliest)
+      earliest = transition.deadline;
+  }
+  return earliest;
+}
+
+void Animator::sync_commit_deadline(
+  wl_event_loop* loop,
+  AnimationTimePoint now
+) {
+  auto earliest = this->next_commit_deadline();
+  if (!earliest) {
+    if (this->armed_deadline) {
+      this->commit_timer.disarm();
+      this->armed_deadline.reset();
+    }
+    return;
+  }
+  if (!this->commit_timer) {
+    if (!this->commit_timer.create(loop, [this] {
+          this->deadline_hits++;
+          // Returning from the callback makes wl_event_loop_dispatch() return,
+          // so the systems (tick_animations_system -> tick()) run immediately
+          // instead of waiting for unrelated input.
+          this->armed_deadline.reset();
+        }))
+      return;
+  }
+  if (this->armed_deadline == earliest)
+    return;
+  auto delay = std::chrono::duration_cast<std::chrono::milliseconds>(
+    *earliest - now
+  );
+  if (delay < std::chrono::milliseconds::zero())
+    delay = std::chrono::milliseconds::zero();
+  if (this->commit_timer.arm(delay)) {
+    this->armed_deadline = earliest;
+  }
+}
+
 bool Animator::has_active() const {
   auto animations = this->scene.world().view<WindowAnimation>();
   for (auto [entity, animation] : animations.each()) {

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -260,6 +261,37 @@ struct PreviousRect {
 
 // Per-output compositor state. It lives on the Output entity so despawn and
 // teardown cannot leave cached plans, damage history or retry timers behind.
+// URA_FRAME_TRACE: reports hitches between two consecutive output.frame
+// callbacks. Gaps shorter than one 60 Hz frame are normal (the output runs at
+// up to 120 Hz) and gaps above the upper bound mean the compositor was idle or
+// suspended rather than behind.
+struct FrameTrace {
+  static constexpr double slow_ms = 16.0;
+  static constexpr double idle_ms = 250.0;
+
+  bool valid = false;
+  std::chrono::steady_clock::time_point last {};
+
+  // Returns the interval in milliseconds when it should be reported, else 0.
+  double observe(
+    std::chrono::steady_clock::time_point now,
+    bool enabled_now
+  ) {
+    if (!enabled_now)
+      return 0.0;
+    double interval_ms = 0.0;
+    if (this->valid) {
+      interval_ms = std::chrono::duration<double, std::milli>(now - this->last)
+                       .count();
+    }
+    this->valid = true;
+    this->last = now;
+    if (interval_ms > slow_ms && interval_ms < idle_ms)
+      return interval_ms;
+    return 0.0;
+  }
+};
+
 struct OutputCompositorState {
   hierro::World* world = nullptr;
   bool needs_render = false;
@@ -290,6 +322,9 @@ struct OutputCompositorState {
   wlr::Timer retry_source;
   uint32_t retry_failures = 0;
   entt::entity retry_entity = entt::null;
+
+  // URA_FRAME_TRACE only.
+  FrameTrace frame_trace;
 };
 
 } // namespace ura
