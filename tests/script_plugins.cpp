@@ -758,7 +758,7 @@ bool test_layout_config_blocks() {
       return false;
     (void)drain_commands(engine, 500);
     if (!expect(engine,
-          "globalThis.__ctl.cycleColumnWidth();"
+          "globalThis.__ctl.dispatch('cycle_column_width');"
           " globalThis.__ura_eval_result = 'ok';",
           "ok"))
       return false;
@@ -856,7 +856,7 @@ bool test_layout_dispatch_register() {
         "    bump(ctx) { ctx.config.step += 10; return true; },\n"
         "  },\n"
         "}), { step: 40 });\n"
-        "globalThis.__ctl.setLayout('diag2');\n"
+        "globalThis.__ctl.set('diag2');\n"
         "globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
@@ -911,7 +911,7 @@ bool test_scrolling_width_keys() {
     return false;
   (void)drain_commands(engine, 500);
   if (!expect(engine,
-        "globalThis.__ctl.cycleColumnWidth();"
+        "globalThis.__ctl.dispatch('cycle_column_width');"
         " globalThis.__ura_eval_result = 'ok';",
         "ok"))
     return false;
@@ -1254,6 +1254,284 @@ globalThis.__ura_eval_result = "ok";
   }
 }
 
+bool test_layout_command_sync() {
+  auto plugin =
+    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto has_command = [](ScriptEngine& engine, const char* name) {
+    auto status = engine.status();
+    return std::find(status.commands.begin(), status.commands.end(), name)
+      != status.commands.end();
+  };
+  auto load = [&](ScriptEngine& engine) {
+    engine.update_snapshot(layout_snapshot({ 7, 8, 9 }));
+    if (!expect(
+          engine,
+          "import layouts from \"" + plugin + "\";\n"
+          "import { createExtensionApi } from 'ura';\n"
+          "globalThis.__ctl ="
+          " createExtensionApi('cmdsync').use(layouts, { default: 'columns' });\n"
+          "globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    (void)drain_commands(engine, 500);
+    return true;
+  };
+  auto set_layout = [&](ScriptEngine& engine, const char* name) {
+    return expect(
+             engine,
+             std::string("globalThis.__ctl.set('") + name
+               + "'); globalThis.__ura_eval_result = 'ok';",
+             "ok"
+           )
+      && engine.wait_until_idle(1000ms);
+  };
+
+  // Under columns: resize/promote actions exist, scrolling-only
+  // commands do not.
+  {
+    ScriptEngine engine;
+    if (!load(engine))
+      return false;
+    if (!has_command(engine, "layout.expand")
+        || !has_command(engine, "layout.shrink")
+        || !has_command(engine, "layout.promote")
+        || has_command(engine, "layout.cycle_column_width")
+        || has_command(engine, "layout.center_column"))
+      return false;
+    if (run_command(engine, "layout.expand") != "true")
+      return false;
+
+    // Scrolling gains its two actions as runnable commands.
+    if (!set_layout(engine, "scrolling"))
+      return false;
+    (void)drain_commands(engine, 500);
+    if (!has_command(engine, "layout.cycle_column_width")
+        || !has_command(engine, "layout.center_column"))
+      return false;
+    if (run_command(engine, "layout.cycle_column_width") != "true")
+      return false;
+
+    // Monocle supports none of the strategy-scoped commands.
+    if (!set_layout(engine, "monocle"))
+      return false;
+    (void)drain_commands(engine, 500);
+    for (const auto* name : {
+           "layout.expand", "layout.shrink", "layout.promote",
+           "layout.cycle_column_width", "layout.center_column",
+         })
+      if (has_command(engine, name))
+        return false;
+
+    // Switching the output to a fresh tag scope re-syncs to the
+    // default (columns) strategy commands.
+    auto snap = layout_snapshot({ 7, 8, 9 });
+    snap->outputs[0].tags = { ":2" };
+    engine.update_snapshot(snap);
+    engine.emit_event("output.tags", glz::generic { { "id", 1 } });
+    if (!engine.wait_until_idle(1000ms))
+      return false;
+    (void)drain_commands(engine, 500);
+    if (!has_command(engine, "layout.expand")
+        || !has_command(engine, "layout.promote")
+        || has_command(engine, "layout.cycle_column_width"))
+      return false;
+  }
+
+  // Directional swap: no-op at the tiling boundary under columns,
+  // wraps through monocle's focus hook under monocle.
+  {
+    ScriptEngine engine;
+    if (!load(engine))
+      return false;
+    auto columns_x = [&](ScriptEngine& engine) {
+      auto drained = drain_commands(engine, 500);
+      std::array<double, 3> xs { -1, -1, -1 };
+      if (!drained)
+        return xs;
+      const uint64_t ids[3] = { 7, 8, 9 };
+      for (int i = 0; i < 3; i++)
+        if (auto geom = geometry_for(*drained, ids[i]))
+          xs[i] = geom->x;
+      return xs;
+    };
+    // Leftmost window swapping left must not wrap to the tail.
+    if (!expect(
+          engine,
+          "globalThis.__ctl.swap('left');"
+          " globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    (void)drain_commands(engine, 300);
+    if (!set_layout(engine, "columns"))
+      return false;
+    auto unchanged = columns_x(engine);
+    if (!(unchanged[0] >= 0 && unchanged[0] < unchanged[1]
+          && unchanged[1] < unchanged[2]))
+      return false;
+    // Monocle swaps through its focus hook: 7 <-> 8.
+    if (!set_layout(engine, "monocle"))
+      return false;
+    (void)drain_commands(engine, 300);
+    if (!expect(
+          engine,
+          "globalThis.__ctl.swap('right');"
+          " globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    (void)drain_commands(engine, 300);
+    if (!set_layout(engine, "columns"))
+      return false;
+    auto swapped = columns_x(engine);
+    if (!(swapped[1] >= 0 && swapped[1] < swapped[0]
+          && swapped[0] < swapped[2]))
+      return false;
+  }
+  return true;
+}
+
+bool test_layout_window_order() {
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto load = [&](ScriptEngine& engine,
+                  std::shared_ptr<const WorldSnapshot> snapshot) {
+    engine.update_snapshot(snapshot);
+    if (!expect(
+          engine,
+          "import layouts from \"" + plugin + "\";\n"
+          "import { createExtensionApi } from 'ura';\n"
+          "globalThis.__ctl ="
+          " createExtensionApi('worder').use(layouts, { default: 'columns' });\n"
+          "globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    (void)drain_commands(engine, 500);
+    return true;
+  };
+  auto columns_x = [&](ScriptEngine& engine) {
+    auto drained = drain_commands(engine, 500);
+    std::array<double, 3> xs { -1, -1, -1 };
+    if (!drained)
+      return xs;
+    const uint64_t ids[3] = { 7, 8, 9 };
+    for (int i = 0; i < 3; i++)
+      if (auto geom = geometry_for(*drained, ids[i]))
+        xs[i] = geom->x;
+    return xs;
+  };
+  auto settle = [&](ScriptEngine& engine) {
+    return engine.wait_until_idle(1000ms);
+  };
+
+  // 1) Floating round-trip preserves the slot (not appended at tail).
+  {
+    ScriptEngine engine;
+    if (!load(engine, layout_snapshot({ 7, 8, 9 })))
+      return false;
+    engine.emit_event(
+      "window.floating", glz::generic { { "id", 7 }, { "floating", true } }
+    );
+    if (!settle(engine))
+      return false;
+    auto floated = columns_x(engine);
+    if (floated[0] >= 0 || floated[1] < 0 || floated[2] < 0)
+      return false;
+    engine.emit_event(
+      "window.floating", glz::generic { { "id", 7 }, { "floating", false } }
+    );
+    if (!settle(engine))
+      return false;
+    auto back = columns_x(engine);
+    if (!(back[0] >= 0 && back[0] < back[1] && back[1] < back[2]))
+      return false;
+  }
+
+  // 2) Tag views project from one global order across switches.
+  {
+    ScriptEngine engine;
+    auto snap = layout_snapshot({ 7, 8, 9 });
+    snap->windows[2].tags = { ":2" };
+    if (!load(engine, snap))
+      return false;
+    // Swap A(7) and B(8): global order becomes [B, A, C].
+    if (!expect(
+          engine,
+          "globalThis.__ctl.swap('next');"
+          " globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    auto swapped = columns_x(engine);
+    if (!(swapped[1] >= 0 && swapped[1] < swapped[0] && swapped[2] < 0))
+      return false;
+    // Multi-tag view: B still precedes A, C joins at the tail.
+    auto multi = layout_snapshot({ 7, 8, 9 });
+    multi->windows[2].tags = { ":2" };
+    multi->outputs[0].tags = { ":1", ":2" };
+    engine.update_snapshot(multi);
+    engine.emit_event("output.tags", glz::generic { { "id", 1 } });
+    if (!settle(engine))
+      return false;
+    auto viewed = columns_x(engine);
+    if (!(viewed[1] >= 0 && viewed[1] < viewed[0] && viewed[0] < viewed[2]))
+      return false;
+    // B leaves to :2-only view, then returns to :1: slot preserved.
+    auto away = layout_snapshot({ 7, 8, 9 });
+    away->windows[1].tags = { ":2" };
+    away->windows[2].tags = { ":2" };
+    engine.update_snapshot(away);
+    engine.emit_event("output.tags", glz::generic { { "id", 1 } });
+    if (!settle(engine))
+      return false;
+    auto hidden = columns_x(engine);
+    if (!(hidden[0] >= 0 && hidden[1] < 0))
+      return false;
+    auto back_snap = layout_snapshot({ 7, 8, 9 });
+    back_snap->windows[2].tags = { ":2" };
+    engine.update_snapshot(back_snap);
+    engine.emit_event("output.tags", glz::generic { { "id", 1 } });
+    if (!settle(engine))
+      return false;
+    auto restored = columns_x(engine);
+    if (!(restored[1] >= 0 && restored[1] < restored[0]))
+      return false;
+  }
+
+  // 3) Promote moves before the first visible window, promote again
+  // toggles slots 0 and 1.
+  {
+    ScriptEngine engine;
+    auto snap = layout_snapshot({ 7, 8, 9 });
+    snap->focused_window_id = 8;
+    if (!load(engine, snap))
+      return false;
+    if (!expect(
+          engine,
+          "globalThis.__ctl.dispatch('promote');"
+          " globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    auto promoted = columns_x(engine);
+    if (!(promoted[1] >= 0 && promoted[1] < promoted[0]
+          && promoted[0] < promoted[2]))
+      return false;
+    if (!expect(
+          engine,
+          "globalThis.__ctl.dispatch('promote');"
+          " globalThis.__ura_eval_result = 'ok';",
+          "ok"
+        ))
+      return false;
+    auto toggled = columns_x(engine);
+    if (!(toggled[0] >= 0 && toggled[0] < toggled[1] && toggled[1] < toggled[2]))
+      return false;
+  }
+  return true;
+}
+
 bool test_layout_controller() {
   auto plugin =
     std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
@@ -1275,30 +1553,30 @@ bool test_layout_controller() {
   };
   // set/current/next through the typed controller.
   if (!ctl(
-        "globalThis.__ctl.setLayout('columns');\n"
+        "globalThis.__ctl.set('columns');\n"
         "globalThis.__ura_eval_result ="
-        " JSON.stringify(globalThis.__ctl.currentLayout());",
+        " JSON.stringify(globalThis.__ctl.current());",
         "{\"layout\":\"columns\",\"scope\":\"tag:1::1\"}"
       ))
     return false;
   (void)drain_commands(engine, 500);
   if (!ctl(
-        "globalThis.__ura_eval_result = globalThis.__ctl.listLayouts().join(',');",
-        "columns,master_stack,monocle"
+        "globalThis.__ura_eval_result = globalThis.__ctl.list().join(',');",
+        "columns,rows,master_stack,halves,grid,spiral,monocle,scrolling"
       ))
     return false;
   if (run_command(engine, "layout.list")
-      != "[\"columns\",\"master_stack\",\"monocle\"]")
+      != "[\"columns\",\"rows\",\"master_stack\",\"halves\",\"grid\",\"spiral\",\"monocle\",\"scrolling\"]")
     return false;
   if (!ctl(
-        "globalThis.__ctl.nextLayout();\n"
-        "globalThis.__ura_eval_result = globalThis.__ctl.currentLayout().layout;",
+        "globalThis.__ctl.next();\n"
+        "globalThis.__ura_eval_result = globalThis.__ctl.current().layout;",
         "master_stack"
       ))
     return false;
   (void)drain_commands(engine, 500);
   if (!ctl(
-        "globalThis.__ctl.setLayout('columns');"
+        "globalThis.__ctl.set('columns');"
         " globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
@@ -1306,7 +1584,7 @@ bool test_layout_controller() {
   (void)drain_commands(engine, 500);
 
   // promote() at index 0 swaps with index 1 (dwm zoom toggle).
-  if (!expect(engine, "globalThis.__ctl.promote(); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (!expect(engine, "globalThis.__ctl.dispatch('promote'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
   auto promoted = drain_commands(engine, 500);
   if (!promoted)
@@ -1316,7 +1594,7 @@ bool test_layout_controller() {
   if (!p8 || !p7 || p8->x != 10 || p7->x <= p8->x)
     return false;
 
-  // swap('next') moves focused 7 behind 9; swap('left') moves it back.
+  // swap('next') moves focused 7 behind 9; swap('prev') moves it back.
   if (!expect(engine, "globalThis.__ctl.swap('next'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
   auto swapped = drain_commands(engine, 500);
@@ -1326,7 +1604,7 @@ bool test_layout_controller() {
   auto s7 = geometry_for(*swapped, 7);
   if (!s9 || !s7 || s9->x >= s7->x)
     return false;
-  if (!expect(engine, "globalThis.__ctl.swap('left'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (!expect(engine, "globalThis.__ctl.swap('prev'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
   auto swapped_back = drain_commands(engine, 500);
   if (!swapped_back)
@@ -1337,7 +1615,7 @@ bool test_layout_controller() {
     return false;
 
   // monocle directional focus steps through the order list.
-  if (!ctl("globalThis.__ctl.setLayout('monocle'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (!ctl("globalThis.__ctl.set('monocle'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
   (void)drain_commands(engine, 500);
   auto focused_id = [&](const std::vector<CompositorCommand>& commands) {
@@ -1360,7 +1638,7 @@ bool test_layout_controller() {
     return false;
 
   // scrolling: pan follows focus, clamps at the right edge after close.
-  if (!ctl("globalThis.__ctl.setLayout('scrolling'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (!ctl("globalThis.__ctl.set('scrolling'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
   (void)drain_commands(engine, 500);
   {
@@ -1393,7 +1671,7 @@ bool test_layout_controller() {
     return false;
 
   // cycleColumnWidth steps 0.5 -> 2/3 preset.
-  if (!expect(engine, "globalThis.__ctl.cycleColumnWidth(); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (!expect(engine, "globalThis.__ctl.dispatch('cycle_column_width'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
   auto cycled = drain_commands(engine, 500);
   if (!cycled)
@@ -1413,7 +1691,7 @@ bool test_layout_controller() {
   if (!engine.wait_until_idle(1000ms))
     return false;
   (void)drain_commands(engine, 500);
-  if (!expect(engine, "globalThis.__ctl.centerColumn(); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (!expect(engine, "globalThis.__ctl.dispatch('center_column'); globalThis.__ura_eval_result = \'ok\';", "ok"))
     return false;
   auto centered = drain_commands(engine, 500);
   if (!centered)
@@ -2143,8 +2421,8 @@ bool test_official_animations() {
 
   {
     ScriptEngine engine;
-    auto code = "import { easings } from \"" + plugin
-      + "\";\n"
+    auto code = "import ura from 'ura';\n"
+        "const easings = ura.animation.easings;\n"
         "const spring = easings.spring();\n"
         "globalThis.__ura_eval_result = [spring(0), spring(1), "
         "easings.easeOutCubic.join(',')].join('|');";
@@ -2357,6 +2635,10 @@ int main(int argc, char** argv) {
     passed = test_layout_strategies();
   else if (name == "layout-remount")
     passed = test_layout_remount();
+  else if (name == "layout-command-sync")
+    passed = test_layout_command_sync();
+  else if (name == "layout-window-order")
+    passed = test_layout_window_order();
   else if (name == "layout-controller")
     passed = test_layout_controller();
   else if (name == "layout-animation-hooks")

@@ -10,10 +10,4 @@ export const builtinStyles = {
     fade,
     none,
 };
-export function resolveStyle(style, custom) {
-    if (style !== null && typeof style === "object")
-        return style;
-    const name = typeof style === "string" ? style : "popin";
-    return custom?.[name] ?? builtinStyles[name] ?? popin;
-}
 export { fade, none, popin, slide };

@@ -1,4 +1,5 @@
 // @ts-check
+import { PROMOTE_DESCRIPTION, promoteAction } from "./shared.js";
 
 /** Dwindle spiral: alternating vertical/horizontal half splits. */
 export const spiral = {
@@ -49,5 +50,11 @@ export const spiral = {
             }
         });
         return rects;
+    },
+    actions: {
+        promote: promoteAction,
+    },
+    action_descriptions: {
+        promote: PROMOTE_DESCRIPTION,
     },
 };

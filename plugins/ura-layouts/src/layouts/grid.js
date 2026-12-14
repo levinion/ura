@@ -1,4 +1,5 @@
 // @ts-check
+import { PROMOTE_DESCRIPTION, promoteAction } from "./shared.js";
 
 /** Balanced 2D grid; the last row stretches to fill the full width. */
 export const grid = {
@@ -29,5 +30,11 @@ export const grid = {
             });
         });
         return rects;
+    },
+    actions: {
+        promote: promoteAction,
+    },
+    action_descriptions: {
+        promote: PROMOTE_DESCRIPTION,
     },
 };

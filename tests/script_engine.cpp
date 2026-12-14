@@ -112,6 +112,17 @@ drain_commands(ScriptEngine& engine, int timeout_ms = 1000) {
   return engine.drain_commands();
 }
 
+std::optional<WindowSetGeometry> geometry_for_opt(
+  const std::vector<CompositorCommand>& commands,
+  uint64_t id
+) {
+  for (const auto& command : commands)
+    if (auto* geom = std::get_if<WindowSetGeometry>(&command);
+        geom && geom->id == id)
+      return *geom;
+  return {};
+}
+
 std::string
 run_command(ScriptEngine& engine, std::string name, glz::generic args = {}) {
   auto result = std::make_shared<EvalResult>();
@@ -736,6 +747,260 @@ globalThis.__ura_eval_result = 'bound';
   return evaluate(engine, "globalThis.__hits.join(',')")
     == "press,release,locked_press,locked_release";
 }
+bool test_layout_standalone() {
+  ScriptEngine engine;
+  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->outputs = { OutputSnapshot {
+      .id = 1,
+      .name = "OUT-1",
+      .width = 1000,
+      .height = 600,
+      .usable_width = 1000,
+      .usable_height = 600,
+      .focused = true,
+      .tags = { ":1" },
+    } };
+    auto window = [](uint64_t id, int x) {
+      return WindowSnapshot {
+        .id = id,
+        .app_id = "app",
+        .title = "app",
+        .output = 1,
+        .x = x,
+        .y = 0,
+        .width = 200,
+        .height = 100,
+        .mapped = true,
+        .tags = { ":1" },
+      };
+    };
+    snapshot->windows = { window(7, 0), window(8, 300), window(9, 600) };
+    snapshot->focused_window_id = 7;
+    snapshot->focused_output_id = 1;
+    return snapshot;
+  }()));
+
+  // No strategies registered: list is empty, retile is a no-op, and
+  // directional focus still works geometrically.
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " globalThis.__ura_eval_result = JSON.stringify(ura.layout.list());",
+        "[]"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " ura.layout.retile();"
+        " ura.layout.focus('right');"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto focused = drain_commands(engine, 500);
+  if (!focused)
+    return false;
+  bool saw_focus_right = false;
+  for (auto& command : *focused)
+    if (auto* focus = std::get_if<WindowFocus>(&command))
+      saw_focus_right = focus->id == 8;
+  if (!saw_focus_right)
+    return false;
+
+  // A custom strategy registers, tiles, and unregisters cleanly.
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__solo = ura.layout.register({
+  name: 'solo',
+  arrange(ctx) {
+    const rects = new Map();
+    for (const window of ctx.windows)
+      rects.set(window.id, { x: 5, y: 5, width: 50, height: 50 });
+    return rects;
+  },
+  actions: {
+    ping2() { return true; },
+  },
+});
+ura.layout.set('solo');
+globalThis.__ura_eval_result = ura.layout.list().join(',');
+)JS",
+        "solo"
+      ))
+    return false;
+  auto tiled = drain_commands(engine, 500);
+  if (!tiled)
+    return false;
+  auto geom7 = geometry_for_opt(*tiled, 7);
+  if (!geom7 || geom7->x != 5 || geom7->width != 50)
+    return false;
+  auto status = engine.status();
+  if (std::find(status.commands.begin(), status.commands.end(), "layout.ping2")
+      == status.commands.end())
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__solo.dispose();"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  status = engine.status();
+  if (std::find(status.commands.begin(), status.commands.end(), "layout.ping2")
+      != status.commands.end())
+    return false;
+
+  // Scoped registration is torn down with the scope.
+  if (!expect(
+        engine,
+        R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('layout-scope-test');
+globalThis.__scoped = api.use((u) => {
+  u.layout.register({
+    name: 'temp',
+    arrange: () => new Map(),
+    actions: { zap: () => true },
+  });
+  return {};
+});
+import ura from 'ura';
+ura.layout.set('temp');
+globalThis.__ura_eval_result = ura.layout.list().join(',');
+)JS",
+        "temp"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  status = engine.status();
+  if (std::find(status.commands.begin(), status.commands.end(), "layout.zap")
+      == status.commands.end())
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__scoped.dispose();"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  (void)drain_commands(engine, 500);
+  status = engine.status();
+  return std::find(status.commands.begin(), status.commands.end(), "layout.zap")
+    == status.commands.end();
+}
+
+bool test_animation_standalone() {
+  ScriptEngine engine;
+  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->outputs = { OutputSnapshot {
+      .id = 1,
+      .name = "OUT-1",
+      .width = 1000,
+      .height = 600,
+      .usable_width = 1000,
+      .usable_height = 600,
+      .focused = true,
+      .tags = { ":1" },
+    } };
+    snapshot->windows = { WindowSnapshot {
+      .id = 7,
+      .app_id = "app",
+      .title = "app",
+      .output = 1,
+      .width = 100,
+      .height = 100,
+      .mapped = true,
+      .tags = { ":1" },
+    } };
+    snapshot->focused_window_id = 7;
+    snapshot->focused_output_id = 1;
+    return snapshot;
+  }()));
+
+  // Disabled out of the box; easings are built in.
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " globalThis.__ura_eval_result = String(ura.animation.isEnabled())"
+        " + '/' + ura.animation.easings.easeOutCubic.join(',');",
+        "false/0.33,1,0.68,1"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.animation.registerStyle('mine', {
+  open(to, settings, base) {
+    return { ...base, from: { ...to, width: 33 } };
+  },
+  close(from, settings, base) {
+    return { ...base, from: { ...from, width: 33 } };
+  },
+});
+ura.animation.configure({ window_open: { style: 'mine' } });
+globalThis.__ura_eval_result = [
+  String(ura.animation.isEnabled()),
+  ura.animation.listStyles().join(','),
+].join('/');
+)JS",
+        "true/mine"
+      ))
+    return false;
+
+  // Runtime animation commands report structured status.
+  auto status_json = run_command(engine, "animation.status");
+  if (status_json.find("\"enabled\":true") == std::string::npos
+      || status_json.find("\"mine\"") == std::string::npos)
+    return false;
+  if (run_command(engine, "animation.list_styles") != "[\"mine\"]")
+    return false;
+  if (run_command(engine, "animation.toggle") != "{\"enabled\":false}")
+    return false;
+  if (run_command(engine, "animation.enable") != "{\"enabled\":true}")
+    return false;
+
+  // The custom style drives the open animation for a new window.
+  engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
+    auto snapshot = std::make_shared<WorldSnapshot>();
+    snapshot->outputs = { OutputSnapshot {
+      .id = 1,
+      .name = "OUT-1",
+      .width = 1000,
+      .height = 600,
+      .usable_width = 1000,
+      .usable_height = 600,
+      .focused = true,
+      .tags = { ":1" },
+    } };
+    snapshot->windows = {
+      WindowSnapshot {
+        .id = 7, .app_id = "app", .title = "app", .output = 1,
+        .width = 100, .height = 100, .mapped = true, .tags = { ":1" },
+      },
+      WindowSnapshot {
+        .id = 11, .app_id = "app", .title = "app", .output = 1,
+        .x = 10, .y = 10, .width = 100, .height = 100,
+        .mapped = true, .tags = { ":1" },
+      },
+    };
+    snapshot->focused_window_id = 7;
+    snapshot->focused_output_id = 1;
+    return snapshot;
+  }()));
+  engine.emit_event("window.map", glz::generic { { "id", 11 }, { "initial", true } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  auto opened = drain_commands(engine, 500);
+  if (!opened)
+    return false;
+  auto geom11 = geometry_for_opt(*opened, 11);
+  return geom11 && geom11->from && geom11->from->width == 33;
+}
+
 bool test_runtime_commands() {
   ScriptEngine engine;
   engine.update_snapshot(std::shared_ptr<const WorldSnapshot>([] {
@@ -2888,6 +3153,10 @@ int main(int argc, char** argv) {
     passed = test_window_rule_geometry();
   else if (name == "config-ergonomics")
     passed = test_config_ergonomics();
+  else if (name == "layout-standalone")
+    passed = test_layout_standalone();
+  else if (name == "animation-standalone")
+    passed = test_animation_standalone();
   else if (name == "runtime-commands")
     passed = test_runtime_commands();
   else if (name == "command-dispose")

@@ -1,8 +1,15 @@
 // @ts-check
 
-import { strategyState } from "./shared.js";
+import { EXPAND_DESCRIPTION, PROMOTE_DESCRIPTION, SHRINK_DESCRIPTION, promoteAction, stepArg, strategyState } from "./shared.js";
 function ratiosFor(ctx) {
     return strategyState(ctx, "master_stack", () => new Map());
+}
+function resizeMaster(ctx, delta) {
+    const ratios = ratiosFor(ctx);
+    const current = ratios.get(ctx.key) ?? ctx.config.ratio;
+    const next = Math.min(0.8, Math.max(0.2, current + delta));
+    ratios.set(ctx.key, next);
+    return next !== current;
 }
 /** First window in a left master column, the rest stacked on the right. */
 export const masterStack = {
@@ -50,11 +57,18 @@ export const masterStack = {
         }
         return rects;
     },
-    resize(ctx, delta) {
-        const ratios = ratiosFor(ctx);
-        const current = ratios.get(ctx.key) ?? ctx.config.ratio;
-        const next = Math.min(0.8, Math.max(0.2, current + delta));
-        ratios.set(ctx.key, next);
-        return next !== current;
+    actions: {
+        expand(ctx, args) {
+            return resizeMaster(ctx, stepArg(ctx, args));
+        },
+        shrink(ctx, args) {
+            return resizeMaster(ctx, -stepArg(ctx, args));
+        },
+        promote: promoteAction,
+    },
+    action_descriptions: {
+        expand: EXPAND_DESCRIPTION,
+        shrink: SHRINK_DESCRIPTION,
+        promote: PROMOTE_DESCRIPTION,
     },
 };

@@ -25,6 +25,7 @@ inline std::string_view builtin_ura_dts() {
   return std::string_view(ura_dts_data, sizeof(ura_dts_data) - 1);
 }
 
+
 } // namespace ura::script
 
 namespace ura {
@@ -36,5 +37,6 @@ inline std::string_view builtin_runtime_js() {
 inline std::string_view builtin_ura_dts() {
   return script::builtin_ura_dts();
 }
+
 
 } // namespace ura

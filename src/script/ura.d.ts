@@ -248,6 +248,259 @@ declare module "ura" {
     handler: CommandHandler;
   }
 
+  export type FocusDirection = "left" | "right" | "up" | "down";
+
+  export interface LayoutEngineOptions {
+    scope: "tag" | "output";
+    inner: number;
+    outer: number | { top?: number; right?: number; bottom?: number; left?: number };
+    resize_step: number;
+    min_fraction: number;
+    focus_commands: boolean;
+  }
+
+  export interface LayoutContext<Opts = Record<string, unknown>> {
+    ura: ExtensionAPI;
+    output: OutputHandle;
+    /** Output usable area inset by the configured outer edges. */
+    area: Rect;
+    /** Output usable area before outer insetting. */
+    usable: Rect;
+    inner: number;
+    /** Mapped, non-floating, non-fullscreen windows visible on this output, in global window order. */
+    windows: WindowHandle[];
+    focused: WindowHandle | null;
+    /** Scope-tracking key (`tag:<output>:<tag>` or `output:<id>`). */
+    key: string;
+    /** Active layout name for this retile. */
+    layout: string;
+    /** Merged per-layout config (strategy defaults + user block). */
+    config: Opts;
+    /** Per-instance strategy state shared by every arrange call. */
+    state: Map<string, unknown>;
+    options: LayoutEngineOptions;
+    /** Swap two windows in the global dwm-style order list. */
+    swap(idA: number, idB: number): void;
+    /** Move a window immediately before another in the global order. */
+    moveBefore(id: number, targetId: number): void;
+  }
+
+  export type LayoutActionHandler<Opts = Record<string, unknown>> = (
+    ctx: LayoutContext<Opts>,
+    args?: unknown,
+  ) => boolean | void;
+
+  export interface LayoutStrategy<Opts = Record<string, unknown>> {
+    name: string;
+    /** Default per-layout config, merged under the user's config block. */
+    defaults?: Opts;
+    arrange(
+      ctx: LayoutContext<Opts>,
+    ): Map<number, Rect | { rect: Rect; animation?: AnimationOptions }>;
+    /** When true, window focus changes also retile (scrolling viewport). */
+    focus_tracks_viewport?: boolean;
+    /**
+     * Pick the focus target for a directional focus request. Return null
+     * to fall back to geometric nearest-neighbor focus. Strategies whose
+     * windows overlap (monocle) use this to step through windows by order.
+     */
+    focus?(
+      ctx: LayoutContext<Opts>,
+      direction: FocusDirection,
+    ): WindowHandle | null;
+    /** Named actions invoked via `layout.dispatch` and `layout.<action>` commands. */
+    actions?: Record<string, LayoutActionHandler<Opts>>;
+    /** Human-readable descriptions for `actions` entries (shown by `ura cmd --list`). */
+    action_descriptions?: Record<string, string>;
+  }
+
+  export interface LayoutConfigureOptions {
+    default?: string;
+    order?: string[];
+    scope?: "tag" | "output";
+    inner?: number;
+    outer?: number | { top?: number; right?: number; bottom?: number; left?: number };
+    resize_step?: number;
+    min_fraction?: number;
+    focus_commands?: boolean;
+    /** Additional or replacement layout strategies keyed by name. */
+    custom?: Record<string, LayoutStrategy>;
+    /** Declarative keybindings for layout actions (expand, next, ...). */
+    keybinds?: Record<string, string | string[]>;
+    /**
+     * Intercept every retile geometry application. When provided, it is
+     * called instead of `window.setGeometry(...)` for each changed
+     * window; `animation` is the per-entry animation from a
+     * `{ rect, animation }` arrange result, if any.
+     */
+    apply?: (
+      window: WindowHandle,
+      rect: Rect,
+      ctx: LayoutContext,
+      animation?: AnimationOptions,
+    ) => void;
+    /** Per-layout config blocks for any layout by name. */
+    layouts?: Record<string, Record<string, unknown>>;
+    /** Per-layout config blocks keyed directly by layout name. */
+    [name: string]: unknown;
+  }
+
+  export interface LayoutApi {
+    /** Register or replace a layout strategy; dispose unregisters it. */
+    register(
+      strategy: LayoutStrategy<Record<string, unknown>>,
+      cfg?: Record<string, unknown>,
+    ): Disposable;
+    configure(options?: LayoutConfigureOptions): void;
+    /** All registered layout names in registration order. */
+    list(): string[];
+    set(name: string): void;
+    next(): void;
+    prev(): void;
+    shift(delta: number): void;
+    toggle(name: string): void;
+    current(): { layout: string; scope: string };
+    retile(output?: OutputHandle): void;
+    focus(direction: FocusDirection): void;
+    swap(target: FocusDirection | "next" | "prev"): void;
+    /** Invoke a named action on the active layout's strategy. */
+    dispatch(action: string, args?: unknown): boolean;
+    /** Identity helper giving custom layouts precise config typing. */
+    define<Opts>(strategy: LayoutStrategy<Opts>): LayoutStrategy<Opts>;
+  }
+
+  export type BezierEasing = [number, number, number, number];
+
+  export interface SpringOptions {
+    stiffness?: number;
+    damping?: number;
+  }
+
+  export interface EasingsApi {
+    linear: "linear";
+    easeInQuad: BezierEasing;
+    easeOutQuad: BezierEasing;
+    easeInOutQuad: BezierEasing;
+    easeInCubic: BezierEasing;
+    easeOutCubic: BezierEasing;
+    easeInOutCubic: BezierEasing;
+    easeOutExpo: BezierEasing;
+    easeInOutSine: BezierEasing;
+    cubicBezier(x1: number, y1: number, x2: number, y2: number): BezierEasing;
+    spring(options?: SpringOptions): (t: number) => number;
+  }
+
+  export interface BaseTransitionOptions {
+    duration: number;
+    easing: EasingSpec;
+  }
+
+  export type SlideDirection = "bottom" | "top" | "left" | "right";
+
+  export interface WindowTransitionConfig {
+    enabled?: boolean;
+    style?: string | AnimationStyle;
+    duration?: number;
+    easing?: EasingSpec;
+    scale?: number;
+    fade?: boolean;
+    direction?: SlideDirection;
+    distance?: number;
+    rotation?: number;
+  }
+
+  export interface WindowMoveConfig {
+    enabled?: boolean;
+    style?: string | AnimationStyle;
+    duration?: number;
+    easing?: EasingSpec;
+  }
+
+  export interface WindowMoveContext {
+    window: WindowHandle;
+    from: Rect;
+    to: Rect;
+    kind: "geometry" | "move" | "resize";
+    settings: WindowMoveConfig;
+    base: BaseTransitionOptions;
+  }
+
+  export interface AnimationStyle {
+    open?(
+      to: Rect,
+      settings: WindowTransitionConfig,
+      base: BaseTransitionOptions,
+      window: WindowHandle,
+    ): AnimationOptions | undefined;
+    /**
+     * Animation for closing. The returned options' `from` field carries the
+     * destination rect to animate to; `opacity`/`rotation` are targets.
+     */
+    close?(
+      from: Rect,
+      settings: WindowTransitionConfig,
+      base: BaseTransitionOptions,
+      window: WindowHandle,
+    ): AnimationOptions | undefined;
+    /** Optional move/resize animation hook (window_move styles). */
+    move?(ctx: WindowMoveContext): AnimationOptions | null | undefined;
+  }
+
+  export interface AnimationConfigureOptions {
+    enabled?: boolean;
+    slowdown?: number;
+    duration?: number;
+    easing?: EasingSpec;
+    window_open?:
+      | WindowTransitionConfig
+      | ((
+          ctx: {
+            window: WindowHandle;
+            to: Rect;
+            base: BaseTransitionOptions;
+          },
+        ) => AnimationOptions | null | undefined)
+      | false;
+    window_move?:
+      | WindowMoveConfig
+      | ((
+          ctx: {
+            window: WindowHandle;
+            from: Rect;
+            to: Rect;
+            kind: "geometry" | "move" | "resize";
+            base: BaseTransitionOptions;
+          },
+        ) => AnimationOptions | null | undefined)
+      | false;
+    window_close?:
+      | WindowTransitionConfig
+      | ((
+          ctx: {
+            window: WindowHandle;
+            from: Rect;
+            base: BaseTransitionOptions;
+          },
+        ) => AnimationOptions | null | undefined)
+      | false;
+    styles?: Record<string, AnimationStyle>;
+    /** Declarative keybinds: `toggle` flips the enabled state. */
+    keybinds?: { toggle?: string | string[] };
+  }
+
+  export interface AnimationApi {
+    readonly easings: EasingsApi;
+    /** Register or replace a transition style; dispose unregisters it. */
+    registerStyle(name: string, style: AnimationStyle): Disposable;
+    listStyles(): string[];
+    configure(options?: AnimationConfigureOptions): void;
+    isEnabled(): boolean;
+    setEnabled(flag: boolean): void;
+    setSlowdown(factor: number): void;
+    /** Identity helper for typed custom transition styles. */
+    defineStyle(style: AnimationStyle): AnimationStyle;
+  }
+
   export interface TransitionContext {
     window: WindowHandle;
     to: Rect;
@@ -263,8 +516,8 @@ declare module "ura" {
     "window.activate": { id: number; window: WindowHandle | null };
     "window.pre_map": { id: number; initial?: boolean; pid?: number; window: WindowHandle | null };
     "window.map": { id: number; initial?: boolean; pid?: number; window: WindowHandle | null };
-    "window.pre_unmap": { id: number; window: WindowHandle | null };
-    "window.unmap": { id: number; window: WindowHandle | null };
+    "window.pre_unmap": { id: number; tag_switch?: boolean; window: WindowHandle | null };
+    "window.unmap": { id: number; tag_switch?: boolean; window: WindowHandle | null };
     "window.move": { id: number; window: WindowHandle | null };
     "window.resize": { id: number; window: WindowHandle | null };
     "window.title": { id: number; window: WindowHandle | null };
@@ -335,6 +588,8 @@ declare module "ura" {
 
   export interface UraApi {
     readonly layer: LayerConstants;
+    readonly layout: LayoutApi;
+    readonly animation: AnimationApi;
     window: {
       all(): WindowHandle[];
       focused(): WindowHandle | null;
@@ -429,6 +684,8 @@ declare module "ura" {
   export const output: UraApi["output"];
   export const tag: UraApi["tag"];
   export const layer: UraApi["layer"];
+  export const layout: UraApi["layout"];
+  export const animation: UraApi["animation"];
   export const input: UraApi["input"];
   export const cursor: UraApi["cursor"];
   export const env: UraApi["env"];

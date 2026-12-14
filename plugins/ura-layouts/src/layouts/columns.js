@@ -1,6 +1,12 @@
 // @ts-check
 
-import { FractionStore, strategyState } from "./shared.js";
+import { EXPAND_DESCRIPTION, FractionStore, PROMOTE_DESCRIPTION, SHRINK_DESCRIPTION, promoteAction, stepArg, strategyState } from "./shared.js";
+function resizeColumns(ctx, delta) {
+    if (!ctx.focused)
+        return false;
+    const fractions = strategyState(ctx, "columns", () => new FractionStore());
+    return fractions.transfer(ctx.key, ctx.windows.map((window) => window.id), ctx.focused.id, delta, ctx.options.min_fraction);
+}
 /** Vertical columns with per-window resizable width fractions. */
 export const columns = {
     name: "columns",
@@ -25,10 +31,18 @@ export const columns = {
         }
         return rects;
     },
-    resize(ctx, delta) {
-        if (!ctx.focused)
-            return false;
-        const fractions = strategyState(ctx, "columns", () => new FractionStore());
-        return fractions.transfer(ctx.key, ctx.windows.map((window) => window.id), ctx.focused.id, delta, ctx.options.min_fraction);
+    actions: {
+        expand(ctx, args) {
+            return resizeColumns(ctx, stepArg(ctx, args));
+        },
+        shrink(ctx, args) {
+            return resizeColumns(ctx, -stepArg(ctx, args));
+        },
+        promote: promoteAction,
+    },
+    action_descriptions: {
+        expand: EXPAND_DESCRIPTION,
+        shrink: SHRINK_DESCRIPTION,
+        promote: PROMOTE_DESCRIPTION,
     },
 };

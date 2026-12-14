@@ -1,17 +1,29 @@
 // Public TypeScript declarations for ura/layouts. The runtime is plain
 // ESM JavaScript under src/; this file only carries the types so
 // init.js keeps full editor completion through jsconfig.json.
+//
+// The pack is a pure strategy collection: it registers every built-in
+// layout with the runtime layout engine (`ura.layout`) and returns
+// that namespace. Orchestration types live in the "ura" module.
 
 import type {
   AnimationOptions,
-  Disposable,
   ExtensionAPI,
-  OutputHandle,
+  LayoutApi,
+  LayoutContext,
+  LayoutStrategy,
   Rect,
   WindowHandle,
 } from "ura";
 
 export type { Rect } from "ura";
+export type {
+  FocusDirection,
+  LayoutActionHandler,
+  LayoutContext,
+  LayoutEngineOptions,
+  LayoutStrategy,
+} from "ura";
 
 export type BuiltinLayoutName =
   | "columns"
@@ -55,14 +67,8 @@ export interface OuterEdges {
   left?: number;
 }
 
-export interface ResolvedLayoutOptions {
-  scope: LayoutScope;
-  inner: number;
-  outer: number | OuterEdges;
-  resize_step: number;
-  min_fraction: number;
-  focus_commands: boolean;
-}
+/** Resolved layout engine options (see `ura.layout.configure`). */
+export type ResolvedLayoutOptions = import("ura").LayoutEngineOptions;
 
 /** Per-layout configuration block: strategy settings plus its keybinds. */
 export interface LayoutBlockOptions {
@@ -130,113 +136,11 @@ export interface LayoutsOptions {
   ) => void;
 }
 
-export interface LayoutContext<Opts = Record<string, unknown>> {
-  ura: ExtensionAPI;
-  output: OutputHandle;
-  /** Output usable area inset by the configured outer edges. */
-  area: Rect;
-  /** Output usable area before outer insetting. */
-  usable: Rect;
-  inner: number;
-  /** Mapped, non-floating, non-fullscreen windows visible on this output. */
-  windows: WindowHandle[];
-  focused: WindowHandle | null;
-  /** Scope-tracking key (`tag:<output>:<tag>` or `output:<id>`). */
-  key: string;
-  /** Active layout name for this retile. */
-  layout: string;
-  /** Merged per-layout config (strategy defaults + user block). */
-  config: Opts;
-  /**
-   * Per-instance strategy state, shared by every arrange/resize call of
-   * one `layouts()` mount and cleared when it is disposed. Strategies
-   * keep their caches here (keyed by strategy name via `strategyState`)
-   * instead of module-level mutable state, so disposing and remounting
-   * layouts in the same realm never leaks stale state.
-   */
-  state: Map<string, unknown>;
-  options: ResolvedLayoutOptions;
-}
-
-/** A named action a strategy offers beyond arrange/resize/focus. */
-export type LayoutActionHandler<Opts = Record<string, unknown>> = (
-  ctx: LayoutContext<Opts>,
-  args?: unknown,
-) => boolean | void;
-
-export interface LayoutStrategy<Opts = Record<string, unknown>> {
-  name: string;
-  /** Default per-layout config, merged under the user's config block. */
-  defaults?: Opts;
-  arrange(
-    ctx: LayoutContext<Opts>,
-  ): Map<number, Rect | { rect: Rect; animation?: AnimationOptions }>;
-  /** Adjust the focused window by `delta` (fraction units). */
-  resize?(ctx: LayoutContext<Opts>, delta: number): boolean;
-  /** When true, window focus changes also retile (scrolling viewport). */
-  focus_tracks_viewport?: boolean;
-  /**
-   * Pick the focus target for a directional focus request. Return null
-   * to fall back to geometric nearest-neighbor focus. Strategies whose
-   * windows overlap (monocle) use this to step through windows by order.
-   */
-  focus?(
-    ctx: LayoutContext<Opts>,
-    direction: FocusDirection,
-  ): WindowHandle | null;
-  /** Named actions invoked via `layout.dispatch` / controller.dispatch. */
-  actions?: Record<string, LayoutActionHandler<Opts>>;
-}
-
-/**
- * Typed handle returned by `layouts()` (and passed through by `ura.use()`),
- * mirroring the `layout.*` commands for use from `init.js`.
- */
-export interface LayoutsController {
-  setLayout(name: string): void;
-  shiftLayout(delta: number): void;
-  nextLayout(): void;
-  prevLayout(): void;
-  toggleLayout(name: string): void;
-  currentLayout(): { layout: string; scope: string };
-  listLayouts(): string[];
-  expand(step?: number): void;
-  shrink(step?: number): void;
-  focus(direction: FocusDirection): void;
-  swap(target: FocusDirection | "next" | "prev"): void;
-  promote(): void;
-  cycleColumnWidth(): void;
-  centerColumn(): void;
-  /** Invoke a named action on the active layout's strategy. */
-  dispatch(action: string, args?: unknown): boolean;
-  /** Register or replace a layout strategy at runtime. */
-  register(
-    strategy: LayoutStrategy<Record<string, unknown>>,
-    config?: Record<string, unknown>,
-  ): void;
-}
-
-export type FocusDirection = "left" | "right" | "up" | "down";
-
-export interface DirectionalFocusOptions {
-  commands?: boolean;
-}
-
-export function findNeighbor(
-  windows: WindowHandle[],
-  current: WindowHandle,
-  direction: FocusDirection,
-): WindowHandle | null;
-
-export function focusDirection(
-  ura: ExtensionAPI,
-  direction: FocusDirection,
-): void;
-
-export function directionalFocus(
-  ura: ExtensionAPI,
-  options?: DirectionalFocusOptions,
-): Disposable;
+/** The built-in strategy pack registered with the layout engine. */
+export declare const builtinLayouts: Record<
+  BuiltinLayoutName,
+  LayoutStrategy
+>;
 
 /** Identity helper giving custom layouts precise config typing. */
 export function defineLayout<Opts>(
@@ -256,4 +160,4 @@ declare module "ura" {
 export default function layouts(
   ura: ExtensionAPI,
   options?: LayoutsOptions,
-): LayoutsController;
+): LayoutApi;

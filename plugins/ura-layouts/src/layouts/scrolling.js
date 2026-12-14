@@ -1,6 +1,6 @@
 // @ts-check
 
-import { strategyState } from "./shared.js";
+import { EXPAND_DESCRIPTION, SHRINK_DESCRIPTION, stepArg, strategyState } from "./shared.js";
 /**
  * Per-window column widths keyed by window id, shared across scopes:
  * a window keeps its chosen width when it moves between tags, and
@@ -37,6 +37,18 @@ function stateFor(ctx) {
         scopes.set(ctx.key, state);
     }
     return state;
+}
+function resizeScrolling(ctx, delta) {
+    if (!ctx.focused)
+        return false;
+    const widths = widthsFor(ctx);
+    const current = widths.get(ctx.focused.id) ?? ctx.config.column_width;
+    const min = Math.max(0.01, ctx.options.min_fraction);
+    const next = Math.min(2, Math.max(min, current + delta));
+    if (next === current)
+        return false;
+    widths.set(ctx.focused.id, next);
+    return true;
 }
 /**
  * Niri-style horizontal scrolling strip: windows lay out in a row wider
@@ -88,19 +100,13 @@ export const scrolling = {
         }
         return rects;
     },
-    resize(ctx, delta) {
-        if (!ctx.focused)
-            return false;
-        const widths = widthsFor(ctx);
-        const current = widths.get(ctx.focused.id) ?? ctx.config.column_width;
-        const min = Math.max(0.01, ctx.options.min_fraction);
-        const next = Math.min(2, Math.max(min, current + delta));
-        if (next === current)
-            return false;
-        widths.set(ctx.focused.id, next);
-        return true;
-    },
     actions: {
+        expand(ctx, args) {
+            return resizeScrolling(ctx, stepArg(ctx, args));
+        },
+        shrink(ctx, args) {
+            return resizeScrolling(ctx, -stepArg(ctx, args));
+        },
         cycle_column_width(ctx) {
             if (!ctx.focused)
                 return false;
@@ -126,5 +132,11 @@ export const scrolling = {
             state.pan = Math.min(Math.max(0, centered), Math.max(0, total - ctx.area.width));
             return true;
         },
+    },
+    action_descriptions: {
+        expand: EXPAND_DESCRIPTION,
+        shrink: SHRINK_DESCRIPTION,
+        cycle_column_width: "Cycle the focused column width through the presets",
+        center_column: "Center the focused column in the viewport",
     },
 };

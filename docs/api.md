@@ -30,7 +30,7 @@ The `"ura"` module exposes a `UraApi`. The default export of `init.js`, and of e
 
 | Interface | Provides |
 | --- | --- |
-| `UraApi` | `window`, `output`, `tag`, `layer`, `input`, `cursor`, `env`, `idle`, `spawn`, `shell`, `notify`, `emit`, `quit`, `reload`, `runCommand`, `log`, `use`, `keybinds`, `registerKeybinds`, `registerCommand`, `registerCommands` |
+| `UraApi` | `window`, `output`, `tag`, `layer`, `layout`, `animation`, `input`, `cursor`, `env`, `idle`, `spawn`, `shell`, `notify`, `emit`, `quit`, `reload`, `runCommand`, `log`, `use`, `keybinds`, `registerKeybinds`, `registerCommand`, `registerCommands` |
 | `ExtensionAPI` | Everything in `UraApi`, plus `on`, `registerCommand`, `registerCommands`, `registerKeybind`, `registerRule`, `registerTransition`, `timer`, and `dispose` |
 
 `ura.layer` is a frozen constants object mirroring the compositor's scene layers (`background`, `bottom`, `normal`, `top`, `floating`, `fullscreen`, `popup`, `overlay`, `lock_screen`), for use anywhere a layer/z-index value is needed — for example `ura.registerRule({ app_id: "menu", z_index: ura.layer.overlay })` or `window.setZIndex(ura.layer.top)`. `ura.shell(command)` spawns `sh -c` with the given command string.
@@ -59,7 +59,7 @@ export default function (ura) {
 
 ## Scope lifecycle and Disposable
 
-`ura.use(plugin, options)` creates a child scope, calls `plugin(childApi, options)`, and returns the plugin's return value merged with `Disposable` when the plugin returns an object, otherwise a plain `Disposable`. A plugin that returns a controller object (typed methods such as `layout.nextLayout()`) makes those methods directly available to the caller; a plugin-supplied `dispose()` method, if present, is invoked when the scope is disposed.
+`ura.use(plugin, options)` creates a child scope, calls `plugin(childApi, options)`, and returns the plugin's return value merged with `Disposable` when the plugin returns an object, otherwise a plain `Disposable`. A plugin that returns a controller object (typed methods such as `layout.next()`) makes those methods directly available to the caller; a plugin-supplied `dispose()` method, if present, is invoked when the scope is disposed.
 
 Disposing a scope performs these steps in order:
 
@@ -263,7 +263,28 @@ if (output && win) {
 }
 ```
 
+## Layouts
+
+`ura.layout` is the built-in layout engine. Strategy packs (such as the official `ura/layouts` plugin) only supply tiling algorithms; orchestration lives here, so the layout commands work before any plugin loads, and directional focus works geometrically even with no strategy registered.
+
+| Method | Meaning |
+| --- | --- |
+| `register(strategy, cfg?)` | Register or replace a strategy; returns a `Disposable` |
+| `configure(options)` | Engine options (`default`, `order`, `scope`, `inner`, `outer`, `resize_step`, `min_fraction`, `focus_commands`, `apply`, `custom`, `keybinds`, per-layout blocks) |
+| `list()` | All registered layout names |
+| `set(name)` / `next()` / `prev()` / `shift(delta)` / `toggle(name)` | Switch layouts (`next`/`prev`/`shift` cycle `order`) |
+| `current()` | `{ layout, scope }` for the focused output |
+| `retile(output?)` | Re-run the active strategy (no-op without one) |
+| `focus(direction)` | Strategy focus hook, else geometric nearest neighbor |
+| `swap(target)` | Swap with the next/prev or directional neighbor in the global window order |
+| `dispatch(action, args?)` | Invoke a named action on the active strategy |
+| `define(strategy)` | Identity helper for typed custom strategies |
+
+Strategies receive a `LayoutContext` with the ordered visible windows plus `swap(idA, idB)` / `moveBefore(id, targetId)` order helpers, and implement `arrange(ctx)` plus optional `focus`, `focus_tracks_viewport`, and `actions` (with `action_descriptions`). Universal `layout.*` commands (`set`, `list`, `next`, `prev`, `toggle`, `current`, `focus_*`, `swap_*`, `dispatch`) are always registered; `layout.<action>` commands appear dynamically only while the active strategy provides that action. Window order is a single global list: hiding a window (floating, fullscreen, other tags) never loses its slot.
+
 ## Animations and transitions
+
+`ura.animation` is the built-in animation engine: `easings` (curves and `cubicBezier`/`spring` constructors), `registerStyle(name, style)` returning a `Disposable`, `listStyles()`, `configure(options)` (`enabled`, `slowdown`, `duration`, `easing`, `window_open`, `window_move`, `window_close`, `styles`, `keybinds.toggle`), `isEnabled()` / `setEnabled(flag)` / `setSlowdown(factor)`, and `defineStyle(style)`. Animations are disabled until configured or enabled. The engine registers `animation.status` / `animation.toggle` / `animation.enable` / `animation.disable` / `animation.list_styles` commands. Tag switches never replay open/close animations.
 
 `AnimationOptions` is accepted by `move`, `resize`, `setGeometry`, `setOpacity`, and plugins that drive geometry:
 

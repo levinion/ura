@@ -88,3 +88,36 @@ export class FractionStore {
         return true;
     }
 }
+
+export const PROMOTE_DESCRIPTION = "Move the focused window to the master slot";
+export const EXPAND_DESCRIPTION = "Give the focused window more space";
+export const SHRINK_DESCRIPTION = "Give the focused window less space";
+/** Resolve an action step argument (number, [number], or { step }). */
+export function stepArg(ctx, args) {
+    if (typeof args === "number")
+        return args;
+    if (Array.isArray(args) && typeof args[0] === "number")
+        return args[0];
+    if (args !== null &&
+        typeof args === "object" &&
+        typeof args.step === "number")
+        return args.step;
+    return ctx.options.resize_step;
+}
+/**
+ * dwm-zoom promote: move the focused window before the first
+ * visible tiled window, or swap slots 0/1 when already first.
+ */
+export function promoteAction(ctx) {
+    if (!ctx.focused || ctx.windows.length < 2)
+        return false;
+    const ids = ctx.windows.map((window) => window.id);
+    const index = ids.indexOf(ctx.focused.id);
+    if (index < 0)
+        return false;
+    if (index === 0)
+        ctx.swap(ids[0], ids[1]);
+    else
+        ctx.moveBefore(ctx.focused.id, ids[0]);
+    return true;
+}

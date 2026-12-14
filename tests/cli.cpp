@@ -689,11 +689,24 @@ bool test_completions_and_init() {
   }
 
   auto dir = std::filesystem::path(temp_dir("init"));
+  // Isolate from the host's real config: write_jsconfig reads
+  // plugins.json from the config dir, and a deployed layouts plugin
+  // there would legitimately add a "ura/layouts" path mapping.
+  auto saved_config_home = std::getenv("XDG_CONFIG_HOME");
+  auto saved_home = std::getenv("HOME");
+  setenv("XDG_CONFIG_HOME", temp_dir("init-home").c_str(), 1);
+  setenv("HOME", temp_dir("init-home").c_str(), 1);
   Invocation init;
   init.command = InitCmd { dir.string(), false };
   if (run(init) != 0)
     return false;
   auto jsconfig = read_text(dir / "jsconfig.json");
+  if (saved_config_home)
+    setenv("XDG_CONFIG_HOME", saved_config_home, 1);
+  else
+    unsetenv("XDG_CONFIG_HOME");
+  if (saved_home)
+    setenv("HOME", saved_home, 1);
   return std::filesystem::exists(dir / "init.js")
     && std::filesystem::exists(dir / "ura.d.ts")
     && jsconfig.find("\"ura\"") != std::string::npos

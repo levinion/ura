@@ -1,4 +1,5 @@
 // @ts-check
+import { PROMOTE_DESCRIPTION, promoteAction } from "./shared.js";
 
 /** One window fills the area; with 2+, first left half, rest stacked right. */
 export const halves = {
@@ -42,5 +43,11 @@ export const halves = {
             y += each + gap;
         }
         return rects;
+    },
+    actions: {
+        promote: promoteAction,
+    },
+    action_descriptions: {
+        promote: PROMOTE_DESCRIPTION,
     },
 };

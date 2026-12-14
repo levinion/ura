@@ -38,7 +38,7 @@ Publish checklist: bump `version` in `package.json`, make sure `main` points at 
 
 ## Returning a controller handle
 
-A plugin may return an object of methods (a controller) from its default export. `ura.use()` merges that object with `Disposable` and returns it, so the caller gets typed, completion-friendly methods instead of stringly-typed `ura.runCommand(...)` calls; a `dispose()` method on the returned object runs when the scope is disposed. The official plugins demonstrate the pattern: `const layout = ura.use(layouts, ...)` exposes `layout.set/next/toggle/focus/swap/promote(...)`, and the matching `layout.*` commands remain registered for IPC and external tools. `ura.use(animations, ...)` likewise returns an `AnimationsController` with `isEnabled/setEnabled/setSlowdown`.
+A plugin may return an object of methods (a controller) from its default export. `ura.use()` merges that object with `Disposable` and returns it, so the caller gets typed, completion-friendly methods instead of stringly-typed `ura.runCommand(...)` calls; a `dispose()` method on the returned object runs when the scope is disposed. The official plugins demonstrate the pattern: `const layout = ura.use(layouts, ...)` exposes `layout.set/next/toggle/focus/swap/dispatch(...)`, and the matching `layout.*` commands remain registered for IPC and external tools. `ura.use(animations, ...)` likewise returns `ura.animation` with `easings`, `isEnabled/setEnabled/setSlowdown`, and `registerStyle`. Both engines also exist without the plugins: `ura.layout` / `ura.animation` are built into the runtime, so the packs only add strategies and styles.
 
 ## Plain-JavaScript plugins (zero-build)
 
@@ -120,7 +120,7 @@ export default function (ura) {
 }
 ```
 
-Typed helpers keep custom strategies and styles boilerplate-free: wrap a layout strategy in `defineLayout` (from `ura/layouts`) to get merged per-layout config typing on `ctx.config`, expose named actions in its `actions` map for `layout.dispatch`, and register strategies at runtime with `controller.register(strategy, config?)`. Transition styles get the same treatment via `defineStyle` (from `ura/animations`) and `controller.registerStyle(name, style)`.
+Typed helpers keep custom strategies and styles boilerplate-free: wrap a layout strategy in `defineLayout` (from `ura/layouts`) to get merged per-layout config typing on `ctx.config`, expose named actions in its `actions` map for `layout.dispatch`, and register strategies at runtime with `ura.layout.register(strategy, config?)`. Transition styles get the same treatment via `defineStyle` (from `ura/animations`) and `ura.animation.registerStyle(name, style)`.
 
 Layout strategies can also return `{ rect, animation }` entries for per-window animation control, receive the active layout name as `ctx.layout`, and intercept retile application through `options.apply(window, rect, ctx, animation)`. Animation categories accept function resolvers (`window_open`/`window_move`/`window_close` receiving typed contexts), style `move(ctx)` hooks via `window_move.style`, and the `window` handle as a fourth argument to style `open`/`close`.
 

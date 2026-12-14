@@ -136,6 +136,8 @@ function(ura_apply_common_options target)
     "URA_QUAD_SPV_FILE=\"${PROJECT_SOURCE_DIR}/src/render/bridge/shaders/ura_quad.spv\""
     "URA_QUAD_BINDLESS_SPV_FILE=\"${PROJECT_SOURCE_DIR}/src/render/bridge/shaders/ura_quad.bindless.spv\""
     "URA_RUNTIME_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/runtime.js\""
+    "URA_LAYOUT_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/layout.js\""
+    "URA_ANIMATION_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/animation.js\""
     "URA_URA_DTS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/ura.d.ts\""
     "URA_ZSH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.zsh\""
     "URA_BASH_COMPLETION_FILE=\"${PROJECT_SOURCE_DIR}/src/cli/completions/ura.bash\""
@@ -166,10 +168,11 @@ set_source_files_properties(
   ${PROJECT_SOURCE_DIR}/src/script/engine.cpp
   ${PROJECT_SOURCE_DIR}/src/script/engine_modules.cpp
   ${PROJECT_SOURCE_DIR}/src/cli/cli.cpp
+  ${PROJECT_SOURCE_DIR}/src/cli/config_sync.cpp
   ${PROJECT_SOURCE_DIR}/tests/script_engine.cpp
   ${PROJECT_SOURCE_DIR}/tests/script_plugins.cpp
   PROPERTIES OBJECT_DEPENDS
-    "${PROJECT_SOURCE_DIR}/src/script/runtime.js;${PROJECT_SOURCE_DIR}/src/script/ura.d.ts;${PROJECT_SOURCE_DIR}/assets/init.js"
+    "${PROJECT_SOURCE_DIR}/src/script/runtime.js;${PROJECT_SOURCE_DIR}/src/script/layout.js;${PROJECT_SOURCE_DIR}/src/script/animation.js;${PROJECT_SOURCE_DIR}/src/script/ura.d.ts;${PROJECT_SOURCE_DIR}/assets/init.js"
 )
 set_source_files_properties(
   ${PROJECT_SOURCE_DIR}/src/cli/cli.cpp

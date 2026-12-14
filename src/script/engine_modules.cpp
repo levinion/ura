@@ -10,6 +10,33 @@
 
 namespace ura::script {
 
+namespace {
+
+// Single-definition embeds for the internal layout/animation modules.
+// Keeping these out of runtime.hpp avoids weak-symbol copies in other
+// translation units shadowing the fresh embed at link time.
+inline constexpr char layout_js_data[] = {
+#embed URA_LAYOUT_JS_FILE
+  ,
+  '\0'
+};
+
+inline constexpr char animation_js_data[] = {
+#embed URA_ANIMATION_JS_FILE
+  ,
+  '\0'
+};
+
+std::string_view builtin_layout_js() {
+  return std::string_view(layout_js_data, sizeof(layout_js_data) - 1);
+}
+
+std::string_view builtin_animation_js() {
+  return std::string_view(animation_js_data, sizeof(animation_js_data) - 1);
+}
+
+} // namespace
+
 char* normalize_module(
   JSContext* ctx,
   const char* base_name,
@@ -18,7 +45,7 @@ char* normalize_module(
 ) {
   auto* host = static_cast<ModuleHost*>(opaque);
   std::string name = module_name ? module_name : "";
-  if (name == "ura")
+  if (name == "ura" || name.starts_with("ura/internal/"))
     return js_strdup(ctx, name.c_str());
 
   std::string resolved;
@@ -62,6 +89,12 @@ load_module(JSContext* ctx, const char* module_name, void* opaque) {
   if (name == "ura") {
     source = std::string(builtin_runtime_js());
     filename = "ura";
+  } else if (name == "ura/internal/layout") {
+    source = std::string(builtin_layout_js());
+    filename = name;
+  } else if (name == "ura/internal/animation") {
+    source = std::string(builtin_animation_js());
+    filename = name;
   } else if (!read_file(name, source)) {
     JS_ThrowReferenceError(ctx, "could not load module '%s'", name.c_str());
     return nullptr;

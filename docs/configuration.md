@@ -497,8 +497,8 @@ ura.registerCommand("window.close_focused", () =>
   ura.window.focused()?.close(),
 );
 ura.registerCommands({
-  "layout.next": () => layouts.nextLayout(),
-  "layout.prev": { description: "Previous layout", handler: () => layouts.prevLayout() },
+  "layout.next": () => layouts.next(),
+  "layout.prev": { description: "Previous layout", handler: () => layouts.prev() },
 });
 ```
 

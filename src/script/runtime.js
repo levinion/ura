@@ -1,3 +1,6 @@
+import { createLayoutEngine } from "ura/internal/layout";
+import { createAnimationEngine } from "ura/internal/animation";
+
 const raw = globalThis.__ura_raw;
 
 const listeners = new Map();
@@ -1302,6 +1305,8 @@ function addDisposeCallback(scope, fn) {
 
 function disposeScope(scopeId) {
   const scope = String(scopeId);
+  layoutEngine.disposeScope(scope);
+  animationEngine.disposeScope(scope);
   for (const child of [...(childScopes.get(scope) ?? [])]) {
     disposeScope(child);
     removeChildScope(scope, child);
@@ -1416,6 +1421,8 @@ function createExtensionApi(scopeId) {
     reload: ura.reload,
     runCommand: ura.runCommand,
     log: ura.log,
+    layout: layoutEngine.facade(scope),
+    animation: animationEngine.facade(scope),
     on(event, handler, options) {
       const once = !!(options && options.once);
       if (Array.isArray(event)) {
@@ -1644,6 +1651,42 @@ registerCommands("runtime", {
   "compositor.keybinds": () => ura.keybinds(),
 });
 
+function hostOn(events, handler, options) {
+  const once = !!(options && options.once);
+  if (Array.isArray(events)) {
+    const disposables = events.map((name) =>
+      addListener("global", name, handler, once)
+    );
+    return {
+      dispose() {
+        for (const disposable of disposables) disposable.dispose();
+      },
+    };
+  }
+  return addListener("global", events, handler, once);
+}
+
+const layoutEngine = createLayoutEngine({
+  ura,
+  on: hostOn,
+  emit: (event, data) =>
+    deliverEvent(String(event), data === undefined ? null : data),
+  registerCommand: (name, spec) => registerCommand("global", name, spec),
+  registerKeybind: (combo, handler, options, scope) =>
+    registerKeybind(scope ?? "global", combo, handler, options),
+});
+ura.layout = layoutEngine.api;
+
+const animationEngine = createAnimationEngine({
+  ura,
+  on: hostOn,
+  registerCommand: (name, spec) => registerCommand("global", name, spec),
+  registerKeybind: (combo, handler, options, scope) =>
+    registerKeybind(scope ?? "global", combo, handler, options),
+  registerTransition: (resolver) => registerTransition("global", resolver),
+});
+ura.animation = animationEngine.api;
+
 globalThis.__ura_create_api = createExtensionApi;
 globalThis.__ura_dispose_scope = disposeScope;
 globalThis.__ura_dispatch_event = dispatchEvent;
@@ -1653,6 +1696,8 @@ export const window = ura.window;
 export const output = ura.output;
 export const tag = ura.tag;
 export const layer = ura.layer;
+export const layout = ura.layout;
+export const animation = ura.animation;
 export const input = ura.input;
 export const cursor = ura.cursor;
 export const env = ura.env;
