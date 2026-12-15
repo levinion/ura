@@ -34,14 +34,6 @@ find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 find_package(Vulkan REQUIRED)
 
-option(URA_COMPILE_SHADERS "Recompile Slang shaders with slangc" OFF)
-if(URA_COMPILE_SHADERS)
-  find_program(SLANGC_EXECUTABLE
-    NAMES slangc
-    HINTS /opt/shader-slang-bin/bin /usr/local/bin
-    REQUIRED
-  )
-endif()
 find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner REQUIRED)
 
 pkg_check_modules(WLROOTS REQUIRED IMPORTED_TARGET wlroots-0.20)
@@ -90,7 +82,7 @@ else()
   CPMFindPackage(
     NAME hierro
     GITHUB_REPOSITORY levinion/hierro
-    GIT_TAG bc58f40c8f09a3c10e6eb6781746a1a6fe1f9152
+    GIT_TAG 38d37df86693ced124c25645d0e8f3e94353ce64
     GIT_SHALLOW TRUE
     EXCLUDE_FROM_ALL YES
     OPTIONS
@@ -133,8 +125,6 @@ function(ura_apply_common_options target)
     "URA_PROJECT_VERSION=\"${PROJECT_VERSION}\""
     "WLR_USE_UNSTABLE"
     "HIERRO_NO_SHORT_MACROS"
-    "URA_QUAD_SPV_FILE=\"${PROJECT_SOURCE_DIR}/src/render/bridge/shaders/ura_quad.spv\""
-    "URA_QUAD_BINDLESS_SPV_FILE=\"${PROJECT_SOURCE_DIR}/src/render/bridge/shaders/ura_quad.bindless.spv\""
     "URA_RUNTIME_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/runtime.js\""
     "URA_LAYOUT_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/layout.js\""
     "URA_ANIMATION_JS_FILE=\"${PROJECT_SOURCE_DIR}/src/script/animation.js\""
@@ -183,54 +173,6 @@ set_source_files_properties(
   ${PROJECT_SOURCE_DIR}/src/render/compositor.cpp
   PROPERTIES OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/assets/logo.alpha"
 )
-
-set(URA_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/bridge/shaders)
-set(URA_SHADER_SPV ${URA_SHADER_DIR}/ura_quad.spv)
-set(URA_SHADER_BINDLESS_SPV ${URA_SHADER_DIR}/ura_quad.bindless.spv)
-
-if(URA_COMPILE_SHADERS)
-add_custom_command(
-  OUTPUT ${URA_SHADER_SPV}
-  COMMAND ${SLANGC_EXECUTABLE}
-    ${URA_SHADER_DIR}/ura_quad.slang
-    -target spirv -g
-    -warnings-disable 41012
-    -warnings-disable 39001
-    -emit-spirv-directly
-    -fvk-use-entrypoint-name
-    -entry vertMain
-    -entry fragMain
-    -profile spirv_1_6
-    -capability spvDescriptorHeapEXT
-    -capability SPV_KHR_untyped_pointers
-    -capability SPV_KHR_physical_storage_buffer
-    -o ${URA_SHADER_SPV}
-  DEPENDS
-    ${URA_SHADER_DIR}/ura_quad.slang
-    ${URA_SHADER_DIR}/hierro_bindless.slang
-  VERBATIM
-)
-add_custom_command(
-  OUTPUT ${URA_SHADER_BINDLESS_SPV}
-  COMMAND ${SLANGC_EXECUTABLE}
-    ${URA_SHADER_DIR}/ura_quad.slang
-    -target spirv -g
-    -warnings-disable 41012
-    -warnings-disable 39001
-    -emit-spirv-directly
-    -fvk-use-entrypoint-name
-    -entry vertMain
-    -entry fragMain
-    -profile spirv_1_5
-    -DHIERRO_BINDLESS_SET=1
-    -capability SPV_KHR_physical_storage_buffer
-    -o ${URA_SHADER_BINDLESS_SPV}
-  DEPENDS
-    ${URA_SHADER_DIR}/ura_quad.slang
-    ${URA_SHADER_DIR}/hierro_bindless.slang
-  VERBATIM
-)
-endif()
 
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
@@ -286,8 +228,6 @@ set(URA_GENERATED_SOURCES
 )
 add_custom_target(ura-generated-headers DEPENDS
   ${URA_GENERATED_SOURCES}
-  ${URA_SHADER_SPV}
-  ${URA_SHADER_BINDLESS_SPV}
 )
 
 add_executable(ura

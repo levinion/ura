@@ -90,6 +90,40 @@ struct StartupSet {
   struct ReadyScript {};
 };
 
+// Shutdown systems are ordered with sets because cross-plugin dependencies
+// cannot capture SystemIds at build time.
+struct ShutdownSet {
+  struct CoreReset {};
+
+  struct WaylandClients {};
+
+  struct Protocols {};
+
+  struct SurfaceExtensions {};
+
+  struct Seat {};
+
+  struct Ipc {};
+
+  struct Outputs {};
+
+  struct Script {};
+
+  struct Scene {};
+
+  struct Core {};
+
+  struct Render {};
+
+  struct WaylandBackend {};
+
+  struct WaylandDisplay {};
+};
+
+struct RenderOutputsSet {};
+
+struct WaylandFlushSet {};
+
 class CorePlugin final: public hierro::Plugin {
 public:
   std::string_view name() const override;

@@ -3,85 +3,54 @@
 #include "render/plan.hpp"
 #include "core/log.hpp"
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstring>
 #include <new>
 #include <unistd.h>
-extern "C" {
-#include <wlr/util/transform.h>
-}
+#include <glm/glm.hpp>
 
 namespace ura::render::hierro_backend {
 
 namespace {
 
-  void apply_transform(float& x, float& y, wl_output_transform transform) {
+  // wlroots applies the inverse of 90-degree output transforms when sampling
+  // textures. Its enum values line up with hierro's dihedral orientation after
+  // that inversion: odd transforms swap their 90/270 labels, while flipped
+  // variants are self-inverse.
+  hierro::ImageTransform image_transform_for(wl_output_transform transform) {
     switch (transform) {
       case WL_OUTPUT_TRANSFORM_NORMAL:
-        break;
-      case WL_OUTPUT_TRANSFORM_90: {
-        float nx = -y;
-        float ny = x;
-        x = nx;
-        y = ny;
-        break;
-      }
+        return hierro::ImageTransform::eNormal;
+      case WL_OUTPUT_TRANSFORM_90:
+        return hierro::ImageTransform::eRot90;
       case WL_OUTPUT_TRANSFORM_180:
-        x = -x;
-        y = -y;
-        break;
-      case WL_OUTPUT_TRANSFORM_270: {
-        float nx = y;
-        float ny = -x;
-        x = nx;
-        y = ny;
-        break;
-      }
+        return hierro::ImageTransform::eRot180;
+      case WL_OUTPUT_TRANSFORM_270:
+        return hierro::ImageTransform::eRot270;
       case WL_OUTPUT_TRANSFORM_FLIPPED:
-        x = -x;
-        break;
-      case WL_OUTPUT_TRANSFORM_FLIPPED_90: {
-        float nx = -y;
-        float ny = -x;
-        x = nx;
-        y = ny;
-        break;
-      }
+        return hierro::ImageTransform::eFlip;
+      case WL_OUTPUT_TRANSFORM_FLIPPED_90:
+        return hierro::ImageTransform::eFlipRot90;
       case WL_OUTPUT_TRANSFORM_FLIPPED_180:
-        y = -y;
-        break;
-      case WL_OUTPUT_TRANSFORM_FLIPPED_270: {
-        float nx = y;
-        float ny = x;
-        x = nx;
-        y = ny;
-        break;
-      }
+        return hierro::ImageTransform::eFlipRot180;
+      case WL_OUTPUT_TRANSFORM_FLIPPED_270:
+        return hierro::ImageTransform::eFlipRot270;
     }
+    return hierro::ImageTransform::eNormal;
   }
 
-  void sample_uv(
-    const wlr_fbox& src,
-    wl_output_transform transform,
-    float u,
-    float v,
-    float& out_u,
-    float& out_v
-  ) {
-    float x = (u + static_cast<float>(src.x)) * static_cast<float>(src.width);
-    float y = (v + static_cast<float>(src.y)) * static_cast<float>(src.height);
-    x -= 0.5f;
-    y -= 0.5f;
-    apply_transform(x, y, transform);
-    x += 0.5f;
-    y += 0.5f;
-    out_u = x;
-    out_v = y;
+  glm::vec4 straight_color(const wlr_render_color& color) {
+    if (color.a <= 0.f)
+      return glm::vec4 { 0.f, 0.f, 0.f, 0.f };
+    return glm::vec4 {
+      color.r / color.a,
+      color.g / color.a,
+      color.b / color.a,
+      color.a,
+    };
   }
 
   void append_scissors(
-    std::vector<pixman_box32_t>& out,
+    std::vector<hierro::Rect2D>& out,
     int x,
     int y,
     int width,
@@ -108,25 +77,49 @@ namespace {
       int y2 = std::min(rectangles[i].y2, target_height);
       if (x1 >= x2 || y1 >= y2)
         continue;
-      out.push_back({ x1, y1, x2, y2 });
+      out.push_back(
+        hierro::Rect2D {
+          x1,
+          y1,
+          static_cast<uint32_t>(x2 - x1),
+          static_cast<uint32_t>(y2 - y1),
+        }
+      );
     }
     pixman_region32_fini(&region);
+  }
+
+  void apply_canvas_scissors(
+    Renderer& renderer,
+    const std::vector<hierro::Rect2D>& scissors,
+    std::size_t offset,
+    std::size_t count
+  ) {
+    renderer.canvas->set_scissors(
+      std::span<const hierro::Rect2D>(scissors.data() + offset, count)
+    );
   }
 
   // Union of every command's scissors, clamped to the target. An empty
   // scissor list yields an empty box, except on a fresh target where begin()
   // already queued a full-screen clear.
   pixman_box32_t dirty_bounds(
-    const std::vector<pixman_box32_t>& scissors,
+    const std::vector<hierro::Rect2D>& scissors,
     int width,
     int height
   ) {
     pixman_box32_t dirty { width, height, 0, 0 };
     for (const auto& scissor : scissors) {
-      dirty.x1 = std::min(dirty.x1, scissor.x1);
-      dirty.y1 = std::min(dirty.y1, scissor.y1);
-      dirty.x2 = std::max(dirty.x2, scissor.x2);
-      dirty.y2 = std::max(dirty.y2, scissor.y2);
+      dirty.x1 = std::min(dirty.x1, scissor.x);
+      dirty.y1 = std::min(dirty.y1, scissor.y);
+      dirty.x2 = std::max(
+        dirty.x2,
+        scissor.x + static_cast<int32_t>(scissor.width)
+      );
+      dirty.y2 = std::max(
+        dirty.y2,
+        scissor.y + static_cast<int32_t>(scissor.height)
+      );
     }
     dirty.x1 = std::clamp(dirty.x1, 0, width);
     dirty.y1 = std::clamp(dirty.y1, 0, height);
@@ -137,26 +130,6 @@ namespace {
     if (dirty.x2 <= dirty.x1 || dirty.y2 <= dirty.y1)
       return pixman_box32_t { 0, 0, 0, 0 };
     return dirty;
-  }
-
-  void assign_pipelines(
-    Renderer& renderer,
-    vk::Format format,
-    std::vector<DrawCommand>& commands
-  ) {
-    hierro::Pipeline* opaque = nullptr;
-    hierro::Pipeline* blend = nullptr;
-    for (auto& command : commands) {
-      if (command.blend_none) {
-        if (!opaque)
-          opaque = renderer.pipeline_for(format, true);
-        command.pipeline = opaque;
-      } else {
-        if (!blend)
-          blend = renderer.pipeline_for(format, false);
-        command.pipeline = blend;
-      }
-    }
   }
 
   struct ImportedWaits {
@@ -364,8 +337,8 @@ void RenderPass::reset() {
   this->target = nullptr;
   this->width = 0;
   this->height = 0;
-  this->commands.clear();
   this->scissors.clear();
+  this->has_draws = false;
   this->waits.clear();
   this->sampled_textures.clear();
 }
@@ -453,23 +426,19 @@ wlr_render_pass* RenderPass::begin(
       return abort();
   }
 
+  if (!renderer.canvas)
+    return abort();
+  renderer.canvas->begin(
+    hierro::Extent2D {
+      static_cast<uint32_t>(pass->width),
+      static_cast<uint32_t>(pass->height),
+    }
+  );
+
   // The render graph uses eLoad so partial-damage frames preserve the rest of
   // the target. A brand-new target needs deterministic contents before that.
   if (!pass->target->initialized) {
-    DrawCommand clear;
-    clear.blend_none = true;
-    clear.instance.dst[0] = 0.f;
-    clear.instance.dst[1] = 0.f;
-    clear.instance.dst[2] = static_cast<float>(pass->width);
-    clear.instance.dst[3] = static_cast<float>(pass->height);
-    clear.instance.color[0] = 0.f;
-    clear.instance.color[1] = 0.f;
-    clear.instance.color[2] = 0.f;
-    clear.instance.color[3] = 1.f;
-    clear.instance.tex_index = 0;
-    clear.instance.samp_index = 0;
-    clear.instance.flags = QuadFlagRect;
-    const auto offset = static_cast<uint32_t>(pass->scissors.size());
+    const auto offset = pass->scissors.size();
     append_scissors(
       pass->scissors,
       0,
@@ -480,10 +449,23 @@ wlr_render_pass* RenderPass::begin(
       pass->width,
       pass->height
     );
-    clear.scissor_offset = offset;
-    clear.scissor_count = static_cast<uint32_t>(pass->scissors.size()) - offset;
-    if (clear.scissor_count > 0)
-      pass->commands.push_back(std::move(clear));
+    const auto count = pass->scissors.size() - offset;
+    if (count > 0) {
+      apply_canvas_scissors(renderer, pass->scissors, offset, count);
+      hierro::Draw2DOptions clear_options;
+      clear_options.blend = hierro::BlendMode::eNone;
+      renderer.canvas->draw_rect(
+        hierro::Rect2DF {
+          0.f,
+          0.f,
+          static_cast<float>(pass->width),
+          static_cast<float>(pass->height),
+        },
+        glm::vec4 { 0.f, 0.f, 0.f, 1.f },
+        clear_options
+      );
+      pass->has_draws = true;
+    }
   }
 
   if (pass->timer) {
@@ -515,7 +497,7 @@ void RenderPass::add_rect_rotated(
   const wlr_box clip_box = rotation != 0.f
     ? ura::rotated_box(box, rotation, center_x, center_y)
     : box;
-  const auto offset = static_cast<uint32_t>(this->scissors.size());
+  const auto offset = this->scissors.size();
   append_scissors(
     this->scissors,
     clip_box.x,
@@ -526,36 +508,51 @@ void RenderPass::add_rect_rotated(
     this->width,
     this->height
   );
-  const auto count = static_cast<uint32_t>(this->scissors.size()) - offset;
+  const auto count = this->scissors.size() - offset;
   if (count == 0)
     return;
 
-  DrawCommand command;
-  command.blend_none = (options->blend_mode == WLR_RENDER_BLEND_MODE_NONE
-                        || options->color.a >= 1.0f)
+  const bool blend_none =
+    (options->blend_mode == WLR_RENDER_BLEND_MODE_NONE
+     || options->color.a >= 1.0f)
     && corner_radius <= 0.f && border_width <= 0.f;
-  command.instance.dst[0] = static_cast<float>(box.x);
-  command.instance.dst[1] = static_cast<float>(box.y);
-  command.instance.dst[2] = static_cast<float>(box.width);
-  command.instance.dst[3] = static_cast<float>(box.height);
-  command.instance.color[0] = options->color.r;
-  command.instance.color[1] = options->color.g;
-  command.instance.color[2] = options->color.b;
-  command.instance.color[3] = options->color.a;
-  command.instance.shape[0] = corner_radius;
-  command.instance.shape[1] = border_width;
-  if (rotation != 0.f) {
-    command.instance.transform[0] = static_cast<float>(center_x);
-    command.instance.transform[1] = static_cast<float>(center_y);
-    command.instance.transform[2] = std::cos(rotation);
-    command.instance.transform[3] = std::sin(rotation);
+  hierro::Draw2DOptions draw_options;
+  draw_options.rotation = rotation;
+  if (rotation != 0.f)
+    draw_options.pivot = glm::vec2(
+      static_cast<float>(center_x),
+      static_cast<float>(center_y)
+    );
+  draw_options.blend = blend_none ? hierro::BlendMode::eNone
+                                  : hierro::BlendMode::ePremultipliedAlpha;
+
+  apply_canvas_scissors(*this->renderer, this->scissors, offset, count);
+  const hierro::Rect2DF dst {
+    static_cast<float>(box.x),
+    static_cast<float>(box.y),
+    static_cast<float>(box.width),
+    static_cast<float>(box.height),
+  };
+  const auto color = straight_color(options->color);
+  if (border_width > 0.f) {
+    this->renderer->canvas->draw_rect_border(
+      dst,
+      corner_radius,
+      border_width,
+      color,
+      draw_options
+    );
+  } else if (corner_radius > 0.f) {
+    this->renderer->canvas->draw_rect_rounded(
+      dst,
+      corner_radius,
+      color,
+      draw_options
+    );
+  } else {
+    this->renderer->canvas->draw_rect(dst, color, draw_options);
   }
-  command.instance.tex_index = 0;
-  command.instance.samp_index = 0;
-  command.instance.flags = QuadFlagRect;
-  command.scissor_offset = offset;
-  command.scissor_count = count;
-  this->commands.push_back(std::move(command));
+  this->has_draws = true;
 }
 
 void RenderPass::add_texture(const wlr_render_texture_options* options) {
@@ -587,7 +584,7 @@ void RenderPass::add_texture_rotated(
   const wlr_box clip_box = rotation != 0.f
     ? ura::rotated_box(dst, rotation, center_x, center_y)
     : dst;
-  const auto offset = static_cast<uint32_t>(this->scissors.size());
+  const auto offset = this->scissors.size();
   append_scissors(
     this->scissors,
     clip_box.x,
@@ -598,7 +595,7 @@ void RenderPass::add_texture_rotated(
     this->width,
     this->height
   );
-  const auto count = static_cast<uint32_t>(this->scissors.size()) - offset;
+  const auto count = this->scissors.size() - offset;
   if (count == 0)
     return;
 
@@ -627,64 +624,48 @@ void RenderPass::add_texture_rotated(
     this->scissors.resize(offset);
     return;
   }
-  wlr_fbox normalized {
-    .x = source.x / static_cast<double>(texture->base.width),
-    .y = source.y / static_cast<double>(texture->base.height),
-    .width = source.width / static_cast<double>(texture->base.width),
-    .height = source.height / static_cast<double>(texture->base.height),
-  };
-
-  auto transform = options->transform;
-  if (transform & WL_OUTPUT_TRANSFORM_90)
-    transform = wlr_output_transform_invert(transform);
-
-  float u00 = 0.f;
-  float v00 = 0.f;
-  float u10 = 0.f;
-  float v10 = 0.f;
-  float u01 = 0.f;
-  float v01 = 0.f;
-  sample_uv(normalized, transform, 0.f, 0.f, u00, v00);
-  sample_uv(normalized, transform, 1.f, 0.f, u10, v10);
-  sample_uv(normalized, transform, 0.f, 1.f, u01, v01);
 
   const float alpha = wlr_render_texture_options_get_alpha(options);
-  DrawCommand command;
-  command.blend_none =
+  const bool blend_none =
     options->blend_mode == WLR_RENDER_BLEND_MODE_NONE && corner_radius <= 0.f;
-  command.instance.dst[0] = static_cast<float>(dst.x);
-  command.instance.dst[1] = static_cast<float>(dst.y);
-  command.instance.dst[2] = static_cast<float>(dst.width);
-  command.instance.dst[3] = static_cast<float>(dst.height);
-  command.instance.color[0] = 1.f;
-  command.instance.color[1] = 1.f;
-  command.instance.color[2] = 1.f;
-  command.instance.color[3] = alpha;
-  command.instance.shape[0] = corner_radius;
-  command.instance.shape[1] = 0.f;
-  if (rotation != 0.f) {
-    command.instance.transform[0] = static_cast<float>(center_x);
-    command.instance.transform[1] = static_cast<float>(center_y);
-    command.instance.transform[2] = std::cos(rotation);
-    command.instance.transform[3] = std::sin(rotation);
-  }
-  command.instance.uv0[0] = u00;
-  command.instance.uv0[1] = v00;
-  command.instance.uvx[0] = u10 - u00;
-  command.instance.uvx[1] = v10 - v00;
-  command.instance.uvy[0] = u01 - u00;
-  command.instance.uvy[1] = v01 - v00;
-  command.instance.tex_size[0] = static_cast<float>(texture->base.width);
-  command.instance.tex_size[1] = static_cast<float>(texture->base.height);
-  command.instance.tex_index = handles->texture;
-  command.instance.samp_index = handles->sampler;
-  command.instance.flags = 0;
-  if (!texture->has_alpha)
-    command.instance.flags |= QuadFlagOpaque;
-  if (options->filter_mode == WLR_SCALE_FILTER_NEAREST)
-    command.instance.flags |= QuadFlagNearest;
-  command.scissor_offset = offset;
-  command.scissor_count = count;
+  hierro::TextureDrawOptions draw_options;
+  draw_options.src = hierro::Rect2DF {
+    static_cast<float>(source.x),
+    static_cast<float>(source.y),
+    static_cast<float>(source.width),
+    static_cast<float>(source.height),
+  };
+  draw_options.transform = image_transform_for(options->transform);
+  draw_options.tint = glm::vec4 { 1.f, 1.f, 1.f, alpha };
+  draw_options.corner_radius = corner_radius;
+  draw_options.rotation = rotation;
+  if (rotation != 0.f)
+    draw_options.pivot = glm::vec2(
+      static_cast<float>(center_x),
+      static_cast<float>(center_y)
+    );
+  draw_options.nearest = options->filter_mode == WLR_SCALE_FILTER_NEAREST;
+  draw_options.opaque_alpha = !texture->has_alpha;
+  draw_options.premultiplied_source = true;
+  draw_options.blend = blend_none ? hierro::BlendMode::eNone
+                                  : hierro::BlendMode::ePremultipliedAlpha;
+
+  apply_canvas_scissors(*this->renderer, this->scissors, offset, count);
+  this->renderer->canvas->draw_texture(
+    *handles,
+    hierro::Extent2D {
+      static_cast<uint32_t>(texture->base.width),
+      static_cast<uint32_t>(texture->base.height),
+    },
+    hierro::Rect2DF {
+      static_cast<float>(dst.x),
+      static_cast<float>(dst.y),
+      static_cast<float>(dst.width),
+      static_cast<float>(dst.height),
+    },
+    draw_options
+  );
+  this->has_draws = true;
 
   if (
     options->wait_timeline && options->wait_point != 0
@@ -698,7 +679,6 @@ void RenderPass::add_texture_rotated(
     );
   }
   this->sampled_textures.push_back(texture);
-  this->commands.push_back(std::move(command));
 }
 
 bool RenderPass::signal_render_timeline() {
@@ -754,11 +734,9 @@ bool RenderPass::render_dmabuf() {
     static_cast<uint32_t>(std::max(0, dirty.y2 - dirty.y1));
   if (
     this->target->initialized
-    && (this->commands.empty() || dirty_w == 0 || dirty_h == 0)
+    && (!this->has_draws || dirty_w == 0 || dirty_h == 0)
   )
     return this->signal_render_timeline();
-
-  assign_pipelines(renderer, this->target->vk_format, this->commands);
 
   ImportedWaits waits;
   if (!import_waits(renderer, this->waits, waits))
@@ -800,19 +778,16 @@ bool RenderPass::render_dmabuf() {
     signal_infos.push_back(info);
   }
 
-  renderer.current_commands = &this->commands;
-  renderer.current_scissors = &this->scissors;
-  renderer.current_extent.width = static_cast<uint32_t>(this->width);
-  renderer.current_extent.height = static_cast<uint32_t>(this->height);
+  const hierro::Extent2D extent {
+    static_cast<uint32_t>(this->width),
+    static_cast<uint32_t>(this->height),
+  };
 
   hierro::native::vulkan::ExternalRenderTargetDesc target;
   target.image = this->target->image;
   target.image_view = this->target->view;
   target.format = this->target->vk_format;
-  target.extent = hierro::Extent2D {
-    renderer.current_extent.width,
-    renderer.current_extent.height,
-  };
+  target.extent = extent;
   target.render_area =
     vk::Rect2D(vk::Offset2D(dirty.x1, dirty.y1), vk::Extent2D(dirty_w, dirty_h));
   target.initial_layout = this->target->layout;
@@ -834,10 +809,6 @@ bool RenderPass::render_dmabuf() {
     target,
     sync
   );
-  renderer.current_commands = nullptr;
-  renderer.current_scissors = nullptr;
-  renderer.current_extent.width = 0;
-  renderer.current_extent.height = 0;
 
   if (!status) {
     // With wait_idle=false a failed render_frame_to_external submitted
@@ -927,10 +898,9 @@ bool RenderPass::render_shm() {
     static_cast<uint32_t>(std::max(0, dirty.y2 - dirty.y1));
   if (
     this->target->initialized
-    && (this->commands.empty() || dirty_w == 0 || dirty_h == 0)
+    && (!this->has_draws || dirty_w == 0 || dirty_h == 0)
   )
     return this->signal_render_timeline();
-  assign_pipelines(renderer, this->target->vk_format, this->commands);
 
   ImportedWaits waits;
   if (!import_waits(renderer, this->waits, waits))
@@ -946,19 +916,16 @@ bool RenderPass::render_shm() {
     sampled_buffers
   );
 
-  renderer.current_commands = &this->commands;
-  renderer.current_scissors = &this->scissors;
-  renderer.current_extent.width = static_cast<uint32_t>(this->width);
-  renderer.current_extent.height = static_cast<uint32_t>(this->height);
+  const hierro::Extent2D extent {
+    static_cast<uint32_t>(this->width),
+    static_cast<uint32_t>(this->height),
+  };
 
   hierro::native::vulkan::ExternalRenderTargetDesc target;
   target.image = this->target->image;
   target.image_view = this->target->view;
   target.format = this->target->vk_format;
-  target.extent = hierro::Extent2D {
-    renderer.current_extent.width,
-    renderer.current_extent.height,
-  };
+  target.extent = extent;
   target.render_area =
     vk::Rect2D(vk::Offset2D(dirty.x1, dirty.y1), vk::Extent2D(dirty_w, dirty_h));
   target.initial_layout = this->target->layout;
@@ -1032,10 +999,6 @@ bool RenderPass::render_shm() {
     target,
     sync
   );
-  renderer.current_commands = nullptr;
-  renderer.current_scissors = nullptr;
-  renderer.current_extent.width = 0;
-  renderer.current_extent.height = 0;
 
   if (!status) {
     ura::log::error("Failed to render SHM frame: {}", status.error().message);

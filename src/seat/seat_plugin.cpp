@@ -69,7 +69,7 @@ hierro::Status SeatPlugin::build(hierro::App& app) {
       }
     )
     .named("seat_shutdown")
-    .after_system("wayland_destroy_clients");
+    .in_set<ShutdownSet::Seat>();
 
   return hierro::Ok();
 }

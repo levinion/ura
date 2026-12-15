@@ -158,7 +158,7 @@ hierro::Status SurfaceExtensionsPlugin::build(hierro::App& app) {
       }
     )
     .named("surface_extensions_shutdown")
-    .before_system("wayland_destroy_backend");
+    .in_set<ShutdownSet::SurfaceExtensions>();
   return hierro::Ok();
 }
 

@@ -11,7 +11,6 @@
 #include <memory>
 #include <span>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <hierro/hierro.hpp>
@@ -77,64 +76,9 @@ bool query_external_image_support(
   vk::ImageUsageFlags usage
 );
 
-// Slang flags stored in QuadInstance::flags.
-enum QuadFlags : uint32_t {
-  QuadFlagRect = 1u << 0,
-  QuadFlagOpaque = 1u << 1,
-  QuadFlagNearest = 1u << 2,
-};
-
-// Must stay in sync with src/render/bridge/shaders/ura_quad.slang.
-// Field order keeps every vector naturally aligned under the standard
-// (std430) layout Slang emits for the physical-storage-buffer access:
-// a float4 must start at a 16-byte offset, so `shape` sits before the
-// trailing scalars instead of straddling at offset 92 (VUID-
-// VkShaderModuleCreateInfo-pCode-08737 without scalarBlockLayout).
-struct QuadInstance {
-  float dst[4] = {};
-  float color[4] = {};
-  float transform[4] = { 0.f, 0.f, 1.f, 0.f }; // center x/y, cos, sin
-  float uv0[2] = {};
-  float uvx[2] = {};
-  float uvy[2] = {};
-  float tex_size[2] = {};
-  // Rounded-shape parameters in physical pixels: xy = corner_radius,
-  // border_width.
-  float shape[4] = {};
-  uint32_t tex_index = UINT32_MAX;
-  uint32_t samp_index = UINT32_MAX;
-  uint32_t flags = 0;
-};
-
-// Must stay in sync with the Push struct in ura_quad.slang.
-struct QuadPush {
-  uint64_t instances = 0;
-  uint32_t width = 0;
-  uint32_t height = 0;
-  uint32_t first = 0;
-};
-
-static_assert(sizeof(QuadInstance) == 108);
-static_assert(offsetof(QuadInstance, shape) == 80);
-static_assert(offsetof(QuadInstance, transform) == 32);
-static_assert(offsetof(QuadInstance, uv0) == 48);
-static_assert(offsetof(QuadInstance, tex_index) == 96);
-static_assert(offsetof(QuadInstance, samp_index) == 100);
-static_assert(offsetof(QuadInstance, flags) == 104);
-static_assert(sizeof(QuadPush) == 24);
-static_assert(offsetof(QuadPush, first) == 16);
-
 struct WaitPoint {
   wlr_drm_syncobj_timeline* timeline = nullptr;
   uint64_t point = 0;
-};
-
-struct DrawCommand {
-  QuadInstance instance {};
-  bool blend_none = true;
-  hierro::Pipeline* pipeline = nullptr;
-  uint32_t scissor_offset = 0;
-  uint32_t scissor_count = 0;
 };
 
 struct Buffer {
@@ -245,11 +189,11 @@ struct RenderPass {
   size_t shm_stride = 0;
   int width = 0;
   int height = 0;
-  std::vector<DrawCommand> commands;
-  std::vector<pixman_box32_t> scissors;
+  std::vector<hierro::Rect2D> scissors;
+  bool has_draws = false;
   std::vector<WaitPoint> waits;
-  // Textures referenced by `commands`; stamped with the submitted frame's
-  // submit serial once queued on the GPU.
+  // Textures referenced by the queued draws; stamped with the submitted
+  // frame's submit serial once queued on the GPU.
   std::vector<Texture*> sampled_textures;
 
   wlr_drm_syncobj_timeline* signal_timeline = nullptr;
@@ -301,6 +245,7 @@ private:
 struct Renderer {
   wlr_renderer base {};
   std::unique_ptr<hierro::Renderer> engine;
+  std::unique_ptr<hierro::Canvas2D> canvas;
   int drm_fd = -1;
   bool owns_drm_fd = false;
   bool dmabuf_supported = false;
@@ -316,7 +261,6 @@ struct Renderer {
   uint64_t next_texture_name = 1;
 
   hierro::Pass* graph_pass = nullptr;
-  std::unordered_map<uint64_t, hierro::Pipeline*> pipelines;
 
   // Cached once in init() to avoid repeated driver queries on allocation/import.
   vk::PhysicalDeviceMemoryProperties memory_properties {};
@@ -328,11 +272,6 @@ struct Renderer {
     vk::ImageUsageFlags usage {};
   };
   std::vector<DmabufUsageCacheEntry> dmabuf_usage_cache;
-
-  // Valid only while RenderPass::submit() is executing.
-  const std::vector<DrawCommand>* current_commands = nullptr;
-  const std::vector<pixman_box32_t>* current_scissors = nullptr;
-  vk::Extent2D current_extent {};
 
   // Number of callbacks queued through defer_release() that have not run
   // yet. Keeps the 2 ms retire poller armed while deferred releases remain.
@@ -353,11 +292,10 @@ struct Renderer {
   PFN_vkImportSemaphoreFdKHR import_semaphore_fd = nullptr;
   PFN_vkGetSemaphoreFdKHR get_semaphore_fd = nullptr;
 
-  // Reused per-frame instance staging for record_quads() and SHM uploads.
-  std::vector<QuadInstance> quad_instances;
+  // Reused per-frame staging for SHM uploads.
   std::vector<hierro::TextureRegionUpload> upload_regions;
 
-  // Reusable RenderPass to avoid per-frame allocation and keep command/scissor
+  // Reusable RenderPass to avoid per-frame allocation and keep scissor
   // vector capacities warm across frames.
   std::unique_ptr<RenderPass> cached_pass;
   bool pass_in_use = false;
@@ -441,8 +379,6 @@ struct Renderer {
   }
   bool wait_serial(uint64_t serial);
   void drain_retired();
-  hierro::Pipeline* pipeline_for(vk::Format format, bool blend_none);
-  hierro::Status record_quads(hierro::RenderContext& context);
 
   static Renderer* from(wlr_renderer* renderer) {
     return URA_WL_CONTAINER_OF(renderer, Renderer, base);

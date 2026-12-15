@@ -57,7 +57,7 @@ hierro::Status InputProtocolsPlugin::build(hierro::App& app) {
       }
     )
     .named("input_protocols_shutdown")
-    .before_system("wayland_destroy_backend");
+    .in_set<ShutdownSet::Protocols>();
   return hierro::Ok();
 }
 

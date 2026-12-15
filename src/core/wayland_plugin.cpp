@@ -168,7 +168,8 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
         world.send_event(hierro::AppExit {});
       return hierro::Ok();
     })
-    .named("flush_wayland_clients_system");
+    .named("flush_wayland_clients_system")
+    .in_set<WaylandFlushSet>();
 
   app.set_runner([](hierro::App& app) -> hierro::Status {
     while (true) {
@@ -190,7 +191,8 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
         return hierro::Ok();
       }
     )
-    .named("wayland_destroy_clients");
+    .named("wayland_destroy_clients")
+    .in_set<ShutdownSet::WaylandClients>();
 
   app
     .add_system(
@@ -205,7 +207,7 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       }
     )
     .named("wayland_destroy_backend")
-    .after_system("render_destroy_resources");
+    .in_set<ShutdownSet::WaylandBackend>();
 
   app
     .add_system(
@@ -226,11 +228,7 @@ hierro::Status WaylandPlugin::build(hierro::App& app) {
       }
     )
     .named("wayland_destroy_display")
-    .after_system("wayland_destroy_backend")
-    .after_system("surface_extensions_shutdown")
-    .after_system("script_shutdown")
-    .after_system("ipc_shutdown")
-    .after_system("core_clear_state");
+    .in_set<ShutdownSet::WaylandDisplay>();
 
   return hierro::Ok();
 }

@@ -151,7 +151,7 @@ hierro::Status ScenePlugin::build(hierro::App& app) {
       }
     )
     .named("scene_shutdown")
-    .after_system("frame_destroy_outputs");
+    .in_set<ShutdownSet::Scene>();
 
   return hierro::Ok();
 }

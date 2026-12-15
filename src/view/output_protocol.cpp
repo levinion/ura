@@ -45,7 +45,7 @@ hierro::Status OutputProtocolPlugin::build(hierro::App& app) {
       }
     )
     .named("output_protocol_shutdown")
-    .before_system("wayland_destroy_backend");
+    .in_set<ShutdownSet::Protocols>();
   return hierro::Ok();
 }
 

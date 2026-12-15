@@ -48,7 +48,6 @@ paru -S ura-git
 
 Hierro, QuickJS-NG, Lyra, and EnTT are fetched through CPM; set `CPM_SOURCE_CACHE` to share them between build trees.
 
-SPIR-V shaders are checked in, so `slangc` is only required when regenerating them with `-DURA_COMPILE_SHADERS=ON`.
 
 ```sh
 git clone https://github.com/levinion/ura.git

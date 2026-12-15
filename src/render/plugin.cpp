@@ -80,7 +80,7 @@ hierro::Status HierroRenderPlugin::build(hierro::App& app) {
       }
     )
     .named("render_destroy_resources")
-    .after_system("core_clear_state");
+    .in_set<ShutdownSet::Render>();
 
   log::info("Using hierro/Vulkan renderer backend");
   return hierro::Ok();
@@ -143,7 +143,8 @@ hierro::Status FramePlugin::build(hierro::App& app) {
       }
       return hierro::Ok();
     })
-    .named("render_outputs_system");
+    .named("render_outputs_system")
+    .in_set<RenderOutputsSet>();
 
   app
     .add_system<FrameRender>([](hierro::World& w) -> hierro::Status {
@@ -163,7 +164,7 @@ hierro::Status FramePlugin::build(hierro::App& app) {
       return hierro::Ok();
     })
     .named("cleanup_closed_nodes_system")
-    .after_system("render_outputs_system");
+    .after<RenderOutputsSet>();
 
   app
     .add_system(
@@ -179,7 +180,7 @@ hierro::Status FramePlugin::build(hierro::App& app) {
       }
     )
     .named("frame_destroy_outputs")
-    .after_system("seat_shutdown");
+    .in_set<ShutdownSet::Outputs>();
 
   return hierro::Ok();
 }

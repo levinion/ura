@@ -347,7 +347,7 @@ hierro::Status IpcPlugin::build(hierro::App& app) {
       }
     )
     .named("ipc_shutdown")
-    .after_system("wayland_destroy_clients");
+    .in_set<ShutdownSet::Ipc>();
 
   return hierro::Ok();
 }

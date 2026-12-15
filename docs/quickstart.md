@@ -35,7 +35,7 @@ Build dependencies:
 | `wayland-scanner` | Generates protocol glue |
 | `wayland-protocols`, `wlr-protocols` | Protocol XML |
 
-Hierro, QuickJS-NG, Lyra, and EnTT are obtained through [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake). Set `CPM_SOURCE_CACHE` to reuse downloaded sources across build trees. Precompiled SPIR-V shaders are checked in; `slangc` is only needed with `-DURA_COMPILE_SHADERS=ON`.
+Hierro, QuickJS-NG, Lyra, and EnTT are obtained through [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake). Set `CPM_SOURCE_CACHE` to reuse downloaded sources across build trees.
 
 ```sh
 git clone https://github.com/levinion/ura.git

@@ -338,7 +338,7 @@ public:
         }
         return hierro::Ok();
       })
-      .before_system("render_outputs_system");
+      .before<ura::RenderOutputsSet>();
     app
       .add_system<ura::WaylandFlush>([](hierro::World& world) -> hierro::Status {
         auto& state = world.resource<State>();
@@ -403,7 +403,7 @@ public:
         }
         return hierro::Ok();
       })
-      .before_system("flush_wayland_clients_system");
+      .before<ura::WaylandFlushSet>();
     return hierro::Ok();
   }
 };

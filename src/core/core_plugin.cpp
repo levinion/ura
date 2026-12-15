@@ -56,14 +56,38 @@ hierro::Status CorePlugin::build(hierro::App& app) {
   if (state.wakeup_fd == -1)
     return hierro::IoError("failed to create runtime wakeup eventfd");
 
+  app.configure_set<ShutdownSet::CoreReset>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::WaylandClients>();
+  app.configure_set<ShutdownSet::WaylandClients>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::Protocols>();
+  app.configure_set<ShutdownSet::Protocols>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::SurfaceExtensions>();
+  app.configure_set<ShutdownSet::SurfaceExtensions>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::Seat>();
+  app.configure_set<ShutdownSet::Seat>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::Ipc>();
+  app.configure_set<ShutdownSet::Ipc>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::Outputs>();
+  app.configure_set<ShutdownSet::Outputs>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::Script>();
+  app.configure_set<ShutdownSet::Script>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::Scene>();
+  app.configure_set<ShutdownSet::Scene>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::Core>();
+  app.configure_set<ShutdownSet::Core>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::Render>();
+  app.configure_set<ShutdownSet::Render>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::WaylandBackend>();
+  app.configure_set<ShutdownSet::WaylandBackend>(hierro::Stage::Shutdown)
+    .before<ShutdownSet::WaylandDisplay>();
+
   app
     .add_system(
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status { return hierro::Ok(); }
     )
     .named("core_clear_state")
-    .after_system("scene_shutdown")
-    .after_system("surface_extensions_shutdown");
+    .in_set<ShutdownSet::Core>();
 
   app
     .add_system(
@@ -80,7 +104,7 @@ hierro::Status CorePlugin::build(hierro::App& app) {
       }
     )
     .named("core_reset_wakeup")
-    .before_system("wayland_destroy_display");
+    .in_set<ShutdownSet::CoreReset>();
 
   log::info("Ura core plugin initialized");
   return hierro::Ok();

@@ -1,11 +1,8 @@
 #include "core/wlr.hpp"
 #include "render/bridge/internal.hpp"
 #include "core/log.hpp"
-#include "render/bridge/shaders.hpp"
 #include <algorithm>
-#include <array>
 #include <cstdint>
-#include <span>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -18,9 +15,6 @@
 namespace ura::render::hierro_backend {
 
 namespace {
-
-  constexpr const char* kShaderPath = "shaders/ura_quad.spv";
-  constexpr const char* kBindlessShaderPath = "shaders/ura_quad.bindless.spv";
 
   void add_format(wlr_drm_format_set* set, uint32_t format, uint64_t modifier) {
     if (format == DRM_FORMAT_INVALID || modifier == DRM_FORMAT_MOD_INVALID)
@@ -291,6 +285,7 @@ Renderer::~Renderer() {
 
   this->drain_retired();
 
+  this->canvas.reset();
   this->engine.reset();
 
   wlr_drm_format_set_finish(&this->texture_formats);
@@ -373,6 +368,7 @@ bool Renderer::init(wlr_backend* backend) {
     return false;
   }
   this->engine = std::move(*result);
+  this->canvas = std::make_unique<hierro::Canvas2D>(*this->engine);
 
   auto device = this->device();
   auto physical = this->physical_device();
@@ -517,25 +513,16 @@ bool Renderer::init(wlr_backend* backend) {
     this->render_formats.len
   );
 
-  hierro::register_embedded_shader(
-    kShaderPath,
-    std::span<const std::uint8_t>(ura_quad_spv)
-  );
-  hierro::register_embedded_shader(
-    kBindlessShaderPath,
-    std::span<const std::uint8_t>(ura_quad_bindless_spv)
-  );
-
   this->graph_pass = &this->engine->graph().add_pass("ura-quads");
   this->graph_pass->write_color(
     hierro::ColorAttachment {
-      hierro::SWAPCHAIN_ID,
+      hierro::ImageId::swapchain(),
       hierro::LoadOp::eLoad,
       { 0.f, 0.f, 0.f, 0.f },
     }
   );
   this->graph_pass->on_execute([this](hierro::RenderContext& context) {
-    return this->record_quads(context);
+    return this->canvas->flush(context);
   });
 
   uint32_t caps = WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM;
@@ -983,102 +970,6 @@ bool Renderer::copy_image_to_host(
       vk::DependencyInfo {}.setBufferMemoryBarriers(host_barrier)
     );
   });
-}
-
-hierro::Pipeline* Renderer::pipeline_for(vk::Format format, bool blend_none) {
-  const auto* info = DrmFormat::from_vk(format);
-  if (!info || !info->renderable()) {
-    ura::log::error(
-      "No hierro pipeline format for Vulkan format {}",
-      static_cast<int>(format)
-    );
-    return nullptr;
-  }
-  uint64_t key =
-    (static_cast<uint64_t>(format) << 1) | (blend_none ? 1ull : 0ull);
-  auto found = this->pipelines.find(key);
-  if (found != this->pipelines.end())
-    return found->second;
-
-  hierro::GraphicsPipelineState state;
-  state.cull_mode = hierro::CullMode::eNone;
-  state.topology = hierro::PrimitiveTopology::eTriangleList;
-  state.depth_compare = hierro::CompareOp::eAlways;
-  state.depth_test = false;
-  state.depth_write = false;
-  state.blend = blend_none ? hierro::BlendMode::eNone
-                           : hierro::BlendMode::ePremultipliedAlpha;
-
-  hierro::PipelineDesc desc;
-  desc.shader = kShaderPath;
-  desc.color_formats = { info->hierro_format };
-  desc.graphics = state;
-  auto result = this->engine->create_pipeline(desc);
-  if (!result) {
-    ura::log::error(
-      "Failed to create hierro quad pipeline: {}",
-      result.error().message
-    );
-    this->pipelines.emplace(key, nullptr);
-    return nullptr;
-  }
-  this->pipelines.emplace(key, *result);
-  return *result;
-}
-
-hierro::Status Renderer::record_quads(hierro::RenderContext& context) {
-  if (!this->current_commands || this->current_commands->empty())
-    return hierro::Ok();
-
-  std::vector<QuadInstance>& instances = this->quad_instances;
-  instances.clear();
-  instances.reserve(this->current_commands->size());
-  for (const auto& command : *this->current_commands)
-    instances.push_back(command.instance);
-
-  auto address = context.upload_transient(
-    instances.data(),
-    instances.size() * sizeof(QuadInstance),
-    alignof(QuadInstance)
-  );
-  if (!address)
-    return std::unexpected(address.error());
-
-  QuadPush push;
-  push.instances = *address;
-  push.width = this->current_extent.width;
-  push.height = this->current_extent.height;
-
-  hierro::Pipeline* bound = nullptr;
-  for (std::size_t i = 0; i < this->current_commands->size(); i++) {
-    const auto& command = (*this->current_commands)[i];
-    if (
-      !command.pipeline || command.scissor_count == 0
-      || !this->current_scissors
-    )
-      continue;
-    if (bound != command.pipeline) {
-      auto status = context.bind_pipeline(command.pipeline);
-      if (!status)
-        return status;
-      bound = command.pipeline;
-    }
-    push.first = static_cast<uint32_t>(i);
-    context.push_data(push);
-    const auto begin = command.scissor_offset;
-    const auto end = begin + command.scissor_count;
-    for (uint32_t s = begin; s < end; ++s) {
-      const auto& scissor = (*this->current_scissors)[s];
-      context.set_scissor(
-        scissor.x1,
-        scissor.y1,
-        static_cast<uint32_t>(scissor.x2 - scissor.x1),
-        static_cast<uint32_t>(scissor.y2 - scissor.y1)
-      );
-      context.draw(6, 1, 0, 0);
-    }
-  }
-  return hierro::Ok();
 }
 
 } // namespace ura::render::hierro_backend

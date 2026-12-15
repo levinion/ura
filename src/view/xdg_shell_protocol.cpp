@@ -184,7 +184,7 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
       }
     )
     .named("xdg_shell_protocol_shutdown")
-    .before_system("wayland_destroy_backend");
+    .in_set<ShutdownSet::Protocols>();
   return hierro::Ok();
 }
 

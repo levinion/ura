@@ -783,8 +783,7 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
       }
     )
     .named("script_shutdown")
-    .after_system("ipc_shutdown")
-    .before_system("wayland_destroy_display");
+    .in_set<ShutdownSet::Script>();
 
   return hierro::Ok();
 }
