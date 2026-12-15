@@ -271,7 +271,9 @@ Renderer::Renderer() {
 
 Renderer::~Renderer() {
   // The retire poller must never fire while the device is being torn down.
+  this->retire_loop = nullptr;
   this->retire_timer.reset();
+  this->retire_timer_armed = false;
   this->cached_pass.reset();
   this->pass_in_use = false;
 
@@ -288,15 +290,6 @@ Renderer::~Renderer() {
   });
 
   this->drain_retired();
-
-  // Slots must be destroyed after drain_retired() above, which waits for
-  // every submitted upload to complete before their resources go away.
-  this->destroy_upload_slots();
-
-  if (this->engine && this->retire_timeline) {
-    this->device().destroySemaphore(this->retire_timeline);
-    this->retire_timeline = nullptr;
-  }
 
   this->engine.reset();
 
@@ -549,18 +542,6 @@ bool Renderer::init(wlr_backend* backend) {
   if (this->dmabuf_supported)
     caps |= WLR_BUFFER_CAP_DMABUF;
 
-  {
-    vk::SemaphoreTypeCreateInfo type_info(vk::SemaphoreType::eTimeline, 0);
-    vk::SemaphoreCreateInfo create_info;
-    create_info.setPNext(&type_info);
-    auto semaphore_result = this->device().createSemaphore(create_info);
-    if (semaphore_result.result != vk::Result::eSuccess) {
-      ura::log::error("Failed to create retire timeline semaphore");
-      return false;
-    }
-    this->retire_timeline = semaphore_result.value;
-  }
-
   wlr_renderer_init(&this->base, &renderer_impl, caps);
   this->base.features.input_color_transform = false;
   this->base.features.output_color_transform = false;
@@ -615,34 +596,58 @@ bool Renderer::register_sampled_image(
   vk::Format format,
   uint32_t width,
   uint32_t height,
+  vk::ImageLayout current_layout,
   hierro::TextureHandle& out_handle,
   hierro::TextureHandles& out_bindless
 ) {
   if (!this->engine)
     return false;
-  auto name = std::string(prefix) + std::to_string(this->next_texture_name++);
   hierro::native::vulkan::ExternalImageViewDesc desc;
   desc.image = image;
   desc.image_view = view;
   desc.format = format;
   desc.extent = { width, height };
   desc.sampler = hierro::Sampler::eLinearClamp;
+  desc.current_layout = current_layout;
 
   auto& engine = *this->engine;
-  auto handle = hierro::native::vulkan::import_external_image(
-    engine, engine.resources(), name, desc
-  );
-  if (!handle) {
-    ura::log::error(
-      "Failed to register {} texture: {}",
-      prefix,
-      handle.error().message
+  const bool update = out_handle.valid();
+  if (update) {
+    auto status = hierro::native::vulkan::update_external_image(
+      engine,
+      engine.resources(),
+      out_handle,
+      desc
     );
-    return false;
+    if (!status) {
+      ura::log::error(
+        "Failed to update {} texture: {}",
+        prefix,
+        status.error().message
+      );
+      return false;
+    }
+  } else {
+    auto name =
+      std::string(prefix) + std::to_string(this->next_texture_name++);
+    auto handle = hierro::native::vulkan::import_external_image(
+      engine, engine.resources(), name, desc
+    );
+    if (!handle) {
+      ura::log::error(
+        "Failed to register {} texture: {}",
+        prefix,
+        handle.error().message
+      );
+      return false;
+    }
+    out_handle = *handle;
   }
-  auto* texture = engine.resources().get(*handle);
+  auto* texture = engine.resources().get(out_handle);
   if (!texture) {
-    (void)engine.resources().destroy(*handle);
+    if (!update)
+      (void)engine.resources().destroy(out_handle);
+    out_handle = {};
     return false;
   }
   auto bindless = texture->handles();
@@ -652,10 +657,11 @@ bool Renderer::register_sampled_image(
       prefix,
       bindless.error().message
     );
-    (void)engine.resources().destroy(*handle);
+    if (!update)
+      (void)engine.resources().destroy(out_handle);
+    out_handle = {};
     return false;
   }
-  out_handle = *handle;
   out_bindless = *bindless;
   return true;
 }
@@ -791,70 +797,34 @@ bool Renderer::create_host_buffer(
   return true;
 }
 
-void Renderer::destroy_retired(RetiredEntry& entry) {
-  if (!this->engine) {
-    if (entry.wlr_buf) {
-      wlr_buffer_unlock(entry.wlr_buf);
-      entry.wlr_buf = nullptr;
+void Renderer::defer_release(
+  uint64_t serial,
+  hierro::MoveOnlyFunction<void()> action
+) {
+  if (!action)
+    return;
+  if (!this->engine || serial == 0) {
+    action();
+    return;
+  }
+  ++this->pending_releases;
+  this->engine->defer_release(
+    serial,
+    [this, fn = std::move(action)]() mutable {
+      fn();
+      if (this->pending_releases > 0)
+        --this->pending_releases;
     }
-    return;
-  }
-  auto device = this->device();
-  for (auto semaphore : entry.semaphores)
-    if (semaphore)
-      device.destroySemaphore(semaphore);
-  entry.semaphores.clear();
-  if (entry.view) {
-    device.destroyImageView(entry.view);
-    entry.view = nullptr;
-  }
-  if (entry.image) {
-    device.destroyImage(entry.image);
-    entry.image = nullptr;
-  }
-  if (entry.memory) {
-    device.freeMemory(entry.memory);
-    entry.memory = nullptr;
-  }
-  if (entry.buffer) {
-    device.destroyBuffer(entry.buffer);
-    entry.buffer = nullptr;
-  }
-  if (entry.buffer_memory) {
-    device.freeMemory(entry.buffer_memory);
-    entry.buffer_memory = nullptr;
-  }
-  if (entry.wlr_buf) {
-    wlr_buffer_unlock(entry.wlr_buf);
-    entry.wlr_buf = nullptr;
-  }
-}
-
-void Renderer::retire(RetiredEntry entry) {
-  const bool empty = entry.semaphores.empty() && !entry.view && !entry.image
-    && !entry.memory && !entry.buffer && !entry.buffer_memory && !entry.wlr_buf;
-  if (empty)
-    return;
-  if (!this->engine || !this->retire_timeline || entry.serial == 0) {
-    this->destroy_retired(entry);
-    return;
-  }
-  // Retirement is deferred by definition: queue it and let the poller, the
-  // next frame or the event-loop flush collect it. Collecting here would also
-  // make "is it still pending" depend on how fast the GPU happens to be.
-  this->retired.push_back(std::move(entry));
+  );
   this->arm_retire_timer();
 }
 
 void Renderer::retire_buffer(wlr_buffer* buffer) {
   if (!buffer)
     return;
-  // Consumes the caller's lock (destroy_retired() unlocks it), exactly like a
-  // Texture deferral.
-  RetiredEntry entry;
-  entry.serial = this->retire_serial;
-  entry.wlr_buf = buffer;
-  this->retire(std::move(entry));
+  const uint64_t serial =
+    this->engine ? this->engine->last_submitted_serial() : 0;
+  this->defer_release(serial, [buffer]() { wlr_buffer_unlock(buffer); });
 }
 
 void Renderer::set_event_loop(wl_event_loop* loop) {
@@ -864,16 +834,16 @@ void Renderer::set_event_loop(wl_event_loop* loop) {
 }
 
 void Renderer::arm_retire_timer() {
-  if (!this->retire_loop || this->retired.empty())
+  if (!this->retire_loop || this->pending_releases == 0)
     return;
   if (!this->retire_timer) {
     if (!this->retire_timer.create(this->retire_loop, [this] {
           // One-shot: the source is no longer pending once it fires.
           this->retire_timer_armed = false;
           (void)this->collect_retired();
-          // Entries may still be in flight; keep polling until the deque
-          // drains. collect_retired() disarms once it is empty.
-          if (!this->retired.empty())
+          // Entries may still be in flight; keep polling until the queue
+          // drains. collect_retired() disarms once nothing remains.
+          if (this->pending_releases > 0)
             this->arm_retire_timer();
         })) {
       return;
@@ -889,242 +859,57 @@ void Renderer::arm_retire_timer() {
 }
 
 bool Renderer::collect_retired() {
-  if (!this->engine || !this->retire_timeline || this->retired.empty())
+  if (!this->engine)
     return false;
-  auto result = this->device().getSemaphoreCounterValue(this->retire_timeline);
-  if (result.result != vk::Result::eSuccess)
-    return false;
-
-  // Fast path: avoid any moves or allocations when nothing has retired yet.
-  bool any_ready = false;
-  for (const auto& entry : this->retired) {
-    if (entry.serial <= result.value) {
-      any_ready = true;
-      break;
-    }
+  const size_t released = this->engine->collect_released();
+  if (this->pending_releases == 0) {
+    this->retire_timer.disarm();
+    this->retire_timer_armed = false;
   }
-  if (!any_ready)
-    return false;
+  return released > 0;
+}
 
-  // Partition in place so a higher serial at the front never starves completed
-  // entries behind it, and destroy completed entries outside the live vector
-  // so wlr_buffer_unlock() re-entering Buffer destruction can push safely.
-  this->retired_ready.clear();
-  std::size_t write = 0;
-  for (std::size_t read = 0; read < this->retired.size(); ++read) {
-    if (this->retired[read].serial <= result.value) {
-      this->retired_ready.push_back(std::move(this->retired[read]));
+bool Renderer::wait_serial(uint64_t serial) {
+  if (!this->engine)
+    return serial == 0;
+  auto status = this->engine->wait_serial(serial, ura::kRetireWaitTimeoutNs);
+  if (!status) {
+    if (status.error().code == hierro::Code::DeadlineExceeded) {
+      ura::log::error(
+        "Timed out waiting for GPU work (submit serial {}, {} ms)",
+        serial,
+        ura::kRetireWaitTimeoutNs / 1'000'000ULL
+      );
     } else {
-      if (write != read)
-        this->retired[write] = std::move(this->retired[read]);
-      ++write;
+      ura::log::error(
+        "Failed waiting for GPU work (submit serial {}): {}",
+        serial,
+        status.error().message
+      );
     }
+    return false;
   }
-  this->retired.resize(write);
-
-  // Move to a local vector in case destroy_retired() re-enters collect_retired.
-  auto ready = std::move(this->retired_ready);
-  this->retired_ready.clear();
-  for (auto& entry : ready) this->destroy_retired(entry);
-  ready.clear();
-  if (this->retired_ready.capacity() < ready.capacity())
-    this->retired_ready = std::move(ready);
-
-  if (this->retired.empty()) {
+  if (this->pending_releases == 0) {
     this->retire_timer.disarm();
     this->retire_timer_armed = false;
   }
   return true;
 }
 
-bool Renderer::wait_retire_serial(uint64_t serial) {
-  if (!this->engine || !this->retire_timeline || serial == 0)
-    return true;
-  vk::SemaphoreWaitInfo info;
-  info.setSemaphores(this->retire_timeline).setValues(serial);
-  auto result = this->device().waitSemaphores(
-    info,
-    ura::kRetireWaitTimeoutNs
-  );
-  if (result == vk::Result::eTimeout) {
-    ura::log::error(
-      "Timed out waiting for GPU work (retire serial {}, {} ms)",
-      serial,
-      ura::kRetireWaitTimeoutNs / 1'000'000ULL
-    );
-    return false;
-  }
-  return result == vk::Result::eSuccess;
-}
-
-bool Renderer::signal_retire_timeline(uint64_t serial) {
-  if (!this->engine || !this->retire_timeline)
-    return false;
-  vk::SemaphoreSubmitInfo info;
-  info.setSemaphore(this->retire_timeline)
-    .setValue(serial)
-    .setStageMask(vk::PipelineStageFlagBits2::eAllCommands);
-  vk::SubmitInfo2 submit;
-  submit.setSignalSemaphoreInfoCount(1).setPSignalSemaphoreInfos(&info);
-  if (this->queue().submit2(submit, nullptr) != vk::Result::eSuccess)
-    return false;
-  this->retire_serial = serial;
-  return true;
-}
-
 void Renderer::drain_retired() {
-  if (this->retire_serial > 0)
-    (void)this->wait_retire_serial(this->retire_serial);
-  while (!this->retired.empty()) {
-    auto batch = std::move(this->retired);
-    this->retired.clear();
-    for (auto& entry : batch) this->destroy_retired(entry);
-  }
-}
-
-bool Renderer::create_upload_slot(UploadSlot& slot) {
-  if (!this->engine || !this->retire_timeline)
-    return false;
-  auto device = this->device();
-
-  vk::CommandPoolCreateInfo pool_info;
-  pool_info
-    .setFlags(
-      vk::CommandPoolCreateFlagBits::eTransient
-      | vk::CommandPoolCreateFlagBits::eResetCommandBuffer
-    )
-    .setQueueFamilyIndex(
-      hierro::native::vulkan::queue_family_index(*this->engine)
-    );
-  auto pool_result = device.createCommandPool(pool_info);
-  if (pool_result.result != vk::Result::eSuccess)
-    return false;
-  slot.pool = pool_result.value;
-
-  vk::CommandBufferAllocateInfo allocate;
-  allocate.setCommandPool(slot.pool)
-    .setLevel(vk::CommandBufferLevel::ePrimary)
-    .setCommandBufferCount(1);
-  auto buffer_result = device.allocateCommandBuffers(allocate);
-  if (
-    buffer_result.result != vk::Result::eSuccess || buffer_result.value.empty()
-  ) {
-    device.destroyCommandPool(slot.pool);
-    slot.pool = nullptr;
-    return false;
-  }
-  slot.cmd = buffer_result.value.front();
-  slot.pending_serial = 0;
-  return true;
-}
-
-void Renderer::destroy_upload_slot(UploadSlot& slot) {
   if (!this->engine)
     return;
-  auto device = this->device();
-  if (slot.mapped && slot.memory) {
-    device.unmapMemory(slot.memory);
-    slot.mapped = nullptr;
-  }
-  if (slot.staging) {
-    device.destroyBuffer(slot.staging);
-    slot.staging = nullptr;
-  }
-  if (slot.memory) {
-    device.freeMemory(slot.memory);
-    slot.memory = nullptr;
-  }
-  if (slot.pool) {
-    device.destroyCommandPool(slot.pool);
-    slot.pool = nullptr;
-  }
-  slot.cmd = nullptr;
-  slot.capacity = 0;
-  slot.pending_serial = 0;
-}
-
-void Renderer::destroy_upload_slots() {
-  for (auto& slot : this->upload_slots) this->destroy_upload_slot(slot);
-  this->upload_slots.clear();
-}
-
-UploadSlot* Renderer::acquire_upload_slot(vk::DeviceSize bytes) {
-  if (!this->engine || !this->retire_timeline)
-    return nullptr;
-  auto device = this->device();
-
-  uint64_t completed = 0;
-  auto counter = device.getSemaphoreCounterValue(this->retire_timeline);
-  if (counter.result == vk::Result::eSuccess)
-    completed = counter.value;
-
-  UploadSlot* slot = nullptr;
-  for (auto& candidate : this->upload_slots) {
-    if (!candidate.poisoned && candidate.pending_serial <= completed) {
-      slot = &candidate;
+  const uint64_t serial = this->engine->last_submitted_serial();
+  if (serial > 0)
+    (void)this->wait_serial(serial);
+  while (this->pending_releases > 0) {
+    if (this->engine->collect_released() == 0)
       break;
-    }
   }
-
-  // No idle slot: grow the pool while under the cap, otherwise apply
-  // bounded backpressure by waiting for the least recently submitted
-  // slot. Only a fully saturated pool can block the caller.
-  if (!slot && this->upload_slots.size() < Renderer::kMaxUploadSlots) {
-    UploadSlot fresh;
-    if (this->create_upload_slot(fresh)) {
-      this->upload_slots.push_back(std::move(fresh));
-      slot = &this->upload_slots.back();
-    }
+  if (this->pending_releases == 0) {
+    this->retire_timer.disarm();
+    this->retire_timer_armed = false;
   }
-  if (!slot) {
-    for (auto& candidate : this->upload_slots) {
-      if (candidate.poisoned)
-        continue;
-      if (!slot || candidate.pending_serial < slot->pending_serial)
-        slot = &candidate;
-    }
-    if (slot && slot->pending_serial > completed) {
-      // Waiting can only fail on device loss/timeout. Do not hand the slot
-      // out in that case: its staging buffer may still be read by the GPU.
-      if (!this->wait_retire_serial(slot->pending_serial))
-        return nullptr;
-    }
-  }
-  if (!slot)
-    return nullptr;
-
-  // The slot is idle on the GPU (pending_serial <= completed), so the old
-  // staging buffer can be destroyed immediately when it must grow.
-  if (!slot->staging || slot->capacity < bytes) {
-    const auto grow = std::max<vk::DeviceSize>(bytes, slot->capacity * 2);
-    if (slot->mapped && slot->memory) {
-      device.unmapMemory(slot->memory);
-      slot->mapped = nullptr;
-    }
-    if (slot->staging) {
-      device.destroyBuffer(slot->staging);
-      slot->staging = nullptr;
-    }
-    if (slot->memory) {
-      device.freeMemory(slot->memory);
-      slot->memory = nullptr;
-    }
-    slot->capacity = 0;
-    if (!this->create_host_buffer(
-          grow,
-          slot->staging,
-          slot->memory,
-          &slot->mapped,
-          vk::BufferUsageFlagBits::eTransferSrc
-        )) {
-      return nullptr;
-    }
-    slot->capacity = grow;
-  }
-
-  if (device.resetCommandPool(slot->pool) != vk::Result::eSuccess)
-    return nullptr;
-  return slot;
 }
 
 bool Renderer::copy_image_to_host(

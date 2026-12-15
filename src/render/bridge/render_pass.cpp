@@ -173,6 +173,24 @@ namespace {
     waits.infos.clear();
   }
 
+  void collect_external_reads(
+    const std::vector<Texture*>& sampled_textures,
+    std::vector<hierro::TextureHandle>& handles,
+    std::vector<Buffer*>& buffers
+  ) {
+    handles.clear();
+    buffers.clear();
+    for (auto* texture : sampled_textures) {
+      auto* buffer = texture ? texture->buffer : nullptr;
+      if (!buffer || !buffer->sampled || !buffer->sampled_handle.valid())
+        continue;
+      if (std::find(buffers.begin(), buffers.end(), buffer) != buffers.end())
+        continue;
+      buffers.push_back(buffer);
+      handles.push_back(buffer->sampled_handle);
+    }
+  }
+
   bool import_waits(
     Renderer& renderer,
     const std::vector<WaitPoint>& source,
@@ -350,7 +368,6 @@ void RenderPass::reset() {
   this->scissors.clear();
   this->waits.clear();
   this->sampled_textures.clear();
-  this->pending_layout_transitions.clear();
 }
 
 wlr_render_pass* RenderPass::begin(
@@ -541,66 +558,6 @@ void RenderPass::add_rect_rotated(
   this->commands.push_back(std::move(command));
 }
 
-void RenderPass::queue_layout_transition(Buffer* buffer) {
-  if (!buffer || !buffer->image)
-    return;
-  if (
-    std::ranges::find(this->pending_layout_transitions, buffer)
-    != this->pending_layout_transitions.end()
-  )
-    return;
-  this->pending_layout_transitions.push_back(buffer);
-}
-
-hierro::Status
-RenderPass::record_layout_transitions(vk::CommandBuffer command) {
-  std::vector<vk::ImageMemoryBarrier2> barriers;
-  barriers.reserve(this->pending_layout_transitions.size());
-  for (auto* buffer : this->pending_layout_transitions) {
-    if (!buffer->image)
-      continue;
-    auto old_layout = buffer->layout;
-    if (old_layout == vk::ImageLayout::eShaderReadOnlyOptimal)
-      continue;
-    vk::ImageMemoryBarrier2 barrier;
-    barrier
-      .setSrcStageMask(
-        old_layout == vk::ImageLayout::eUndefined
-          ? vk::PipelineStageFlagBits2::eTopOfPipe
-          : vk::PipelineStageFlagBits2::eAllCommands
-      )
-      // An undefined image has no prior writes to make available; any other
-      // layout was written by a previous frame, which must be flushed.
-      .setSrcAccessMask(
-        old_layout == vk::ImageLayout::eUndefined
-          ? vk::AccessFlags2 {}
-          : vk::AccessFlagBits2::eMemoryWrite
-      )
-      .setDstStageMask(
-        vk::PipelineStageFlagBits2::eVertexShader
-        | vk::PipelineStageFlagBits2::eFragmentShader
-      )
-      .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
-      .setOldLayout(old_layout)
-      .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-      .setImage(buffer->image)
-      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
-    barriers.push_back(barrier);
-  }
-  if (!barriers.empty()) {
-    command.pipelineBarrier2(
-      vk::DependencyInfo {}.setImageMemoryBarriers(barriers)
-    );
-  }
-  return hierro::Ok();
-}
-
-void RenderPass::finish_layout_transitions() {
-  for (auto* buffer : this->pending_layout_transitions)
-    buffer->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
-  this->pending_layout_transitions.clear();
-}
-
 void RenderPass::add_texture(const wlr_render_texture_options* options) {
   this->add_texture_rotated(options, 0.f, 0.0, 0.0, 0.f);
 }
@@ -651,14 +608,9 @@ void RenderPass::add_texture_rotated(
       this->scissors.resize(offset);
       return;
     }
-    // The image may still be VK_IMAGE_LAYOUT_UNDEFINED: the import path no
-    // longer transitions it synchronously. Record the barrier into this
-    // frame instead.
-    if (buffer->layout != vk::ImageLayout::eShaderReadOnlyOptimal)
-      this->queue_layout_transition(buffer);
     handles = &buffer->bindless;
   } else if (texture->is_shm) {
-    if (!texture->image) {
+    if (!texture->shm_handle.valid()) {
       this->scissors.resize(offset);
       return;
     }
@@ -814,6 +766,14 @@ bool RenderPass::render_dmabuf() {
 
   renderer.collect_retired();
 
+  std::vector<hierro::TextureHandle> external_reads;
+  std::vector<Buffer*> sampled_buffers;
+  collect_external_reads(
+    this->sampled_textures,
+    external_reads,
+    sampled_buffers
+  );
+
   auto device = renderer.device();
   vk::Semaphore signal_semaphore = nullptr;
   std::vector<vk::SemaphoreSubmitInfo> signal_infos;
@@ -865,9 +825,9 @@ bool RenderPass::render_dmabuf() {
   sync.wait_semaphores = waits.infos;
   sync.signal_semaphores = signal_infos;
   sync.wait_idle = false;
-  sync.pre_render = [this](vk::CommandBuffer command) {
-    return this->record_layout_transitions(command);
-  };
+  sync.external_read_textures = external_reads;
+  uint64_t submit_serial = 0;
+  sync.out_submit_serial = &submit_serial;
 
   auto status = hierro::native::vulkan::render_frame_to_external(
     *renderer.engine,
@@ -878,19 +838,6 @@ bool RenderPass::render_dmabuf() {
   renderer.current_scissors = nullptr;
   renderer.current_extent.width = 0;
   renderer.current_extent.height = 0;
-
-  if (status)
-    this->finish_layout_transitions();
-
-  bool signaled = false;
-  if (status && signal_semaphore) {
-    signaled = export_signal_semaphore(
-      renderer,
-      signal_semaphore,
-      this->signal_timeline,
-      this->signal_point
-    );
-  }
 
   if (!status) {
     // With wait_idle=false a failed render_frame_to_external submitted
@@ -905,46 +852,63 @@ bool RenderPass::render_dmabuf() {
     return false;
   }
 
-  // Signal the retire timeline on a separate submit queued after the
-  // frame submit (same queue, so the counter only reaches `serial`
-  // once this frame's GPU work is done). Mixing the timeline signal
-  // into the frame submit crashes lavapipe. The helper only advances
-  // retire_serial on successful submission. The serial is allocated here,
-  // not at the top of the function: an SHM texture upload interleaved with
-  // frame rendering would otherwise reserve the same value and retire this
-  // frame's buffers one signal too early.
-  const uint64_t serial = renderer.next_retire_serial();
-  const bool retire_signaled = renderer.signal_retire_timeline(serial);
-  if (retire_signaled) {
-    for (auto* texture : this->sampled_textures)
-      texture->last_used_serial = renderer.retire_serial;
+  for (auto* buffer : sampled_buffers)
+    buffer->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+  for (auto* texture : this->sampled_textures)
+    texture->last_used_serial = submit_serial;
+  this->target->layout = vk::ImageLayout::eGeneral;
+  if (this->target->sampled_handle.valid()) {
+    auto layout_status = hierro::native::vulkan::set_external_image_layout(
+      renderer.engine->resources(),
+      this->target->sampled_handle,
+      vk::ImageLayout::eGeneral
+    );
+    if (!layout_status) {
+      ura::log::error(
+        "Failed to sync DMA-BUF target layout: {}",
+        layout_status.error().message
+      );
+    }
   }
+
+  bool signaled = false;
+  if (signal_semaphore) {
+    signaled = export_signal_semaphore(
+      renderer,
+      signal_semaphore,
+      this->signal_timeline,
+      this->signal_point
+    );
+  }
+
+  {
+    std::vector<vk::Semaphore> cleanup = std::move(waits.semaphores);
+    waits.semaphores.clear();
+    waits.infos.clear();
+    if (signal_semaphore)
+      cleanup.push_back(signal_semaphore);
+    if (!cleanup.empty()) {
+      renderer.defer_release(
+        submit_serial,
+        [device, semaphores = std::move(cleanup)]() mutable {
+          for (auto semaphore : semaphores)
+            if (semaphore)
+              device.destroySemaphore(semaphore);
+        }
+      );
+    }
+  }
+
   if (!signaled) {
     // No explicit syncobj timeline was exported for KMS to wait on
     // (common without an output wait timeline), so the DMA-BUF could
     // be scanned out before this frame's GPU work finished. Wait for
-    // the retire timeline on the CPU before returning; the caller
-    // commits the output immediately after.
-    if (retire_signaled)
-      (void)renderer.wait_retire_serial(renderer.retire_serial);
+    // the frame serial on the CPU before returning; the caller commits
+    // the output immediately after.
+    (void)renderer.wait_serial(submit_serial);
     signaled = this->signal_render_timeline();
   }
-  {
-    RetiredEntry entry;
-    entry.serial = renderer.retire_serial;
-    if (signal_semaphore)
-      entry.semaphores.push_back(signal_semaphore);
-    entry.semaphores.insert(
-      entry.semaphores.end(),
-      waits.semaphores.begin(),
-      waits.semaphores.end()
-    );
-    waits.semaphores.clear();
-    waits.infos.clear();
-    renderer.retire(std::move(entry));
-  }
 
-  this->target->layout = vk::ImageLayout::eGeneral;
   this->target->initialized = true;
   return signaled;
 }
@@ -974,6 +938,14 @@ bool RenderPass::render_shm() {
 
   renderer.collect_retired();
 
+  std::vector<hierro::TextureHandle> external_reads;
+  std::vector<Buffer*> sampled_buffers;
+  collect_external_reads(
+    this->sampled_textures,
+    external_reads,
+    sampled_buffers
+  );
+
   renderer.current_commands = &this->commands;
   renderer.current_scissors = &this->scissors;
   renderer.current_extent.width = static_cast<uint32_t>(this->width);
@@ -994,10 +966,65 @@ bool RenderPass::render_shm() {
 
   hierro::native::vulkan::ExternalSyncDesc sync;
   sync.wait_semaphores = waits.infos;
-
   sync.wait_idle = false;
-  sync.pre_render = [this](vk::CommandBuffer command) {
-    return this->record_layout_transitions(command);
+  sync.external_read_textures = external_reads;
+  uint64_t submit_serial = 0;
+  sync.out_submit_serial = &submit_serial;
+  sync.post_render =
+    [this, dirty, dirty_w,
+     dirty_h](vk::CommandBuffer command) -> hierro::Status {
+    vk::ImageMemoryBarrier2 to_transfer;
+    to_transfer.setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+      .setSrcAccessMask(vk::AccessFlagBits2::eMemoryWrite)
+      .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+      .setDstAccessMask(vk::AccessFlagBits2::eTransferRead)
+      .setOldLayout(vk::ImageLayout::eTransferSrcOptimal)
+      .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
+      .setImage(this->target->image)
+      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+    command.pipelineBarrier2(
+      vk::DependencyInfo {}.setImageMemoryBarriers(to_transfer)
+    );
+
+    vk::BufferImageCopy region;
+    region.setBufferOffset(0)
+      .setBufferRowLength(0)
+      .setBufferImageHeight(0)
+      .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
+      .setImageOffset({ dirty.x1, dirty.y1, 0 })
+      .setImageExtent({ dirty_w, dirty_h, 1 });
+    command.copyImageToBuffer(
+      this->target->image,
+      vk::ImageLayout::eTransferSrcOptimal,
+      this->target->readback,
+      region
+    );
+
+    vk::ImageMemoryBarrier2 to_general;
+    to_general.setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+      .setSrcAccessMask(vk::AccessFlagBits2::eTransferRead)
+      .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+      .setDstAccessMask(vk::AccessFlagBits2::eMemoryRead)
+      .setOldLayout(vk::ImageLayout::eTransferSrcOptimal)
+      .setNewLayout(vk::ImageLayout::eGeneral)
+      .setImage(this->target->image)
+      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+    command.pipelineBarrier2(
+      vk::DependencyInfo {}.setImageMemoryBarriers(to_general)
+    );
+
+    vk::BufferMemoryBarrier2 to_host;
+    to_host.setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+      .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+      .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
+      .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
+      .setBuffer(this->target->readback)
+      .setOffset(0)
+      .setSize(VK_WHOLE_SIZE);
+    command.pipelineBarrier2(
+      vk::DependencyInfo {}.setBufferMemoryBarriers(to_host)
+    );
+    return hierro::Ok();
   };
 
   auto status = hierro::native::vulkan::render_frame_to_external(
@@ -1015,39 +1042,45 @@ bool RenderPass::render_shm() {
     destroy_waits(renderer, waits);
     return false;
   }
-  this->finish_layout_transitions();
-  // Allocate at submission time, like render_dmabuf: reserving early would
-  // let an interleaved SHM upload claim the same timeline value.
-  if (renderer.signal_retire_timeline(renderer.next_retire_serial())) {
-    for (auto* texture : this->sampled_textures)
-      texture->last_used_serial = renderer.retire_serial;
-  }
 
-  bool ok = renderer.copy_image_to_host(
-    this->target->image,
-    vk::ImageLayout::eTransferSrcOptimal,
-    vk::ImageLayout::eGeneral,
-    this->target->readback,
-    dirty.x1,
-    dirty.y1,
-    dirty_w,
-    dirty_h
-  );
+  for (auto* buffer : sampled_buffers)
+    buffer->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+  for (auto* texture : this->sampled_textures)
+    texture->last_used_serial = submit_serial;
+  this->target->layout = vk::ImageLayout::eGeneral;
+  if (this->target->sampled_handle.valid()) {
+    auto layout_status = hierro::native::vulkan::set_external_image_layout(
+      renderer.engine->resources(),
+      this->target->sampled_handle,
+      vk::ImageLayout::eGeneral
+    );
+    if (!layout_status) {
+      ura::log::error(
+        "Failed to sync DMA-BUF target layout: {}",
+        layout_status.error().message
+      );
+    }
+  }
 
   {
-    RetiredEntry entry;
-    entry.serial = renderer.retire_serial;
-    entry.semaphores = std::move(waits.semaphores);
+    std::vector<vk::Semaphore> cleanup = std::move(waits.semaphores);
     waits.semaphores.clear();
     waits.infos.clear();
-    renderer.retire(std::move(entry));
+    if (!cleanup.empty()) {
+      auto device = renderer.device();
+      renderer.defer_release(
+        submit_serial,
+        [device, semaphores = std::move(cleanup)]() mutable {
+          for (auto semaphore : semaphores)
+            if (semaphore)
+              device.destroySemaphore(semaphore);
+        }
+      );
+    }
   }
 
-  this->target->layout = vk::ImageLayout::eGeneral;
-  if (!ok) {
-    ura::log::error("Failed to read back SHM render target");
+  if (!renderer.wait_serial(submit_serial))
     return false;
-  }
 
   // The local image was created with the VkFormat whose memory order matches
   // the target DRM fourcc, so the readback rows are already in the output

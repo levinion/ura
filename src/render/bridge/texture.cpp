@@ -184,24 +184,69 @@ namespace {
       + static_cast<size_t>(options->dst_x) * 4;
 
     if (texture->is_shm) {
-      if (!texture->image)
-        return false;
       Renderer* renderer = texture->owner;
-      // An asynchronous upload may still own the image, including its
-      // pending layout transitions. Serialise the (rare, inherently
-      // blocking) CPU readback against it before touching the image.
-      if (texture->pending_upload_serial > 0) {
-        (void)renderer->wait_retire_serial(texture->pending_upload_serial);
-        texture->pending_upload_serial = 0;
+      if (!renderer->engine || !texture->shm_handle.valid())
+        return false;
+      const hierro::Rect2D region {
+        source.x,
+        source.y,
+        static_cast<uint32_t>(source.width),
+        static_cast<uint32_t>(source.height),
+      };
+      if (options->format == texture->drm_format) {
+        const size_t row_bytes = static_cast<size_t>(source.width) * 4;
+        const size_t required = static_cast<size_t>(source.height - 1)
+          * options->stride + row_bytes;
+        auto status = renderer->engine->readback_texture(
+          texture->shm_handle,
+          region,
+          std::span<uint8_t>(destination, required),
+          options->stride
+        );
+        if (!status) {
+          ura::log::error(
+            "Failed to read SHM texture pixels: {}",
+            status.error().message
+          );
+          return false;
+        }
+        return true;
       }
-      return read_image_pixels(
-        renderer,
-        texture->image,
-        texture->layout,
-        texture->drm_format,
-        source,
+      const size_t tight_stride = static_cast<size_t>(source.width) * 4;
+      std::vector<uint8_t> tight(
+        tight_stride * static_cast<size_t>(source.height)
+      );
+      auto status = renderer->engine->readback_texture(
+        texture->shm_handle,
+        region,
+        std::span<uint8_t>(tight.data(), tight.size()),
+        0
+      );
+      if (!status) {
+        ura::log::error(
+          "Failed to read SHM texture pixels: {}",
+          status.error().message
+        );
+        return false;
+      }
+      std::vector<uint8_t> rgba;
+      if (!drm_convert_to_rgba(
+            tight.data(),
+            tight_stride,
+            source.width,
+            source.height,
+            texture->drm_format,
+            rgba
+          ))
+        return false;
+      return rgba_convert_to_drm(
+        rgba.data(),
+        tight_stride,
         destination,
-        options
+        options->stride,
+        source.width,
+        source.height,
+        options->format
       );
     }
 
@@ -210,8 +255,9 @@ namespace {
       return false;
     if (!(buffer->usage & vk::ImageUsageFlagBits::eTransferSrc))
       return false;
-    return read_image_pixels(
-      texture->owner,
+    Renderer* renderer = texture->owner;
+    const bool ok = read_image_pixels(
+      renderer,
       buffer->image,
       buffer->layout,
       buffer->drm_format,
@@ -219,6 +265,20 @@ namespace {
       destination,
       options
     );
+    if (ok && renderer->engine && buffer->sampled_handle.valid()) {
+      auto status = hierro::native::vulkan::set_external_image_layout(
+        renderer->engine->resources(),
+        buffer->sampled_handle,
+        buffer->layout
+      );
+      if (!status) {
+        ura::log::error(
+          "Failed to sync DMA-BUF readback layout: {}",
+          status.error().message
+        );
+      }
+    }
+    return ok;
   }
 
   uint32_t preferred_read_format(wlr_texture* wlr_texture) {
@@ -250,49 +310,42 @@ Texture::~Texture() {
     this->linked = false;
   }
 
-  RetiredEntry entry;
-  // Retire only against the GPU work that actually touched this texture:
-  // an unsampled DMA-BUF texture has last_used_serial == 0 and can release
-  // its wlr_buffer lock immediately instead of waiting on unrelated frames.
-  uint64_t retire_at = this->last_used_serial;
-  if (this->is_shm)
-    retire_at = std::max(retire_at, this->pending_upload_serial);
-  entry.serial = retire_at;
+  if (!this->owner) {
+    if (this->locked && this->buffer && this->buffer->buffer) {
+      wlr_buffer_unlock(this->buffer->buffer);
+      this->locked = false;
+    }
+    return;
+  }
 
-  if (this->owner && this->owner->engine && this->is_shm) {
-    (void)hierro::native::vulkan::unregister_external_image(
-      this->owner->engine->resources(),
-      this->shm_handle
-    );
-    entry.view = this->view;
-    this->view = nullptr;
-    entry.image = this->image;
-    this->image = nullptr;
-    entry.memory = this->memory;
-    this->memory = nullptr;
+  // Defer only against the GPU work that actually touched this texture: an
+  // unsampled DMA-BUF texture has last_used_serial == 0 and can release its
+  // wlr_buffer lock immediately instead of waiting on unrelated frames.
+  const uint64_t serial = this->last_used_serial;
+  if (this->is_shm && this->owner->engine && this->shm_handle.valid()) {
+    auto* engine = this->owner->engine.get();
+    const auto handle = this->shm_handle;
+    this->shm_handle = {};
+    this->shm_bindless = {};
+    this->is_shm = false;
+    this->owner->defer_release(serial, [engine, handle]() {
+      (void)engine->resources().destroy(handle);
+    });
+  } else if (this->is_shm) {
+    this->shm_handle = {};
+    this->shm_bindless = {};
     this->is_shm = false;
   }
-  if (this->locked && this->buffer && this->buffer->buffer) {
-    if (
-      this->owner && this->owner->engine && this->owner->retire_timeline
-      && this->last_used_serial > 0
-    ) {
-      // Defer the wlr_buffer unlock until in-flight GPU sampling of
-      // this DMABUF texture has completed.
-      entry.wlr_buf = this->buffer->buffer;
-    } else {
-      wlr_buffer_unlock(this->buffer->buffer);
-    }
-    this->locked = false;
-  }
 
-  if (
-    this->owner
-    && (entry.view || entry.image || entry.memory || entry.buffer
-        || entry.buffer_memory || entry.wlr_buf
-        || !entry.semaphores.empty())
-  ) {
-    this->owner->retire(std::move(entry));
+  if (this->locked && this->buffer && this->buffer->buffer) {
+    wlr_buffer* locked_buffer = this->buffer->buffer;
+    this->locked = false;
+    // Defer the wlr_buffer unlock until in-flight GPU sampling of this
+    // DMA-BUF texture has completed.
+    this->owner->defer_release(
+      serial,
+      [locked_buffer]() { wlr_buffer_unlock(locked_buffer); }
+    );
   }
 }
 
@@ -302,21 +355,22 @@ bool Texture::upload_shm_pixels(
   std::span<const pixman_box32_t> rects
 ) {
   if (
-    !this->owner || !this->owner->engine || !this->owner->retire_timeline
-    || !this->image || !data
+    !this->owner || !this->owner->engine || !this->is_shm
+    || !this->shm_handle.valid() || !data
   )
     return false;
   if (this->base.width == 0 || this->base.height == 0)
     return false;
   if (stride < static_cast<size_t>(this->base.width) * 4)
     return false;
+  if (stride > static_cast<size_t>(UINT32_MAX))
+    return false;
 
   const auto width = static_cast<int32_t>(this->base.width);
   const auto height = static_cast<int32_t>(this->base.height);
-  auto& clamped = this->owner->upload_clamped;
-  clamped.clear();
-  clamped.reserve(rects.size());
-  vk::DeviceSize total_bytes = 0;
+  auto& regions = this->owner->upload_regions;
+  regions.clear();
+  regions.reserve(rects.size());
   for (const auto& rect : rects) {
     const int32_t x1 = std::clamp(rect.x1, 0, width);
     const int32_t y1 = std::clamp(rect.y1, 0, height);
@@ -324,152 +378,40 @@ bool Texture::upload_shm_pixels(
     const int32_t y2 = std::clamp(rect.y2, 0, height);
     if (x2 <= x1 || y2 <= y1)
       continue;
-    clamped.push_back({ x1, y1, x2, y2 });
-    total_bytes += static_cast<vk::DeviceSize>(x2 - x1) * (y2 - y1) * 4;
+    const auto region_w = static_cast<uint32_t>(x2 - x1);
+    const auto region_h = static_cast<uint32_t>(y2 - y1);
+    const size_t row_bytes = static_cast<size_t>(region_w) * 4;
+    const size_t span_bytes =
+      static_cast<size_t>(region_h - 1) * stride + row_bytes;
+    regions.push_back(
+      hierro::TextureRegionUpload {
+        .x = static_cast<uint32_t>(x1),
+        .y = static_cast<uint32_t>(y1),
+        .width = region_w,
+        .height = region_h,
+        .row_stride = static_cast<uint32_t>(stride),
+        .pixels = std::span<const uint8_t>(
+          data + static_cast<size_t>(y1) * stride
+            + static_cast<size_t>(x1) * 4,
+          span_bytes
+        ),
+      }
+    );
   }
-  if (clamped.empty())
+  if (regions.empty())
     return true;
 
-  auto* slot = this->owner->acquire_upload_slot(total_bytes);
-  if (!slot || !slot->mapped || !slot->cmd || !slot->staging)
-    return false;
-
-  // The memcpy is synchronous on purpose: the caller releases the
-  // wlr_buffer data pointer as soon as this returns.
-  auto& regions = this->owner->upload_regions;
-  regions.clear();
-  regions.reserve(clamped.size());
-  auto* staging = static_cast<uint8_t*>(slot->mapped);
-  vk::DeviceSize offset = 0;
-  for (const auto& rect : clamped) {
-    const auto rect_w = static_cast<uint32_t>(rect.x2 - rect.x1);
-    const auto rect_h = static_cast<uint32_t>(rect.y2 - rect.y1);
-    const size_t row_bytes = static_cast<size_t>(rect_w) * 4;
-    for (int32_t y = rect.y1; y < rect.y2; y++) {
-      memcpy(
-        staging + offset + static_cast<size_t>(y - rect.y1) * row_bytes,
-        data + static_cast<size_t>(y) * stride
-          + static_cast<size_t>(rect.x1) * 4,
-        row_bytes
-      );
-    }
-    vk::BufferImageCopy region;
-    region.setBufferOffset(offset)
-      .setBufferRowLength(0)
-      .setBufferImageHeight(0)
-      .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
-      .setImageOffset({ rect.x1, rect.y1, 0 })
-      .setImageExtent({ rect_w, rect_h, 1 });
-    regions.push_back(region);
-    offset += static_cast<vk::DeviceSize>(rect_w) * rect_h * 4;
-  }
-
-  const auto barrier_for = [](
-                             vk::Image image,
-                             vk::ImageLayout old_layout,
-                             vk::ImageLayout new_layout,
-                             vk::PipelineStageFlags2 src_stage,
-                             vk::AccessFlags2 src_access,
-                             vk::PipelineStageFlags2 dst_stage,
-                             vk::AccessFlags2 dst_access
-                           ) {
-    vk::ImageMemoryBarrier2 barrier;
-    barrier.setSrcStageMask(src_stage)
-      .setSrcAccessMask(src_access)
-      .setDstStageMask(dst_stage)
-      .setDstAccessMask(dst_access)
-      .setOldLayout(old_layout)
-      .setNewLayout(new_layout)
-      .setImage(image)
-      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
-    return barrier;
-  };
-
-  const auto image = this->image;
-  const auto start_layout = this->layout;
-  if (
-    slot->cmd.begin(
-      vk::CommandBufferBeginInfo {}.setFlags(
-        vk::CommandBufferUsageFlagBits::eOneTimeSubmit
-      )
-    )
-    != vk::Result::eSuccess
-  )
-    return false;
-  auto to_transfer = barrier_for(
-    image,
-    start_layout,
-    vk::ImageLayout::eTransferDstOptimal,
-    // Re-uploading into a sampled image is a write-after-read: it only
-    // needs an execution dependency on the sampling stages, not a global
-    // eAllCommands cache flush.
-    start_layout == vk::ImageLayout::eShaderReadOnlyOptimal
-      ? vk::PipelineStageFlagBits2::eVertexShader
-        | vk::PipelineStageFlagBits2::eFragmentShader
-      : (start_layout == vk::ImageLayout::eUndefined
-           ? vk::PipelineStageFlagBits2::eTopOfPipe
-           : vk::PipelineStageFlagBits2::eAllCommands),
-    start_layout == vk::ImageLayout::eUndefined
-        || start_layout == vk::ImageLayout::eShaderReadOnlyOptimal
-      ? vk::AccessFlags2 {}
-      : vk::AccessFlagBits2::eMemoryWrite,
-    vk::PipelineStageFlagBits2::eTransfer,
-    vk::AccessFlagBits2::eTransferWrite
-  );
-  slot->cmd.pipelineBarrier2(
-    vk::DependencyInfo {}.setImageMemoryBarriers(to_transfer)
-  );
-  slot->cmd.copyBufferToImage(
-    slot->staging,
-    image,
-    vk::ImageLayout::eTransferDstOptimal,
+  auto status = this->owner->engine->resources().update_texture_regions(
+    this->shm_handle,
     regions
   );
-  auto to_sampled = barrier_for(
-    image,
-    vk::ImageLayout::eTransferDstOptimal,
-    vk::ImageLayout::eShaderReadOnlyOptimal,
-    vk::PipelineStageFlagBits2::eTransfer,
-    vk::AccessFlagBits2::eTransferWrite,
-    vk::PipelineStageFlagBits2::eVertexShader
-      | vk::PipelineStageFlagBits2::eFragmentShader,
-    vk::AccessFlagBits2::eShaderRead
-  );
-  slot->cmd.pipelineBarrier2(
-    vk::DependencyInfo {}.setImageMemoryBarriers(to_sampled)
-  );
-  if (slot->cmd.end() != vk::Result::eSuccess)
+  if (!status) {
+    ura::log::error(
+      "Failed to upload SHM texture regions: {}",
+      status.error().message
+    );
     return false;
-
-  vk::CommandBufferSubmitInfo command_info;
-  command_info.setCommandBuffer(slot->cmd);
-  vk::SubmitInfo2 submit;
-  submit.setCommandBufferInfoCount(1).setPCommandBufferInfos(&command_info);
-  // No fence and no vkWaitForFences: completion is tracked by the retire
-  // timeline, so the compositor main loop never blocks on an upload.
-  if (this->owner->queue().submit2(submit, nullptr) != vk::Result::eSuccess)
-    return false;
-
-  // Signal on a separate submit (same queue) after the copy; mixing the
-  // timeline signal into the upload submit crashes lavapipe. The serial is
-  // allocated here, immediately before signalling, so it cannot collide
-  // with a frame that is being recorded at the same time.
-  const uint64_t serial = this->owner->next_retire_serial();
-  if (this->owner->signal_retire_timeline(serial)) {
-    slot->pending_serial = this->owner->retire_serial;
-  } else {
-    // Nothing will retire this slot through the timeline, so quarantine
-    // it: the copy is in flight and its staging buffer must never be
-    // handed out again. Blocking here would stall the main loop on a
-    // broken device.
-    ura::log::error("Failed to signal retire timeline for SHM upload");
-    slot->poisoned = true;
-    slot->pending_serial = 0;
   }
-  // Recorded so CPU-side readbacks can wait for this upload before
-  // reading the image (see read_pixels).
-  this->pending_upload_serial = slot->pending_serial;
-  this->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
   return true;
 }
 
@@ -483,66 +425,73 @@ bool Texture::ensure_shm_image(
   if (this->is_shm)
     return true;
   const auto* info = DrmFormat::from_drm(format);
-  if (!info)
+  if (!info || info->hierro_format == hierro::Format::eUndefined)
+    return false;
+  if (this->base.width == 0 || this->base.height == 0)
     return false;
 
-  const pixman_box32_t full {
-    0,
-    0,
-    static_cast<int32_t>(this->base.width),
-    static_cast<int32_t>(this->base.height),
-  };
-  const std::array<pixman_box32_t, 1> full_rect { { full } };
-  const auto* pixels = static_cast<const uint8_t*>(data);
+  const uint32_t width = this->base.width;
+  const uint32_t height = this->base.height;
+  const size_t row_bytes = static_cast<size_t>(width) * 4;
+  if (stride < row_bytes)
+    return false;
 
-  if (!this->owner->create_local_image(
-        info->vk_format,
-        this->base.width,
-        this->base.height,
-        vk::ImageUsageFlagBits::eSampled
-          | vk::ImageUsageFlagBits::eTransferDst
-          | vk::ImageUsageFlagBits::eTransferSrc,
-        this->image,
-        this->memory,
-        this->view
-      )) {
+  std::vector<uint8_t> packed;
+  const void* pixels = data;
+  if (stride != row_bytes) {
+    packed.resize(row_bytes * static_cast<size_t>(height));
+    const auto* source = static_cast<const uint8_t*>(data);
+    for (uint32_t y = 0; y < height; y++) {
+      memcpy(
+        packed.data() + static_cast<size_t>(y) * row_bytes,
+        source + static_cast<size_t>(y) * stride,
+        row_bytes
+      );
+    }
+    pixels = packed.data();
+  }
+
+  const auto name = std::string("ura-hierro-shm-")
+    + std::to_string(this->owner->next_texture_name++);
+  hierro::TextureDesc desc {
+    width,
+    height,
+    info->hierro_format,
+    pixels,
+    hierro::TextureFilter::eLinear,
+  };
+  auto& engine = *this->owner->engine;
+  auto handle = engine.resources().create_texture(name, desc, false);
+  if (!handle) {
+    ura::log::error(
+      "Failed to create SHM texture: {}",
+      handle.error().message
+    );
     return false;
   }
+  this->shm_handle = *handle;
   this->is_shm = true;
   this->drm_format = format;
-  this->layout = vk::ImageLayout::eUndefined;
-  if (!this->upload_shm_pixels(pixels, stride, full_rect)) {
-    auto device = this->owner->device();
-    device.destroyImageView(this->view);
-    device.freeMemory(this->memory);
-    device.destroyImage(this->image);
-    this->view = nullptr;
-    this->memory = nullptr;
-    this->image = nullptr;
-    this->is_shm = false;
-    return false;
-  }
 
-  if (!this->owner->register_sampled_image(
-        "ura-hierro-shm-",
-        this->image,
-        this->view,
-        info->vk_format,
-        this->base.width,
-        this->base.height,
-        this->shm_handle,
-        this->shm_bindless
-      )) {
-    auto device = this->owner->device();
-    device.destroyImageView(this->view);
-    device.freeMemory(this->memory);
-    device.destroyImage(this->image);
-    this->view = nullptr;
-    this->memory = nullptr;
-    this->image = nullptr;
+  auto* texture = engine.resources().get(this->shm_handle);
+  if (!texture) {
+    (void)engine.resources().destroy(this->shm_handle);
+    this->shm_handle = {};
     this->is_shm = false;
     return false;
   }
+  auto handles = texture->handles();
+  if (!handles) {
+    ura::log::error(
+      "Failed to allocate SHM texture bindless handles: {}",
+      handles.error().message
+    );
+    (void)engine.resources().destroy(this->shm_handle);
+    this->shm_handle = {};
+    this->is_shm = false;
+    return false;
+  }
+  this->shm_bindless = *handles;
   return true;
 }
 

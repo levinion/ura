@@ -199,21 +199,12 @@ struct Texture {
   // Native-format SHM texture owned by this wrapper. SHM textures do not
   // depend on the lifetime of the source wlr_buffer (wlr_texture_from_pixels
   // may release its temporary buffer immediately). Pixels live only in the
-  // Vulkan image (uploaded in the buffer's native format); there is no CPU
-  // copy kept around.
+  // hierro-owned Vulkan image; there is no CPU copy kept around.
   bool is_shm = false;
-  vk::Image image = nullptr;
-  vk::DeviceMemory memory = nullptr;
-  vk::ImageView view = nullptr;
-  vk::ImageLayout layout = vk::ImageLayout::eUndefined;
-  // Retire timeline value of the most recent frame that sampled this texture.
-  // Zero means the GPU never sampled it, so a DMA-BUF wlr_buffer lock can be
+  // Submit serial of the most recent frame that sampled this texture. Zero
+  // means the GPU never sampled it, so a DMA-BUF wlr_buffer lock can be
   // dropped immediately on destruction instead of waiting for unrelated work.
   uint64_t last_used_serial = 0;
-  // Retire timeline value of the most recent asynchronous SHM upload into
-  // `image`. CPU readbacks must wait on it before reading the image, since
-  // the upload (including its layout transitions) is still in flight.
-  uint64_t pending_upload_serial = 0;
   hierro::TextureHandle shm_handle {};
   hierro::TextureHandles shm_bindless {};
 
@@ -258,12 +249,8 @@ struct RenderPass {
   std::vector<pixman_box32_t> scissors;
   std::vector<WaitPoint> waits;
   // Textures referenced by `commands`; stamped with the submitted frame's
-  // retire serial once queued on the GPU.
+  // submit serial once queued on the GPU.
   std::vector<Texture*> sampled_textures;
-  // Sampled DMA-BUFs that still sit in an unfinalised layout. Their
-  // eShaderReadOnlyOptimal transition is recorded into the frame's own
-  // command buffer (pre_render) instead of blocking on Renderer::immediate().
-  std::vector<Buffer*> pending_layout_transitions;
 
   wlr_drm_syncobj_timeline* signal_timeline = nullptr;
   uint64_t signal_point = 0;
@@ -306,43 +293,9 @@ struct RenderPass {
   void reset();
 
 private:
-  void queue_layout_transition(Buffer* buffer);
-  hierro::Status record_layout_transitions(vk::CommandBuffer command);
-  void finish_layout_transitions();
   bool signal_render_timeline();
   bool render_dmabuf();
   bool render_shm();
-};
-
-// One reusable staging slot for asynchronous SHM texture uploads. Each slot
-// owns its command pool/buffer and host-visible staging buffer, so uploads
-// no longer serialise on a single shared staging allocation or on a blocking
-// vkWaitForFences. `pending_serial` is the retire timeline value that must be
-// completed before the slot may be reused.
-struct UploadSlot {
-  vk::CommandPool pool = nullptr;
-  vk::CommandBuffer cmd = nullptr;
-  vk::Buffer staging = nullptr;
-  vk::DeviceMemory memory = nullptr;
-  void* mapped = nullptr;
-  vk::DeviceSize capacity = 0;
-  uint64_t pending_serial = 0;
-  // Set when the submission's retire-timeline signal failed. The copy may
-  // still be in flight, so the slot is never reused or waited on again.
-  bool poisoned = false;
-};
-
-// Vulkan handles whose GPU work may still be in flight, destroyed once
-// the retire timeline semaphore passes `serial` (or at renderer drain).
-struct RetiredEntry {
-  uint64_t serial = 0;
-  std::vector<vk::Semaphore> semaphores;
-  vk::ImageView view = nullptr;
-  vk::Image image = nullptr;
-  vk::DeviceMemory memory = nullptr;
-  vk::Buffer buffer = nullptr;
-  vk::DeviceMemory buffer_memory = nullptr;
-  wlr_buffer* wlr_buf = nullptr;
 };
 
 struct Renderer {
@@ -381,28 +334,19 @@ struct Renderer {
   const std::vector<pixman_box32_t>* current_scissors = nullptr;
   vk::Extent2D current_extent {};
 
-  // Timeline semaphore tracking submitted frame serials for deferred
-  // retirement of semaphores/handles/wlr_buffer locks (fully async).
-  vk::Semaphore retire_timeline = nullptr;
-  uint64_t retire_serial = 0;
-  std::vector<RetiredEntry> retired;
-  std::vector<RetiredEntry> retired_ready;
+  // Number of callbacks queued through defer_release() that have not run
+  // yet. Keeps the 2 ms retire poller armed while deferred releases remain.
+  uint32_t pending_releases = 0;
 
-  // Polls the retire timeline while `retired` is non-empty. Without it a
-  // completed-but-uncollected entry (an unlocked wlr_buffer) would wait for
-  // the next frame that happens to render, which may never come: DMA-BUF
+  // Polls the hierro timeline while `pending_releases` is non-zero. Without
+  // it a completed-but-uncollected entry (an unlocked wlr_buffer) would wait
+  // for the next frame that happens to render, which may never come: DMA-BUF
   // clients then block on release_timeline forever.
   wlr::Timer retire_timer;
   // True while the poller is armed; re-arming an armed 2 ms timer every
-  // retire() would only repeat timerfd_settime().
+  // defer_release() would only repeat timerfd_settime().
   bool retire_timer_armed = false;
   wl_event_loop* retire_loop = nullptr;
-
-  // Pool of asynchronous SHM upload slots, each retired through the
-  // shared retire timeline. Capped so a stalled GPU cannot grow it
-  // without bound; beyond the cap the oldest slot waits (backpressure).
-  static constexpr size_t kMaxUploadSlots = 8;
-  std::vector<UploadSlot> upload_slots;
 
   // Cached once in init(): vkGetDeviceProcAddr per frame is measurable on
   // the explicit-sync path.
@@ -411,8 +355,7 @@ struct Renderer {
 
   // Reused per-frame instance staging for record_quads() and SHM uploads.
   std::vector<QuadInstance> quad_instances;
-  std::vector<pixman_box32_t> upload_clamped;
-  std::vector<vk::BufferImageCopy> upload_regions;
+  std::vector<hierro::TextureRegionUpload> upload_regions;
 
   // Reusable RenderPass to avoid per-frame allocation and keep command/scissor
   // vector capacities warm across frames.
@@ -455,6 +398,7 @@ struct Renderer {
     vk::Format format,
     uint32_t width,
     uint32_t height,
+    vk::ImageLayout current_layout,
     hierro::TextureHandle& out_handle,
     hierro::TextureHandles& out_bindless
   );
@@ -484,33 +428,19 @@ struct Renderer {
     uint32_t width,
     uint32_t height
   );
-  UploadSlot* acquire_upload_slot(vk::DeviceSize bytes);
-  bool create_upload_slot(UploadSlot& slot);
-  void destroy_upload_slot(UploadSlot& slot);
-  void destroy_upload_slots();
-  void retire(RetiredEntry entry);
-  // Defers `buffer`'s unlock until the current retire serial completes.
+  // Defers `action` until the GPU completes `serial` (or runs it immediately
+  // when there is no engine or serial 0).
+  void defer_release(uint64_t serial, hierro::MoveOnlyFunction<void()> action);
+  // Defers `buffer`'s unlock until the latest submitted frame completes.
   void retire_buffer(wlr_buffer* buffer);
   void set_event_loop(wl_event_loop* loop);
   void arm_retire_timer();
   bool collect_retired();
   [[nodiscard]] bool has_retired() const {
-    return !this->retired.empty();
+    return this->pending_releases > 0;
   }
-  bool wait_retire_serial(uint64_t serial);
-  // Allocates the retire timeline value for the submission about to be
-  // queued. Call it immediately before signal_retire_timeline(): the counter
-  // only advances on a successful signal, so a failed submit never leaves the
-  // timeline below a value a waiter is blocked on. Numbering at submission
-  // time (instead of reserving a serial early and signalling it much later)
-  // also keeps two submissions on this queue -- e.g. an SHM texture upload
-  // racing a frame -- from sharing one timeline value.
-  uint64_t next_retire_serial() const {
-    return this->retire_serial + 1;
-  }
-  bool signal_retire_timeline(uint64_t serial);
+  bool wait_serial(uint64_t serial);
   void drain_retired();
-  void destroy_retired(RetiredEntry& entry);
   hierro::Pipeline* pipeline_for(vk::Format format, bool blend_none);
   hierro::Status record_quads(hierro::RenderContext& context);
 

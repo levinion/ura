@@ -80,33 +80,58 @@ Buffer::Buffer() {
 Buffer::~Buffer() {
   if (this->renderer && this->renderer->engine) {
     auto device = this->renderer->device();
-    auto& resources = this->renderer->engine->resources();
-
-    if (this->sampled) {
-      // Descriptor slot reuse is deferred by hierro.
-      (void)hierro::native::vulkan::unregister_external_image(
-        resources,
-        this->sampled_handle
-      );
-      this->sampled = false;
-    }
-    if (this->readback_mapped) {
-      device.unmapMemory(this->readback_memory);
-      this->readback_mapped = nullptr;
-    }
-    RetiredEntry entry;
-    entry.serial = this->renderer->retire_serial;
-    entry.view = this->view;
+    auto* engine = this->renderer->engine.get();
+    const uint64_t serial = engine->last_submitted_serial();
+    const bool sampled = this->sampled;
+    const auto sampled_handle = this->sampled_handle;
+    const bool mapped = this->readback_mapped != nullptr;
+    auto view = this->view;
+    auto image = this->image;
+    auto memory = this->memory;
+    auto readback = this->readback;
+    auto readback_memory = this->readback_memory;
+    this->sampled = false;
+    this->sampled_handle = {};
     this->view = nullptr;
-    entry.image = this->image;
     this->image = nullptr;
-    entry.memory = this->memory;
     this->memory = nullptr;
-    entry.buffer = this->readback;
     this->readback = nullptr;
-    entry.buffer_memory = this->readback_memory;
     this->readback_memory = nullptr;
-    this->renderer->retire(std::move(entry));
+    this->readback_mapped = nullptr;
+    this->renderer->defer_release(
+      serial,
+      [
+        device,
+        engine,
+        sampled,
+        sampled_handle,
+        mapped,
+        view,
+        image,
+        memory,
+        readback,
+        readback_memory
+      ]() mutable {
+        if (sampled) {
+          (void)hierro::native::vulkan::unregister_external_image(
+            engine->resources(),
+            sampled_handle
+          );
+        }
+        if (mapped && readback_memory)
+          device.unmapMemory(readback_memory);
+        if (view)
+          device.destroyImageView(view);
+        if (image)
+          device.destroyImage(image);
+        if (memory)
+          device.freeMemory(memory);
+        if (readback)
+          device.destroyBuffer(readback);
+        if (readback_memory)
+          device.freeMemory(readback_memory);
+      }
+    );
   }
 
   if (this->linked) {
@@ -325,10 +350,10 @@ bool Buffer::ensure_dmabuf(
     supports_color && bool(usage & vk::ImageUsageFlagBits::eColorAttachment);
   // The image stays in VK_IMAGE_LAYOUT_UNDEFINED until the frame that first
   // consumes it: render targets are transitioned by the frame's own
-  // initial_layout, sampled textures by RenderPass::pre_render. Transitioning
-  // here would need Renderer::immediate(), which blocks the main thread on
-  // vkWaitForFences for every new DMA-BUF (window open, resize, popup,
-  // swapchain buffer allocation).
+  // initial_layout, sampled textures by hierro's external_read_textures path.
+  // Transitioning here would need Renderer::immediate(), which blocks the
+  // main thread on a synchronous fence wait for every new DMA-BUF (window
+  // open, resize, popup, swapchain buffer allocation).
   this->layout = vk::ImageLayout::eUndefined;
   this->initialized = false;
 
@@ -358,6 +383,7 @@ bool Buffer::ensure_sampled() {
         this->vk_format,
         static_cast<uint32_t>(this->width),
         static_cast<uint32_t>(this->height),
+        this->layout,
         this->sampled_handle,
         this->bindless
       ))
@@ -393,8 +419,8 @@ bool Buffer::ensure_shm_target(uint32_t format) {
   }
 
   // Leave the newly created image in eUndefined; RenderPass::render_shm()
-  // transitions it asynchronously during render_frame_to_external() without
-  // blocking the compositor main thread on a synchronous fence wait.
+  // transitions it during render_frame_to_external() without blocking the
+  // compositor main thread on a synchronous fence wait.
   this->drm_format = format;
   this->vk_format = info->vk_format;
   this->layout = vk::ImageLayout::eUndefined;
