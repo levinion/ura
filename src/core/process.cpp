@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <signal.h>
 #include <spawn.h>
 #include <string>
 #include <sys/socket.h>
@@ -33,19 +34,52 @@ namespace {
       return 1;
     auto storage = arguments;
     auto argv = argv_pointers(storage);
+
+    const bool serialize_sigchld = !(flags & POSIX_SPAWN_SETSID);
+    sigset_t previous_mask {};
+    if (serialize_sigchld) {
+      sigset_t mask;
+      sigemptyset(&mask);
+      sigaddset(&mask, SIGCHLD);
+      if (sigprocmask(SIG_BLOCK, &mask, &previous_mask) != 0)
+        return 1;
+    }
+
     posix_spawnattr_t attributes;
-    posix_spawnattr_init(&attributes);
-    if (flags)
-      posix_spawnattr_setflags(&attributes, flags);
+    if (posix_spawnattr_init(&attributes) != 0) {
+      if (serialize_sigchld)
+        sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
+      return 1;
+    }
+
+    short spawn_flags = flags;
+    if (serialize_sigchld) {
+      sigset_t child_mask;
+      sigemptyset(&child_mask);
+      posix_spawnattr_setsigmask(&attributes, &child_mask);
+      spawn_flags |= POSIX_SPAWN_SETSIGMASK;
+    }
+    if (spawn_flags)
+      posix_spawnattr_setflags(&attributes, spawn_flags);
+
     pid_t pid = 0;
     auto result =
       posix_spawnp(&pid, argv[0], nullptr, &attributes, argv.data(), environ);
     posix_spawnattr_destroy(&attributes);
-    if (result != 0)
+    if (result != 0) {
+      if (serialize_sigchld)
+        sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
       return 1;
-    if (!(flags & POSIX_SPAWN_SETSID)) {
+    }
+    if (serialize_sigchld) {
       int status = 0;
-      while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {}
+      pid_t waited = -1;
+      do {
+        waited = waitpid(pid, &status, 0);
+      } while (waited == -1 && errno == EINTR);
+      sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
+      if (waited != pid)
+        return 1;
       return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
     }
     return 0;

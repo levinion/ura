@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(ura VERSION 0.3.3 LANGUAGES C CXX)
+project(ura VERSION 0.4.0 LANGUAGES C CXX)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake)
 

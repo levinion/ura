@@ -7,11 +7,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <signal.h>
 #include <string>
 #include <string_view>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -248,6 +250,25 @@ exec "$@"
   return marker_count(log) == 3;
 }
 
+bool test_spawn_sync_sigchld() {
+  struct sigaction action {};
+  action.sa_handler = [](int) {
+    while (waitpid(-1, nullptr, WNOHANG) > 0) {}
+  };
+  sigemptyset(&action.sa_mask);
+  action.sa_flags = SA_RESTART | SA_NOCLDSTOP;
+  if (sigaction(SIGCHLD, &action, nullptr) != 0)
+    return false;
+
+  for (int attempt = 0; attempt < 20; ++attempt) {
+    if (ura::spawn_process_sync({ "false" }) == 0)
+      return false;
+    if (ura::spawn_process_sync({ "true" }) != 0)
+      return false;
+  }
+  return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -264,6 +285,8 @@ int main(int argc, char** argv) {
     passed = test_spawn_probe_failure_fallback();
   else if (name == "spawn-probe-cached")
     passed = test_spawn_probe_cached();
+  else if (name == "spawn-sync-sigchld")
+    passed = test_spawn_sync_sigchld();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;

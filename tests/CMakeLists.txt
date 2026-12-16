@@ -135,10 +135,12 @@ ura_add_test_executable(ura-process-tests
 add_test(NAME ura-process-spawn-fast-nonzero COMMAND ura-process-tests spawn-fast-nonzero)
 add_test(NAME ura-process-spawn-probe-fallback COMMAND ura-process-tests spawn-probe-fallback)
 add_test(NAME ura-process-spawn-probe-cached COMMAND ura-process-tests spawn-probe-cached)
+add_test(NAME ura-process-spawn-sync-sigchld COMMAND ura-process-tests spawn-sync-sigchld)
 set_tests_properties(
   ura-process-spawn-fast-nonzero
   ura-process-spawn-probe-fallback
   ura-process-spawn-probe-cached
+  ura-process-spawn-sync-sigchld
   PROPERTIES TIMEOUT 15
 )
 

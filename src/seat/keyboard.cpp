@@ -260,7 +260,8 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
          this->handle->xkb_state,
          XKB_MOD_NAME_CAPS,
          XKB_STATE_MODS_EFFECTIVE
-       );
+       )
+      > 0;
   if (caps_active) {
     auto alternate_sym = xkb_keysym_to_lower(sym);
     if (alternate_sym == sym)
