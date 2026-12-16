@@ -222,14 +222,18 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
   // switch tty
   uint32_t keycode = event->keycode + 8; // xkeycode = libinput keycode + 8
   auto sym = xkb_state_key_get_one_sym(this->handle->xkb_state, keycode);
-  auto modifiers = seat.get_modifiers();
+  auto raw_modifiers = seat.get_modifiers();
+  auto modifiers = static_cast<uint8_t>(
+    raw_modifiers & ~util::kLockModifierMask
+  );
   auto id = util::construct_keybinding_id(modifiers, sym);
 
-  // With Shift held, xkb reports the shifted keysym (e.g. "#" for Shift+3 on
-  // a US layout). Keybindings are normally written with the unshifted key
-  // ("super+shift+3"), so keep a fallback ID built from the level-0 keysym.
+  // With Shift or Caps Lock held, xkb reports the shifted keysym (e.g. "#"
+  // for Shift+3 on a US layout). Keybindings are normally written with the
+  // unshifted key ("super+shift+3"), so keep a fallback ID built from the
+  // level-0 keysym.
   auto unshifted_id = id;
-  if (modifiers & WLR_MODIFIER_SHIFT) {
+  if (raw_modifiers & (WLR_MODIFIER_SHIFT | WLR_MODIFIER_CAPS)) {
     auto layout = xkb_state_key_get_layout(this->handle->xkb_state, keycode);
     const xkb_keysym_t* syms = nullptr;
     if (
@@ -245,6 +249,24 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
     ) {
       unshifted_id = util::construct_keybinding_id(modifiers, syms[0]);
     }
+  }
+
+  // Caps Lock inverts the reported case for letter keys (and even cancels
+  // Shift), so try the opposite-case keysym when it is active. This keeps
+  // physical chords such as super+o and super+shift+o working with Caps Lock.
+  auto alternate_id = uint64_t { 0 };
+  const bool caps_active = (raw_modifiers & WLR_MODIFIER_CAPS) != 0
+    || xkb_state_mod_name_is_active(
+         this->handle->xkb_state,
+         XKB_MOD_NAME_CAPS,
+         XKB_STATE_MODS_EFFECTIVE
+       );
+  if (caps_active) {
+    auto alternate_sym = xkb_keysym_to_lower(sym);
+    if (alternate_sym == sym)
+      alternate_sym = xkb_keysym_to_upper(sym);
+    if (alternate_sym != sym && alternate_sym != XKB_KEY_NoSymbol)
+      alternate_id = util::construct_keybinding_id(modifiers, alternate_sym);
   }
 
   emit_compositor_event(*this->world, "seat.key", [=] {
@@ -287,7 +309,13 @@ void Keyboard::process_key(wlr_keyboard_key_event* event) {
             maybe_start_keybind_repeat(candidate);
           return true;
         };
-        if (try_dispatch(id) || (unshifted_id != id && try_dispatch(unshifted_id)))
+        if (
+          try_dispatch(id)
+          || (unshifted_id != id && try_dispatch(unshifted_id))
+          || (alternate_id != 0 && alternate_id != id
+              && alternate_id != unshifted_id
+              && try_dispatch(alternate_id))
+        )
           return;
       }
     }

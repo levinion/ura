@@ -44,6 +44,15 @@ inline uint64_t construct_keybinding_id(uint8_t mod, uint32_t sym) {
   return (static_cast<uint64_t>(mod) << 32) | sym;
 }
 
+// Lock modifiers (Caps Lock / Num Lock) are ignored while matching bindings
+// so an active lock key does not break unrelated chords.
+inline constexpr uint32_t kLockModifierMask =
+  static_cast<uint32_t>(ModifierCaps | ModifierMod2);
+
+inline uint8_t keybinding_lookup_modifiers(uint32_t modifiers) {
+  return static_cast<uint8_t>(modifiers & ~kLockModifierMask);
+}
+
 // Canonical modifier and key aliases. Names are compared case-insensitively
 // and tokens are trimmed, so "Super + Enter" works.
 inline std::optional<std::string> canonical_modifier(std::string_view name) {

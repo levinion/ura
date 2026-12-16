@@ -533,7 +533,9 @@ void CursorState::process_button(wlr_pointer_button_event* event) {
   // or the lock screen is unusable.
   const bool locked = this->world->resource<SeatState>().locked;
   if (!locked) {
-    auto modifiers = this->world->resource<SeatState>().get_modifiers();
+    auto modifiers = util::keybinding_lookup_modifiers(
+      this->world->resource<SeatState>().get_modifiers()
+    );
     auto id = util::construct_keybinding_id(
       modifiers,
       util::KeybindingDeviceType::Mouse | event->button
@@ -728,7 +730,9 @@ void CursorState::process_axis(wlr_pointer_axis_event* event) {
   }
 
   if (keycode != 0) {
-    auto modifiers = this->world->resource<SeatState>().get_modifiers();
+    auto modifiers = util::keybinding_lookup_modifiers(
+      this->world->resource<SeatState>().get_modifiers()
+    );
     auto id = util::construct_keybinding_id(
       modifiers,
       util::KeybindingDeviceType::Mouse | keycode

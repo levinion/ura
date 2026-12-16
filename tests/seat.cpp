@@ -436,6 +436,179 @@ globalThis.__ura_eval_result = 'bound';
     && count("repeat") >= 3 && repeat_stopped;
 }
 
+bool test_keybind_ignores_lock_modifiers() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& cursor = world.resource<ura::CursorState>();
+  auto& script = world.resource<ura::ScriptState>();
+
+  auto bind = [&](const char* chord, const char* command) {
+    auto id = ura::util::get_keybinding_id(chord);
+    if (!id)
+      return false;
+    script.keybinds[*id] = ura::ScriptState::KeybindBinding {
+      .command = command,
+      .repeat = false,
+      .locked = false,
+      .release = false,
+    };
+    return true;
+  };
+
+  auto eval_sync = [&](const char* code) {
+    auto value = fx.engine_ptr->eval(code);
+    return value ? *value : value.error().message;
+  };
+  if (
+    eval_sync(
+      R"JS(import { createExtensionApi } from 'ura';
+const api = createExtensionApi('keybind-lock-test');
+globalThis.__lock_hits = [];
+const hit = (name) => { globalThis.__lock_hits.push(name); };
+api.registerCommand('lock.three', { handler: () => hit('three') });
+api.registerCommand('lock.ctrl_four', { handler: () => hit('ctrl_four') });
+api.registerCommand('lock.shift_o', { handler: () => hit('shift_o') });
+api.registerCommand('lock.o', { handler: () => hit('o') });
+api.registerCommand('lock.mouse', { handler: () => hit('mouse') });
+api.registerCommand('lock.wheel', { handler: () => hit('wheel') });
+globalThis.__ura_eval_result = 'bound';
+)JS"
+    )
+    != "bound"
+  )
+    return false;
+
+  if (
+    !bind("super+shift+3", "lock.three")
+    || !bind("super+ctrl+shift+4", "lock.ctrl_four")
+    || !bind("super+shift+o", "lock.shift_o")
+    || !bind("super+o", "lock.o")
+    || !bind("super+mouse_left", "lock.mouse")
+    || !bind("super+wheel_down", "lock.wheel")
+  )
+    return false;
+
+  auto super_index =
+    xkb_keymap_mod_get_index(fx.kb->keymap, XKB_MOD_NAME_LOGO);
+  auto shift_index =
+    xkb_keymap_mod_get_index(fx.kb->keymap, XKB_MOD_NAME_SHIFT);
+  auto ctrl_index =
+    xkb_keymap_mod_get_index(fx.kb->keymap, XKB_MOD_NAME_CTRL);
+  auto caps_index =
+    xkb_keymap_mod_get_index(fx.kb->keymap, XKB_MOD_NAME_CAPS);
+  auto mod2_index =
+    xkb_keymap_mod_get_index(fx.kb->keymap, XKB_MOD_NAME_NUM);
+  if (
+    super_index == XKB_MOD_INVALID || shift_index == XKB_MOD_INVALID
+    || ctrl_index == XKB_MOD_INVALID || caps_index == XKB_MOD_INVALID
+    || mod2_index == XKB_MOD_INVALID
+  )
+    return false;
+  const uint32_t super_bit = mod_bit(super_index);
+  const uint32_t shift_bit = mod_bit(shift_index);
+  const uint32_t ctrl_bit = mod_bit(ctrl_index);
+  const uint32_t caps_bit = mod_bit(caps_index);
+  const uint32_t mod2_bit = mod_bit(mod2_index);
+
+  // libinput keycodes: "3"=4, "4"=5, o=24.
+  constexpr uint32_t kKey3 = 4;
+  constexpr uint32_t kKey4 = 5;
+  constexpr uint32_t kKeyO = 24;
+
+  // Caps Lock and Num Lock active in the effective modifier mask must not
+  // change the lookup IDs for these chords.
+  set_modifiers(
+    fx,
+    super_bit | shift_bit | caps_bit | mod2_bit,
+    0,
+    caps_bit | mod2_bit
+  );
+  send_key(fx, kKey3, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKey3, WL_KEYBOARD_KEY_STATE_RELEASED);
+  send_key(fx, kKeyO, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKeyO, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+  set_modifiers(
+    fx,
+    super_bit | ctrl_bit | shift_bit | caps_bit | mod2_bit,
+    0,
+    caps_bit | mod2_bit
+  );
+  send_key(fx, kKey4, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKey4, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+  set_modifiers(
+    fx, super_bit | caps_bit | mod2_bit, 0, caps_bit | mod2_bit
+  );
+  send_key(fx, kKeyO, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKeyO, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+  // Real locked Caps Lock makes Shift+o report lowercase 'o'; the physical
+  // chord super+shift+o must still match.
+  set_modifiers(fx, super_bit | shift_bit, 0, caps_bit);
+  send_key(fx, kKeyO, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKeyO, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+  // Caps Lock without Shift likewise reports uppercase 'O' for super+o.
+  set_modifiers(fx, super_bit, 0, caps_bit);
+  send_key(fx, kKeyO, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKeyO, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+  // Num Lock alone must not break super+shift+3 either.
+  set_modifiers(fx, super_bit | shift_bit | mod2_bit, 0, mod2_bit);
+  send_key(fx, kKey3, WL_KEYBOARD_KEY_STATE_PRESSED);
+  send_key(fx, kKey3, WL_KEYBOARD_KEY_STATE_RELEASED);
+
+  // Mouse button and wheel lookups ignore lock modifiers too.
+  set_modifiers(
+    fx, super_bit | caps_bit | mod2_bit, 0, caps_bit | mod2_bit
+  );
+  wlr_pointer_button_event press {
+    .pointer = nullptr,
+    .time_msec = 0,
+    .button = BTN_LEFT,
+    .state = WL_POINTER_BUTTON_STATE_PRESSED,
+  };
+  cursor.process_button(&press);
+  wlr_pointer_button_event release = press;
+  release.state = WL_POINTER_BUTTON_STATE_RELEASED;
+  cursor.process_button(&release);
+
+  wlr_pointer_axis_event axis {};
+  axis.orientation = WL_POINTER_AXIS_VERTICAL_SCROLL;
+  axis.source = WL_POINTER_AXIS_SOURCE_WHEEL;
+  axis.delta = 15.0;
+  axis.delta_discrete = 1;
+  cursor.process_axis(&axis);
+
+  auto joined = eval_sync(
+    "globalThis.__ura_eval_result = (globalThis.__lock_hits || []).join(',');"
+  );
+  auto count = [&](const char* name) {
+    std::size_t n = 0;
+    std::size_t pos = 0;
+    std::string target = name;
+    while (pos <= joined.size()) {
+      auto next = joined.find(',', pos);
+      auto token = joined.substr(
+        pos,
+        next == std::string::npos ? std::string::npos : next - pos
+      );
+      if (token == target)
+        ++n;
+      if (next == std::string::npos)
+        break;
+      pos = next + 1;
+    }
+    return n;
+  };
+  return count("three") == 2 && count("ctrl_four") == 1
+    && count("shift_o") == 2 && count("o") == 2 && count("mouse") == 1
+    && count("wheel") == 1;
+}
+
 entt::entity spawn_fake_toplevel(Fixture& fx) {
   auto& world = *fx.world;
   auto fake_toplevel =
@@ -1366,6 +1539,8 @@ int main(int argc, char** argv) {
     passed = test_keyboard_config();
   else if (name == "keyboard-locked-and-repeat")
     passed = test_keyboard_locked_and_repeat();
+  else if (name == "keybind-ignore-lock-modifiers")
+    passed = test_keybind_ignores_lock_modifiers();
   else if (name == "cursor-drag-and-theme")
     passed = test_cursor_drag_and_theme();
   else if (name == "cursor-drag-events")
