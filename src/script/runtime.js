@@ -1606,6 +1606,7 @@ function createExtensionApi(scopeId) {
       },
     },
     spawn: ura.spawn,
+    shell: ura.shell,
     notify: ura.notify,
     emit: ura.emit,
     quit: ura.quit,

@@ -297,6 +297,67 @@ globalThis.__ura_eval_result = 'spawned';
   return list->argv == std::vector<std::string> { "foot", "-a", "term" }
     && single->argv == std::vector<std::string> { "foot" };
 }
+bool test_scoped_shell_api() {
+  TestEngine engine;
+  if (!expect(
+        engine,
+        R"JS(import ura, { createExtensionApi } from 'ura';
+const scoped = createExtensionApi('scoped-shell');
+globalThis.__scoped_shell_type = typeof scoped.shell;
+globalThis.__use_handle = ura.use((ura) => {
+  globalThis.__use_shell_type = typeof ura.shell;
+  ura.registerKeybinds({
+    "super+s": () => ura.shell("echo hi"),
+  });
+});
+globalThis.__ura_eval_result = 'ok';
+)JS",
+        "ok"
+      ))
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__scoped_shell_type + '/' + globalThis.__use_shell_type",
+        "function/function"
+      ))
+    return false;
+
+  auto actions = take_actions(engine, 500);
+  if (!actions)
+    return false;
+  std::string keybind_command;
+  for (const auto& action : *actions) {
+    if (auto* table = std::get_if<RegisterKeybindTable>(&action)) {
+      for (const auto& spec : table->keybinds) {
+        if (spec.mods == "super" && spec.key == "s")
+          keybind_command = spec.command;
+      }
+    }
+  }
+  if (keybind_command.empty())
+    return false;
+
+  // Dispatch the keybind through the script keybind path; the callback's
+  // ura.shell must emit ["sh", "-c", "echo hi"].
+  hierro::World world;
+  auto& state = world.ensure_resource<ura::ScriptState>();
+  state.engine_alias = engine.raw();
+  auto id = ura::util::get_keybinding_id("super+s");
+  if (!id)
+    return false;
+  state.keybinds.clear();
+  state.keybinds[*id] = ura::ScriptState::KeybindBinding {
+    .command = keybind_command,
+  };
+  if (!ura::dispatch_script_keybinding(world, *id))
+    return false;
+  auto dispatched = take_actions(engine);
+  if (!dispatched || dispatched->size() != 1)
+    return false;
+  auto* spawn = std::get_if<SpawnProcess>(&dispatched->front());
+  return spawn
+    && spawn->argv == std::vector<std::string> { "sh", "-c", "echo hi" };
+}
 bool test_easing_validation() {
   TestEngine engine;
   auto snapshot = std::make_shared<WorldState>();
@@ -3357,6 +3418,8 @@ int main(int argc, char** argv) {
     passed = test_direct_queries();
   else if (name == "spawn-commands")
     passed = test_spawn_commands();
+  else if (name == "scoped-shell-api")
+    passed = test_scoped_shell_api();
   else if (name == "easing-validation")
     passed = test_easing_validation();
   else if (name == "extension")

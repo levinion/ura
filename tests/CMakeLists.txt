@@ -54,6 +54,7 @@ add_test(NAME ura-script-module-errors COMMAND ura-script-engine-tests module-er
 add_test(NAME ura-script-easing-validation COMMAND ura-script-engine-tests easing-validation)
 add_test(NAME ura-script-eval-isolation COMMAND ura-script-engine-tests eval-isolation)
 add_test(NAME ura-script-spawn-commands COMMAND ura-script-engine-tests spawn-commands)
+add_test(NAME ura-script-scoped-shell-api COMMAND ura-script-engine-tests scoped-shell-api)
 add_test(NAME ura-script-window-commands COMMAND ura-script-engine-tests window-commands)
 add_test(NAME ura-script-keybind-chords COMMAND ura-script-engine-tests keybind-chords)
 add_test(NAME ura-script-keybind-dispatch COMMAND ura-script-engine-tests keybind-dispatch)
