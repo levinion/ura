@@ -128,10 +128,15 @@ jobs:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts
+          install -d -m 700 /tmp/aur-ssh
+          test -n "$AUR_SSH_PRIVATE_KEY"
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > /tmp/aur-ssh/id_ed25519
+          chmod 600 /tmp/aur-ssh/id_ed25519
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org > /tmp/aur-ssh/known_hosts
+          test -s /tmp/aur-ssh/known_hosts
+          {
+            echo 'GIT_SSH_COMMAND=ssh -i /tmp/aur-ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/aur-ssh/known_hosts'
+          } >> "$GITHUB_ENV"
           git config --global user.name 'levinion'
           git config --global user.email '${{ secrets.AUR_EMAIL || 'levinnion@gmail.com' }}'
 
