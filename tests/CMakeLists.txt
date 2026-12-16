@@ -128,6 +128,20 @@ add_test(NAME ura-script-keybind-rewire COMMAND ura-script-plugins-tests keybind
 add_test(NAME ura-script-animation-styles COMMAND ura-script-plugins-tests animation-styles)
 add_test(NAME ura-script-window-map-layout-animation-target COMMAND ura-script-plugins-tests window-map-layout-animation-target)
 
+ura_add_test_executable(ura-process-tests
+  ${URA_TEST_SOURCE_DIR}/process.cpp
+  ${PROJECT_SOURCE_DIR}/src/core/process.cpp
+)
+add_test(NAME ura-process-spawn-fast-nonzero COMMAND ura-process-tests spawn-fast-nonzero)
+add_test(NAME ura-process-spawn-probe-fallback COMMAND ura-process-tests spawn-probe-fallback)
+add_test(NAME ura-process-spawn-probe-cached COMMAND ura-process-tests spawn-probe-cached)
+set_tests_properties(
+  ura-process-spawn-fast-nonzero
+  ura-process-spawn-probe-fallback
+  ura-process-spawn-probe-cached
+  PROPERTIES TIMEOUT 15
+)
+
 ura_add_test_executable(ura-ipc-tests
   ${URA_TEST_SOURCE_DIR}/ipc.cpp
   ${PROJECT_SOURCE_DIR}/src/core/ipc.cpp

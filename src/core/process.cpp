@@ -1,17 +1,14 @@
 #include "core/process.hpp"
 
 #include <cerrno>
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <optional>
 #include <spawn.h>
 #include <string>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
-#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -54,41 +51,6 @@ namespace {
     return 0;
   }
 
-  // `systemd-run --scope` stays in the foreground for the whole lifetime of
-  // the command it starts, so a broken user manager only shows up as an early
-  // exit. Watch it for a moment and report the exit status instead of letting
-  // a detached failure disappear.
-  std::optional<int> spawn_probe(
-    const std::vector<std::string>& arguments,
-    std::chrono::milliseconds grace
-  ) {
-    auto storage = arguments;
-    auto argv = argv_pointers(storage);
-    posix_spawnattr_t attributes;
-    posix_spawnattr_init(&attributes);
-    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSID);
-    pid_t pid = 0;
-    auto result =
-      posix_spawnp(&pid, argv[0], nullptr, &attributes, argv.data(), environ);
-    posix_spawnattr_destroy(&attributes);
-    if (result != 0)
-      return { result };
-    const auto deadline = std::chrono::steady_clock::now() + grace;
-    while (true) {
-      int status = 0;
-      auto waited = waitpid(pid, &status, WNOHANG);
-      if (waited == pid)
-        return { WIFEXITED(status) ? WEXITSTATUS(status) : 1 };
-      if (waited < 0 && errno == ECHILD)
-        return { 0 };
-      if (waited < 0 && errno != EINTR)
-        return { 1 };
-      if (std::chrono::steady_clock::now() >= deadline)
-        return std::nullopt;
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-  }
-
   // A user-level manager is only usable when its private socket accepts
   // connections; INVOCATION_ID alone does not mean anything here because
   // system-level services carry it too.
@@ -121,6 +83,28 @@ namespace {
     return reachable;
   }
 
+  bool probe_systemd_run() {
+    return spawn_and_wait(
+             { "systemd-run",
+               "--user",
+               "--scope",
+               "--collect",
+               "--quiet",
+               "--",
+               "true" },
+             0
+           )
+      == 0;
+  }
+
+  // Probe the user manager once; a failing systemd-run may be broken or
+  // missing and should be detected before launching user commands through it.
+  bool systemd_run_available() {
+    static const bool available =
+      user_manager_reachable() && probe_systemd_run();
+    return available;
+  }
+
 } // namespace
 
 bool systemd_user_active() {
@@ -134,20 +118,16 @@ int spawn_process_sync(const std::vector<std::string>& argv) {
 int spawn_detached(const std::vector<std::string>& argv) {
   if (argv.empty())
     return 1;
-  if (systemd_user_active()) {
+  if (systemd_run_available()) {
     std::vector<std::string> command {
       "systemd-run", "--user", "--scope", "--collect", "--quiet", "--",
     };
     command.insert(command.end(), argv.begin(), argv.end());
-    auto status = spawn_probe(command, std::chrono::milliseconds(30));
-    if (!status)
-      return 0;
-    if (*status == 0)
+    if (spawn_and_wait(command, POSIX_SPAWN_SETSID) == 0)
       return 0;
     log::warn(
-      "systemd-run --user exited with status {} while spawning '{}'; "
+      "failed to launch systemd-run --user while spawning '{}'; "
       "falling back to a direct spawn",
-      *status,
       argv.front()
     );
   }

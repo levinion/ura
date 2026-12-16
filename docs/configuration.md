@@ -63,7 +63,7 @@ ura.spawn(["foot", "-a", "scratch", "-e", "sh", "-c", "echo ready"]);
 
 Arguments are converted to strings. The child inherits the compositor's environment, including `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, and `URA_SOCKET`.
 
-When a user systemd manager is reachable (`$XDG_RUNTIME_DIR/systemd/private` accepts connections), Ura runs the command through `systemd-run --user --scope` so it lands in the user's session. Otherwise it falls back to a direct detached spawn. If `systemd-run` exits early with a failure, Ura logs a warning and retries the direct spawn.
+When a user systemd manager is reachable (`$XDG_RUNTIME_DIR/systemd/private` accepts connections) and `systemd-run --user` passes a one-time availability probe, Ura runs the command through `systemd-run --user --scope` so it lands in the user's session. Otherwise it falls back to a direct detached spawn. A command that exits with a non-zero status through `systemd-run` is not retried.
 
 Start session services when the compositor is ready. `compositor.ready` fires once per process, after the backend, script engine, and IPC socket exist, and never again on reload, so `WAYLAND_DISPLAY` and `URA_SOCKET` are live for anything spawned from the handler:
 
