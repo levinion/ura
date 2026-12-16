@@ -273,8 +273,7 @@ void Toplevel::commit() {
   entt::entity output = entt::null;
   const bool needs_output_sync = !this->prepared
     || this->foreign_output == entt::null
-    || (this->handle->requested.fullscreen
-        && this->handle->requested.fullscreen_output);
+    || (this->handle->requested.fullscreen && this->handle->requested.fullscreen_output);
   if (needs_output_sync) {
     if (
       this->handle->requested.fullscreen
@@ -595,12 +594,11 @@ void Toplevel::set_geometry_from(
   }
   auto previous = this->layout().target;
   auto content = this->content();
-  const bool size_changed =
-    to.width != static_cast<int>(std::lround(previous.width))
+  const bool size_changed = to.width
+      != static_cast<int>(std::lround(previous.width))
     || to.height != static_cast<int>(std::lround(previous.height))
     || (!content.empty()
-        && (content.geometry.width != to.width
-            || content.geometry.height != to.height));
+        && (content.geometry.width != to.width || content.geometry.height != to.height));
   auto target = previous;
   target.x = static_cast<double>(to.x);
   target.y = static_cast<double>(to.y);
@@ -610,9 +608,7 @@ void Toplevel::set_geometry_from(
   if (size_changed && this->handle->base->initialized)
     wlr_xdg_toplevel_set_size(this->handle, to.width, to.height);
 
-  if (
-    auto* animations = this->world->try_resource<Animator>(); animations
-  ) {
+  if (auto* animations = this->world->try_resource<Animator>(); animations) {
     animations->settle(this->entity);
     animations->animate_from(
       this->entity,
@@ -777,7 +773,10 @@ void Toplevel::animate_opacity(float opacity, const AnimationOptions& options) {
   animations->animate_from(this->entity, bounds, bounds, animation_options);
 }
 
-void Toplevel::animate_rotation(float radians, const AnimationOptions& options) {
+void Toplevel::animate_rotation(
+  float radians,
+  const AnimationOptions& options
+) {
   auto* scene = &this->scene_model();
   if (!this->prepared || !this->visibility().visible) {
     scene->set_node_rotation(this->entity, radians);
@@ -1038,9 +1037,7 @@ void Toplevel::start_window_animation() {
   transition->resolved_target = target;
   transition->phase = WindowTransitionPhase::Animating;
 
-  if (
-    auto* animations = this->world->try_resource<Animator>(); animations
-  ) {
+  if (auto* animations = this->world->try_resource<Animator>(); animations) {
     animations->animate_from(
       this->entity,
       transition->from,
@@ -1491,7 +1488,8 @@ namespace {
     emit_compositor_event(
       world,
       "window.request_maximize",
-      glz::generic { { "id", toplevel->id() }, { "maximized", event->maximized } }
+      glz::generic { { "id", toplevel->id() },
+                     { "maximized", event->maximized } }
     );
   }
 
@@ -1506,7 +1504,8 @@ namespace {
     emit_compositor_event(
       world,
       "window.request_minimize",
-      glz::generic { { "id", toplevel->id() }, { "minimized", event->minimized } }
+      glz::generic { { "id", toplevel->id() },
+                     { "minimized", event->minimized } }
     );
   }
 

@@ -27,14 +27,9 @@
 namespace {
 
 using namespace std::chrono_literals;
-using ura::test::RecordedAction;
-using ura::test::CompositorReload;
 using ura::OutputInfo;
-using ura::test::RegisterKeybindTable;
-using ura::test::TestEngine;
-using ura::test::SpawnProcess;
-using ura::test::WindowClose;
-using ura::test::WindowFocus;
+using ura::WindowInfo;
+using ura::test::CompositorReload;
 using ura::test::CursorSetShape;
 using ura::test::CursorSetTheme;
 using ura::test::CursorSetVisible;
@@ -45,15 +40,20 @@ using ura::test::IdleSetInhibitor;
 using ura::test::InputSetKeyboard;
 using ura::test::InputSetPointer;
 using ura::test::InputSetTouchpad;
+using ura::test::OutputSelectTags;
+using ura::test::RecordedAction;
+using ura::test::RegisterKeybindTable;
+using ura::test::SpawnProcess;
+using ura::test::TestEngine;
 using ura::test::WindowBeginMove;
 using ura::test::WindowBeginResize;
+using ura::test::WindowClose;
+using ura::test::WindowFocus;
 using ura::test::WindowSetBorderColor;
 using ura::test::WindowSetGeometry;
 using ura::test::WindowSetOpacity;
 using ura::test::WindowSetTags;
 using ura::test::WindowSetZIndex;
-using ura::test::OutputSelectTags;
-using ura::WindowInfo;
 using ura::test::WorldState;
 
 std::string evaluate(
@@ -84,8 +84,8 @@ run_command(TestEngine& engine, std::string name, glz::generic args = {}) {
     return {};
   return text;
 }
-std::shared_ptr<WorldState>
-layout_snapshot(const std::vector<uint64_t>& ids) {
+
+std::shared_ptr<WorldState> layout_snapshot(const std::vector<uint64_t>& ids) {
   auto snapshot = std::make_shared<WorldState>();
   snapshot->outputs = { OutputInfo {
     .id = 1,
@@ -99,28 +99,27 @@ layout_snapshot(const std::vector<uint64_t>& ids) {
     .tags = { ":1" },
   } };
   for (auto id : ids) {
-    snapshot->windows.push_back(WindowInfo {
-      .id = id,
-      .app_id = "app",
-      .title = "app",
-      .output = 1,
-      .width = 100,
-      .height = 100,
-      .mapped = true,
-      .tags = { ":1" },
-    });
+    snapshot->windows.push_back(
+      WindowInfo {
+        .id = id,
+        .app_id = "app",
+        .title = "app",
+        .output = 1,
+        .width = 100,
+        .height = 100,
+        .mapped = true,
+        .tags = { ":1" },
+      }
+    );
   }
-  snapshot->focused_window_id = ids.empty()
-    ? std::nullopt
-    : std::optional<uint64_t>(ids.front());
+  snapshot->focused_window_id =
+    ids.empty() ? std::nullopt : std::optional<uint64_t>(ids.front());
   snapshot->focused_output_id = 1;
   return snapshot;
 }
 
-std::optional<WindowSetGeometry> geometry_for(
-  const std::vector<RecordedAction>& commands,
-  uint64_t id
-) {
+std::optional<WindowSetGeometry>
+geometry_for(const std::vector<RecordedAction>& commands, uint64_t id) {
   std::optional<WindowSetGeometry> result;
   for (const auto& command : commands) {
     auto* geometry = std::get_if<WindowSetGeometry>(&command);
@@ -130,10 +129,8 @@ std::optional<WindowSetGeometry> geometry_for(
   return result;
 }
 
-std::optional<ura::test::WindowAnimateClose> close_animation_for(
-  const std::vector<RecordedAction>& commands,
-  uint64_t id
-) {
+std::optional<ura::test::WindowAnimateClose>
+close_animation_for(const std::vector<RecordedAction>& commands, uint64_t id) {
   std::optional<ura::test::WindowAnimateClose> result;
   for (const auto& command : commands) {
     auto* anim = std::get_if<ura::test::WindowAnimateClose>(&command);
@@ -143,10 +140,8 @@ std::optional<ura::test::WindowAnimateClose> close_animation_for(
   return result;
 }
 
-std::vector<WindowSetGeometry> geometries_for(
-  const std::vector<RecordedAction>& commands,
-  uint64_t id
-) {
+std::vector<WindowSetGeometry>
+geometries_for(const std::vector<RecordedAction>& commands, uint64_t id) {
   std::vector<WindowSetGeometry> result;
   for (const auto& command : commands) {
     auto* geometry = std::get_if<WindowSetGeometry>(&command);
@@ -155,6 +150,7 @@ std::vector<WindowSetGeometry> geometries_for(
   }
   return result;
 }
+
 std::shared_ptr<WorldState> tag_snapshot() {
   auto snapshot = std::make_shared<WorldState>();
   snapshot->outputs = { OutputInfo {
@@ -199,9 +195,10 @@ bool test_tag_api() {
   TestEngine engine;
   engine.set_state(tag_snapshot());
 
-  if (!expect(
-        engine,
-        R"JS(import ura from 'ura';
+  if (
+    !expect(
+      engine,
+      R"JS(import ura from 'ura';
 const parsed = [ura.tag.parse("1"), ura.tag.parse("web"), ura.tag.parse("web:2")];
 globalThis.__ura_eval_result = JSON.stringify({
   names: parsed.map((tag) => tag && tag.name),
@@ -214,11 +211,13 @@ globalThis.__ura_eval_result = JSON.stringify({
   windows: ura.tag.windows("web:2").map((win) => win.id),
 });
 )JS",
-        R"({"names":[":1","web:1","web:2"],"namespaces":["","web","web"],"empty":null,"formatted":[":1","web:2","web:1"],"all":[":1","web:1","web:2"],"spaces":["","web"],"web":["web:1","web:2"],"windows":[9]})"
-      ))
+      R"({"names":[":1","web:1","web:2"],"namespaces":["","web","web"],"empty":null,"formatted":[":1","web:2","web:1"],"all":[":1","web:1","web:2"],"spaces":["","web"],"web":["web:1","web:2"],"windows":[9]})"
+    )
+  )
     return false;
   return true;
 }
+
 bool test_tag_marks() {
   TestEngine engine;
   engine.set_state(tag_snapshot());
@@ -279,6 +278,7 @@ tags_snapshot(std::vector<std::string> output_tags) {
   snapshot->outputs[0].tags = std::move(output_tags);
   return snapshot;
 }
+
 bool test_output_tags() {
   TestEngine engine;
 
@@ -384,8 +384,10 @@ globalThis.__ura_eval_result = "ok";
     return false;
   auto* previous_namespace =
     std::get_if<OutputSelectTags>(&wrapped_back->front());
-  if (!previous_namespace
-      || previous_namespace->tags != std::vector<std::string> { "web:1" })
+  if (
+    !previous_namespace
+    || previous_namespace->tags != std::vector<std::string> { "web:1" }
+  )
     return false;
 
   engine.set_state(tags_snapshot({ ":1" }));
@@ -402,6 +404,7 @@ globalThis.__ura_eval_result = JSON.stringify({
     return false;
   return true;
 }
+
 bool test_animation_fields() {
   TestEngine engine;
   engine.set_state(tag_snapshot());
@@ -456,8 +459,8 @@ globalThis.__ura_eval_result = "ok";
     return false;
   auto* fallback = std::get_if<WindowSetGeometry>(&invalid->front());
   if (
-    !fallback || fallback->from || fallback->from_opacity
-    || fallback->opacity || fallback->rotation
+    !fallback || fallback->from || fallback->from_opacity || fallback->opacity
+    || fallback->rotation
   )
     return false;
 
@@ -479,10 +482,11 @@ globalThis.__ura_eval_result = "ok";
   if (!clamped || clamped->size() != 1)
     return false;
   auto* clamped_geom = std::get_if<WindowSetGeometry>(&clamped->front());
-  return clamped_geom && clamped_geom->from
-    && clamped_geom->from->width == 0 && clamped_geom->from->height == 0
-    && clamped_geom->from->x == INT_MAX && clamped_geom->from->y == INT_MIN;
+  return clamped_geom && clamped_geom->from && clamped_geom->from->width == 0
+    && clamped_geom->from->height == 0 && clamped_geom->from->x == INT_MAX
+    && clamped_geom->from->y == INT_MIN;
 }
+
 bool test_transition_hook() {
   TestEngine engine;
   engine.set_state(tag_snapshot());
@@ -563,9 +567,17 @@ globalThis.__ura_eval_result = "listening";
         "listening"
       ))
     return false;
-  (void)run_command(engine, "layout.set", glz::generic { { "name", "master_stack" } });
+  (void)run_command(
+    engine,
+    "layout.set",
+    glz::generic { { "name", "master_stack" } }
+  );
   (void)run_command(engine, "layout.next");
-  (void)run_command(engine, "layout.toggle", glz::generic { { "name", "monocle" } });
+  (void)run_command(
+    engine,
+    "layout.toggle",
+    glz::generic { { "name", "monocle" } }
+  );
   (void)run_command(engine, "layout.prev");
   return evaluate(engine, "globalThis.__layout_changes.join('|')")
     == "columns>master_stack@tag:1::1|"
@@ -573,23 +585,24 @@ globalThis.__ura_eval_result = "listening";
        "monocle>master_stack@tag:1::1|"
        "master_stack>columns@tag:1::1";
 }
+
 bool test_layout_keybinds() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   TestEngine engine;
   engine.set_state(layout_snapshot({ 7, 8 }));
   if (!expect(
         engine,
-        "import layouts from \"" + plugin + "\";\n"
-        "import { createExtensionApi } from 'ura';\n"
-        "globalThis.__kbCtl = createExtensionApi('ctl-kb').use(layouts, {"
-        " default: 'columns',"
-        " keybinds: {"
-        "  next: 'super+space',"
-        "  focus_left: ['super+h', 'super+left'],"
-        "  promote: 'super+enter',"
-        " } });\n"
-        "globalThis.__ura_eval_result = 'ok';",
+        "import layouts from \"" + plugin
+          + "\";\n"
+            "import { createExtensionApi } from 'ura';\n"
+            "globalThis.__kbCtl = createExtensionApi('ctl-kb').use(layouts, {"
+            " default: 'columns',"
+            " keybinds: {"
+            "  next: 'super+space',"
+            "  focus_left: ['super+h', 'super+left'],"
+            "  promote: 'super+enter',"
+            " } });\n"
+            "globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
     return false;
@@ -625,33 +638,40 @@ bool test_layout_pure_tiling() {
   // Every built-in strategy is a pure tiling function: floating and
   // fullscreen windows are orthogonal states skipped by all of them,
   // and there is no "floating" layout.
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   TestEngine engine;
   auto snapshot = layout_snapshot({ 7, 8, 9 });
   snapshot->windows[2].fullscreen = true;
   engine.set_state(snapshot);
   if (!expect(
         engine,
-        "import layouts from \"" + plugin + "\";\n"
-        "import { createExtensionApi } from 'ura';\n"
-        "createExtensionApi('pure').use(layouts, { default: 'columns' });\n"
-        "globalThis.__ura_eval_result = 'ok';",
+        "import layouts from \"" + plugin
+          + "\";\n"
+            "import { createExtensionApi } from 'ura';\n"
+            "createExtensionApi('pure').use(layouts, { default: 'columns' });\n"
+            "globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
     return false;
   (void)take_actions(engine, 500);
   engine.emit_event(
-    "window.floating", glz::generic { { "id", 8 }, { "floating", true } }
+    "window.floating",
+    glz::generic { { "id", 8 }, { "floating", true } }
   );
   engine.emit_event(
-    "window.floating", glz::generic { { "id", 9 }, { "floating", true } }
+    "window.floating",
+    glz::generic { { "id", 9 }, { "floating", true } }
   );
   if (!engine.wait_until_idle(1000ms))
     return false;
   (void)take_actions(engine, 500);
-  for (const char* name : { "columns", "rows", "master_stack",
-                            "halves", "grid", "spiral", "monocle",
+  for (const char* name : { "columns",
+                            "rows",
+                            "master_stack",
+                            "halves",
+                            "grid",
+                            "spiral",
+                            "monocle",
                             "scrolling" }) {
     (void)run_command(engine, "layout.set", glz::generic { { "name", name } });
     auto rects = take_actions(engine, 500);
@@ -663,18 +683,20 @@ bool test_layout_pure_tiling() {
     )
       return false;
   }
-  (void)run_command(engine, "layout.set", glz::generic { { "name", "floating" } });
+  (void)
+    run_command(engine, "layout.set", glz::generic { { "name", "floating" } });
   (void)take_actions(engine, 200);
-  return evaluate(engine,
-             R"JS(import ura from 'ura';
+  return evaluate(
+           engine,
+           R"JS(import ura from 'ura';
 globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
-)JS")
+)JS"
+         )
     == "scrolling";
 }
 
 bool test_layout_config_blocks() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   auto mount = [&](TestEngine& engine, const std::string& options) {
     return expect(
       engine,
@@ -694,8 +716,11 @@ bool test_layout_config_blocks() {
     if (!mount(engine, "{ master_stack: { ratio: 0.7 } }"))
       return false;
     (void)take_actions(engine, 500);
-    (void)run_command(engine, "layout.set",
-      glz::generic { { "name", "master_stack" } });
+    (void)run_command(
+      engine,
+      "layout.set",
+      glz::generic { { "name", "master_stack" } }
+    );
     auto rects = take_actions(engine, 500);
     auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
     if (!g7 || g7->width != 679)
@@ -705,8 +730,10 @@ bool test_layout_config_blocks() {
   {
     TestEngine engine;
     engine.set_state(layout_snapshot({ 7, 8, 9 }));
-    if (!mount(engine,
-               "{ default: 'scrolling', scrolling: { column_width: 0.25 } }"))
+    if (!mount(
+          engine,
+          "{ default: 'scrolling', scrolling: { column_width: 0.25 } }"
+        ))
       return false;
     auto rects = take_actions(engine, 500);
     auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
@@ -717,15 +744,19 @@ bool test_layout_config_blocks() {
   {
     TestEngine engine;
     engine.set_state(layout_snapshot({ 7, 8 }));
-    if (!mount(engine,
-               "{ default: 'scrolling',"
-               " scrolling: { column_widths: [0.25, 0.75] } }"))
+    if (!mount(
+          engine,
+          "{ default: 'scrolling',"
+          " scrolling: { column_widths: [0.25, 0.75] } }"
+        ))
       return false;
     (void)take_actions(engine, 500);
-    if (!expect(engine,
+    if (!expect(
+          engine,
           "globalThis.__ctl.dispatch('cycle_column_width');"
           " globalThis.__ura_eval_result = 'ok';",
-          "ok"))
+          "ok"
+        ))
       return false;
     auto rects = take_actions(engine, 500);
     auto g7 = rects ? geometry_for(*rects, 7) : std::nullopt;
@@ -740,9 +771,11 @@ bool test_layout_config_blocks() {
     auto snapshot = layout_snapshot({ 7, 8, 9 });
     snapshot->focused_window_id = 8;
     engine.set_state(snapshot);
-    if (!mount(engine,
-               "{ default: 'scrolling',"
-               " scrolling: { center_focused: true } }"))
+    if (!mount(
+          engine,
+          "{ default: 'scrolling',"
+          " scrolling: { center_focused: true } }"
+        ))
       return false;
     auto rects = take_actions(engine, 500);
     auto g8 = rects ? geometry_for(*rects, 8) : std::nullopt;
@@ -751,21 +784,21 @@ bool test_layout_config_blocks() {
 }
 
 bool test_layout_keybind_routing() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   TestEngine engine;
   engine.set_state(layout_snapshot({ 7, 8 }));
   if (!expect(
         engine,
-        "import layouts from \"" + plugin + "\";\n"
-        "import { createExtensionApi } from 'ura';\n"
-        "globalThis.__kbCtl = createExtensionApi('ctl-kb').use(layouts, {\n"
-        "  default: 'columns',\n"
-        "  columns: { keybinds: { promote: 'super+c' } },\n"
-        "  scrolling: { keybinds: { cycle_column_width: 'super+c',"
-        " center_column: 'super+x' } },\n"
-        "});\n"
-        "globalThis.__ura_eval_result = 'ok';",
+        "import layouts from \"" + plugin
+          + "\";\n"
+            "import { createExtensionApi } from 'ura';\n"
+            "globalThis.__kbCtl = createExtensionApi('ctl-kb').use(layouts, {\n"
+            "  default: 'columns',\n"
+            "  columns: { keybinds: { promote: 'super+c' } },\n"
+            "  scrolling: { keybinds: { cycle_column_width: 'super+c',"
+            " center_column: 'super+x' } },\n"
+            "});\n"
+            "globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
     return false;
@@ -797,34 +830,36 @@ globalThis.__ura_eval_result = [
 }
 
 bool test_layout_dispatch_register() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   TestEngine engine;
   engine.set_state(layout_snapshot({ 7, 8 }));
-  if (!expect(
-        engine,
-        "import layouts, { defineLayout } from \"" + plugin + "\";\n"
-        "import { createExtensionApi } from 'ura';\n"
-        "globalThis.__ctl ="
-        " createExtensionApi('disp').use(layouts, { default: 'columns' });\n"
-        "globalThis.__ctl.register(defineLayout({\n"
-        "  name: 'diag2',\n"
-        "  defaults: { step: 30 },\n"
-        "  arrange(ctx) {\n"
-        "    const rects = new Map();\n"
-        "    ctx.windows.forEach((window, index) => rects.set(window.id, {\n"
-        "      x: ctx.area.x + index * ctx.config.step,\n"
-        "      y: ctx.area.y, width: 100, height: 100 }));\n"
-        "    return rects;\n"
-        "  },\n"
-        "  actions: {\n"
-        "    bump(ctx) { ctx.config.step += 10; return true; },\n"
-        "  },\n"
-        "}), { step: 40 });\n"
-        "globalThis.__ctl.set('diag2');\n"
-        "globalThis.__ura_eval_result = 'ok';",
-        "ok"
-      ))
+  if (
+    !expect(
+      engine,
+      "import layouts, { defineLayout } from \"" + plugin
+        + "\";\n"
+          "import { createExtensionApi } from 'ura';\n"
+          "globalThis.__ctl ="
+          " createExtensionApi('disp').use(layouts, { default: 'columns' });\n"
+          "globalThis.__ctl.register(defineLayout({\n"
+          "  name: 'diag2',\n"
+          "  defaults: { step: 30 },\n"
+          "  arrange(ctx) {\n"
+          "    const rects = new Map();\n"
+          "    ctx.windows.forEach((window, index) => rects.set(window.id, {\n"
+          "      x: ctx.area.x + index * ctx.config.step,\n"
+          "      y: ctx.area.y, width: 100, height: 100 }));\n"
+          "    return rects;\n"
+          "  },\n"
+          "  actions: {\n"
+          "    bump(ctx) { ctx.config.step += 10; return true; },\n"
+          "  },\n"
+          "}), { step: 40 });\n"
+          "globalThis.__ctl.set('diag2');\n"
+          "globalThis.__ura_eval_result = 'ok';",
+      "ok"
+    )
+  )
     return false;
   (void)take_actions(engine, 500);
   if (!expect(
@@ -847,8 +882,14 @@ bool test_layout_dispatch_register() {
         "false"
       ))
     return false;
-  if (run_command(engine, "layout.dispatch",
-        glz::generic { { "action", "bump" } }) != "true")
+  if (
+    run_command(
+      engine,
+      "layout.dispatch",
+      glz::generic { { "action", "bump" } }
+    )
+    != "true"
+  )
     return false;
   auto via_command = take_actions(engine, 500);
   if (!via_command)
@@ -858,27 +899,29 @@ bool test_layout_dispatch_register() {
 }
 
 bool test_scrolling_width_keys() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   TestEngine engine;
   auto initial = layout_snapshot({ 7, 8, 9 });
   initial->focused_window_id = 9;
   engine.set_state(initial);
   if (!expect(
         engine,
-        "import layouts from \"" + plugin + "\";\n"
-        "import { createExtensionApi } from 'ura';\n"
-        "globalThis.__ctl = createExtensionApi('scroll-keys').use(layouts,"
-        " { default: 'scrolling' });\n"
-        "globalThis.__ura_eval_result = 'ok';",
+        "import layouts from \"" + plugin
+          + "\";\n"
+            "import { createExtensionApi } from 'ura';\n"
+            "globalThis.__ctl = createExtensionApi('scroll-keys').use(layouts,"
+            " { default: 'scrolling' });\n"
+            "globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
     return false;
   (void)take_actions(engine, 500);
-  if (!expect(engine,
+  if (!expect(
+        engine,
         "globalThis.__ctl.dispatch('cycle_column_width');"
         " globalThis.__ura_eval_result = 'ok';",
-        "ok"))
+        "ok"
+      ))
     return false;
   auto widened = take_actions(engine, 500);
   if (!widened)
@@ -924,29 +967,31 @@ bool test_scrolling_width_keys() {
 }
 
 bool test_animation_dynamic_style() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
   TestEngine engine;
   engine.set_state(layout_snapshot({ 7 }));
-  if (!expect(
-        engine,
-        "import animations, { defineStyle } from \"" + plugin + "\";\n"
-        "import { createExtensionApi } from 'ura';\n"
-        "globalThis.__anim = createExtensionApi('anim-dyn').use(animations, {\n"
-        "  window_open: { style: 'zap' },\n"
-        "  keybinds: { toggle: 'super+shift+a' },\n"
-        "});\n"
-        "globalThis.__anim.registerStyle('zap', defineStyle({\n"
-        "  open(to, settings, base) {\n"
-        "    return { ...base, duration: 123, from: { ...to, width: 33 } };\n"
-        "  },\n"
-        "  close(from, settings, base) {\n"
-        "    return { ...base, from: { ...from, width: 33 } };\n"
-        "  },\n"
-        "}));\n"
-        "globalThis.__ura_eval_result = 'ok';",
-        "ok"
-      ))
+  if (
+    !expect(
+      engine,
+      "import animations, { defineStyle } from \"" + plugin
+        + "\";\n"
+          "import { createExtensionApi } from 'ura';\n"
+          "globalThis.__anim = createExtensionApi('anim-dyn').use(animations, {\n"
+          "  window_open: { style: 'zap' },\n"
+          "  keybinds: { toggle: 'super+shift+a' },\n"
+          "});\n"
+          "globalThis.__anim.registerStyle('zap', defineStyle({\n"
+          "  open(to, settings, base) {\n"
+          "    return { ...base, duration: 123, from: { ...to, width: 33 } };\n"
+          "  },\n"
+          "  close(from, settings, base) {\n"
+          "    return { ...base, from: { ...from, width: 33 } };\n"
+          "  },\n"
+          "}));\n"
+          "globalThis.__ura_eval_result = 'ok';",
+      "ok"
+    )
+  )
     return false;
   if (!expect(
         engine,
@@ -971,7 +1016,9 @@ globalThis.__ura_eval_result = "ok";
   if (!opened)
     return false;
   auto geom = geometry_for(*opened, 11);
-  if (!geom || !geom->from || geom->from->width != 33 || geom->duration != 123.0)
+  if (
+    !geom || !geom->from || geom->from->width != 33 || geom->duration != 123.0
+  )
     return false;
   return expect(
     engine,
@@ -983,8 +1030,7 @@ globalThis.__ura_eval_result = "ok";
 }
 
 bool test_layout_animation_hooks() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   const char* strategy_js =
     "custom: { diagx: {"
     " name: 'diagx',"
@@ -1005,16 +1051,19 @@ bool test_layout_animation_hooks() {
     engine.set_state(layout_snapshot({ 7, 8 }));
     if (!expect(
           engine,
-          "import layouts from \"" + plugin + "\";\n"
-          "import { createExtensionApi } from 'ura';\n"
-          "globalThis.__applied = [];\n"
-          "createExtensionApi('hook').use(layouts, {"
-          " default: 'diagx', " + std::string(strategy_js) + ","
-          " apply(window, rect, ctx, animation) {"
-          "  globalThis.__applied.push([window.id, rect.width, ctx.layout,"
-          "   animation ? animation.duration : null].join(':'));"
-          " } });\n"
-          "globalThis.__ura_eval_result = 'ok';",
+          "import layouts from \"" + plugin
+            + "\";\n"
+              "import { createExtensionApi } from 'ura';\n"
+              "globalThis.__applied = [];\n"
+              "createExtensionApi('hook').use(layouts, {"
+              " default: 'diagx', "
+            + std::string(strategy_js)
+            + ","
+              " apply(window, rect, ctx, animation) {"
+              "  globalThis.__applied.push([window.id, rect.width, ctx.layout,"
+              "   animation ? animation.duration : null].join(':'));"
+              " } });\n"
+              "globalThis.__ura_eval_result = 'ok';",
           "ok"
         ))
       return false;
@@ -1035,11 +1084,14 @@ bool test_layout_animation_hooks() {
     engine.set_state(layout_snapshot({ 7, 8 }));
     if (!expect(
           engine,
-          "import layouts from \"" + plugin + "\";\n"
-          "import { createExtensionApi } from 'ura';\n"
-          "createExtensionApi('hook2').use(layouts, {"
-          " default: 'diagx', " + std::string(strategy_js) + " });\n"
-          "globalThis.__ura_eval_result = 'ok';",
+          "import layouts from \"" + plugin
+            + "\";\n"
+              "import { createExtensionApi } from 'ura';\n"
+              "createExtensionApi('hook2').use(layouts, {"
+              " default: 'diagx', "
+            + std::string(strategy_js)
+            + " });\n"
+              "globalThis.__ura_eval_result = 'ok';",
           "ok"
         ))
       return false;
@@ -1054,8 +1106,7 @@ bool test_layout_animation_hooks() {
 }
 
 bool test_animation_hooks() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
   const char* style_def =
     "anim.registerStyle('mv', defineStyle({"
     " open(to, settings, base, window) {"
@@ -1073,26 +1124,29 @@ bool test_animation_hooks() {
   {
     TestEngine engine;
     engine.set_state(layout_snapshot({ 7 }));
-    if (!expect(
-          engine,
-          "import animations from \"" + plugin + "\";\n"
-          "import { createExtensionApi } from 'ura';\n"
-          "globalThis.__hits = [];\n"
-          "createExtensionApi('animfn').use(animations, {"
-          " window_open: (ctx) => {"
-          "  globalThis.__hits.push('open:' + ctx.window.id + ':' + ctx.to.width);"
-          "  return { duration: 321, from: { ...ctx.to, width: 44 } }; },"
-          " window_move: (ctx) => {"
-          "  globalThis.__hits.push(['move', ctx.window.id, ctx.kind,"
-          "   ctx.from.width, ctx.to.width, ctx.base.duration].join(':'));"
-          "  return { duration: 654, from: { ...ctx.to, width: 66 } }; },"
-          " window_close: (ctx) => {"
-          "  globalThis.__hits.push('close:' + ctx.window.id + ':' + ctx.from.width);"
-          "  return { from: { ...ctx.from, width: 55 } }; },"
-          "});\n"
-          "globalThis.__ura_eval_result = 'ok';",
-          "ok"
-        ))
+    if (
+      !expect(
+        engine,
+        "import animations from \"" + plugin
+          + "\";\n"
+            "import { createExtensionApi } from 'ura';\n"
+            "globalThis.__hits = [];\n"
+            "createExtensionApi('animfn').use(animations, {"
+            " window_open: (ctx) => {"
+            "  globalThis.__hits.push('open:' + ctx.window.id + ':' + ctx.to.width);"
+            "  return { duration: 321, from: { ...ctx.to, width: 44 } }; },"
+            " window_move: (ctx) => {"
+            "  globalThis.__hits.push(['move', ctx.window.id, ctx.kind,"
+            "   ctx.from.width, ctx.to.width, ctx.base.duration].join(':'));"
+            "  return { duration: 654, from: { ...ctx.to, width: 66 } }; },"
+            " window_close: (ctx) => {"
+            "  globalThis.__hits.push('close:' + ctx.window.id + ':' + ctx.from.width);"
+            "  return { from: { ...ctx.from, width: 55 } }; },"
+            "});\n"
+            "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      )
+    )
       return false;
     engine.set_state(layout_snapshot({ 7, 11 }));
     if (!expect(
@@ -1155,16 +1209,16 @@ globalThis.__ura_eval_result = "ok";
     engine.set_state(layout_snapshot({ 7 }));
     if (!expect(
           engine,
-          "import animations, { defineStyle } from \"" + plugin + "\";\n"
-          "import { createExtensionApi } from 'ura';\n"
-          "globalThis.__hits = [];\n"
-          "const anim = createExtensionApi('animstyle').use(animations, {"
-          " window_open: { style: 'mv' },"
-          " window_move: { style: 'mv' },"
-          " window_close: { style: 'mv' },"
-          "});\n"
-          + std::string(style_def) +
-          "globalThis.__ura_eval_result = 'ok';",
+          "import animations, { defineStyle } from \"" + plugin
+            + "\";\n"
+              "import { createExtensionApi } from 'ura';\n"
+              "globalThis.__hits = [];\n"
+              "const anim = createExtensionApi('animstyle').use(animations, {"
+              " window_open: { style: 'mv' },"
+              " window_move: { style: 'mv' },"
+              " window_close: { style: 'mv' },"
+              "});\n"
+            + std::string(style_def) + "globalThis.__ura_eval_result = 'ok';",
           "ok"
         ))
       return false;
@@ -1224,8 +1278,7 @@ globalThis.__ura_eval_result = "ok";
 }
 
 bool test_layout_command_sync() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   auto has_command = [](TestEngine& engine, const char* name) {
     auto status = engine.status();
     return std::find(status.commands.begin(), status.commands.end(), name)
@@ -1233,15 +1286,18 @@ bool test_layout_command_sync() {
   };
   auto load = [&](TestEngine& engine) {
     engine.set_state(layout_snapshot({ 7, 8, 9 }));
-    if (!expect(
-          engine,
-          "import layouts from \"" + plugin + "\";\n"
-          "import { createExtensionApi } from 'ura';\n"
-          "globalThis.__ctl ="
-          " createExtensionApi('cmdsync').use(layouts, { default: 'columns' });\n"
-          "globalThis.__ura_eval_result = 'ok';",
-          "ok"
-        ))
+    if (
+      !expect(
+        engine,
+        "import layouts from \"" + plugin
+          + "\";\n"
+            "import { createExtensionApi } from 'ura';\n"
+            "globalThis.__ctl ="
+            " createExtensionApi('cmdsync').use(layouts, { default: 'columns' });\n"
+            "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      )
+    )
       return false;
     (void)take_actions(engine, 500);
     return true;
@@ -1262,11 +1318,13 @@ bool test_layout_command_sync() {
     TestEngine engine;
     if (!load(engine))
       return false;
-    if (!has_command(engine, "layout.expand")
-        || !has_command(engine, "layout.shrink")
-        || !has_command(engine, "layout.promote")
-        || has_command(engine, "layout.cycle_column_width")
-        || has_command(engine, "layout.center_column"))
+    if (
+      !has_command(engine, "layout.expand")
+      || !has_command(engine, "layout.shrink")
+      || !has_command(engine, "layout.promote")
+      || has_command(engine, "layout.cycle_column_width")
+      || has_command(engine, "layout.center_column")
+    )
       return false;
     if (run_command(engine, "layout.expand") != "true")
       return false;
@@ -1275,8 +1333,10 @@ bool test_layout_command_sync() {
     if (!set_layout(engine, "scrolling"))
       return false;
     (void)take_actions(engine, 500);
-    if (!has_command(engine, "layout.cycle_column_width")
-        || !has_command(engine, "layout.center_column"))
+    if (
+      !has_command(engine, "layout.cycle_column_width")
+      || !has_command(engine, "layout.center_column")
+    )
       return false;
     if (run_command(engine, "layout.cycle_column_width") != "true")
       return false;
@@ -1286,8 +1346,11 @@ bool test_layout_command_sync() {
       return false;
     (void)take_actions(engine, 500);
     for (const auto* name : {
-           "layout.expand", "layout.shrink", "layout.promote",
-           "layout.cycle_column_width", "layout.center_column",
+           "layout.expand",
+           "layout.shrink",
+           "layout.promote",
+           "layout.cycle_column_width",
+           "layout.center_column",
          })
       if (has_command(engine, name))
         return false;
@@ -1301,9 +1364,11 @@ bool test_layout_command_sync() {
     if (!engine.wait_until_idle(1000ms))
       return false;
     (void)take_actions(engine, 500);
-    if (!has_command(engine, "layout.expand")
-        || !has_command(engine, "layout.promote")
-        || has_command(engine, "layout.cycle_column_width"))
+    if (
+      !has_command(engine, "layout.expand")
+      || !has_command(engine, "layout.promote")
+      || has_command(engine, "layout.cycle_column_width")
+    )
       return false;
   }
 
@@ -1363,18 +1428,23 @@ bool test_layout_command_sync() {
 
 bool test_layout_window_order() {
   auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
-  auto load = [&](TestEngine& engine,
-                  std::shared_ptr<const WorldState> snapshot) {
+  auto load = [&](
+                TestEngine& engine,
+                std::shared_ptr<const WorldState> snapshot
+              ) {
     engine.set_state(snapshot);
-    if (!expect(
-          engine,
-          "import layouts from \"" + plugin + "\";\n"
-          "import { createExtensionApi } from 'ura';\n"
-          "globalThis.__ctl ="
-          " createExtensionApi('worder').use(layouts, { default: 'columns' });\n"
-          "globalThis.__ura_eval_result = 'ok';",
-          "ok"
-        ))
+    if (
+      !expect(
+        engine,
+        "import layouts from \"" + plugin
+          + "\";\n"
+            "import { createExtensionApi } from 'ura';\n"
+            "globalThis.__ctl ="
+            " createExtensionApi('worder').use(layouts, { default: 'columns' });\n"
+            "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      )
+    )
       return false;
     (void)take_actions(engine, 500);
     return true;
@@ -1400,7 +1470,8 @@ bool test_layout_window_order() {
     if (!load(engine, layout_snapshot({ 7, 8, 9 })))
       return false;
     engine.emit_event(
-      "window.floating", glz::generic { { "id", 7 }, { "floating", true } }
+      "window.floating",
+      glz::generic { { "id", 7 }, { "floating", true } }
     );
     if (!settle(engine))
       return false;
@@ -1408,7 +1479,8 @@ bool test_layout_window_order() {
     if (floated[0] >= 0 || floated[1] < 0 || floated[2] < 0)
       return false;
     engine.emit_event(
-      "window.floating", glz::generic { { "id", 7 }, { "floating", false } }
+      "window.floating",
+      glz::generic { { "id", 7 }, { "floating", false } }
     );
     if (!settle(engine))
       return false;
@@ -1495,24 +1567,25 @@ bool test_layout_window_order() {
         ))
       return false;
     auto toggled = columns_x(engine);
-    if (!(toggled[0] >= 0 && toggled[0] < toggled[1] && toggled[1] < toggled[2]))
+    if (!(toggled[0] >= 0 && toggled[0] < toggled[1]
+          && toggled[1] < toggled[2]))
       return false;
   }
   return true;
 }
 
 bool test_layout_controller() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
   TestEngine engine;
   engine.set_state(layout_snapshot({ 7, 8, 9, 10 }));
   if (!expect(
         engine,
-        "import layouts from \"" + plugin + "\";\n"
-        "import { createExtensionApi } from 'ura';\n"
-        "globalThis.__ctl ="
-        " createExtensionApi('ctl').use(layouts, { default: 'columns' });\n"
-        "globalThis.__ura_eval_result = 'ok';",
+        "import layouts from \"" + plugin
+          + "\";\n"
+            "import { createExtensionApi } from 'ura';\n"
+            "globalThis.__ctl ="
+            " createExtensionApi('ctl').use(layouts, { default: 'columns' });\n"
+            "globalThis.__ura_eval_result = 'ok';",
         "ok"
       ))
     return false;
@@ -1534,8 +1607,10 @@ bool test_layout_controller() {
         "columns,rows,master_stack,halves,grid,spiral,monocle,scrolling"
       ))
     return false;
-  if (run_command(engine, "layout.list")
-      != "[\"columns\",\"rows\",\"master_stack\",\"halves\",\"grid\",\"spiral\",\"monocle\",\"scrolling\"]")
+  if (
+    run_command(engine, "layout.list")
+    != "[\"columns\",\"rows\",\"master_stack\",\"halves\",\"grid\",\"spiral\",\"monocle\",\"scrolling\"]"
+  )
     return false;
   if (!ctl(
         "globalThis.__ctl.next();\n"
@@ -1553,7 +1628,13 @@ bool test_layout_controller() {
   (void)take_actions(engine, 500);
 
   // promote() at index 0 swaps with index 1 (dwm zoom toggle).
-  if (!expect(engine, "globalThis.__ctl.dispatch('promote'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (
+    !expect(
+      engine,
+      "globalThis.__ctl.dispatch('promote'); globalThis.__ura_eval_result = \'ok\';",
+      "ok"
+    )
+  )
     return false;
   auto promoted = take_actions(engine, 500);
   if (!promoted)
@@ -1564,7 +1645,11 @@ bool test_layout_controller() {
     return false;
 
   // swap('next') moves focused 7 behind 9; swap('prev') moves it back.
-  if (!expect(engine, "globalThis.__ctl.swap('next'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (!expect(
+        engine,
+        "globalThis.__ctl.swap('next'); globalThis.__ura_eval_result = \'ok\';",
+        "ok"
+      ))
     return false;
   auto swapped = take_actions(engine, 500);
   if (!swapped)
@@ -1573,7 +1658,11 @@ bool test_layout_controller() {
   auto s7 = geometry_for(*swapped, 7);
   if (!s9 || !s7 || s9->x >= s7->x)
     return false;
-  if (!expect(engine, "globalThis.__ctl.swap('prev'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (!expect(
+        engine,
+        "globalThis.__ctl.swap('prev'); globalThis.__ura_eval_result = \'ok\';",
+        "ok"
+      ))
     return false;
   auto swapped_back = take_actions(engine, 500);
   if (!swapped_back)
@@ -1584,7 +1673,12 @@ bool test_layout_controller() {
     return false;
 
   // monocle directional focus steps through the order list.
-  if (!ctl("globalThis.__ctl.set('monocle'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (
+    !ctl(
+      "globalThis.__ctl.set('monocle'); globalThis.__ura_eval_result = \'ok\';",
+      "ok"
+    )
+  )
     return false;
   (void)take_actions(engine, 500);
   auto focused_id = [&](const std::vector<RecordedAction>& commands) {
@@ -1595,19 +1689,36 @@ bool test_layout_controller() {
     }
     return found;
   };
-  if (!expect(engine, "globalThis.__ctl.focus('right'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (
+    !expect(
+      engine,
+      "globalThis.__ctl.focus('right'); globalThis.__ura_eval_result = \'ok\';",
+      "ok"
+    )
+  )
     return false;
   auto right = take_actions(engine, 500);
-  if (!right || focused_id(*right) != 9)  // order [8,7,9,10], focused 7
+  if (!right || focused_id(*right) != 9) // order [8,7,9,10], focused 7
     return false;
-  if (!expect(engine, "globalThis.__ctl.focus('left'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (
+    !expect(
+      engine,
+      "globalThis.__ctl.focus('left'); globalThis.__ura_eval_result = \'ok\';",
+      "ok"
+    )
+  )
     return false;
   auto left = take_actions(engine, 500);
   if (!left || focused_id(*left) != 8)
     return false;
 
   // scrolling: pan follows focus, clamps at the right edge after close.
-  if (!ctl("globalThis.__ctl.set('scrolling'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (
+    !ctl(
+      "globalThis.__ctl.set('scrolling'); globalThis.__ura_eval_result = \'ok\';",
+      "ok"
+    )
+  )
     return false;
   (void)take_actions(engine, 500);
   {
@@ -1636,11 +1747,17 @@ bool test_layout_controller() {
   if (!clamped)
     return false;
   auto w9 = geometry_for(*clamped, 9);
-  if (!w9 || w9->x + w9->width < 980)  // pan clamped: right edge at area end
+  if (!w9 || w9->x + w9->width < 980) // pan clamped: right edge at area end
     return false;
 
   // cycleColumnWidth steps 0.5 -> 2/3 preset.
-  if (!expect(engine, "globalThis.__ctl.dispatch('cycle_column_width'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (
+    !expect(
+      engine,
+      "globalThis.__ctl.dispatch('cycle_column_width'); globalThis.__ura_eval_result = \'ok\';",
+      "ok"
+    )
+  )
     return false;
   auto cycled = take_actions(engine, 500);
   if (!cycled)
@@ -1660,7 +1777,13 @@ bool test_layout_controller() {
   if (!engine.wait_until_idle(1000ms))
     return false;
   (void)take_actions(engine, 500);
-  if (!expect(engine, "globalThis.__ctl.dispatch('center_column'); globalThis.__ura_eval_result = \'ok\';", "ok"))
+  if (
+    !expect(
+      engine,
+      "globalThis.__ctl.dispatch('center_column'); globalThis.__ura_eval_result = \'ok\';",
+      "ok"
+    )
+  )
     return false;
   auto centered = take_actions(engine, 500);
   if (!centered)
@@ -1670,18 +1793,20 @@ bool test_layout_controller() {
 }
 
 bool test_animation_controller() {
-  auto plugin =
-    std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
   TestEngine engine;
   engine.set_state(layout_snapshot({ 7 }));
-  if (!expect(
-        engine,
-        "import animations from \"" + plugin + "\";\n"
-        "import { createExtensionApi } from 'ura';\n"
-        "globalThis.__anim = createExtensionApi('anim-ctl').use(animations, {});\n"
-        "globalThis.__ura_eval_result = String(globalThis.__anim.isEnabled());",
-        "true"
-      ))
+  if (
+    !expect(
+      engine,
+      "import animations from \"" + plugin
+        + "\";\n"
+          "import { createExtensionApi } from 'ura';\n"
+          "globalThis.__anim = createExtensionApi('anim-ctl').use(animations, {});\n"
+          "globalThis.__ura_eval_result = String(globalThis.__anim.isEnabled());",
+      "true"
+    )
+  )
     return false;
   if (!expect(
         engine,
@@ -1784,7 +1909,8 @@ bool test_layout_strategies() {
     if (!load_with(engine, { 7, 8, 9, 10 }))
       return false;
     (void)take_actions(engine, 500);
-    (void)run_command(engine, "layout.set", glz::generic { { "name", "rows" } });
+    (void)
+      run_command(engine, "layout.set", glz::generic { { "name", "rows" } });
     auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
@@ -1807,7 +1933,8 @@ bool test_layout_strategies() {
     if (!load_with(engine, { 7, 8, 9, 10 }))
       return false;
     (void)take_actions(engine, 500);
-    (void)run_command(engine, "layout.set", glz::generic { { "name", "halves" } });
+    (void)
+      run_command(engine, "layout.set", glz::generic { { "name", "halves" } });
     auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
@@ -1827,7 +1954,8 @@ bool test_layout_strategies() {
     if (!load_with(engine, { 7, 8, 9, 10 }))
       return false;
     (void)take_actions(engine, 500);
-    (void)run_command(engine, "layout.set", glz::generic { { "name", "grid" } });
+    (void)
+      run_command(engine, "layout.set", glz::generic { { "name", "grid" } });
     auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
@@ -1851,7 +1979,8 @@ bool test_layout_strategies() {
     if (!load_with(engine, { 7, 8, 9, 10 }))
       return false;
     (void)take_actions(engine, 500);
-    (void)run_command(engine, "layout.set", glz::generic { { "name", "spiral" } });
+    (void)
+      run_command(engine, "layout.set", glz::generic { { "name", "spiral" } });
     auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
@@ -1862,10 +1991,10 @@ bool test_layout_strategies() {
     if (!r7 || !r8 || !r9 || !r10)
       return false;
     if (
-      r7->x != 10 || r7->width != 485 || r7->height != 580
-      || r8->x != 505 || r8->y != 10 || r8->width != 485 || r8->height != 285
-      || r9->x != 505 || r9->y != 305 || r9->width != 238 || r9->height != 285
-      || r10->x != 753 || r10->y != 305 || r10->width != 238
+      r7->x != 10 || r7->width != 485 || r7->height != 580 || r8->x != 505
+      || r8->y != 10 || r8->width != 485 || r8->height != 285 || r9->x != 505
+      || r9->y != 305 || r9->width != 238 || r9->height != 285 || r10->x != 753
+      || r10->y != 305 || r10->width != 238
     )
       return false;
   }
@@ -1876,7 +2005,11 @@ bool test_layout_strategies() {
     if (!load_with(engine, { 7, 8, 9, 10 }))
       return false;
     (void)take_actions(engine, 500);
-    (void)run_command(engine, "layout.set", glz::generic { { "name", "scrolling" } });
+    (void)run_command(
+      engine,
+      "layout.set",
+      glz::generic { { "name", "scrolling" } }
+    );
     auto rects = take_actions(engine, 500);
     if (!rects)
       return false;
@@ -1953,9 +2086,8 @@ bool test_layout_strategies() {
     engine.set_state(snapshot);
     engine.emit_event(
       mode == 0 ? "window.floating" : "window.fullscreen",
-      mode == 0
-        ? glz::generic { { "id", 7 }, { "floating", true } }
-        : glz::generic { { "id", 7 }, { "fullscreen", true } }
+      mode == 0 ? glz::generic { { "id", 7 }, { "floating", true } }
+                : glz::generic { { "id", 7 }, { "fullscreen", true } }
     );
     if (!engine.wait_until_idle(1000ms))
       return false;
@@ -1973,7 +2105,8 @@ bool test_layout_strategies() {
     if (!load_with(engine, { 7, 8 }))
       return false;
     (void)take_actions(engine, 500);
-    (void)run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
+    (void)
+      run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
     (void)take_actions(engine, 500);
     // Simulate the client committing the monocle geometry so the snapshot
     // rects match what arrange returns on the second set.
@@ -1985,7 +2118,8 @@ bool test_layout_strategies() {
       window.height = 580;
     }
     engine.set_state(settled);
-    (void)run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
+    (void)
+      run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
     auto again = take_actions(engine, 400);
     if (again && !again->empty())
       return false;
@@ -2054,7 +2188,9 @@ globalThis.__ura_eval_result = "ok";
     if (!opened)
       return false;
     auto geom = geometry_for(*opened, 11);
-    if (!geom || !geom->from || geom->from->width != 50 || geom->duration != 999.0)
+    if (
+      !geom || !geom->from || geom->from->width != 50 || geom->duration != 999.0
+    )
       return false;
   }
 
@@ -2084,7 +2220,9 @@ globalThis.__ura_eval_result = "ok";
     if (!opened)
       return false;
     auto geom = geometry_for(*opened, 11);
-    if (!geom || !geom->from || geom->from->width != 100 || geom->duration != 0.0)
+    if (
+      !geom || !geom->from || geom->from->width != 100 || geom->duration != 0.0
+    )
       return false;
   }
 
@@ -2119,7 +2257,9 @@ globalThis.__ura_eval_result = "ok";
     if (!opened)
       return false;
     auto geom = geometry_for(*opened, 11);
-    if (!geom || !geom->from || geom->from->width != 10 || geom->duration != 555.0)
+    if (
+      !geom || !geom->from || geom->from->width != 10 || geom->duration != 555.0
+    )
       return false;
   }
 
@@ -2224,10 +2364,7 @@ bool test_official_layouts() {
   if (!four_expanded)
     return false;
   auto four_expanded7 = geometry_for(*four_expanded, 7);
-  if (
-    !four_expanded7
-    || std::abs(four_expanded7->width - four_before - 48) > 1
-  )
+  if (!four_expanded7 || std::abs(four_expanded7->width - four_before - 48) > 1)
     return false;
 
   (void)run_command(
@@ -2254,7 +2391,8 @@ bool test_official_layouts() {
   if (!master_expanded7 || master_expanded7->width != 582)
     return false;
 
-  (void)run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
+  (void)
+    run_command(engine, "layout.set", glz::generic { { "name", "monocle" } });
   auto monocle = take_actions(engine, 500);
   if (!monocle)
     return false;
@@ -2266,8 +2404,9 @@ bool test_official_layouts() {
     return false;
 
   {
-    auto seq = evaluate(engine,
-        R"JS(import ura from 'ura';
+    auto seq = evaluate(
+      engine,
+      R"JS(import ura from 'ura';
 ura.runCommand("layout.next");
 const next = ura.runCommand("layout.current").layout;
 ura.runCommand("layout.prev");
@@ -2278,7 +2417,8 @@ const toggled = ura.runCommand("layout.current").layout;
 ura.runCommand("layout.toggle", { name: "monocle" });
 const restored = ura.runCommand("layout.current").layout;
 globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
-)JS");
+)JS"
+    );
     if (seq != "columns|monocle|monocle|columns")
       return false;
   }
@@ -2294,12 +2434,15 @@ globalThis.__ura_eval_result = [next, previous, toggled, restored].join("|");
   floating_snapshot->windows.back().width = 200;
   floating_snapshot->windows.back().height = 100;
   engine.set_state(floating_snapshot);
-  (void)run_command(engine, "layout.set", glz::generic { { "name", "floating" } });
+  (void)
+    run_command(engine, "layout.set", glz::generic { { "name", "floating" } });
   take_actions(engine, 200);
-  auto still_columns = evaluate(engine,
-      R"JS(import ura from 'ura';
+  auto still_columns = evaluate(
+    engine,
+    R"JS(import ura from 'ura';
 globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
-)JS");
+)JS"
+  );
   if (still_columns != "columns")
     return false;
   engine.emit_event("window.map", glz::generic { { "id", 11 } });
@@ -2318,7 +2461,8 @@ globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
   focus_snapshot->windows[1].x = 505;
   focus_snapshot->windows[1].width = 485;
   engine.set_state(focus_snapshot);
-  (void)run_command(engine, "layout.set", glz::generic { { "name", "columns" } });
+  (void)
+    run_command(engine, "layout.set", glz::generic { { "name", "columns" } });
   take_actions(engine, 200);
   (void)run_command(engine, "layout.focus_right");
   auto focused = take_actions(engine, 500);
@@ -2330,6 +2474,7 @@ globalThis.__ura_eval_result = ura.runCommand("layout.current").layout;
   }
   return false;
 }
+
 bool test_animation_tag_switch() {
   auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
   TestEngine engine;
@@ -2393,11 +2538,12 @@ bool test_official_animations() {
 
   {
     TestEngine engine;
-    auto code = "import ura from 'ura';\n"
-        "const easings = ura.animation.easings;\n"
-        "const spring = easings.spring();\n"
-        "globalThis.__ura_eval_result = [spring(0), spring(1), "
-        "easings.easeOutCubic.join(',')].join('|');";
+    auto code =
+      "import ura from 'ura';\n"
+      "const easings = ura.animation.easings;\n"
+      "const spring = easings.spring();\n"
+      "globalThis.__ura_eval_result = [spring(0), spring(1), "
+      "easings.easeOutCubic.join(',')].join('|');";
     if (!expect(engine, code, "0|1|0.33,1,0.68,1"))
       return false;
   }
@@ -2646,7 +2792,8 @@ globalThis.__ura_eval_result = 'ok';
   mapped->windows[1].height = 600;
   engine.set_state(mapped);
   engine.emit_event(
-    "window.map", glz::generic { { "id", 12 }, { "initial", true } }
+    "window.map",
+    glz::generic { { "id", 12 }, { "initial", true } }
   );
   if (!engine.wait_until_idle(1000ms))
     return false;
@@ -2660,8 +2807,8 @@ globalThis.__ura_eval_result = 'ok';
   // layout.js tiles the newly mapped window first.
   const auto& tiled = geoms[0];
   if (
-    tiled.x != 510 || tiled.y != 10 || tiled.width != 480
-    || tiled.height != 580 || tiled.from || tiled.duration != 0.0
+    tiled.x != 510 || tiled.y != 10 || tiled.width != 480 || tiled.height != 580
+    || tiled.from || tiled.duration != 0.0
   )
     return false;
 
@@ -2672,8 +2819,8 @@ globalThis.__ura_eval_result = 'ok';
     open.x != 510 || open.y != 10 || open.width != 480 || open.height != 580
     || !open.from || open.from->x != 530 || open.from->y != 30
     || open.from->width != 440 || open.from->height != 540
-    || open.duration != 150.0 || !open.from_opacity
-    || *open.from_opacity != 0.0 || !open.opacity || *open.opacity != 1.0
+    || open.duration != 150.0 || !open.from_opacity || *open.from_opacity != 0.0
+    || !open.opacity || *open.opacity != 1.0
   )
     return false;
   for (const auto& geometry : geoms) {

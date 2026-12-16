@@ -56,8 +56,7 @@ namespace {
     AnimationOptions options;
     double millis = std::isfinite(duration) && duration > 0 ? duration : 0.0;
     millis = std::min(millis, 9.0e18);
-    options.duration =
-      std::chrono::milliseconds(static_cast<int64_t>(millis));
+    options.duration = std::chrono::milliseconds(static_cast<int64_t>(millis));
     options.easing = easing_curve(easing);
     return options;
   }
@@ -195,7 +194,9 @@ namespace {
       )
         return std::nullopt;
       return output_info_from(
-        this->world_, entity, output::current(this->world_)
+        this->world_,
+        entity,
+        output::current(this->world_)
       );
     }
 
@@ -240,8 +241,12 @@ namespace {
         seat::focus_toplevel(this->world_, toplevel->entity);
     }
 
-    void
-    move_window(uint64_t id, int x, int y, const WindowAnimParams& anim) override {
+    void move_window(
+      uint64_t id,
+      int x,
+      int y,
+      const WindowAnimParams& anim
+    ) override {
       auto* toplevel = toplevel::from_id(this->world_, id);
       if (!toplevel)
         return;
@@ -349,7 +354,8 @@ namespace {
         return;
       if (duration > 0) {
         toplevel->animate_opacity(
-          static_cast<float>(opacity), animation_options(duration, easing)
+          static_cast<float>(opacity),
+          animation_options(duration, easing)
         );
       } else {
         toplevel->set_opacity(static_cast<float>(opacity));
@@ -368,10 +374,14 @@ namespace {
       const float radians =
         static_cast<float>(rotation * std::numbers::pi / 180.0);
       if (duration > 0) {
-        toplevel->animate_rotation(radians, animation_options(duration, easing));
+        toplevel->animate_rotation(
+          radians,
+          animation_options(duration, easing)
+        );
       } else {
         this->world_.resource<Scene>().set_node_rotation(
-          toplevel->entity, radians
+          toplevel->entity,
+          radians
         );
       }
     }
@@ -381,8 +391,10 @@ namespace {
         toplevel->set_z_index(z_index);
     }
 
-    void
-    set_window_tags(uint64_t id, const std::vector<std::string>& tags) override {
+    void set_window_tags(
+      uint64_t id,
+      const std::vector<std::string>& tags
+    ) override {
       auto* toplevel = toplevel::from_id(this->world_, id);
       if (!toplevel)
         return;
@@ -433,8 +445,9 @@ namespace {
     }
 
     void set_output_dpms(uint64_t id, bool enabled) override {
-      if (auto entity = output::find_by_id(this->world_, id);
-          entity != entt::null) {
+      if (
+        auto entity = output::find_by_id(this->world_, id); entity != entt::null
+      ) {
         output::set_dpms_mode(this->world_, entity, enabled);
       }
     }
@@ -463,7 +476,8 @@ namespace {
         seat.keyboard_options = config.options;
       }
       auto keyboards = this->world_.view<Keyboard>();
-      for (auto entity : keyboards) keyboard::apply_config(this->world_, entity);
+      for (auto entity : keyboards)
+        keyboard::apply_config(this->world_, entity);
     }
 
     void set_pointer_config(const PointerConfig& config) override {
@@ -527,7 +541,8 @@ namespace {
     void
     add_idle_timeout(const std::string& name, int64_t timeout_ms) override {
       this->world_.resource<SeatState>().add_idle_timeout(
-        name, std::chrono::milliseconds(timeout_ms)
+        name,
+        std::chrono::milliseconds(timeout_ms)
       );
     }
 
@@ -553,8 +568,7 @@ namespace {
         spawn_detached(argv);
     }
 
-    void
-    notify(const std::string& summary, const std::string& body) override {
+    void notify(const std::string& summary, const std::string& body) override {
       log::info("[notify] {}: {}", summary, body);
       emit_compositor_event(
         this->world_,
@@ -592,7 +606,8 @@ namespace {
         return;
       state->keybinds.clear();
       for (const auto& spec : keybinds) {
-        auto pattern = spec.mods.empty() ? spec.key : spec.mods + "+" + spec.key;
+        auto pattern =
+          spec.mods.empty() ? spec.key : spec.mods + "+" + spec.key;
         if (auto id = util::get_keybinding_id(pattern)) {
           state->keybinds[*id] = ScriptState::KeybindBinding {
             .command = spec.command,
@@ -783,7 +798,10 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
     .add_system(
       hierro::Stage::Shutdown,
       [](hierro::World& world) -> hierro::Status {
-        if (auto* state = world.try_resource<ScriptState>(); state && state->engine)
+        if (
+          auto* state = world.try_resource<ScriptState>();
+          state && state->engine
+        )
           state->engine->emit_event("compositor.shutdown", glz::generic {});
         shutdown_script(world);
         return hierro::Ok();

@@ -367,19 +367,25 @@ public:
     this->actions.emplace_back(WindowFocus { id });
   }
 
-  void
-  move_window(uint64_t id, int x, int y, const WindowAnimParams& anim) override {
-    this->actions.emplace_back(WindowMove {
-      .id = id,
-      .x = x,
-      .y = y,
-      .duration = anim.duration,
-      .easing = anim.easing,
-      .from = anim.from,
-      .from_opacity = anim.from_opacity,
-      .opacity = anim.opacity,
-      .rotation = anim.rotation,
-    });
+  void move_window(
+    uint64_t id,
+    int x,
+    int y,
+    const WindowAnimParams& anim
+  ) override {
+    this->actions.emplace_back(
+      WindowMove {
+        .id = id,
+        .x = x,
+        .y = y,
+        .duration = anim.duration,
+        .easing = anim.easing,
+        .from = anim.from,
+        .from_opacity = anim.from_opacity,
+        .opacity = anim.opacity,
+        .rotation = anim.rotation,
+      }
+    );
     this->update_tracked_geometry(id, x, y, std::nullopt, std::nullopt);
   }
 
@@ -389,18 +395,21 @@ public:
     int height,
     const WindowAnimParams& anim
   ) override {
-    this->actions.emplace_back(WindowResize {
-      .id = id,
-      .width = width,
-      .height = height,
-      .duration = anim.duration,
-      .easing = anim.easing,
-      .from = anim.from,
-      .from_opacity = anim.from_opacity,
-      .opacity = anim.opacity,
-      .rotation = anim.rotation,
-    });
-    this->update_tracked_geometry(id, std::nullopt, std::nullopt, width, height);
+    this->actions.emplace_back(
+      WindowResize {
+        .id = id,
+        .width = width,
+        .height = height,
+        .duration = anim.duration,
+        .easing = anim.easing,
+        .from = anim.from,
+        .from_opacity = anim.from_opacity,
+        .opacity = anim.opacity,
+        .rotation = anim.rotation,
+      }
+    );
+    this
+      ->update_tracked_geometry(id, std::nullopt, std::nullopt, width, height);
   }
 
   void set_window_geometry(
@@ -411,19 +420,21 @@ public:
     int height,
     const WindowAnimParams& anim
   ) override {
-    this->actions.emplace_back(WindowSetGeometry {
-      .id = id,
-      .x = x,
-      .y = y,
-      .width = width,
-      .height = height,
-      .duration = anim.duration,
-      .easing = anim.easing,
-      .from = anim.from,
-      .from_opacity = anim.from_opacity,
-      .opacity = anim.opacity,
-      .rotation = anim.rotation,
-    });
+    this->actions.emplace_back(
+      WindowSetGeometry {
+        .id = id,
+        .x = x,
+        .y = y,
+        .width = width,
+        .height = height,
+        .duration = anim.duration,
+        .easing = anim.easing,
+        .from = anim.from,
+        .from_opacity = anim.from_opacity,
+        .opacity = anim.opacity,
+        .rotation = anim.rotation,
+      }
+    );
     this->update_tracked_geometry(id, x, y, width, height);
   }
 
@@ -435,17 +446,19 @@ public:
     int height,
     const WindowAnimParams& anim
   ) override {
-    this->actions.emplace_back(WindowAnimateClose {
-      .id = id,
-      .x = x,
-      .y = y,
-      .width = width,
-      .height = height,
-      .duration = anim.duration,
-      .easing = anim.easing,
-      .opacity = anim.opacity,
-      .rotation = anim.rotation,
-    });
+    this->actions.emplace_back(
+      WindowAnimateClose {
+        .id = id,
+        .x = x,
+        .y = y,
+        .width = width,
+        .height = height,
+        .duration = anim.duration,
+        .easing = anim.easing,
+        .opacity = anim.opacity,
+        .rotation = anim.rotation,
+      }
+    );
   }
 
   void set_window_opacity(
@@ -454,12 +467,14 @@ public:
     double duration,
     const EasingParam& easing
   ) override {
-    this->actions.emplace_back(WindowSetOpacity {
-      .id = id,
-      .opacity = opacity,
-      .duration = duration,
-      .easing = easing,
-    });
+    this->actions.emplace_back(
+      WindowSetOpacity {
+        .id = id,
+        .opacity = opacity,
+        .duration = duration,
+        .easing = easing,
+      }
+    );
   }
 
   void set_window_rotation(
@@ -468,12 +483,14 @@ public:
     double duration,
     const EasingParam& easing
   ) override {
-    this->actions.emplace_back(WindowSetRotation {
-      .id = id,
-      .rotation = rotation,
-      .duration = duration,
-      .easing = easing,
-    });
+    this->actions.emplace_back(
+      WindowSetRotation {
+        .id = id,
+        .rotation = rotation,
+        .duration = duration,
+        .easing = easing,
+      }
+    );
   }
 
   void set_window_z_index(uint64_t id, int z_index) override {
@@ -493,8 +510,7 @@ public:
     this->actions.emplace_back(WindowSetCornerRadius { id, radius });
   }
 
-  void
-  set_window_border_color(uint64_t id, const std::string& color) override {
+  void set_window_border_color(uint64_t id, const std::string& color) override {
     this->actions.emplace_back(WindowSetBorderColor { id, color });
   }
 
@@ -517,44 +533,51 @@ public:
     this->actions.emplace_back(OutputSetDpms { id, enabled });
   }
 
-  void
-  set_default_output_tags(const std::vector<std::string>& tags) override {
+  void set_default_output_tags(const std::vector<std::string>& tags) override {
     this->actions.emplace_back(OutputSetDefaultTags { tags });
   }
 
   void set_keyboard_config(const KeyboardConfig& config) override {
-    this->actions.emplace_back(InputSetKeyboard {
-      .repeat_rate = config.repeat_rate,
-      .repeat_delay = config.repeat_delay,
-      .layout = config.layout,
-      .variant = config.variant,
-      .options = config.options,
-    });
+    this->actions.emplace_back(
+      InputSetKeyboard {
+        .repeat_rate = config.repeat_rate,
+        .repeat_delay = config.repeat_delay,
+        .layout = config.layout,
+        .variant = config.variant,
+        .options = config.options,
+      }
+    );
   }
 
   void set_pointer_config(const PointerConfig& config) override {
-    this->actions.emplace_back(InputSetPointer {
-      .accel_speed = config.accel_speed,
-      .accel_profile = config.accel_profile,
-      .natural_scroll = config.natural_scroll,
-    });
+    this->actions.emplace_back(
+      InputSetPointer {
+        .accel_speed = config.accel_speed,
+        .accel_profile = config.accel_profile,
+        .natural_scroll = config.natural_scroll,
+      }
+    );
   }
 
   void set_touchpad_config(const TouchpadConfig& config) override {
-    this->actions.emplace_back(InputSetTouchpad {
-      .tap_to_click = config.tap_to_click,
-      .natural_scroll = config.natural_scroll,
-      .disable_while_typing = config.disable_while_typing,
-      .accel_speed = config.accel_speed,
-    });
+    this->actions.emplace_back(
+      InputSetTouchpad {
+        .tap_to_click = config.tap_to_click,
+        .natural_scroll = config.natural_scroll,
+        .disable_while_typing = config.disable_while_typing,
+        .accel_speed = config.accel_speed,
+      }
+    );
   }
 
   void set_focus_config(const FocusConfig& config) override {
-    this->actions.emplace_back(InputSetFocus {
-      .follow_mouse = config.follow_mouse,
-      .unfocus_on_leave = config.unfocus_on_leave,
-      .delay = config.delay,
-    });
+    this->actions.emplace_back(
+      InputSetFocus {
+        .follow_mouse = config.follow_mouse,
+        .unfocus_on_leave = config.unfocus_on_leave,
+        .delay = config.delay,
+      }
+    );
   }
 
   void set_cursor_theme(const std::string& name, double size) override {
@@ -624,6 +647,7 @@ public:
   ScriptEngine engine;
 
   TestEngine() : engine(&this->host) {}
+
   explicit TestEngine(ScriptOptions options) :
     engine(&this->host, std::move(options)) {}
 

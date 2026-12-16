@@ -26,12 +26,14 @@ struct ScriptState {
   wl_listener display_destroy {};
   bool display_listener_installed = false;
   wlr::EventSource reload_idle_source;
+
   struct KeybindBinding {
     std::string command;
     bool repeat = false;
     bool locked = false;
     bool release = false;
   };
+
   std::unordered_map<uint64_t, KeybindBinding> keybinds;
   std::optional<glz::generic> pending_cursor_move;
   std::vector<std::string> default_output_tags { ":1" };

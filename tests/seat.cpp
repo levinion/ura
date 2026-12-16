@@ -193,7 +193,11 @@ bool setup(Fixture& fx) {
   auto xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
   if (!xkb_context)
     return false;
-  auto xkb_keymap = xkb_keymap_new_from_names(xkb_context, nullptr, XKB_KEYMAP_COMPILE_NO_FLAGS);
+  auto xkb_keymap = xkb_keymap_new_from_names(
+    xkb_context,
+    nullptr,
+    XKB_KEYMAP_COMPILE_NO_FLAGS
+  );
   if (!xkb_keymap) {
     xkb_context_unref(xkb_context);
     return false;
@@ -206,9 +210,9 @@ bool setup(Fixture& fx) {
   keyboard.keybind_repeat_delay = 300;
   wlr_seat_set_keyboard(fx.seat, fx.kb);
   keyboard.listeners.connect<wlr_keyboard_key_event>(
-    &fx.kb->events.key, [&fx](wlr_keyboard_key_event* event) {
-      fx.self->process_key(event);
-    });
+    &fx.kb->events.key,
+    [&fx](wlr_keyboard_key_event* event) { fx.self->process_key(event); }
+  );
   return true;
 }
 
@@ -222,10 +226,23 @@ void send_key(Fixture& fx, uint32_t keycode, wl_keyboard_key_state state) {
   fx.self->process_key(&event);
 }
 
-void set_modifiers(Fixture& fx, uint32_t depressed, uint32_t latched = 0,
-                   uint32_t locked = 0, uint32_t group = 0) {
+void set_modifiers(
+  Fixture& fx,
+  uint32_t depressed,
+  uint32_t latched = 0,
+  uint32_t locked = 0,
+  uint32_t group = 0
+) {
   // xkbcommon group argument is the layout group index.
-  xkb_state_update_mask(fx.kb->xkb_state, depressed, latched, locked, 0, 0, group);
+  xkb_state_update_mask(
+    fx.kb->xkb_state,
+    depressed,
+    latched,
+    locked,
+    0,
+    0,
+    group
+  );
   fx.kb->modifiers.depressed = depressed;
   fx.kb->modifiers.latched = latched;
   fx.kb->modifiers.locked = locked;
@@ -258,13 +275,11 @@ bool test_keyboard_config() {
 
   auto after_state = fx.kb->xkb_state;
   // set_keymap rebuilds the state; the new state must be live and usable.
-  auto sym_after = after_state
-    ? xkb_state_key_get_one_sym(after_state, 38)
-    : XKB_KEY_NoSymbol;
+  auto sym_after =
+    after_state ? xkb_state_key_get_one_sym(after_state, 38) : XKB_KEY_NoSymbol;
   bool ok = baseline && after_state != nullptr && sym_after == XKB_KEY_a
-    && fx.kb->keymap != nullptr
-    && fx.kb->repeat_info.rate == 25 && fx.kb->repeat_info.delay == 400
-    && keyboard->keybind_repeat_rate == 25
+    && fx.kb->keymap != nullptr && fx.kb->repeat_info.rate == 25
+    && fx.kb->repeat_info.delay == 400 && keyboard->keybind_repeat_rate == 25
     && keyboard->keybind_repeat_delay == 400;
   (void)before_state;
 
@@ -284,8 +299,13 @@ bool test_keyboard_locked_and_repeat() {
   auto& seat = world.resource<ura::SeatState>();
   auto& script = world.resource<ura::ScriptState>();
 
-  auto bind = [&](const char* chord, const char* command, bool repeat,
-                  bool locked, bool release) {
+  auto bind = [&](
+                const char* chord,
+                const char* command,
+                bool repeat,
+                bool locked,
+                bool release
+              ) {
     uint64_t id = 0;
     if (!key_id(chord, id))
       return false;
@@ -306,10 +326,9 @@ bool test_keyboard_locked_and_repeat() {
   constexpr uint32_t kKeyR = 19; // libinput keycode; xkeycode = 27 = "r"
   constexpr uint32_t kKey3 = 4;
 
-  auto super_index = xkb_keymap_mod_get_index(
-    fx.kb->keymap, XKB_MOD_NAME_LOGO);
-  auto shift_index = xkb_keymap_mod_get_index(
-    fx.kb->keymap, XKB_MOD_NAME_SHIFT);
+  auto super_index = xkb_keymap_mod_get_index(fx.kb->keymap, XKB_MOD_NAME_LOGO);
+  auto shift_index =
+    xkb_keymap_mod_get_index(fx.kb->keymap, XKB_MOD_NAME_SHIFT);
   uint32_t super_bit = mod_bit(super_index);
   uint32_t shift_bit = mod_bit(shift_index);
 
@@ -393,9 +412,10 @@ globalThis.__ura_eval_result = 'bound';
     std::string target = name;
     while (pos <= joined.size()) {
       auto next = joined.find(',', pos);
-      auto token = joined.substr(pos, next == std::string::npos
-        ? std::string::npos
-        : next - pos);
+      auto token = joined.substr(
+        pos,
+        next == std::string::npos ? std::string::npos : next - pos
+      );
       if (token == target)
         ++n;
       if (next == std::string::npos)
@@ -405,21 +425,25 @@ globalThis.__ura_eval_result = 'bound';
     return n;
   };
 
-  std::fprintf(stderr, "hits=[%s] repeat_stopped=%d\n", joined.c_str(),
-    repeat_stopped ? 1 : 0);
-  return count("press") == 1 && count("release") == 1
-    && count("locked") == 1 && count("locked_release") == 1
-    && count("unshifted") == 1 && count("repeat") >= 3 && repeat_stopped;
+  std::fprintf(
+    stderr,
+    "hits=[%s] repeat_stopped=%d\n",
+    joined.c_str(),
+    repeat_stopped ? 1 : 0
+  );
+  return count("press") == 1 && count("release") == 1 && count("locked") == 1
+    && count("locked_release") == 1 && count("unshifted") == 1
+    && count("repeat") >= 3 && repeat_stopped;
 }
 
 entt::entity spawn_fake_toplevel(Fixture& fx) {
   auto& world = *fx.world;
-  auto fake_toplevel = static_cast<wlr_xdg_toplevel*>(
-    std::calloc(1, sizeof(wlr_xdg_toplevel)));
-  auto fake_surface = static_cast<wlr_surface*>(
-    std::calloc(1, sizeof(wlr_surface)));
-  auto fake_role = static_cast<wlr_xdg_surface*>(
-    std::calloc(1, sizeof(wlr_xdg_surface)));
+  auto fake_toplevel =
+    static_cast<wlr_xdg_toplevel*>(std::calloc(1, sizeof(wlr_xdg_toplevel)));
+  auto fake_surface =
+    static_cast<wlr_surface*>(std::calloc(1, sizeof(wlr_surface)));
+  auto fake_role =
+    static_cast<wlr_xdg_surface*>(std::calloc(1, sizeof(wlr_xdg_surface)));
   if (!fake_toplevel || !fake_surface || !fake_role)
     return entt::null;
   fake_surface->mapped = true;
@@ -462,13 +486,14 @@ entt::entity spawn_fake_toplevel(Fixture& fx) {
   world.emplace<ura::Visibility>(entity, ura::Visibility { .visible = true });
   world.emplace<ura::Opacity>(entity);
   world.emplace<ura::ZOrder>(
-    entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 });
+    entity,
+    ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
+  );
   world.emplace<ura::WindowTags>(entity);
   auto& scene = world.resource<ura::Scene>();
   scene.attach_toplevel(
     entity,
-    ura::Rect<double> {
-      .x = 100, .y = 100, .width = 400, .height = 300 },
+    ura::Rect<double> { .x = 100, .y = 100, .width = 400, .height = 300 },
     ura::WindowTags {},
     ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
   );
@@ -636,14 +661,17 @@ bool test_cursor_drag_events() {
   // owning pointer); the fixture only sets engine_alias by default.
   world.resource<ura::ScriptState>().engine = std::move(fx.engine_owned);
   fx.engine_ptr = world.resource<ura::ScriptState>().engine.get();
-  if (eval_sync(
-        "import { createExtensionApi } from 'ura';"
-        "const api = createExtensionApi('drag-test');"
-        "globalThis.__drag_events = [];"
-        "api.on('*', (data, name) =>"
-        " globalThis.__drag_events.push(name + ':' + JSON.stringify(data)));"
-        "globalThis.__ura_eval_result = 'ok';"
-      ) != "ok")
+  if (
+    eval_sync(
+      "import { createExtensionApi } from 'ura';"
+      "const api = createExtensionApi('drag-test');"
+      "globalThis.__drag_events = [];"
+      "api.on('*', (data, name) =>"
+      " globalThis.__drag_events.push(name + ':' + JSON.stringify(data)));"
+      "globalThis.__ura_eval_result = 'ok';"
+    )
+    != "ok"
+  )
     return false;
 
   auto entity = spawn_fake_toplevel(fx);
@@ -689,10 +717,8 @@ bool test_cursor_drag_events() {
     }
     return found;
   };
-  return count("window.drag_start:") == 3
-    && count("window.drag_end:") == 3
-    && count("\"kind\":\"move\"") == 4
-    && count("\"kind\":\"resize\"") == 2
+  return count("window.drag_start:") == 3 && count("window.drag_end:") == 3
+    && count("\"kind\":\"move\"") == 4 && count("\"kind\":\"resize\"") == 2
     && count("\"id\":") >= 6;
 }
 
@@ -706,33 +732,38 @@ bool test_swipe_events() {
   auto eval_sync = make_eval_sync(fx);
   world.resource<ura::ScriptState>().engine = std::move(fx.engine_owned);
   fx.engine_ptr = world.resource<ura::ScriptState>().engine.get();
-  if (eval_sync(
-        "import { createExtensionApi } from 'ura';"
-        "const api = createExtensionApi('swipe-test');"
-        "globalThis.__swipe_events = [];"
-        "api.on('*', (data, name) =>"
-        " globalThis.__swipe_events.push(name + ':' + JSON.stringify(data)));"
-        "globalThis.__ura_eval_result = 'ok';"
-      ) != "ok")
+  if (
+    eval_sync(
+      "import { createExtensionApi } from 'ura';"
+      "const api = createExtensionApi('swipe-test');"
+      "globalThis.__swipe_events = [];"
+      "api.on('*', (data, name) =>"
+      " globalThis.__swipe_events.push(name + ':' + JSON.stringify(data)));"
+      "globalThis.__ura_eval_result = 'ok';"
+    )
+    != "ok"
+  )
     return false;
 
-  wlr_pointer_swipe_begin_event begin {
-    .pointer = nullptr, .time_msec = 1, .fingers = 3 };
-  wlr_pointer_swipe_update_event update {
-    .pointer = nullptr,
-    .time_msec = 2,
-    .fingers = 3,
-    .dx = 12.5,
-    .dy = -4.0 };
-  wlr_pointer_swipe_end_event end {
-    .pointer = nullptr, .time_msec = 3, .cancelled = false };
+  wlr_pointer_swipe_begin_event begin { .pointer = nullptr,
+                                        .time_msec = 1,
+                                        .fingers = 3 };
+  wlr_pointer_swipe_update_event update { .pointer = nullptr,
+                                          .time_msec = 2,
+                                          .fingers = 3,
+                                          .dx = 12.5,
+                                          .dy = -4.0 };
+  wlr_pointer_swipe_end_event end { .pointer = nullptr,
+                                    .time_msec = 3,
+                                    .cancelled = false };
   cursor.handle_swipe_begin(&begin);
   cursor.handle_swipe_update(&update);
   cursor.handle_swipe_end(&end);
 
   seat.locked = true;
-  wlr_pointer_swipe_begin_event locked_begin {
-    .pointer = nullptr, .time_msec = 4, .fingers = 2 };
+  wlr_pointer_swipe_begin_event locked_begin { .pointer = nullptr,
+                                               .time_msec = 4,
+                                               .fingers = 2 };
   cursor.handle_swipe_begin(&locked_begin);
   seat.locked = false;
 
@@ -748,10 +779,8 @@ bool test_swipe_events() {
     }
     return found;
   };
-  return count("seat.swipe_begin:") == 1
-    && count("\"fingers\":3") == 2
-    && count("\"dx\":12.5") == 1
-    && count("seat.swipe_end:") == 1
+  return count("seat.swipe_begin:") == 1 && count("\"fingers\":3") == 2
+    && count("\"dx\":12.5") == 1 && count("seat.swipe_end:") == 1
     && count("\"cancelled\":false") == 1;
 }
 
@@ -801,9 +830,8 @@ bool test_tag_switch_lru() {
     fake_role->surface = fake_surface;
     fake_role->role = WLR_XDG_SURFACE_ROLE_TOPLEVEL;
     fake_role->initialized = true;
-    auto* fake_xdg_client = static_cast<wlr_xdg_client*>(
-      std::calloc(1, sizeof(wlr_xdg_client))
-    );
+    auto* fake_xdg_client =
+      static_cast<wlr_xdg_client*>(std::calloc(1, sizeof(wlr_xdg_client)));
     fake_xdg_client->client = fake_client;
     fake_role->client = fake_xdg_client;
     wl_list_init(&fake_role->popups);
@@ -812,17 +840,24 @@ bool test_tag_switch_lru() {
     // focus; the socketpair peer never reads, so a queued dummy
     // resource is enough to keep the send paths safe.
     static uint32_t next_resource_id = 10;
-    fake_role->resource =
-      wl_resource_create(fake_client, &wl_surface_interface, 4, next_resource_id++);
+    fake_role->resource = wl_resource_create(
+      fake_client,
+      &wl_surface_interface,
+      4,
+      next_resource_id++
+    );
     if (fake_role->resource)
       wl_resource_set_user_data(fake_role->resource, fake_role);
-    auto* fake_toplevel = static_cast<wlr_xdg_toplevel*>(
-      std::calloc(1, sizeof(wlr_xdg_toplevel))
-    );
+    auto* fake_toplevel =
+      static_cast<wlr_xdg_toplevel*>(std::calloc(1, sizeof(wlr_xdg_toplevel)));
     fake_toplevel->base = fake_role;
     fake_toplevel->base->initialized = true;
-    fake_toplevel->resource =
-      wl_resource_create(fake_client, &wl_surface_interface, 4, next_resource_id++);
+    fake_toplevel->resource = wl_resource_create(
+      fake_client,
+      &wl_surface_interface,
+      4,
+      next_resource_id++
+    );
     if (fake_toplevel->resource)
       wl_resource_set_user_data(fake_toplevel->resource, fake_toplevel);
 
@@ -852,7 +887,8 @@ bool test_tag_switch_lru() {
     world.emplace<ura::Visibility>(entity, ura::Visibility { .visible = true });
     world.emplace<ura::Opacity>(entity);
     world.emplace<ura::ZOrder>(
-      entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
+      entity,
+      ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
     );
     auto tags = ura::WindowTags {};
     tags.values = { *ura::Tag::parse_or_default(tag) };
@@ -882,7 +918,9 @@ bool test_tag_switch_lru() {
 
   // Switch away: both unmap without mid-loop refocus or LRU stomping.
   ura::output::set_tags(
-    world, out_entity, { *ura::Tag::parse_or_default(":2") }
+    world,
+    out_entity,
+    { *ura::Tag::parse_or_default(":2") }
   );
   if (seat.focused_toplevel() != nullptr)
     return false;
@@ -894,7 +932,9 @@ bool test_tag_switch_lru() {
   // restores the historical winner (B), whose legit refocus may
   // re-stamp its own lru.
   ura::output::set_tags(
-    world, out_entity, { *ura::Tag::parse_or_default(":1") }
+    world,
+    out_entity,
+    { *ura::Tag::parse_or_default(":1") }
   );
   return seat.focused_toplevel() == &top_b && top_a.lru == lru_a
     && top_b.lru >= lru_b;
@@ -921,8 +961,8 @@ bool test_input_partial_config() {
   if (first.natural_scroll)
     seat.pointer_natural_scroll = first.natural_scroll;
   bool ok = seat.pointer_accel_speed && *seat.pointer_accel_speed == 0.25
-    && seat.pointer_accel_profile == "flat"
-    && seat.pointer_natural_scroll && !*seat.pointer_natural_scroll;
+    && seat.pointer_accel_profile == "flat" && seat.pointer_natural_scroll
+    && !*seat.pointer_natural_scroll;
 
   ura::PointerConfig second;
   second.accel_profile = "adaptive";
@@ -934,8 +974,8 @@ bool test_input_partial_config() {
   if (second.natural_scroll)
     seat.pointer_natural_scroll = second.natural_scroll;
   ok = ok && seat.pointer_accel_speed && *seat.pointer_accel_speed == 0.25
-    && seat.pointer_accel_profile == "adaptive"
-    && seat.pointer_natural_scroll && *seat.pointer_natural_scroll;
+    && seat.pointer_accel_profile == "adaptive" && seat.pointer_natural_scroll
+    && *seat.pointer_natural_scroll;
 
   seat.touchpad_tap_to_click = true;
   seat.touchpad_natural_scroll = true;
@@ -955,8 +995,8 @@ bool test_input_partial_config() {
   ok = ok && seat.touchpad_tap_to_click && *seat.touchpad_tap_to_click
     && seat.touchpad_natural_scroll && !*seat.touchpad_natural_scroll
     && seat.touchpad_disable_while_typing
-    && !*seat.touchpad_disable_while_typing
-    && seat.touchpad_accel_speed && *seat.touchpad_accel_speed == 0.0;
+    && !*seat.touchpad_disable_while_typing && seat.touchpad_accel_speed
+    && *seat.touchpad_accel_speed == 0.0;
 
   ura::TouchpadConfig pad_second;
   pad_second.accel_speed = 0.75;
@@ -990,12 +1030,12 @@ bool test_virtual_keyboard_enter() {
 
   // A mapped toplevel that is logically focused before any keyboard exists
   // (the first-window-after-empty-desktop case).
-  auto fake_toplevel = static_cast<wlr_xdg_toplevel*>(
-    std::calloc(1, sizeof(wlr_xdg_toplevel)));
-  auto fake_surface = static_cast<wlr_surface*>(
-    std::calloc(1, sizeof(wlr_surface)));
-  auto fake_role = static_cast<wlr_xdg_surface*>(
-    std::calloc(1, sizeof(wlr_xdg_surface)));
+  auto fake_toplevel =
+    static_cast<wlr_xdg_toplevel*>(std::calloc(1, sizeof(wlr_xdg_toplevel)));
+  auto fake_surface =
+    static_cast<wlr_surface*>(std::calloc(1, sizeof(wlr_surface)));
+  auto fake_role =
+    static_cast<wlr_xdg_surface*>(std::calloc(1, sizeof(wlr_xdg_surface)));
   if (!fake_toplevel || !fake_surface || !fake_role)
     return false;
   fake_surface->mapped = true;
@@ -1019,7 +1059,8 @@ bool test_virtual_keyboard_enter() {
   auto* client = wl_client_create(fx.display, fds[0]);
   if (!client)
     return false;
-  fake_surface->resource = wl_resource_create(client, &wl_surface_interface, 4, 0);
+  fake_surface->resource =
+    wl_resource_create(client, &wl_surface_interface, 4, 0);
   if (!fake_surface->resource)
     return false;
   wl_resource_set_user_data(fake_surface->resource, fake_surface);
@@ -1034,7 +1075,9 @@ bool test_virtual_keyboard_enter() {
   world.emplace<ura::Visibility>(entity, ura::Visibility { .visible = true });
   world.emplace<ura::Opacity>(entity);
   world.emplace<ura::ZOrder>(
-    entity, ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 });
+    entity,
+    ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
+  );
   world.emplace<ura::WindowTags>(entity);
   auto& scene = world.resource<ura::Scene>();
   scene.attach_toplevel(
@@ -1050,7 +1093,8 @@ bool test_virtual_keyboard_enter() {
   // object is intentionally leaked: Keyboard::init wired listeners into its
   // signals and the process exits right after the assertions.
   auto* vkbd = static_cast<wlr_virtual_keyboard_v1*>(
-    std::calloc(1, sizeof(wlr_virtual_keyboard_v1)));
+    std::calloc(1, sizeof(wlr_virtual_keyboard_v1))
+  );
   if (!vkbd)
     return false;
   vkbd->keyboard.base.type = WLR_INPUT_DEVICE_KEYBOARD;
@@ -1062,7 +1106,8 @@ bool test_virtual_keyboard_enter() {
 
   ura::keyboard::handle_new_virtual_keyboard(world, vkbd);
 
-  bool capability = (seat.seat->capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+  bool capability =
+    (seat.seat->capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
   bool entered = seat.seat->keyboard_state.focused_surface == fake_surface;
   return capability && entered;
 }
@@ -1160,8 +1205,7 @@ bool test_toplevel_fullscreen_geometry() {
   auto& tiled = make_toplevel(ura::SceneLayer::Normal);
   tiled.set_fullscreen(true);
   if (
-    !tiled.is_fullscreen()
-    || layer_of(tiled) != ura::SceneLayer::Fullscreen
+    !tiled.is_fullscreen() || layer_of(tiled) != ura::SceneLayer::Fullscreen
     || !fullscreen_target(tiled)
   ) {
     std::cerr << "tiled fullscreen layer/geometry failed\n";
@@ -1216,12 +1260,10 @@ bool test_toplevel_script_geometry_animation() {
   auto& scene = world.resource<ura::Scene>();
   world.ensure_resource<ura::Animator>(scene);
 
-  auto* fake_role = static_cast<wlr_xdg_surface*>(
-    std::calloc(1, sizeof(wlr_xdg_surface))
-  );
-  auto* fake_toplevel = static_cast<wlr_xdg_toplevel*>(
-    std::calloc(1, sizeof(wlr_xdg_toplevel))
-  );
+  auto* fake_role =
+    static_cast<wlr_xdg_surface*>(std::calloc(1, sizeof(wlr_xdg_surface)));
+  auto* fake_toplevel =
+    static_cast<wlr_xdg_toplevel*>(std::calloc(1, sizeof(wlr_xdg_toplevel)));
   if (!fake_role || !fake_toplevel)
     return false;
   fake_role->initialized = false;
@@ -1246,7 +1288,8 @@ bool test_toplevel_script_geometry_animation() {
   world.emplace_or_replace<ura::SurfaceContent>(
     entity,
     ura::SurfaceContent {
-      .geometry = ura::Rect<int> { .x = 0, .y = 0, .width = 800, .height = 600 },
+      .geometry =
+        ura::Rect<int> { .x = 0, .y = 0, .width = 800, .height = 600 },
     }
   );
   scene.set_node_bounds(
