@@ -634,6 +634,163 @@ globalThis.__ura_eval_result = [
   );
 }
 
+bool test_keybind_rewire() {
+  auto animations =
+    std::string(URA_PLUGIN_DIR) + "/ura-animations/src/index.js";
+  auto layouts = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+
+  // Animation toggle keybind re-registers after its plugin scope is disposed.
+  {
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7 }));
+    auto mount = [&](const char* scope) {
+      return expect(
+        engine,
+        "import animations from \"" + animations
+          + "\";\n"
+            "import { createExtensionApi } from 'ura';\n"
+            "globalThis.__animRewire = createExtensionApi('"
+          + scope
+          + "').use(animations, { keybinds: { toggle: 'super+shift+a' } });\n"
+            "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      );
+    };
+    auto count = [&]() {
+      return evaluate(
+        engine,
+        R"JS(import ura from 'ura';
+const matches = ura.keybinds().filter(
+  (entry) => entry.combo === 'super+shift+a'
+    && entry.description === 'Toggle animations',
+);
+globalThis.__ura_eval_result = String(matches.length);
+)JS"
+      );
+    };
+    if (!mount("anim-rewire-a") || count() != "1")
+      return false;
+    // Reconfiguring the same active scope does not duplicate registrations.
+    if (
+      !expect(
+        engine,
+        "globalThis.__animRewire.configure("
+        " { keybinds: { toggle: 'super+shift+a' } });\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      )
+      || count() != "1"
+    )
+      return false;
+    if (!expect(
+          engine,
+          "import ura from 'ura';\n"
+          "globalThis.__animRewire.dispose();\n"
+          "globalThis.__ura_eval_result = String(ura.keybinds().length);",
+          "0"
+        ))
+      return false;
+    engine.clear_actions();
+    if (!mount("anim-rewire-b") || count() != "1")
+      return false;
+    // The remounted keybind is wired in the host table and its command toggles.
+    auto actions = take_actions(engine, 500);
+    if (!actions)
+      return false;
+    std::string toggle_command;
+    for (const auto& action : *actions) {
+      auto* table = std::get_if<RegisterKeybindTable>(&action);
+      if (!table)
+        continue;
+      for (const auto& spec : table->keybinds)
+        if (spec.key == "a")
+          toggle_command = spec.command;
+    }
+    if (toggle_command.empty())
+      return false;
+    if (!expect(
+          engine,
+          "import ura from 'ura';\n"
+          "globalThis.__ura_run_command('" + toggle_command + "');\n"
+          "globalThis.__ura_eval_result ="
+          " String(ura.animation.isEnabled());",
+          "false"
+        ))
+      return false;
+  }
+
+  // Layout global and per-layout keybinds re-register after remount.
+  {
+    TestEngine engine;
+    engine.set_state(layout_snapshot({ 7, 8 }));
+    auto mount = [&](const char* scope) {
+      return expect(
+        engine,
+        "import layouts from \"" + layouts
+          + "\";\n"
+            "import { createExtensionApi } from 'ura';\n"
+            "globalThis.__layoutRewire = createExtensionApi('"
+          + scope
+          + "').use(layouts, {\n"
+            "  default: 'columns',\n"
+            "  keybinds: { next: 'super+space', promote: 'super+enter' },\n"
+            "  columns: { keybinds: { promote: 'super+p' } },\n"
+            "});\n"
+            "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      );
+    };
+    auto summary = [&]() {
+      return evaluate(
+        engine,
+        R"JS(import ura from 'ura';
+const byCombo = Object.fromEntries(
+  ura.keybinds().map((entry) => [entry.combo, entry.description]),
+);
+globalThis.__ura_eval_result = [
+  ura.keybinds().length,
+  byCombo['super+space'],
+  byCombo['super+enter'],
+  byCombo['super+p'],
+].join('/');
+)JS"
+      );
+    };
+    const std::string expected =
+      "3/Cycle to the next layout/Move the focused window to the master slot/"
+      "columns:promote";
+    if (!mount("layout-rewire-a") || summary() != expected)
+      return false;
+    (void)take_actions(engine, 500);
+    // Reconfiguring the same active scope does not duplicate registrations.
+    if (
+      !expect(
+        engine,
+        "globalThis.__layoutRewire.configure("
+        " { keybinds: { next: 'super+space', promote: 'super+enter' } });\n"
+        "globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      )
+      || summary() != expected
+    )
+      return false;
+    (void)take_actions(engine, 500);
+    if (!expect(
+          engine,
+          "import ura from 'ura';\n"
+          "globalThis.__layoutRewire.dispose();\n"
+          "globalThis.__ura_eval_result = String(ura.keybinds().length);",
+          "0"
+        ))
+      return false;
+    engine.clear_actions();
+    if (!mount("layout-rewire-b") || summary() != expected)
+      return false;
+    (void)take_actions(engine, 500);
+  }
+  return true;
+}
+
 bool test_layout_pure_tiling() {
   // Every built-in strategy is a pure tiling function: floating and
   // fullscreen windows are orthogonal states skipped by all of them,
@@ -2908,6 +3065,8 @@ int main(int argc, char** argv) {
     passed = test_animation_dynamic_style();
   else if (name == "layout-keybinds")
     passed = test_layout_keybinds();
+  else if (name == "keybind-rewire")
+    passed = test_keybind_rewire();
   else if (name == "animation-tag-switch")
     passed = test_animation_tag_switch();
   else if (name == "animation-controller")

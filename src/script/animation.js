@@ -89,7 +89,7 @@ export function createAnimationEngine(host) {
   );
   // name -> { style, scope }
   const styles = new Map();
-  let keybindsWired = false;
+  let keybindsScope = null;
   // Scope that last called configure(); the transition resolver and
   // open/close handlers stay inert until a scope configures the
   // engine, and go inert again when that scope is disposed.
@@ -274,8 +274,8 @@ export function createAnimationEngine(host) {
       for (const [name, style] of Object.entries(options.styles))
         styles.set(name, { style, scope: owner });
     }
-    if (!keybindsWired && options.keybinds?.toggle) {
-      keybindsWired = true;
+    if (keybindsScope === null && options.keybinds?.toggle) {
+      keybindsScope = owner;
       const toggle = options.keybinds.toggle;
       for (const combo of Array.isArray(toggle) ? toggle : [toggle])
         host.registerKeybind(combo, () => {
@@ -348,6 +348,8 @@ export function createAnimationEngine(host) {
         styles.delete(name);
     if (configuredScope === scope)
       configuredScope = null;
+    if (keybindsScope === scope)
+      keybindsScope = null;
   }
 
   return { api, facade, disposeScope };

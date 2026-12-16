@@ -135,7 +135,7 @@ export function createLayoutEngine(host) {
   let syncedStrategy = null;
   let strategyDisposables = [];
   let focusDisposables = [];
-  let keybindsWired = false;
+  let keybindsScope = null;
   let configured = false;
   let batchRegistering = false;
 
@@ -524,9 +524,9 @@ export function createLayoutEngine(host) {
   ];
 
   function wireKeybinds(options, scope) {
-    if (keybindsWired)
+    if (keybindsScope !== null)
       return;
-    keybindsWired = true;
+    keybindsScope = scope ?? "global";
     if (options.keybinds) {
       for (const { action, run, description } of KEYBIND_ACTIONS) {
         const combos = options.keybinds[action];
@@ -736,6 +736,8 @@ export function createLayoutEngine(host) {
       if (owner === scope)
         unregisterStrategy(name, scope);
     syncStrategyCommands(focusedOutput());
+    if (keybindsScope === scope)
+      keybindsScope = null;
   }
 
   return { api, facade, disposeScope };

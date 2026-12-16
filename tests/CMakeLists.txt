@@ -124,6 +124,7 @@ add_test(NAME ura-script-animation-dynamic-style COMMAND ura-script-plugins-test
 add_test(NAME ura-script-layout-animation-hooks COMMAND ura-script-plugins-tests layout-animation-hooks)
 add_test(NAME ura-script-animation-hooks COMMAND ura-script-plugins-tests animation-hooks)
 add_test(NAME ura-script-layout-keybinds COMMAND ura-script-plugins-tests layout-keybinds)
+add_test(NAME ura-script-keybind-rewire COMMAND ura-script-plugins-tests keybind-rewire)
 add_test(NAME ura-script-animation-styles COMMAND ura-script-plugins-tests animation-styles)
 add_test(NAME ura-script-window-map-layout-animation-target COMMAND ura-script-plugins-tests window-map-layout-animation-target)
 
