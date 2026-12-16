@@ -218,7 +218,7 @@ ura_add_test_executable(ura-hierro-renderer-tests
   ${URA_RENDER_SOURCES}
 )
 add_test(NAME ura-hierro-renderer COMMAND ura-hierro-renderer-tests)
-set_tests_properties(ura-hierro-renderer PROPERTIES TIMEOUT 120)
+set_tests_properties(ura-hierro-renderer PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
 ura_add_test_executable(ura-frame-renderer-tests
   ${URA_TEST_SOURCE_DIR}/frame_renderer.cpp
@@ -226,7 +226,7 @@ ura_add_test_executable(ura-frame-renderer-tests
   ${URA_RENDER_SOURCES}
 )
 add_test(NAME ura-frame-renderer COMMAND ura-frame-renderer-tests)
-set_tests_properties(ura-frame-renderer PROPERTIES TIMEOUT 60)
+set_tests_properties(ura-frame-renderer PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
 
 ura_add_test_executable(ura-seat-tests
   ${URA_TEST_SOURCE_DIR}/seat.cpp
