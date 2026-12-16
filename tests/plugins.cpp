@@ -484,6 +484,9 @@ int main() {
     fclose(file);
   }
   setenv("XDG_CONFIG_HOME", config_home.c_str(), 1);
+  std::string runtime_dir = std::string(home_template) + "/runtime";
+  (void)mkdir(runtime_dir.c_str(), 0700);
+  setenv("XDG_RUNTIME_DIR", runtime_dir.c_str(), 1);
   setenv("WLR_BACKENDS", "headless", 1);
   setenv("WLR_HEADLESS_OUTPUTS", "1", 1);
   setenv("WLR_LIBINPUT_NO_DEVICES", "1", 1);

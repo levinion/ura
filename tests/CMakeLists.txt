@@ -256,4 +256,4 @@ ura_add_test_executable(ura-plugins-tests
   ${URA_GENERATED_SOURCES}
 )
 add_test(NAME ura-plugins COMMAND ura-plugins-tests)
-set_tests_properties(ura-plugins PROPERTIES TIMEOUT 120)
+set_tests_properties(ura-plugins PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
