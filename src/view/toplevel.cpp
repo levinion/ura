@@ -266,6 +266,78 @@ void Toplevel::destroy() {
   request_all_output_frames(*this->world);
 }
 
+void Toplevel::prepare() {
+  if (
+    this->prepared || !this->handle || !this->handle->base
+    || !this->handle->base->initialized
+  )
+    return;
+
+  entt::entity output = entt::null;
+  if (
+    this->handle->requested.fullscreen
+    && this->handle->requested.fullscreen_output
+  ) {
+    output = output::find_by_wlr(
+      *this->world,
+      this->handle->requested.fullscreen_output
+    );
+  }
+  if (output == entt::null)
+    output = this->output_entity();
+  if (output == entt::null)
+    output = output::current(*this->world);
+  if (output == entt::null)
+    return;
+  this->set_output(output);
+
+  this->update_surface_content_from_surface();
+
+  // set a default size if the given size is invalid
+  if (
+    this->handle->base->current.geometry.width == 0
+    || this->handle->base->current.geometry.height == 0
+  ) {
+    this->resize(800, 600);
+  } else {
+    auto target = this->layout().target;
+    auto content = this->content();
+    if (!content.empty()) {
+      target.width = static_cast<double>(content.geometry.width);
+      target.height = static_cast<double>(content.geometry.height);
+    } else {
+      target.width =
+        static_cast<double>(this->handle->base->current.geometry.width);
+      target.height =
+        static_cast<double>(this->handle->base->current.geometry.height);
+    }
+    this->world->resource<Scene>().set_layout_target(this->entity, target);
+  }
+  if (this->handle->requested.fullscreen) {
+    auto geo = output::logical_geometry(*this->world, output);
+    this->resize(geo.width, geo.height);
+    this->move(geo.x, geo.y);
+  } else if (this->handle->requested.maximized) {
+    auto geo = (*this->world).get_mut<Output>(output).usable_area;
+    this->resize(geo.width, geo.height);
+    this->move(geo.x, geo.y);
+  } else {
+    this->center();
+  }
+  this->prepared = true;
+  this->apply_pending_fullscreen_output();
+  this->scene_model().sync_scene_node(this->entity);
+
+  emit_compositor_event(
+    *this->world,
+    "window.open",
+    glz::generic {
+      { "id", this->id() },
+      { "pid", this->pid() },
+    }
+  );
+}
+
 void Toplevel::commit() {
   if (!this->handle->base->initialized)
     return;
@@ -328,51 +400,8 @@ void Toplevel::commit() {
   }
 
   // second commit
-  if (!this->prepared) {
-    // set a default size if the given size is invalid
-    if (
-      this->handle->base->current.geometry.width == 0
-      || this->handle->base->current.geometry.height == 0
-    ) {
-      this->resize(800, 600);
-    } else {
-      auto target = this->layout().target;
-      auto content = this->content();
-      if (!content.empty()) {
-        target.width = static_cast<double>(content.geometry.width);
-        target.height = static_cast<double>(content.geometry.height);
-      } else {
-        target.width =
-          static_cast<double>(this->handle->base->current.geometry.width);
-        target.height =
-          static_cast<double>(this->handle->base->current.geometry.height);
-      }
-      this->world->resource<Scene>().set_layout_target(this->entity, target);
-    }
-    if (this->handle->requested.fullscreen) {
-      auto geo = output::logical_geometry(*this->world, output);
-      this->resize(geo.width, geo.height);
-      this->move(geo.x, geo.y);
-    } else if (this->handle->requested.maximized) {
-      auto geo = (*this->world).get_mut<Output>(output).usable_area;
-      this->resize(geo.width, geo.height);
-      this->move(geo.x, geo.y);
-    } else {
-      this->center();
-    }
-    this->prepared = true;
-    this->apply_pending_fullscreen_output();
-    this->scene_model().sync_scene_node(this->entity);
-
-    emit_compositor_event(
-      *this->world,
-      "window.open",
-      glz::generic {
-        { "id", this->id() },
-        { "pid", this->pid() },
-      }
-    );
-  }
+  if (!this->prepared)
+    this->prepare();
 
   auto started_transition = this->check_transition_commit();
   if (content_changed && !started_transition && this->prepared) {
@@ -593,6 +622,7 @@ void Toplevel::set_geometry_from(
     transition->generation++;
   }
   auto previous = this->layout().target;
+  auto old_output = this->prepared ? this->output_entity() : entt::null;
   auto content = this->content();
   const bool size_changed = to.width
       != static_cast<int>(std::lround(previous.width))
@@ -605,6 +635,17 @@ void Toplevel::set_geometry_from(
   target.width = static_cast<double>(to.width);
   target.height = static_cast<double>(to.height);
   scene->set_layout_target(this->entity, target);
+  if (this->prepared) {
+    auto new_output = this->output_entity();
+    this->set_output(new_output);
+    if (old_output != new_output) {
+      if (this->is_tag_matched(new_output)) {
+        this->map();
+      } else {
+        this->unmap();
+      }
+    }
+  }
   if (size_changed && this->handle->base->initialized)
     wlr_xdg_toplevel_set_size(this->handle, to.width, to.height);
 
@@ -808,6 +849,9 @@ void Toplevel::map(bool focus_on_map) {
     || !this->is_tag_matched()
   )
     return;
+
+  if (!this->prepared)
+    this->prepare();
 
   auto args = glz::generic {
     { "id", this->id() },

@@ -246,6 +246,7 @@ add_test(NAME ura-seat-virtual-keyboard-enter COMMAND ura-seat-tests virtual-key
 add_test(NAME ura-seat-keybind-flush COMMAND ura-seat-tests keybind-flush)
 add_test(NAME ura-seat-toplevel-fullscreen COMMAND ura-seat-tests toplevel-fullscreen)
 add_test(NAME ura-seat-toplevel-script-geometry-animation COMMAND ura-seat-tests toplevel-script-geometry-animation)
+add_test(NAME ura-seat-toplevel-map-before-commit COMMAND ura-seat-tests toplevel-map-before-commit)
 
 ura_add_test_executable(ura-plugins-tests
   ${URA_TEST_SOURCE_DIR}/plugins.cpp

@@ -38,6 +38,7 @@ public:
 
   void init(wlr_xdg_toplevel* xdg_toplevel);
   void destroy();
+  void prepare();
   void commit();
   void focus();
   void unfocus();

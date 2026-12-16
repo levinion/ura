@@ -30,6 +30,7 @@
 #include "util/keybinding.hpp"
 #include "view/protocols.hpp"
 #include "view/output.hpp"
+#include "view/surface_extensions.hpp"
 #include "view/toplevel.hpp"
 
 extern "C" {
@@ -174,6 +175,7 @@ bool setup(Fixture& fx) {
   world.ensure_resource<ura::InputProtocolsState>();
   world.ensure_resource<ura::TextInputState>();
   world.ensure_resource<ura::Scene>(world);
+  world.ensure_resource<ura::SurfaceExtensionsState>(world);
 
   fx.engine_owned = std::make_unique<ScriptEngine>(ura::ScriptOptions {});
   fx.engine_ptr = fx.engine_owned.get();
@@ -625,6 +627,7 @@ entt::entity spawn_fake_toplevel(Fixture& fx) {
   wl_list_init(&fake_surface->current.subsurfaces_below);
   wl_list_init(&fake_surface->current.subsurfaces_above);
   pixman_region32_init_rect(&fake_surface->input_region, 0, 0, 400, 300);
+  wlr_addon_set_init(&fake_surface->addons);
   fake_role->surface = fake_surface;
   fake_role->role = WLR_XDG_SURFACE_ROLE_TOPLEVEL;
   fake_role->initialized = true;
@@ -989,6 +992,7 @@ bool test_tag_switch_lru() {
     auto* fake_surface =
       static_cast<wlr_surface*>(std::calloc(1, sizeof(wlr_surface)));
     fake_surface->mapped = true;
+    wlr_addon_set_init(&fake_surface->addons);
     fake_surface->resource =
       wl_resource_create(fake_client, &wl_surface_interface, 4, 0);
     if (fake_surface->resource)
@@ -1527,6 +1531,250 @@ bool test_toplevel_script_geometry_animation() {
   return true;
 }
 
+// Regression: wlroots emits surface.map before surface.commit on the first
+// buffer commit. Preparation must run in map() so window.open/content are
+// ready before layout.js/animation.js handle window.map, and the following
+// client commit must not reset the tiled target back to the initial size or
+// re-center the window.
+bool test_toplevel_map_before_commit() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& scene = world.resource<ura::Scene>();
+  world.ensure_resource<ura::Animator>(scene);
+
+  auto output_entity = ura::spawn_entity(world);
+  auto& output_comp = world.emplace<ura::Output>(output_entity);
+  output_comp.handle = fx.output;
+  output_comp.name = fx.output->name ? fx.output->name : "HEADLESS-1";
+  output_comp.usable_area =
+    ura::Rect<int> { .x = 0, .y = 0, .width = 1280, .height = 800 };
+  world.emplace<ura::OutputTags>(
+    output_entity,
+    ura::OutputTags {
+      .values = { *ura::Tag::parse_or_default(":1") },
+    }
+  );
+
+  auto& script_state = world.resource<ura::ScriptState>();
+  script_state.host = ura::make_world_script_host(world);
+  script_state.engine =
+    std::make_unique<ura::ScriptEngine>(script_state.host.get());
+  auto* script = script_state.engine.get();
+  auto eval = [script](std::string_view code) {
+    auto result = script->eval(code);
+    return result ? *result : result.error().message;
+  };
+
+  auto init_script = eval(R"JS(import ura, { createExtensionApi } from 'ura';
+const api = createExtensionApi('map-race-test');
+globalThis.__map_race_events = [];
+for (const name of ["window.open", "window.pre_map", "window.map"]) {
+  api.on(name, (event) => {
+    const w = event.window;
+    globalThis.__map_race_events.push(
+      name + ":" + (w ? [w.x, w.y, w.width, w.height, w.mapped ? 1 : 0].join(",") : "null")
+    );
+  });
+}
+ura.layout.configure({
+  default: "slot",
+  inner: 0,
+  outer: 0,
+  custom: {
+    slot: {
+      name: "slot",
+      arrange(ctx) {
+        return ctx.windows.map((window) => [
+          window.id,
+          {
+            rect: { x: 50, y: 60, width: 800, height: 600 },
+            animation: { duration: 0 },
+          },
+        ]);
+      },
+    },
+  },
+});
+ura.animation.configure({
+  duration: 150,
+  window_open: {
+    style: {
+      open(to) {
+        return {
+          duration: 150,
+          from: {
+            x: to.x + 20,
+            y: to.y + 20,
+            width: to.width - 40,
+            height: to.height - 40,
+          },
+          from_opacity: 0,
+          opacity: 1,
+        };
+      },
+    },
+  },
+});
+globalThis.__ura_eval_result = "ok";
+)JS");
+  if (init_script != "ok") {
+    std::cerr << "script init failed: " << init_script << '\n';
+    return false;
+  }
+
+  auto* fake_surface =
+    static_cast<wlr_surface*>(std::calloc(1, sizeof(wlr_surface)));
+  auto* fake_role =
+    static_cast<wlr_xdg_surface*>(std::calloc(1, sizeof(wlr_xdg_surface)));
+  auto* fake_toplevel =
+    static_cast<wlr_xdg_toplevel*>(std::calloc(1, sizeof(wlr_xdg_toplevel)));
+  auto* fake_xdg_client =
+    static_cast<wlr_xdg_client*>(std::calloc(1, sizeof(wlr_xdg_client)));
+  auto* foreign_handle = static_cast<wlr_foreign_toplevel_handle_v1*>(
+    std::calloc(1, sizeof(wlr_foreign_toplevel_handle_v1))
+  );
+  auto* foreign_manager = static_cast<wlr_foreign_toplevel_manager_v1*>(
+    std::calloc(1, sizeof(wlr_foreign_toplevel_manager_v1))
+  );
+  if (
+    !fake_surface || !fake_role || !fake_toplevel || !fake_xdg_client
+    || !foreign_handle || !foreign_manager
+  )
+    return false;
+
+  int fds[2] = { -1, -1 };
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
+    return false;
+  auto* client = wl_client_create(fx.display, fds[0]);
+  if (!client)
+    return false;
+
+  // Initial wlroots commit state: the surface is already marked mapped when
+  // the map signal fires, while the matching commit event has not run yet.
+  fake_surface->mapped = true;
+  fake_surface->current.width = 400;
+  fake_surface->current.height = 300;
+  wl_list_init(&fake_surface->current.subsurfaces_below);
+  wl_list_init(&fake_surface->current.subsurfaces_above);
+  wl_list_init(&fake_surface->current_outputs);
+  wlr_addon_set_init(&fake_surface->addons);
+  pixman_region32_init_rect(&fake_surface->input_region, 0, 0, 400, 300);
+  wl_signal_init(&fake_surface->events.client_commit);
+  wl_signal_init(&fake_surface->events.commit);
+  wl_signal_init(&fake_surface->events.map);
+  wl_signal_init(&fake_surface->events.unmap);
+  wl_signal_init(&fake_surface->events.new_subsurface);
+  wl_signal_init(&fake_surface->events.destroy);
+  fake_surface->resource =
+    wl_resource_create(client, &wl_surface_interface, 4, 0);
+  if (!fake_surface->resource)
+    return false;
+  wl_resource_set_user_data(fake_surface->resource, fake_surface);
+
+  fake_role->surface = fake_surface;
+  fake_role->role = WLR_XDG_SURFACE_ROLE_TOPLEVEL;
+  fake_role->initialized = true;
+  fake_role->initial_commit = true;
+  fake_role->current.geometry =
+    wlr_box { .x = 0, .y = 0, .width = 400, .height = 300 };
+  fake_role->client = fake_xdg_client;
+  fake_xdg_client->client = client;
+  wl_list_init(&fake_role->popups);
+  wl_list_init(&fake_role->configure_list);
+  fake_role->resource =
+    wl_resource_create(client, &wl_surface_interface, 4, 10);
+  if (fake_role->resource)
+    wl_resource_set_user_data(fake_role->resource, fake_role);
+  fake_toplevel->base = fake_role;
+  fake_toplevel->resource =
+    wl_resource_create(client, &wl_surface_interface, 4, 11);
+  if (fake_toplevel->resource)
+    wl_resource_set_user_data(fake_toplevel->resource, fake_toplevel);
+
+  wl_list_init(&foreign_handle->resources);
+  wl_list_init(&foreign_handle->outputs);
+  wl_list_init(&foreign_handle->link);
+  foreign_handle->manager = foreign_manager;
+  foreign_manager->event_loop = fx.loop;
+  wl_list_init(&foreign_manager->resources);
+  wl_list_init(&foreign_manager->toplevels);
+
+  auto entity = ura::spawn_entity(world);
+  auto& toplevel = world.emplace<ura::Toplevel>(entity);
+  toplevel.world = &world;
+  toplevel.entity = entity;
+  toplevel.handle = fake_toplevel;
+  toplevel.foreign_handle = foreign_handle;
+  scene.attach_toplevel(
+    entity,
+    ura::Rect<double> {},
+    ura::WindowTags {
+      { *ura::Tag::parse_or_default(":1") },
+    },
+    ura::ZOrder { .layer = ura::SceneLayer::Normal, .order = 0 }
+  );
+
+  // wlroots signal order: map before the first buffer commit's commit event.
+  toplevel.map();
+
+  // prepare() must have emitted window.open (before pre_map/map) and updated
+  // SurfaceContent from the initial client geometry before map listeners ran.
+  auto events = eval(
+    "globalThis.__ura_eval_result = (globalThis.__map_race_events || []).join('|');"
+  );
+  const std::string expected_events =
+    "window.open:440,250,400,300,0|"
+    "window.pre_map:440,250,400,300,0|"
+    "window.map:440,250,400,300,1";
+  if (events != expected_events) {
+    std::cerr << "unexpected map event sequence: " << events << '\n';
+    return false;
+  }
+  if (
+    toplevel.content().geometry
+    != ura::Rect<int> { .x = 0, .y = 0, .width = 400, .height = 300 }
+  ) {
+    std::cerr << "prepare did not update SurfaceContent before map\n";
+    return false;
+  }
+
+  auto tiled = toplevel.layout().target;
+  if (
+    tiled.x != 50 || tiled.y != 60 || tiled.width != 800
+    || tiled.height != 600
+  ) {
+    std::cerr << "layout.js did not tile the mapped window: " << tiled.x
+              << ',' << tiled.y << ',' << tiled.width << ',' << tiled.height
+              << '\n';
+    return false;
+  }
+  const auto& animation = scene.get<ura::WindowAnimation>(entity);
+  if (
+    !world.resource<ura::Animator>().running(entity)
+    || animation.to != ura::Rect<double> { 50, 60, 800, 600 }
+  ) {
+    std::cerr << "animation.js did not animate to the tiled target\n";
+    return false;
+  }
+
+  // The commit matching the initial buffer must not re-run preparation and
+  // overwrite the tiled target with the initial content size or center().
+  toplevel.commit();
+  auto after_commit = toplevel.layout().target;
+  if (
+    after_commit.x != 50 || after_commit.y != 60 || after_commit.width != 800
+    || after_commit.height != 600
+  ) {
+    std::cerr << "commit reverted the tiled target: " << after_commit.x << ','
+              << after_commit.y << ',' << after_commit.width << ','
+              << after_commit.height << '\n';
+    return false;
+  }
+  return true;
+}
+
 int main(int argc, char** argv) {
   if (argc != 2) {
     std::cerr << "Expected one test case name\n";
@@ -1559,6 +1807,8 @@ int main(int argc, char** argv) {
     passed = test_toplevel_fullscreen_geometry();
   else if (name == "toplevel-script-geometry-animation")
     passed = test_toplevel_script_geometry_animation();
+  else if (name == "toplevel-map-before-commit")
+    passed = test_toplevel_map_before_commit();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;
