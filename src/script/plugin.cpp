@@ -97,6 +97,9 @@ namespace {
     auto output_entity = toplevel.output_entity();
     item.output = output_entity == entt::null ? 0 : to_id(output_entity);
     auto bounds = toplevel.node().bounds;
+    auto target = toplevel.layout().target;
+    if (!target.empty())
+      bounds = target.rounded().cast<double>();
     item.x = bounds.x;
     item.y = bounds.y;
     item.width = bounds.width;
@@ -629,6 +632,10 @@ namespace {
 
 } // namespace
 
+std::unique_ptr<ScriptHost> make_world_script_host(hierro::World& world) {
+  return std::make_unique<WorldScriptHost>(world);
+}
+
 std::string_view ScriptPlugin::name() const {
   return "ura_script";
 }
@@ -665,7 +672,7 @@ hierro::Status ScriptPlugin::build(hierro::App& app) {
 
   auto& state = world.ensure_resource<ScriptState>();
   state.world = &world;
-  state.host = std::make_unique<WorldScriptHost>(world);
+  state.host = make_world_script_host(world);
   state.engine = std::make_unique<ScriptEngine>(
     state.host.get(),
     std::move(options),

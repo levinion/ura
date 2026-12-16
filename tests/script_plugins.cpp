@@ -2579,6 +2579,134 @@ globalThis.__ura_eval_result = "ok";
     return animated_open;
   }
 }
+
+bool test_window_map_layout_animation_target() {
+  TestEngine engine;
+  engine.host.track_layout_target = true;
+  engine.set_state(layout_snapshot({ 7 }));
+
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+ura.layout.configure({
+  default: 'slot',
+  custom: {
+    slot: {
+      name: 'slot',
+      arrange(ctx) {
+        return ctx.windows.map((window, index) => [
+          window.id,
+          {
+            rect: {
+              x: 10 + index * 500,
+              y: 10,
+              width: 480,
+              height: 580,
+            },
+            // Explicit geometry options keep layout.js from invoking the
+            // transition resolver; animation.js owns the open transition.
+            animation: { duration: 0 },
+          },
+        ]);
+      },
+    },
+  },
+});
+ura.animation.configure({
+  duration: 150,
+  window_open: {
+    style: {
+      open(to) {
+        return {
+          duration: 150,
+          from: {
+            x: to.x + 20,
+            y: to.y + 20,
+            width: to.width - 40,
+            height: to.height - 40,
+          },
+          from_opacity: 0,
+          opacity: 1,
+        };
+      },
+    },
+  },
+});
+globalThis.__ura_eval_result = 'ok';
+)JS",
+        "ok"
+      ))
+    return false;
+  (void)take_actions(engine, 500);
+
+  auto mapped = layout_snapshot({ 7, 12 });
+  mapped->windows[1].x = 50;
+  mapped->windows[1].y = 60;
+  mapped->windows[1].width = 800;
+  mapped->windows[1].height = 600;
+  engine.set_state(mapped);
+  engine.emit_event(
+    "window.map", glz::generic { { "id", 12 }, { "initial", true } }
+  );
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  auto actions = take_actions(engine, 500);
+  if (!actions)
+    return false;
+  auto geoms = geometries_for(*actions, 12);
+  if (geoms.size() != 2)
+    return false;
+
+  // layout.js tiles the newly mapped window first.
+  const auto& tiled = geoms[0];
+  if (
+    tiled.x != 510 || tiled.y != 10 || tiled.width != 480
+    || tiled.height != 580 || tiled.from || tiled.duration != 0.0
+  )
+    return false;
+
+  // animation.js must observe and animate to that tiled target, never the
+  // pre-commit initial size.
+  const auto& open = geoms[1];
+  if (
+    open.x != 510 || open.y != 10 || open.width != 480 || open.height != 580
+    || !open.from || open.from->x != 530 || open.from->y != 30
+    || open.from->width != 440 || open.from->height != 540
+    || open.duration != 150.0 || !open.from_opacity
+    || *open.from_opacity != 0.0 || !open.opacity || *open.opacity != 1.0
+  )
+    return false;
+  for (const auto& geometry : geoms) {
+    if (
+      geometry.width == 800 || geometry.height == 600 || geometry.x == 50
+      || geometry.y == 60
+    )
+      return false;
+  }
+
+  // The logical target stays at the tiled slot. A subsequent client commit
+  // must not overwrite the running open animation or emit geometry targeting
+  // the initial mapped rectangle.
+  auto committed = mapped;
+  committed->windows[1].x = 510;
+  committed->windows[1].y = 10;
+  committed->windows[1].width = 480;
+  committed->windows[1].height = 580;
+  engine.set_state(committed);
+  engine.emit_event("window.resize", glz::generic { { "id", 12 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  if (auto after_commit = take_actions(engine, 500))
+    return false;
+  return expect(
+    engine,
+    "import ura from 'ura';"
+    " const rect = ura.window.get(12).rect;"
+    " globalThis.__ura_eval_result ="
+    " [rect.x, rect.y, rect.width, rect.height].join(',');",
+    "510,10,480,580"
+  );
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2639,6 +2767,8 @@ int main(int argc, char** argv) {
     passed = test_animation_controller();
   else if (name == "animation-styles")
     passed = test_animation_styles();
+  else if (name == "window-map-layout-animation-target")
+    passed = test_window_map_layout_animation_target();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;

@@ -124,6 +124,7 @@ add_test(NAME ura-script-layout-animation-hooks COMMAND ura-script-plugins-tests
 add_test(NAME ura-script-animation-hooks COMMAND ura-script-plugins-tests animation-hooks)
 add_test(NAME ura-script-layout-keybinds COMMAND ura-script-plugins-tests layout-keybinds)
 add_test(NAME ura-script-animation-styles COMMAND ura-script-plugins-tests animation-styles)
+add_test(NAME ura-script-window-map-layout-animation-target COMMAND ura-script-plugins-tests window-map-layout-animation-target)
 
 ura_add_test_executable(ura-ipc-tests
   ${URA_TEST_SOURCE_DIR}/ipc.cpp
@@ -227,6 +228,7 @@ add_test(NAME ura-seat-tag-switch-lru COMMAND ura-seat-tests tag-switch-lru)
 add_test(NAME ura-seat-virtual-keyboard-enter COMMAND ura-seat-tests virtual-keyboard-enter)
 add_test(NAME ura-seat-keybind-flush COMMAND ura-seat-tests keybind-flush)
 add_test(NAME ura-seat-toplevel-fullscreen COMMAND ura-seat-tests toplevel-fullscreen)
+add_test(NAME ura-seat-toplevel-script-geometry-animation COMMAND ura-seat-tests toplevel-script-geometry-animation)
 
 ura_add_test_executable(ura-plugins-tests
   ${URA_TEST_SOURCE_DIR}/plugins.cpp

@@ -271,9 +271,38 @@ class TestScriptHost final: public ScriptHost {
 public:
   WorldState state;
   std::vector<RecordedAction> actions;
+  // Opt-in compositor geometry model: window mutations immediately update the
+  // queried layout target, mirroring the live host where window_info_from()
+  // reports the authoritative logical target instead of the pre-commit node
+  // bounds.
+  bool track_layout_target = false;
 
   void set_state(WorldState next) {
     this->state = std::move(next);
+  }
+
+  void update_tracked_geometry(
+    uint64_t id,
+    std::optional<int> x,
+    std::optional<int> y,
+    std::optional<int> width,
+    std::optional<int> height
+  ) {
+    if (!this->track_layout_target)
+      return;
+    for (auto& window : this->state.windows) {
+      if (window.id != id)
+        continue;
+      if (x)
+        window.x = *x;
+      if (y)
+        window.y = *y;
+      if (width)
+        window.width = *width;
+      if (height)
+        window.height = *height;
+      return;
+    }
   }
 
   std::vector<RecordedAction> take_actions() {
@@ -351,6 +380,7 @@ public:
       .opacity = anim.opacity,
       .rotation = anim.rotation,
     });
+    this->update_tracked_geometry(id, x, y, std::nullopt, std::nullopt);
   }
 
   void resize_window(
@@ -370,6 +400,7 @@ public:
       .opacity = anim.opacity,
       .rotation = anim.rotation,
     });
+    this->update_tracked_geometry(id, std::nullopt, std::nullopt, width, height);
   }
 
   void set_window_geometry(
@@ -393,6 +424,7 @@ public:
       .opacity = anim.opacity,
       .rotation = anim.rotation,
     });
+    this->update_tracked_geometry(id, x, y, width, height);
   }
 
   void animate_window_close(

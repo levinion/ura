@@ -589,6 +589,10 @@ void Toplevel::set_geometry_from(
     return;
 
   auto* scene = &this->scene_model();
+  if (auto* transition = scene->try_get<WindowTransition>(this->entity)) {
+    transition->phase = WindowTransitionPhase::Idle;
+    transition->generation++;
+  }
   auto previous = this->layout().target;
   auto content = this->content();
   const bool size_changed =

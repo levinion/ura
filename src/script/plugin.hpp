@@ -47,4 +47,6 @@ public:
   std::vector<hierro::PluginId> requires_plugins() const override;
 };
 
+std::unique_ptr<ScriptHost> make_world_script_host(hierro::World& world);
+
 } // namespace ura

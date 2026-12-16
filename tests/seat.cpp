@@ -1204,6 +1204,113 @@ bool test_toplevel_fullscreen_geometry() {
     && original_target(floating);
 }
 
+// Regression: window_info_from() reports the logical layout target (rounded)
+// while a transition is pending, and set_geometry_from() clears a stale
+// WaitingForCommit transition so a later client commit cannot hijack the open
+// animation with the transition's older options.
+bool test_toplevel_script_geometry_animation() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto& scene = world.resource<ura::Scene>();
+  world.ensure_resource<ura::Animator>(scene);
+
+  auto* fake_role = static_cast<wlr_xdg_surface*>(
+    std::calloc(1, sizeof(wlr_xdg_surface))
+  );
+  auto* fake_toplevel = static_cast<wlr_xdg_toplevel*>(
+    std::calloc(1, sizeof(wlr_xdg_toplevel))
+  );
+  if (!fake_role || !fake_toplevel)
+    return false;
+  fake_role->initialized = false;
+  fake_toplevel->base = fake_role;
+
+  auto entity = ura::spawn_entity(world);
+  auto& toplevel = world.emplace<ura::Toplevel>(entity);
+  toplevel.world = &world;
+  toplevel.entity = entity;
+  toplevel.handle = fake_toplevel;
+
+  auto tags = ura::WindowTags {
+    { *ura::Tag::parse_or_default(":1") },
+  };
+  scene.attach_toplevel(
+    entity,
+    ura::Rect<double> { .x = 10.4, .y = 20.6, .width = 480.3, .height = 579.7 },
+    tags,
+    ura::ZOrder { ura::SceneLayer::Normal, 0 }
+  );
+  scene.set_visible(entity, true);
+  world.emplace_or_replace<ura::SurfaceContent>(
+    entity,
+    ura::SurfaceContent {
+      .geometry = ura::Rect<int> { .x = 0, .y = 0, .width = 800, .height = 600 },
+    }
+  );
+  scene.set_node_bounds(
+    entity,
+    ura::Rect<double> { .x = 50, .y = 60, .width = 800, .height = 600 }
+  );
+
+  auto host = ura::make_world_script_host(world);
+  ScriptEngine engine(host.get());
+  auto eval_rect = [&engine](uint64_t id) {
+    auto result = engine.eval(
+      "import ura from 'ura';"
+      " const w = ura.window.get(" + std::to_string(id) + ");"
+      " globalThis.__ura_eval_result ="
+      " [w.x, w.y, w.width, w.height].join(',');"
+    );
+    return result ? *result : result.error().message;
+  };
+
+  const auto id = toplevel.id();
+  if (eval_rect(id) != "10,21,480,580") {
+    std::cerr << "logical target geometry was not reported\n";
+    return false;
+  }
+  scene.set_layout_target(entity, ura::Rect<double> {});
+  if (eval_rect(id) != "50,60,800,600") {
+    std::cerr << "empty layout target did not fall back to node bounds\n";
+    return false;
+  }
+
+  scene.set_layout_target(
+    entity,
+    ura::Rect<double> { .x = 0, .y = 0, .width = 800, .height = 600 }
+  );
+  auto& transition = scene.get<ura::WindowTransition>(entity);
+  transition.phase = ura::WindowTransitionPhase::WaitingForCommit;
+  transition.generation = 5;
+  ura::AnimationOptions options;
+  options.duration = 150ms;
+  toplevel.set_geometry_from(
+    ura::Rect<int> { .x = 100, .y = 100, .width = 400, .height = 300 },
+    ura::Rect<int> { .x = 10, .y = 10, .width = 480, .height = 580 },
+    options
+  );
+  const auto& animation = scene.get<ura::WindowAnimation>(entity);
+  if (
+    transition.phase != ura::WindowTransitionPhase::Idle
+    || transition.generation != 6
+  ) {
+    std::cerr << "stale WaitingForCommit transition was not cleared\n";
+    return false;
+  }
+  if (
+    !world.resource<ura::Animator>().running(entity)
+    || animation.from != ura::Rect<double> { 100, 100, 400, 300 }
+    || animation.to != ura::Rect<double> { 10, 10, 480, 580 }
+    || animation.options.duration != options.duration
+  ) {
+    std::cerr << "open animation did not take over from the transition\n";
+    return false;
+  }
+  return true;
+}
+
 int main(int argc, char** argv) {
   if (argc != 2) {
     std::cerr << "Expected one test case name\n";
@@ -1232,6 +1339,8 @@ int main(int argc, char** argv) {
     passed = test_keybind_dispatch_flush();
   else if (name == "toplevel-fullscreen")
     passed = test_toplevel_fullscreen_geometry();
+  else if (name == "toplevel-script-geometry-animation")
+    passed = test_toplevel_script_geometry_animation();
   else {
     std::cerr << "Unknown test case: " << name << '\n';
     return 2;
