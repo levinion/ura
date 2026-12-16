@@ -23,7 +23,7 @@ Runtime dependencies:
 | libxkbcommon | Keymap handling and keybind parsing |
 | libinput | Input devices |
 | GBM, libdrm, pixman | Buffer allocation, DRM, and region math |
-| Vulkan | Hierro renderer |
+| Vulkan, spdlog | Hierro renderer |
 
 Build dependencies:
 
@@ -32,6 +32,7 @@ Build dependencies:
 | CMake 3.25 or newer | Configure and install |
 | Ninja | Generator used by the Makefile wrapper |
 | pkgconf | `pkg-config` lookups for wlroots and friends |
+| glm | Hierro renderer math library (header-only) |
 | `wayland-scanner` | Generates protocol glue |
 | `wayland-protocols`, `wlr-protocols` | Protocol XML |
 

@@ -22,7 +22,6 @@
               pkg-config
               git
               sccache
-              shader-slang
 
               wlroots_0_20
               wayland
@@ -37,6 +36,8 @@
               vulkan-headers
               vulkan-loader
               glaze
+              glm
+              spdlog
             ];
 
             shellHook = ''

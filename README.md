@@ -42,8 +42,8 @@ paru -S ura-git
 | Requirement | Notes |
 | --- | --- |
 | wlroots 0.20, wayland-server, libxkbcommon, libinput | Runtime |
-| GBM, libdrm, pixman, Vulkan | Runtime, buffer allocation and rendering |
-| CMake 3.25 or newer, Ninja, pkgconf | Build |
+| GBM, libdrm, pixman, Vulkan, spdlog | Runtime, buffer allocation and rendering |
+| CMake 3.25 or newer, Ninja, pkgconf, glm | Build |
 | `wayland-scanner`, `wayland-protocols` | Build, protocol generation |
 
 Hierro, QuickJS-NG, Lyra, and EnTT are fetched through CPM; set `CPM_SOURCE_CACHE` to share them between build trees.
