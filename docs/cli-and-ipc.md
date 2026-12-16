@@ -161,8 +161,8 @@ Sources accept a plain URL or local path, `<url>#<ref>`, `<url>#<ref>:<subdir>`,
 
 ```sh
 ura plugin list
-ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
-ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
+ura plugin install "https://github.com/levinion/ura#main:plugins/ura-layouts"
+ura plugin install "https://github.com/levinion/ura#main:plugins/ura-animations"
 ura plugin install            # restore every declared plugin on a new machine
 ura plugin upgrade            # pull each repository once
 ura plugin remove ura/layouts

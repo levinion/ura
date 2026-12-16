@@ -55,7 +55,7 @@ Three common starting points:
 | Task | Command |
 | --- | --- |
 | Create `init.js` and declarations | `ura init` |
-| Install an official plugin | `ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"` |
+| Install an official plugin | `ura plugin install "https://github.com/levinion/ura#main:plugins/ura-layouts"` |
 | Restore declared plugins on a new machine | `ura plugin install` |
 | Refresh declarations only | `ura types` |
 | Inspect a running session | `ura status` |

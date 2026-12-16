@@ -264,8 +264,8 @@ Plugins are external ES modules declared in `<config>/plugins.json`:
 ```json
 {
   "plugins": [
-    "https://github.com/levinion/ura#dev:plugins/ura-layouts",
-    "https://github.com/levinion/ura#dev:plugins/ura-animations"
+    "https://github.com/levinion/ura#main:plugins/ura-layouts",
+    "https://github.com/levinion/ura#main:plugins/ura-animations"
   ]
 }
 ```
@@ -277,13 +277,13 @@ Sources accept these forms:
 | Form | Example |
 | --- | --- |
 | Plain URL or local path | `https://github.com/example/ura-plugin` |
-| Fragment ref | `https://github.com/levinion/ura#dev` |
-| Fragment ref and subdirectory | `https://github.com/levinion/ura#dev:plugins/ura-layouts` |
+| Fragment ref | `https://github.com/levinion/ura#main` |
+| Fragment ref and subdirectory | `https://github.com/levinion/ura#main:plugins/ura-layouts` |
 | Fragment subdirectory only | `https://github.com/levinion/ura#:plugins/ura-layouts` |
-| GitHub tree URL | `https://github.com/levinion/ura/tree/dev/plugins/ura-layouts` |
+| GitHub tree URL | `https://github.com/levinion/ura/tree/main/plugins/ura-layouts` |
 
 ```sh
-ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
+ura plugin install "https://github.com/levinion/ura#main:plugins/ura-layouts"
 ura plugin install            # sync every entry in plugins.json
 ura plugin list
 ura plugin upgrade            # pull each unique repository once
@@ -308,7 +308,7 @@ The package `name` becomes the import specifier. Declared plugins are also scann
 ### ura/layouts
 
 ```sh
-ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
+ura plugin install "https://github.com/levinion/ura#main:plugins/ura-layouts"
 ```
 
 ```js
@@ -402,7 +402,7 @@ export default function (ura) {
 ### ura/animations
 
 ```sh
-ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
+ura plugin install "https://github.com/levinion/ura#main:plugins/ura-animations"
 ```
 
 ```js

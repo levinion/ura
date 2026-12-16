@@ -71,8 +71,8 @@ cmake --build build
 
 ```sh
 ura init
-ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
-ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
+ura plugin install "https://github.com/levinion/ura#main:plugins/ura-layouts"
+ura plugin install "https://github.com/levinion/ura#main:plugins/ura-animations"
 ura
 ```
 

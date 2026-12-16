@@ -5,7 +5,7 @@ Transition animations for Ura: open/move/close window animations driven through 
 ## Install
 
 ```sh
-ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
+ura plugin install "https://github.com/levinion/ura#main:plugins/ura-animations"
 ```
 
 Plain ES module JavaScript with no build step: `ura plugin install` clones it as-is into `$XDG_DATA_HOME/ura/packages`, and `ura plugin upgrade` pulls new versions. Type declarations live in `index.d.ts`.

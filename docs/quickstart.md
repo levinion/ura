@@ -80,8 +80,8 @@ This writes three files to `$XDG_CONFIG_HOME/ura` (or `~/.config/ura`):
 The default `init.js` runs without any plugin. Install the official plugins to get tiling and transitions:
 
 ```sh
-ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-layouts"
-ura plugin install "https://github.com/levinion/ura#dev:plugins/ura-animations"
+ura plugin install "https://github.com/levinion/ura#main:plugins/ura-layouts"
+ura plugin install "https://github.com/levinion/ura#main:plugins/ura-animations"
 ```
 
 Both commands share one repository cache. The first clone lands in `$XDG_DATA_HOME/ura/packages/repos/ura`; the second reuses it. Both plugins are declared in `<config>/ura/plugins.json`, which is the single source of truth for installed plugins. On a new machine, `ura plugin install` with no argument clones every declared plugin again. Both official plugins are plain ES modules, so installing them needs no build step or extra toolchain. After installing, uncomment the plugin section in `init.js` (the commented imports at the top and the `ura.use(...)` block inside the configuration function) and reload with `super+shift+r` to enable tiling and transitions.

@@ -140,7 +140,7 @@ Sources accept https://github.com/<owner>/<repo>/tree/<ref>[/<subdir>] and
 <url>#<ref>[:<subdir>] forms; ref and subdir are optional.
 
 Examples:
-  ura plugin install https://github.com/levinion/ura#dev:plugins/ura-layouts
+  ura plugin install https://github.com/levinion/ura#main:plugins/ura-layouts
   ura plugin install
   ura plugin upgrade
   ura plugin remove ura-layouts
