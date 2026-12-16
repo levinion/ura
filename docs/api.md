@@ -31,7 +31,7 @@ The `"ura"` module exposes a `UraApi`. The default export of `init.js`, and of e
 | Interface | Provides |
 | --- | --- |
 | `UraApi` | `window`, `output`, `tag`, `layer`, `layout`, `animation`, `input`, `cursor`, `env`, `idle`, `spawn`, `shell`, `notify`, `emit`, `quit`, `reload`, `runCommand`, `log`, `use`, `keybinds`, `registerKeybinds`, `registerCommand`, `registerCommands` |
-| `ExtensionAPI` | Everything in `UraApi`, plus `on`, `registerCommand`, `registerCommands`, `registerKeybind`, `registerRule`, `registerTransition`, `timer`, and `dispose` |
+| `ExtensionAPI` | Everything in `UraApi`, plus `on`, `onDispose`, `registerKeybind`, `registerRule`, `registerTransition`, `timer`, and `dispose` |
 
 `ura.layer` is a frozen constants object mirroring the compositor's scene layers (`background`, `bottom`, `normal`, `top`, `floating`, `fullscreen`, `popup`, `overlay`, `lock_screen`), for use anywhere a layer/z-index value is needed — for example `ura.registerRule({ app_id: "menu", z_index: ura.layer.overlay })` or `window.setZIndex(ura.layer.top)`. `ura.shell(command)` spawns `sh -c` with the given command string.
 
@@ -225,6 +225,7 @@ Window rules (`ura.registerRule(rule)`, or an array of rules removed by one `Dis
 | `focused()` | The focused `OutputHandle`, or `null` |
 | `get(id)` | The handle for `id`, or `null` |
 | `byName(name)` | The handle for the connector `name`, or `null` |
+| `setDefaultTags(tags)` | Set default tags for newly created outputs (`string[]` or a single string) |
 
 `OutputData` fields:
 
@@ -440,6 +441,7 @@ Invalid chords throw at registration time with the chord name in the message.
 | `input.setKeyboard(config)` | Keyboard repeat rate/delay and XKB layout/variant/options, applied live and to new keyboards |
 | `input.setPointer(config)` | Pointer accel speed/profile and natural scroll |
 | `input.setTouchpad(config)` | Touchpad tap-to-click, natural scroll, disable-while-typing, and accel speed |
+| `input.setFocus(config)` | Pointer focus: `follow_mouse`, `unfocus_on_leave`, and hover `delay` in milliseconds |
 | `cursor.pos()` | Current cursor position `{ x, y }` |
 | `cursor.setTheme(name, size)` | XCursor theme and size |
 | `cursor.setVisible(visible)` | Show or hide the cursor |
@@ -479,6 +481,7 @@ Both return a `Disposable` and are cancelled when their scope is disposed or the
 | Export | Behavior |
 | --- | --- |
 | `spawn(argv)` | Start a detached process; see [`configuration.md`](configuration.md) |
+| `shell(command)` | Run a command through `sh -c` using the detached spawn path |
 | `notify(summary, body)` | Emit a notification request and a `compositor.notify` event |
 | `runCommand(name, args?)` | Invoke a registered command and return its result |
 | `log(...values)` | Write to the compositor log; values are stringified |

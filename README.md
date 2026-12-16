@@ -32,10 +32,12 @@ Each page is self-contained; start with the quickstart and follow the links when
 ### Arch Linux (AUR)
 
 ```sh
-paru -S ura-git
+paru -S ura        # build from source (stable release)
+paru -S ura-bin    # prebuilt binary (stable release)
+paru -S ura-git    # build from the latest main
 ```
 
-`yay -S ura-git` works the same way.
+`yay` accepts the same package names.
 
 ### Build from source
 
@@ -44,6 +46,7 @@ paru -S ura-git
 | wlroots 0.20, wayland-server, libxkbcommon, libinput | Runtime |
 | GBM, libdrm, pixman, Vulkan, spdlog | Runtime, buffer allocation and rendering |
 | CMake 3.25 or newer, Ninja, pkgconf, glm | Build |
+| `glaze` | Build, header-only JSON library (`glaze/glaze.hpp`) |
 | `wayland-scanner`, `wayland-protocols` | Build, protocol generation |
 
 Hierro, QuickJS-NG, Lyra, and EnTT are fetched through CPM; set `CPM_SOURCE_CACHE` to share them between build trees.

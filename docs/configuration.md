@@ -63,6 +63,12 @@ ura.spawn(["foot", "-a", "scratch", "-e", "sh", "-c", "echo ready"]);
 
 Arguments are converted to strings. The child inherits the compositor's environment, including `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, and `URA_SOCKET`.
 
+`ura.shell(command)` runs a shell command through `sh -c`, using the same detached spawn path and environment inheritance:
+
+```js
+ura.shell("wl-paste --watch cliphist store");
+```
+
 When a user systemd manager is reachable (`$XDG_RUNTIME_DIR/systemd/private` accepts connections) and `systemd-run --user` passes a one-time availability probe, Ura runs the command through `systemd-run --user --scope` so it lands in the user's session. Otherwise it falls back to a direct detached spawn. A command that exits with a non-zero status through `systemd-run` is not retried.
 
 Start session services when the compositor is ready. `compositor.ready` fires once per process, after the backend, script engine, and IPC socket exist, and never again on reload, so `WAYLAND_DISPLAY` and `URA_SOCKET` are live for anything spawned from the handler:
@@ -191,8 +197,13 @@ Tags are canonicalized by the API, so `"1"` and `":1"` address the same tag. Rem
 | `opacity` | `number` | Sets the window opacity |
 | `border_color` | `string` | Sets the window border color |
 | `corner_radius` | `number` | Corner radius in logical pixels |
+| `width` | `number` | Target width: pixels when > 1, or a fraction of the output's usable width in `(0, 1]` |
+| `height` | `number` | Target height: pixels when > 1, or a fraction of the output's usable height in `(0, 1]` |
+| `center` | `boolean` | Centers the window in the output's usable area |
+| `z_index` | `number` | Sets the stacking layer, such as `ura.layer.floating` |
+| `focus` | `boolean` | Focuses the window when the rule applies |
 
-Every provided field must match for the rule to apply; absent fields are ignored. All matching rules are applied in registration order in the configuration realm on `window.pre_map`, ahead of user handlers.
+Every provided field must match for the rule to apply; absent fields are ignored. All matching rules are applied in registration order in the configuration realm on `window.pre_map`, ahead of user handlers. Geometry fields (`width`, `height`, `center`) are re-asserted on `window.map` in case the client overrides its initial commit size.
 
 ```js
 ura.registerRule({ app_id: "mpv", floating: true });
@@ -230,6 +241,12 @@ ura.input.setTouchpad({
   accel_speed: 0.2,
 });
 
+ura.input.setFocus({
+  follow_mouse: true,
+  unfocus_on_leave: false,
+  delay: 5,
+});
+
 ura.cursor.setTheme("default", 24);
 ura.cursor.setShape("pointer");
 ura.cursor.setVisible(true);
@@ -244,7 +261,7 @@ ura.idle.setInhibitor(true);
 ura.idle.notifyActivity();
 ```
 
-Keyboard settings apply to connected and newly attached keyboards. Pointer and touchpad settings are distinguished by libinput touchpad finger count and apply to matching devices. `env` writes the compositor process environment, so later `ura.spawn()` calls inherit the values. `idle.setInhibitor` and `idle.notifyActivity` forward to the seat idle inhibitor and activity clock.
+Keyboard settings apply to connected and newly attached keyboards. Pointer and touchpad settings are distinguished by libinput touchpad finger count and apply to matching devices. `input.setFocus` controls pointer focus: `follow_mouse` follows the pointer, `unfocus_on_leave` clears focus when the pointer leaves a window, and `delay` sets the hover delay in milliseconds. `env` writes the compositor process environment, so later `ura.spawn()` calls inherit the values. `idle.setInhibitor` and `idle.notifyActivity` forward to the seat idle inhibitor and activity clock.
 
 `win.center()` centers a window in its output usable area. `win.beginMove()` and `win.beginResize()` start an interactive drag while a pointer button is already held; the grab ends on release or when the window unmaps.
 
@@ -328,7 +345,7 @@ export default function (ura) {
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `default` | layout name (built-in or from `custom`) | `"columns"` | Layout used before any explicit switch |
-| `order` | layout name array | all four | Cycle order for `layout.next` and `layout.prev` |
+| `order` | layout name array | `["columns", "master_stack", "monocle"]` | Cycle order for `layout.next` and `layout.prev` |
 | `scope` | `"tag" \| "output"` | `"tag"` | Track the active layout per output tag or per output |
 | `inner` | `number` | `10` | Gap between columns and stacked windows |
 | `outer` | `number \| { top, right, bottom, left }` | `10` | Gap between the tiling area and the usable area |
@@ -375,7 +392,7 @@ Commands:
 | `layout.center_column` | none | Scrolling: center the focused column in the viewport |
 | `layout.dispatch` | `{ action, args? }` or `[action, args?]` | Invoke a named action on the active layout strategy (for example `center_column` or a custom action) |
 
-`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Windows tile in a per-scope order list shown in `layout.current` order; `layout.swap_*` and `layout.promote` rearrange it, and every strategy (including `master_stack` and `monocle`) respects the reordered sequence. In `monocle`, directional focus steps through that order instead of searching geometrically. Retiling runs on window map, unmap, close, tag changes, floating/fullscreen changes, output tag changes, usable-geometry changes, output add, and output resume. Additional strategies can be registered with `options.custom`, `layout.register(...)`, or the typed `defineLayout` helper without forking the plugin; see [`plugins.md`](plugins.md). Floating and fullscreen are orthogonal per-window states rather than layouts: every strategy skips floating/fullscreen windows, and they are toggled with `toggleFloating()` / `toggleFullscreen()` or rules.
+`layout.expand` and `layout.shrink` accept `{ step }` to override `resize_step` for one call. Windows tile in a per-scope order list shown in `layout.current` order; `layout.swap_*` and `layout.promote` rearrange it, and every strategy (including `master_stack` and `monocle`) respects the reordered sequence. In `monocle`, directional focus steps through that order instead of searching geometrically. Retiling runs on window map, unmap, close, tag changes, floating/fullscreen changes, output tag changes, usable-geometry changes, output add, and output resume. Additional strategies can be registered with `options.custom`, `ura.layout.register(...)`, or the typed `defineLayout` helper without forking the plugin; see [`plugins.md`](plugins.md). Floating and fullscreen are orthogonal per-window states rather than layouts: every strategy skips floating/fullscreen windows, and they are toggled with `toggleFloating()` / `toggleFullscreen()` or rules.
 
 When the active layout actually changes, the plugin emits `layout.change` through `ura.emit()`:
 
@@ -387,15 +404,11 @@ ura.on("layout.change", ({ layout, previous, scope }) => {
 
 `scope` is the tracking key (`tag:<output>:<tag>` or `output:<id>`), and `previous` is the layout that was active before the switch.
 
-Directional focus is also exported standalone, for configurations that do not use the manager:
+Directional focus is built into the runtime layout engine and works geometrically even without `ura/layouts`:
 
 ```js
-import { directionalFocus, focusDirection } from "ura/layouts";
-
 export default function (ura) {
-  const focus = directionalFocus(ura, { commands: true });
-  ura.registerKeybind("super+h", () => focusDirection(ura, "left"));
-  // focus.dispose();
+  ura.registerKeybind("super+h", () => ura.layout.focus("left"));
 }
 ```
 
@@ -406,12 +419,12 @@ ura plugin install "https://github.com/levinion/ura#main:plugins/ura-animations"
 ```
 
 ```js
-import animations, { easings } from "ura/animations";
+import animations from "ura/animations";
 
 export default function (ura) {
   ura.use(animations, {
     duration: 200,
-    easing: easings.easeOutCubic,
+    easing: ura.animation.easings.easeOutCubic,
     window_open: { style: "popin", scale: 0.88 },
     window_move: { duration: 200 },
     window_close: { style: "slide", direction: "bottom", distance: 32 },
@@ -426,7 +439,7 @@ Global options:
 | `enabled` | `boolean` | `true` | Master switch for every category |
 | `slowdown` | `number` | `1.0` | Multiplies every duration; clamped at `0` |
 | `duration` | `number` | `200` | Default duration in milliseconds |
-| `easing` | `EasingSpec` | `easings.easeOutCubic` | Default curve |
+| `easing` | `EasingSpec` | `ura.animation.easings.easeOutCubic` | Default curve |
 
 Category options accept `false` to disable a category, or an object that inherits the global values:
 
@@ -449,7 +462,7 @@ Custom styles can be registered with `options.styles`, or a strategy object can 
 
 The plugin cooperates with layouts through `ura.registerTransition()`: layouts call `setGeometry` without animation options, and the first geometry of a new window receives the open transition, later geometry receives the move transition, and `window.pre_unmap` runs the close transition. Layouts never duplicate animation configuration. Open animations fire at most once per newly mapped window regardless of whether `ura.use(animations)` runs before or after `ura.use(layouts)`.
 
-The `easings` export contains presets and two constructors:
+The `ura.animation.easings` object contains presets and two constructors:
 
 | Preset | Cubic Bézier |
 | --- | --- |
@@ -464,11 +477,11 @@ The `easings` export contains presets and two constructors:
 | `easeInOutSine` | `[0.37, 0, 0.63, 1]` |
 
 ```js
-const curve = easings.cubicBezier(0.2, 0, 0.2, 1);
-const bounce = easings.spring({ stiffness: 300, damping: 26 });
+const curve = ura.animation.easings.cubicBezier(0.2, 0, 0.2, 1);
+const bounce = ura.animation.easings.spring({ stiffness: 300, damping: 26 });
 ```
 
-`cubicBezier(x1, y1, x2, y2)` returns a four-element tuple. `spring(options)` returns a function of `t` in `[0, 1]` with `f(0) === 0` and `f(1) === 1`; defaults are `stiffness: 300` and `damping: 26`.
+`ura.animation.easings.cubicBezier(x1, y1, x2, y2)` returns a four-element tuple. `ura.animation.easings.spring(options)` returns a function of `t` in `[0, 1]` with `f(0) === 0` and `f(1) === 1`; defaults are `stiffness: 300` and `damping: 26`.
 
 ## Custom commands
 
@@ -497,8 +510,8 @@ ura.registerCommand("window.close_focused", () =>
   ura.window.focused()?.close(),
 );
 ura.registerCommands({
-  "layout.next": () => layouts.next(),
-  "layout.prev": { description: "Previous layout", handler: () => layouts.prev() },
+  "layout.next": () => ura.layout.next(),
+  "layout.prev": { description: "Previous layout", handler: () => ura.layout.prev() },
 });
 ```
 
@@ -531,7 +544,7 @@ The following `init.js` wires the official plugins, autostart, window rules, tag
 // @ts-check
 
 import layouts from "ura/layouts";
-import animations, { easings } from "ura/animations";
+import animations from "ura/animations";
 
 export default function (ura) {
   ura.use(layouts, {
@@ -545,9 +558,9 @@ export default function (ura) {
 
   ura.use(animations, {
     duration: 200,
-    easing: easings.easeOutCubic,
+    easing: ura.animation.easings.easeOutCubic,
     window_open: { style: "popin", scale: 0.88, fade: true },
-    window_move: { duration: 200, easing: easings.spring() },
+    window_move: { duration: 200, easing: ura.animation.easings.spring() },
     window_close: { style: "slide", direction: "bottom", distance: 32 },
   });
 

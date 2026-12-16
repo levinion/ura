@@ -26,7 +26,7 @@ With no subcommand, `ura` starts the compositor. Subcommands are control clients
 | `HOME` | Read | Fallback for the two paths above |
 | `URA_LOG` | Read | Log level: `trace`, `debug`, `info` (default), `warn`, `error`, `silent` |
 | `WLR_RENDER_DRM_DEVICE` | Read | Overrides the DRM device opened by the renderer |
-| `URA_RAYLIB_EFFECT_TINT` | Read | Disables direct scanout, forcing composition (debug aid) |
+| `URA_FRAME_TRACE` | Read | Set to `1` to log slow-frame diagnostics (debug aid) |
 
 ## CLI subcommands
 

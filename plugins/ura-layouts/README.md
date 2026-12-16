@@ -12,7 +12,7 @@ Plain ES module JavaScript with no build step: `ura plugin install` clones it as
 
 ## Usage
 
-```ts
+```js
 import layouts from "ura/layouts";
 
 export default function (ura) {
@@ -27,10 +27,10 @@ export default function (ura) {
     },
   });
 
-  ura.registerKeybind("super+m", () => layout.toggleLayout("monocle"));
+  ura.registerKeybind("super+m", () => layout.toggle("monocle"));
   ura.registerKeybind("super+h", () => layout.focus("left"));
   ura.registerKeybind("super+shift+h", () => layout.swap("left"));
-  ura.registerKeybind("super+return", () => layout.promote());
+  ura.registerKeybind("super+return", () => layout.dispatch("promote"));
 }
 ```
 
@@ -75,7 +75,7 @@ Windows tile in a per-scope order list. `swap` exchanges the focused window with
 
 Register your own geometry policy without forking:
 
-```ts
+```js
 import layouts from "ura/layouts";
 
 export default function (ura) {

@@ -12,7 +12,7 @@ Plain ES module JavaScript with no build step: `ura plugin install` clones it as
 
 ## Usage
 
-```ts
+```js
 import animations from "ura/animations";
 
 export default function (ura) {
@@ -60,7 +60,7 @@ export default function (ura) {
 
 Register a style by name in `options.styles`, pass a strategy object directly as `window_open.style` / `window_close.style`, wrap it in the typed `defineStyle` helper, or register it at runtime with `ura.animation.registerStyle(name, style)`. A style implements `open(to, settings, base)` and `close(from, settings, base)` returning animation options; for `close`, the returned `from` field carries the destination rect:
 
-```ts
+```js
 import animations from "ura/animations";
 
 export default function (ura) {

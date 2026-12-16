@@ -7,10 +7,12 @@ Install Ura, create a configuration, add the official plugins, start a session, 
 ### Arch Linux (AUR)
 
 ```sh
-paru -S ura-git
+paru -S ura        # build from source (stable release)
+paru -S ura-bin    # prebuilt binary (stable release)
+paru -S ura-git    # build from the latest main
 ```
 
-`yay -S ura-git` is equivalent.
+`yay` accepts the same package names.
 
 ### Build from source
 
@@ -33,8 +35,10 @@ Build dependencies:
 | Ninja | Generator used by the Makefile wrapper |
 | pkgconf | `pkg-config` lookups for wlroots and friends |
 | glm | Hierro renderer math library (header-only) |
+| `glaze` | Header-only JSON library (`glaze/glaze.hpp`) |
 | `wayland-scanner` | Generates protocol glue |
-| `wayland-protocols`, `wlr-protocols` | Protocol XML |
+| `wayland-protocols` | Protocol XML |
+| `wlr-protocols` | Protocol XML; fetched automatically via CPM if not installed on the system |
 
 Hierro, QuickJS-NG, Lyra, and EnTT are obtained through [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake). Set `CPM_SOURCE_CACHE` to reuse downloaded sources across build trees.
 

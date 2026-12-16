@@ -9,7 +9,7 @@ url="https://github.com/levinion/ura"
 license=('GPL-3.0-or-later')
 depends=('wlroots0.20' 'wayland' 'libxkbcommon' 'libinput' 'mesa' 'libdrm' 'pixman' 'vulkan-icd-loader' 'spdlog')
 makedepends=('cmake' 'ninja' 'git' 'pkgconf' 'wayland-protocols' 'vulkan-headers' 'glaze' 'glm')
-optdepends=('foot: default terminal in init.js' 'git: install and upgrade plugins via ura plugin' 'typescript: compile TypeScript plugins via ura plugin install')
+optdepends=('foot: default terminal in init.js' 'git: install and upgrade plugins via ura plugin')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 

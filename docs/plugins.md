@@ -69,7 +69,7 @@ Both official plugins accept strategy registries, so most customization needs no
 
 Custom layouts for `ura/layouts` via `options.custom`:
 
-```ts
+```js
 import layouts from "ura/layouts";
 
 export default function (ura) {
@@ -97,7 +97,7 @@ export default function (ura) {
 
 Custom transition styles for `ura/animations` via `options.styles`, or by passing a strategy object directly as `window_open.style` / `window_close.style`:
 
-```ts
+```js
 import animations from "ura/animations";
 
 export default function (ura) {
