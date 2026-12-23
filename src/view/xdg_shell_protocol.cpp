@@ -131,6 +131,10 @@ hierro::Status XdgShellPlugin::build(hierro::App& app) {
   state.signals.connect<wlr_xdg_activation_v1_request_activate_event>(
     &state.activation->events.request_activate,
     [&world](wlr_xdg_activation_v1_request_activate_event* event) {
+      if (!event || !event->surface)
+        return;
+      if (auto* seat = world.try_resource<SeatState>(); seat && seat->locked)
+        return;
       auto client = Client::from(world, event->surface);
       if (client.type == SurfaceType::Toplevel) {
         if (auto* toplevel = client.toplevel())

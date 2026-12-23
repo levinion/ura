@@ -711,44 +711,43 @@ void CursorState::attach_device(wlr_input_device* device) {
 }
 
 void CursorState::process_axis(wlr_pointer_axis_event* event) {
-  if (this->world->resource<SeatState>().locked)
-    return;
-
-  uint32_t keycode = 0;
-  if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
-    if (event->delta < 0) {
-      keycode = util::KeyCodeExtra::WheelUp;
-    } else if (event->delta > 0) {
-      keycode = util::KeyCodeExtra::WheelDown;
+  auto& seat = this->world->resource<SeatState>();
+  const bool locked = seat.locked;
+  if (!locked) {
+    uint32_t keycode = 0;
+    if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+      if (event->delta < 0) {
+        keycode = util::KeyCodeExtra::WheelUp;
+      } else if (event->delta > 0) {
+        keycode = util::KeyCodeExtra::WheelDown;
+      }
+    } else if (event->orientation == WL_POINTER_AXIS_HORIZONTAL_SCROLL) {
+      if (event->delta < 0) {
+        keycode = util::KeyCodeExtra::WheelLeft;
+      } else if (event->delta > 0) {
+        keycode = util::KeyCodeExtra::WheelRight;
+      }
     }
-  } else if (event->orientation == WL_POINTER_AXIS_HORIZONTAL_SCROLL) {
-    if (event->delta < 0) {
-      keycode = util::KeyCodeExtra::WheelLeft;
-    } else if (event->delta > 0) {
-      keycode = util::KeyCodeExtra::WheelRight;
-    }
-  }
 
-  if (keycode != 0) {
-    auto modifiers = util::keybinding_lookup_modifiers(
-      this->world->resource<SeatState>().get_modifiers()
-    );
-    auto id = util::construct_keybinding_id(
-      modifiers,
-      util::KeybindingDeviceType::Mouse | keycode
-    );
+    if (keycode != 0) {
+      auto modifiers = util::keybinding_lookup_modifiers(seat.get_modifiers());
+      auto id = util::construct_keybinding_id(
+        modifiers,
+        util::KeybindingDeviceType::Mouse | keycode
+      );
 
-    emit_compositor_event(*this->world, "seat.mouse_axis", [=] {
-      return glz::generic { { "id", id } };
-    });
+      emit_compositor_event(*this->world, "seat.mouse_axis", [=] {
+        return glz::generic { { "id", id } };
+      });
 
-    if (dispatch_script_keybinding(*this->world, id)) {
-      return;
+      if (dispatch_script_keybinding(*this->world, id)) {
+        return;
+      }
     }
   }
 
   wlr_seat_pointer_notify_axis(
-    this->world->resource<SeatState>().seat,
+    seat.seat,
     event->time_msec,
     event->orientation,
     event->delta,
@@ -756,8 +755,8 @@ void CursorState::process_axis(wlr_pointer_axis_event* event) {
     event->source,
     event->relative_direction
   );
-  this->world->resource<SeatState>().notify_idle_activity();
-} // namespace ura
+  seat.notify_idle_activity();
+}
 
 int CursorState::get_size() {
   return this->cursor_mgr->size;
@@ -822,42 +821,41 @@ namespace {
     hierro::World& world,
     wlr_seat_request_set_selection_event* event
   ) {
-    wlr_seat_set_selection(
-      world.resource<SeatState>().seat,
-      event->source,
-      event->serial
-    );
+    auto& seat = world.resource<SeatState>();
+    if (seat.locked)
+      return;
+    wlr_seat_set_selection(seat.seat, event->source, event->serial);
   }
 
   void handle_seat_request_set_primary_selection(
     hierro::World& world,
     wlr_seat_request_set_primary_selection_event* event
   ) {
-    wlr_seat_set_primary_selection(
-      world.resource<SeatState>().seat,
-      event->source,
-      event->serial
-    );
+    auto& seat = world.resource<SeatState>();
+    if (seat.locked)
+      return;
+    wlr_seat_set_primary_selection(seat.seat, event->source, event->serial);
   }
 
   void handle_seat_request_start_drag(
     hierro::World& world,
     wlr_seat_request_start_drag_event* event
   ) {
+    if (!event || !event->drag)
+      return;
+    auto& seat = world.resource<SeatState>();
     if (
-      wlr_seat_validate_pointer_grab_serial(
-        world.resource<SeatState>().seat,
+      !seat.locked
+      && wlr_seat_validate_pointer_grab_serial(
+        seat.seat,
         event->origin,
         event->serial
       )
-    )
-      wlr_seat_start_pointer_drag(
-        world.resource<SeatState>().seat,
-        event->drag,
-        event->serial
-      );
-    else
+    ) {
+      wlr_seat_start_pointer_drag(seat.seat, event->drag, event->serial);
+    } else if (event->drag->source) {
       wlr_data_source_destroy(event->drag->source);
+    }
   }
 
   void handle_cursor_request_set_shape(
