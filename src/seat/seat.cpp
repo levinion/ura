@@ -91,6 +91,30 @@ void SeatState::unfocus() {
     pointer::sync_constraint(*this->world);
 }
 
+bool SeatState::set_locked(bool next_locked) {
+  const bool changed = this->locked != next_locked;
+  this->locked = next_locked;
+  this->unfocus();
+  if (next_locked) {
+    if (auto* text_input = this->world->try_resource<TextInputState>())
+      text_input->deactivate_input_method();
+  }
+  this->sync_idle_inhibitor();
+  if (!next_locked && this->seat) {
+    // Prefer a physical keyboard when re-entering desktop focus so unlocking
+    // without typing cannot carry over stale state from a virtual keyboard.
+    auto keyboards = this->world->view<Keyboard>();
+    for (auto entity : keyboards) {
+      auto& kb = keyboards.get<Keyboard>(entity);
+      if (!kb.virt && kb.handle) {
+        wlr_seat_set_keyboard(this->seat, kb.handle);
+        break;
+      }
+    }
+  }
+  return changed;
+}
+
 void SeatState::focus(Client client) {
   if (
     !client.surface || client.type == SurfaceType::Popup

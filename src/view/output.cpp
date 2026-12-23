@@ -119,6 +119,30 @@ namespace {
     }
   }
 
+  // Ensures an enabled output state has a valid resolution, falling back to
+  // the output's preferred mode when the current/requested mode is empty.
+  void ensure_output_mode(wlr_output* output, wlr_output_state& state) {
+    int32_t width = output->width;
+    int32_t height = output->height;
+    if (state.committed & WLR_OUTPUT_STATE_MODE) {
+      width = 0;
+      height = 0;
+      if (state.mode_type == WLR_OUTPUT_STATE_MODE_FIXED) {
+        if (state.mode) {
+          width = state.mode->width;
+          height = state.mode->height;
+        }
+      } else {
+        width = state.custom_mode.width;
+        height = state.custom_mode.height;
+      }
+    }
+    if (width <= 0 || height <= 0) {
+      if (auto* mode = wlr_output_preferred_mode(output))
+        wlr_output_state_set_mode(&state, mode);
+    }
+  }
+
   Output* output_component(hierro::World& world, entt::entity entity) {
     return world.try_get_mut<Output>(entity);
   }
@@ -484,10 +508,8 @@ namespace output {
     wlr_output_state state {};
     wlr_output_state_init(&state);
     wlr_output_state_set_enabled(&state, flag);
-    if (flag && (out->handle->width <= 0 || out->handle->height <= 0)) {
-      if (auto* mode = wlr_output_preferred_mode(out->handle))
-        wlr_output_state_set_mode(&state, mode);
-    }
+    if (flag)
+      ensure_output_mode(out->handle, state);
     bool committed = wlr_output_commit_state(out->handle, &state);
     wlr_output_state_finish(&state);
     if (!committed) {
@@ -825,25 +847,7 @@ namespace output {
         (state.committed & WLR_OUTPUT_STATE_SCALE) && !(state.scale > 0.f)
       )
         state.scale = 1.f;
-      int32_t width = output->width;
-      int32_t height = output->height;
-      if (state.committed & WLR_OUTPUT_STATE_MODE) {
-        width = 0;
-        height = 0;
-        if (state.mode_type == WLR_OUTPUT_STATE_MODE_FIXED) {
-          if (state.mode) {
-            width = state.mode->width;
-            height = state.mode->height;
-          }
-        } else {
-          width = state.custom_mode.width;
-          height = state.custom_mode.height;
-        }
-      }
-      if (width <= 0 || height <= 0) {
-        if (auto* mode = wlr_output_preferred_mode(output))
-          wlr_output_state_set_mode(&state, mode);
-      }
+      ensure_output_mode(output, state);
       // wlr_backend_commit() does not attach a buffer for us, but the DRM
       // backend needs a primary frame buffer to light a connector back up.
       // Acquire one from the output swapchain; the compositor repaints into it

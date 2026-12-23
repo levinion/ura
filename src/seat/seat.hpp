@@ -32,6 +32,7 @@ struct SeatState {
   std::optional<Client> focused_client();
   void init();
   void attach_new_input(wlr_input_device* device);
+  bool set_locked(bool locked);
   void unfocus();
   void focus(Client client);
   void focus_toplevel(entt::entity toplevel);
