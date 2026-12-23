@@ -342,10 +342,25 @@ namespace {
 
       auto* buffer = surface->buffer->source ? surface->buffer->source
                                              : &surface->buffer->base;
+      wlr_dmabuf_attributes dmabuf {};
+      if (!wlr_buffer_get_dmabuf(buffer, &dmabuf))
+        return false;
+      // Only scan out directly when the buffer matches the output's physical
+      // mode size; a resize/resolution mismatch can black-screen or mis-scale
+      // on some DRM drivers.
+      if (
+        buffer->width != this->output->width
+        || buffer->height != this->output->height
+      )
+        return false;
+      if (item.wait_timeline && item.wait_point != 0) {
+        if (plan.timeline_supported && !plan.timeline_supported->value_or(true))
+          return false;
+      }
 
       OutputStateGuard scanout;
       wlr_output_state_set_buffer(&scanout.state, buffer);
-      if (item.wait_timeline) {
+      if (item.wait_timeline && item.wait_point != 0) {
         wlr_output_state_set_wait_timeline(
           &scanout.state,
           item.wait_timeline,
@@ -358,8 +373,9 @@ namespace {
 
       bool ok = wlr_output_test_state(this->output, &scanout.state);
       if (ok) {
-        wlr_presentation_surface_scanned_out_on_output(surface, this->output);
         ok = wlr_output_commit_state(this->output, &scanout.state);
+        if (ok)
+          wlr_presentation_surface_scanned_out_on_output(surface, this->output);
       }
       if (ok && plan.damage_ring)
         wlr_damage_ring_add_whole(plan.damage_ring);
