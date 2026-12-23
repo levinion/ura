@@ -376,6 +376,15 @@ bool Buffer::ensure_sampled() {
   if (!this->renderer || !this->renderer->engine || !this->supports_sampled)
     return false;
 
+  // An imported DMA-BUF already holds client-written pixels. Treat its
+  // external contents as being in eGeneral instead of eUndefined:
+  // transitioning from eUndefined could discard the image or its compressed
+  // metadata. hierro emits the eGeneral -> eShaderReadOnlyOptimal barrier
+  // from external_read_textures without a synchronous wait here.
+  auto initial_layout = this->layout;
+  if (this->imported_dmabuf && initial_layout == vk::ImageLayout::eUndefined)
+    initial_layout = vk::ImageLayout::eGeneral;
+
   if (!this->renderer->register_sampled_image(
         "ura-hierro-dmabuf-",
         this->image,
@@ -383,7 +392,7 @@ bool Buffer::ensure_sampled() {
         this->vk_format,
         static_cast<uint32_t>(this->width),
         static_cast<uint32_t>(this->height),
-        this->layout,
+        initial_layout,
         this->sampled_handle,
         this->bindless
       ))

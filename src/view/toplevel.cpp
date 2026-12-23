@@ -2,6 +2,8 @@
 #include "view/toplevel.hpp"
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <wlr/util/edges.h>
 #include "scene/animator.hpp"
 #include "scene/scene.hpp"
 #include "scene/components.hpp"
@@ -59,6 +61,19 @@ namespace {
     entt::entity entity,
     wlr_foreign_toplevel_handle_v1_minimized_event* event
   );
+
+  void send_surface_frame_done(wlr_surface* surface) {
+    if (!surface)
+      return;
+    // Synthetic surfaces used by unit fixtures may leave the callback list
+    // zero-initialized instead of wl_list_init()'d.
+    const auto& callbacks = surface->current.frame_callback_list;
+    if (!callbacks.next || !callbacks.prev)
+      return;
+    timespec now {};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    wlr_surface_send_frame_done(surface, &now);
+  }
 
 } // namespace
 
@@ -292,6 +307,7 @@ void Toplevel::prepare() {
   this->set_output(output);
 
   this->update_surface_content_from_surface();
+  this->update_tiled_state();
 
   // set a default size if the given size is invalid
   if (
@@ -396,6 +412,7 @@ void Toplevel::commit() {
         this->decoration,
         WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
       );
+    this->update_tiled_state();
     // let the client to decide its size
     if (
       this->handle->base->current.geometry.width == 0
@@ -410,7 +427,16 @@ void Toplevel::commit() {
   if (!this->prepared)
     this->prepare();
 
-  auto started_transition = this->check_transition_commit();
+  const bool started_transition = this->check_transition_commit();
+  if (!started_transition) {
+    auto* transition =
+      this->scene_model().try_get<WindowTransition>(this->entity);
+    if (
+      transition && transition->phase == WindowTransitionPhase::WaitingForCommit
+      && this->handle && this->handle->base && this->handle->base->surface
+    )
+      send_surface_frame_done(this->handle->base->surface);
+  }
   if (content_changed && !started_transition && this->prepared) {
     auto* transition =
       this->scene_model().try_get<WindowTransition>(this->entity);
@@ -785,6 +811,8 @@ bool Toplevel::resize(int width, int height, const AnimationOptions& options) {
       transition->base_seq = this->handle->base->surface->current.seq;
       transition->configure_serial =
         wlr_xdg_toplevel_set_size(this->handle, width, height);
+      if (this->handle->base->surface)
+        send_surface_frame_done(this->handle->base->surface);
     }
     transition->deadline =
       AnimationClock::now() + std::chrono::milliseconds(250);
@@ -983,9 +1011,52 @@ void Toplevel::set_app_id(std::string app_id) {
 }
 
 void Toplevel::set_z_index(int z_index) {
-  if (this->z_order().layer == z_index)
+  if (this->z_order().layer != z_index) {
+    this->scene_model().set_layer(this->entity, z_index);
+  }
+  this->update_tiled_state();
+}
+
+void Toplevel::update_tiled_state() {
+  const int layer = this->z_order().layer;
+  if (layer != SceneLayer::Normal && layer != SceneLayer::Floating)
     return;
-  this->scene_model().set_layer(this->entity, z_index);
+  this->set_tiled_state(layer == SceneLayer::Normal);
+}
+
+void Toplevel::set_tiled_state(bool tiled) {
+  auto* handle = this->handle;
+  if (
+    !handle || !handle->base || !handle->base->initialized || !handle->resource
+  )
+    return;
+
+  auto* base = handle->base;
+  if (
+    wl_resource_get_version(handle->resource)
+    >= XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION
+  ) {
+    if (
+      !base->client || !base->client->shell
+      || base->client->shell->version
+        < XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION
+    )
+      return;
+    const uint32_t edges = tiled
+      ? static_cast<uint32_t>(
+          WLR_EDGE_LEFT | WLR_EDGE_RIGHT | WLR_EDGE_TOP | WLR_EDGE_BOTTOM
+        )
+      : static_cast<uint32_t>(WLR_EDGE_NONE);
+    if (handle->scheduled.tiled == edges)
+      return;
+    wlr_xdg_toplevel_set_tiled(handle, edges);
+  } else {
+    if (!base->client || !base->client->client)
+      return;
+    if (handle->scheduled.maximized == tiled)
+      return;
+    wlr_xdg_toplevel_set_maximized(handle, tiled);
+  }
 }
 
 bool Toplevel::is_focused() {

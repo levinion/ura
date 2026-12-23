@@ -3,8 +3,11 @@
 #include "render/plan.hpp"
 #include "core/log.hpp"
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
+#include <linux/dma-buf.h>
 #include <new>
+#include <sys/ioctl.h>
 #include <unistd.h>
 #include <glm/glm.hpp>
 
@@ -252,6 +255,94 @@ namespace {
     return true;
   }
 
+  bool import_implicit_waits(
+    Renderer& renderer,
+    const std::vector<Buffer*>& buffers,
+    ImportedWaits& output
+  ) {
+    if (
+      !renderer.engine || buffers.empty() || renderer.implicit_sync_unavailable
+    )
+      return true;
+    auto import_function = renderer.import_semaphore_fd;
+    if (!import_function) {
+      renderer.implicit_sync_unavailable = true;
+      ura::log::debug(
+        "VK_KHR_external_semaphore_fd is unavailable; skipping DMA-BUF "
+        "implicit synchronization"
+      );
+      return true;
+    }
+    auto device = renderer.device();
+
+    for (auto* buffer : buffers) {
+      if (!buffer || !buffer->buffer || !buffer->imported_dmabuf)
+        continue;
+      wlr_dmabuf_attributes attrs {};
+      if (
+        !wlr_buffer_get_dmabuf(buffer->buffer, &attrs) || attrs.n_planes <= 0
+        || attrs.fd[0] < 0
+      )
+        continue;
+
+      dma_buf_export_sync_file exported {
+        .flags = DMA_BUF_SYNC_READ,
+        .fd = -1,
+      };
+      if (ioctl(attrs.fd[0], DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &exported) < 0) {
+        const int error = errno;
+        if (error == ENOTTY || error == EINVAL || error == ENOSYS) {
+          renderer.implicit_sync_unavailable = true;
+          ura::log::debug(
+            "DMA-BUF sync_file export is not supported ({}); skipping "
+            "implicit synchronization",
+            strerror(error)
+          );
+          return true;
+        }
+        ura::log::debug(
+          "Failed to export DMA-BUF sync_file ({}); skipping implicit "
+          "synchronization",
+          strerror(error)
+        );
+        continue;
+      }
+      const int fd = exported.fd;
+      if (fd < 0)
+        continue;
+
+      auto semaphore_result = device.createSemaphore({});
+      if (semaphore_result.result != vk::Result::eSuccess) {
+        close(fd);
+        destroy_waits(renderer, output);
+        return false;
+      }
+      auto semaphore = semaphore_result.value;
+
+      VkImportSemaphoreFdInfoKHR import {};
+      import.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR;
+      import.semaphore = static_cast<VkSemaphore>(semaphore);
+      import.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
+      import.flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT;
+      import.fd = fd;
+      auto result = import_function(static_cast<VkDevice>(device), &import);
+      if (result != VK_SUCCESS) {
+        close(fd);
+        ura::log::error("Failed to import DMA-BUF wait sync file");
+        device.destroySemaphore(semaphore);
+        destroy_waits(renderer, output);
+        return false;
+      }
+      vk::SemaphoreSubmitInfo info;
+      info.setSemaphore(semaphore).setValue(0).setStageMask(
+        vk::PipelineStageFlagBits2::eAllCommands
+      );
+      output.semaphores.push_back(semaphore);
+      output.infos.push_back(info);
+    }
+    return true;
+  }
+
   bool export_signal_semaphore(
     Renderer& renderer,
     vk::Semaphore semaphore,
@@ -340,6 +431,7 @@ void RenderPass::reset() {
   this->scissors.clear();
   this->has_draws = false;
   this->waits.clear();
+  this->implicit_sync_buffers.clear();
   this->sampled_textures.clear();
 }
 
@@ -667,16 +759,24 @@ void RenderPass::add_texture_rotated(
   );
   this->has_draws = true;
 
-  if (
-    options->wait_timeline && options->wait_point != 0
-    && this->renderer->timeline_supported
-  ) {
+  const bool uses_explicit_wait = options->wait_timeline
+    && options->wait_point != 0 && this->renderer->timeline_supported;
+  if (uses_explicit_wait) {
     this->waits.push_back(
       WaitPoint {
         .timeline = options->wait_timeline,
         .point = options->wait_point,
       }
     );
+  } else if (buffer && buffer->imported_dmabuf) {
+    if (
+      std::find(
+        this->implicit_sync_buffers.begin(),
+        this->implicit_sync_buffers.end(),
+        buffer
+      ) == this->implicit_sync_buffers.end()
+    )
+      this->implicit_sync_buffers.push_back(buffer);
   }
   this->sampled_textures.push_back(texture);
 }
@@ -740,6 +840,8 @@ bool RenderPass::render_dmabuf() {
 
   ImportedWaits waits;
   if (!import_waits(renderer, this->waits, waits))
+    return false;
+  if (!import_implicit_waits(renderer, this->implicit_sync_buffers, waits))
     return false;
 
   renderer.collect_retired();
@@ -901,6 +1003,8 @@ bool RenderPass::render_shm() {
 
   ImportedWaits waits;
   if (!import_waits(renderer, this->waits, waits))
+    return false;
+  if (!import_implicit_waits(renderer, this->implicit_sync_buffers, waits))
     return false;
 
   renderer.collect_retired();

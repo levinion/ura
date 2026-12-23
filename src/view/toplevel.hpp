@@ -97,6 +97,8 @@ private:
   void set_output(entt::entity output);
   bool update_surface_content_from_surface();
   bool check_transition_commit();
+  void update_tiled_state();
+  void set_tiled_state(bool tiled);
   void start_window_animation();
   Rect<double> layout_target_rect();
   void apply_fullscreen_output(entt::entity output, bool save_restore);

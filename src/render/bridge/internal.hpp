@@ -192,6 +192,9 @@ struct RenderPass {
   std::vector<hierro::Rect2D> scissors;
   bool has_draws = false;
   std::vector<WaitPoint> waits;
+  // Imported DMA-BUF textures sampled without an explicit syncobj wait.
+  // Their implicit write fences are exported and waited before submission.
+  std::vector<Buffer*> implicit_sync_buffers;
   // Textures referenced by the queued draws; stamped with the submitted
   // frame's submit serial once queued on the GPU.
   std::vector<Texture*> sampled_textures;
@@ -252,6 +255,9 @@ struct Renderer {
   bool foreign_queue_supported = false;
   bool sync_file_supported = false;
   bool timeline_supported = false;
+  // Set after the kernel/driver rejects DMA-BUF sync_file export so the
+  // unsupported path is logged only once and skipped on later frames.
+  bool implicit_sync_unavailable = false;
 
   wlr_drm_format_set texture_formats {};
   wlr_drm_format_set render_formats {};
