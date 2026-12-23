@@ -113,9 +113,15 @@ namespace {
     const auto final_layout = foreign_owned
       ? vk::ImageLayout::eGeneral
       : vk::ImageLayout::eShaderReadOnlyOptimal;
+    // Imported DMA-BUFs hold external contents that are valid in eGeneral;
+    // matching wlroots, never transition a fresh external image from
+    // eUndefined (which may discard its contents or compression metadata).
+    const auto source_layout = layout == vk::ImageLayout::eUndefined
+      ? vk::ImageLayout::eGeneral
+      : layout;
     bool ok = renderer->copy_image_to_host(
       image,
-      layout,
+      source_layout,
       final_layout,
       readback,
       source.x,

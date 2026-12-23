@@ -914,6 +914,10 @@ bool Renderer::copy_image_to_host(
     const uint32_t queue_family = foreign_owned
       ? hierro::native::vulkan::queue_family_index(*this->engine)
       : VK_QUEUE_FAMILY_IGNORED;
+    const auto source_layout =
+      foreign_owned && current_layout == vk::ImageLayout::eUndefined
+      ? vk::ImageLayout::eGeneral
+      : current_layout;
     // Always emit this dependency, even when the image already sits in
     // eTransferSrcOptimal: the frame that produced it (or an asynchronous
     // SHM upload) may still be in flight on this queue, and its writes --
@@ -932,7 +936,7 @@ bool Renderer::copy_image_to_host(
     }
     to_transfer.setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
       .setDstAccessMask(vk::AccessFlagBits2::eTransferRead)
-      .setOldLayout(current_layout)
+      .setOldLayout(source_layout)
       .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
       .setImage(image)
       .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
