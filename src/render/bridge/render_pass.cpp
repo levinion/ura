@@ -7,6 +7,7 @@
 #include <cstring>
 #include <linux/dma-buf.h>
 #include <new>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <glm/glm.hpp>
@@ -311,6 +312,16 @@ namespace {
       if (fd < 0)
         continue;
 
+      // A short-lived implicit-sync fence is usually already signaled on
+      // reuse. Skip the Vulkan semaphore churn in that case.
+      pollfd pfd {};
+      pfd.fd = fd;
+      pfd.events = POLLIN;
+      if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+        close(fd);
+        continue;
+      }
+
       auto semaphore_result = device.createSemaphore({});
       if (semaphore_result.result != vk::Result::eSuccess) {
         close(fd);
@@ -341,6 +352,77 @@ namespace {
       output.infos.push_back(info);
     }
     return true;
+  }
+
+  void release_foreign_reads(
+    Renderer& renderer,
+    Buffer* target,
+    const std::vector<Buffer*>& buffers,
+    vk::CommandBuffer command
+  ) {
+    if (!renderer.foreign_queue_supported || !renderer.engine)
+      return;
+    const uint32_t queue_family =
+      hierro::native::vulkan::queue_family_index(*renderer.engine);
+    std::vector<vk::ImageMemoryBarrier2> barriers;
+    barriers.reserve(buffers.size());
+    for (auto* buffer : buffers) {
+      if (
+        !buffer || buffer == target || !buffer->image
+        || !buffer->imported_dmabuf
+      )
+        continue;
+      vk::ImageMemoryBarrier2 barrier;
+      barrier.setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+        .setSrcAccessMask(vk::AccessFlagBits2::eShaderRead)
+        .setDstStageMask(vk::PipelineStageFlagBits2::eBottomOfPipe)
+        .setDstAccessMask(vk::AccessFlags2 {})
+        .setOldLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+        .setNewLayout(vk::ImageLayout::eGeneral)
+        .setSrcQueueFamilyIndex(queue_family)
+        .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_FOREIGN_EXT)
+        .setImage(buffer->image)
+        .setSubresourceRange(
+          { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }
+        );
+      barriers.push_back(barrier);
+    }
+    if (barriers.empty())
+      return;
+    command.pipelineBarrier2(
+      vk::DependencyInfo {}.setImageMemoryBarriers(barriers)
+    );
+  }
+
+  void finish_sampled_buffers(
+    Renderer& renderer,
+    Buffer* target,
+    const std::vector<Buffer*>& buffers
+  ) {
+    const bool foreign_owned = renderer.foreign_queue_supported;
+    for (auto* buffer : buffers) {
+      if (!buffer || buffer == target)
+        continue;
+      if (foreign_owned) {
+        buffer->layout = vk::ImageLayout::eGeneral;
+        if (buffer->sampled_handle.valid()) {
+          auto layout_status =
+            hierro::native::vulkan::set_external_image_layout(
+              renderer.engine->resources(),
+              buffer->sampled_handle,
+              vk::ImageLayout::eGeneral
+            );
+          if (!layout_status) {
+            ura::log::error(
+              "Failed to sync DMA-BUF read layout: {}",
+              layout_status.error().message
+            );
+          }
+        }
+      } else {
+        buffer->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+      }
+    }
   }
 
   bool export_signal_semaphore(
@@ -903,6 +985,22 @@ bool RenderPass::render_dmabuf() {
   sync.signal_semaphores = signal_infos;
   sync.wait_idle = false;
   sync.external_read_textures = external_reads;
+  sync.external_read_src_queue_family = renderer.foreign_queue_supported
+    ? VK_QUEUE_FAMILY_FOREIGN_EXT
+    : VK_QUEUE_FAMILY_IGNORED;
+  if (renderer.foreign_queue_supported && !sampled_buffers.empty()) {
+    sync.post_render = [this, &sampled_buffers](
+                         vk::CommandBuffer command
+                       ) -> hierro::Status {
+      release_foreign_reads(
+        *this->renderer,
+        this->target,
+        sampled_buffers,
+        command
+      );
+      return hierro::Ok();
+    };
+  }
   uint64_t submit_serial = 0;
   sync.out_submit_serial = &submit_serial;
 
@@ -925,8 +1023,7 @@ bool RenderPass::render_dmabuf() {
     return false;
   }
 
-  for (auto* buffer : sampled_buffers)
-    buffer->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+  finish_sampled_buffers(renderer, this->target, sampled_buffers);
   for (auto* texture : this->sampled_textures)
     texture->last_used_serial = submit_serial;
   this->target->layout = vk::ImageLayout::eGeneral;
@@ -1036,11 +1133,15 @@ bool RenderPass::render_shm() {
   sync.wait_semaphores = waits.infos;
   sync.wait_idle = false;
   sync.external_read_textures = external_reads;
+  sync.external_read_src_queue_family = renderer.foreign_queue_supported
+    ? VK_QUEUE_FAMILY_FOREIGN_EXT
+    : VK_QUEUE_FAMILY_IGNORED;
   uint64_t submit_serial = 0;
   sync.out_submit_serial = &submit_serial;
   sync.post_render =
-    [this, dirty, dirty_w,
-     dirty_h](vk::CommandBuffer command) -> hierro::Status {
+    [this, dirty, dirty_w, dirty_h, &sampled_buffers](
+      vk::CommandBuffer command
+    ) -> hierro::Status {
     vk::ImageMemoryBarrier2 to_transfer;
     to_transfer.setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
       .setSrcAccessMask(vk::AccessFlagBits2::eMemoryWrite)
@@ -1092,6 +1193,12 @@ bool RenderPass::render_shm() {
     command.pipelineBarrier2(
       vk::DependencyInfo {}.setBufferMemoryBarriers(to_host)
     );
+    release_foreign_reads(
+      *this->renderer,
+      this->target,
+      sampled_buffers,
+      command
+    );
     return hierro::Ok();
   };
 
@@ -1107,8 +1214,7 @@ bool RenderPass::render_shm() {
     return false;
   }
 
-  for (auto* buffer : sampled_buffers)
-    buffer->layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+  finish_sampled_buffers(renderer, this->target, sampled_buffers);
   for (auto* texture : this->sampled_textures)
     texture->last_used_serial = submit_serial;
   this->target->layout = vk::ImageLayout::eGeneral;

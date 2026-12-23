@@ -370,7 +370,8 @@ struct Renderer {
     int32_t x,
     int32_t y,
     uint32_t width,
-    uint32_t height
+    uint32_t height,
+    bool foreign_owned = false
   );
   // Defers `action` until the GPU completes `serial` (or runs it immediately
   // when there is no engine or serial 0).

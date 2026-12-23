@@ -907,9 +907,13 @@ bool Renderer::copy_image_to_host(
   int32_t x,
   int32_t y,
   uint32_t width,
-  uint32_t height
+  uint32_t height,
+  bool foreign_owned
 ) {
   return this->immediate([&](vk::CommandBuffer command) {
+    const uint32_t queue_family = foreign_owned
+      ? hierro::native::vulkan::queue_family_index(*this->engine)
+      : VK_QUEUE_FAMILY_IGNORED;
     // Always emit this dependency, even when the image already sits in
     // eTransferSrcOptimal: the frame that produced it (or an asynchronous
     // SHM upload) may still be in flight on this queue, and its writes --
@@ -917,9 +921,16 @@ bool Renderer::copy_image_to_host(
     // the transfer read below. With oldLayout == newLayout this is a pure
     // memory dependency and performs no transition.
     vk::ImageMemoryBarrier2 to_transfer;
-    to_transfer.setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-      .setSrcAccessMask(vk::AccessFlagBits2::eMemoryWrite)
-      .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+    if (foreign_owned) {
+      to_transfer.setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
+        .setSrcAccessMask(vk::AccessFlags2 {})
+        .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_FOREIGN_EXT)
+        .setDstQueueFamilyIndex(queue_family);
+    } else {
+      to_transfer.setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+        .setSrcAccessMask(vk::AccessFlagBits2::eMemoryWrite);
+    }
+    to_transfer.setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
       .setDstAccessMask(vk::AccessFlagBits2::eTransferRead)
       .setOldLayout(current_layout)
       .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
@@ -943,7 +954,24 @@ bool Renderer::copy_image_to_host(
       region
     );
 
-    if (final_layout != vk::ImageLayout::eTransferSrcOptimal) {
+    if (foreign_owned) {
+      vk::ImageMemoryBarrier2 release;
+      release.setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+        .setSrcAccessMask(vk::AccessFlagBits2::eTransferRead)
+        .setDstStageMask(vk::PipelineStageFlagBits2::eBottomOfPipe)
+        .setDstAccessMask(vk::AccessFlags2 {})
+        .setOldLayout(vk::ImageLayout::eTransferSrcOptimal)
+        .setNewLayout(final_layout)
+        .setSrcQueueFamilyIndex(queue_family)
+        .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_FOREIGN_EXT)
+        .setImage(image)
+        .setSubresourceRange(
+          { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }
+        );
+      command.pipelineBarrier2(
+        vk::DependencyInfo {}.setImageMemoryBarriers(release)
+      );
+    } else if (final_layout != vk::ImageLayout::eTransferSrcOptimal) {
       vk::ImageMemoryBarrier2 to_final;
       to_final.setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
         .setSrcAccessMask(vk::AccessFlagBits2::eTransferRead)

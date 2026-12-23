@@ -398,6 +398,7 @@ bool Buffer::ensure_sampled() {
       ))
     return false;
 
+  this->layout = initial_layout;
   this->sampled = true;
   return true;
 }

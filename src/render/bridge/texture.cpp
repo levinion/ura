@@ -99,7 +99,8 @@ namespace {
     uint32_t src_format,
     const wlr_box& source,
     uint8_t* destination,
-    const wlr_texture_read_pixels_options* options
+    const wlr_texture_read_pixels_options* options,
+    bool foreign_owned
   ) {
     vk::Buffer readback = nullptr;
     vk::DeviceMemory memory = nullptr;
@@ -109,18 +110,22 @@ namespace {
     if (!renderer->create_host_buffer(size, readback, memory, &mapped))
       return false;
 
+    const auto final_layout = foreign_owned
+      ? vk::ImageLayout::eGeneral
+      : vk::ImageLayout::eShaderReadOnlyOptimal;
     bool ok = renderer->copy_image_to_host(
       image,
       layout,
-      vk::ImageLayout::eShaderReadOnlyOptimal,
+      final_layout,
       readback,
       source.x,
       source.y,
       static_cast<uint32_t>(source.width),
-      static_cast<uint32_t>(source.height)
+      static_cast<uint32_t>(source.height),
+      foreign_owned
     );
     if (ok) {
-      layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+      layout = final_layout;
       const size_t src_stride = static_cast<size_t>(source.width) * 4;
       if (options->format == src_format) {
         const auto* source_pixels = static_cast<const uint8_t*>(mapped);
@@ -256,6 +261,8 @@ namespace {
     if (!(buffer->usage & vk::ImageUsageFlagBits::eTransferSrc))
       return false;
     Renderer* renderer = texture->owner;
+    const bool foreign_owned =
+      renderer->foreign_queue_supported && buffer->imported_dmabuf;
     const bool ok = read_image_pixels(
       renderer,
       buffer->image,
@@ -263,7 +270,8 @@ namespace {
       buffer->drm_format,
       source,
       destination,
-      options
+      options,
+      foreign_owned
     );
     if (ok && renderer->engine && buffer->sampled_handle.valid()) {
       auto status = hierro::native::vulkan::set_external_image_layout(

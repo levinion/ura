@@ -62,17 +62,39 @@ namespace {
     wlr_foreign_toplevel_handle_v1_minimized_event* event
   );
 
-  void send_surface_frame_done(wlr_surface* surface) {
-    if (!surface)
+  void send_surface_frame_done_cb(
+    wlr_surface* surface,
+    int sx,
+    int sy,
+    void* data
+  ) {
+    (void)sx;
+    (void)sy;
+    if (!surface || !data)
       return;
     // Synthetic surfaces used by unit fixtures may leave the callback list
     // zero-initialized instead of wl_list_init()'d.
     const auto& callbacks = surface->current.frame_callback_list;
     if (!callbacks.next || !callbacks.prev)
       return;
+    wlr_surface_send_frame_done(
+      surface,
+      static_cast<const timespec*>(data)
+    );
+  }
+
+  void send_surface_frame_done(wlr_surface* surface) {
+    if (!surface)
+      return;
     timespec now {};
     clock_gettime(CLOCK_MONOTONIC, &now);
-    wlr_surface_send_frame_done(surface, &now);
+    const auto& below = surface->current.subsurfaces_below;
+    const auto& above = surface->current.subsurfaces_above;
+    if (!below.next || !below.prev || !above.next || !above.prev) {
+      send_surface_frame_done_cb(surface, 0, 0, &now);
+      return;
+    }
+    wlr_surface_for_each_surface(surface, send_surface_frame_done_cb, &now);
   }
 
 } // namespace
