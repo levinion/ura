@@ -484,6 +484,10 @@ namespace output {
     wlr_output_state state {};
     wlr_output_state_init(&state);
     wlr_output_state_set_enabled(&state, flag);
+    if (flag && (out->handle->width <= 0 || out->handle->height <= 0)) {
+      if (auto* mode = wlr_output_preferred_mode(out->handle))
+        wlr_output_state_set_mode(&state, mode);
+    }
     bool committed = wlr_output_commit_state(out->handle, &state);
     wlr_output_state_finish(&state);
     if (!committed) {
@@ -491,9 +495,13 @@ namespace output {
       return;
     }
     set_dpms_flag(world, *out, !flag);
-    refresh_geometry(world, entity);
+    // Reset before refreshing geometry so the frame request queued for the
+    // woken output is not immediately cleared by reset_output_compositor().
     if (flag)
       reset_output_compositor(world, entity);
+    refresh_geometry(world, entity);
+    if (flag)
+      request_output_frame(world, entity);
   }
 
   void configure_layers(hierro::World& world, entt::entity entity) {

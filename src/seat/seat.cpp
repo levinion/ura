@@ -213,13 +213,27 @@ void SeatState::set_idle_inhibitor(bool flag) {
 }
 
 void SeatState::sync_idle_inhibitor() {
-  const bool active =
-    this->manual_idle_inhibited || !this->idle_inhibitors.empty();
+  bool client_inhibited = false;
+  for (const auto& [inhibitor, signals] : this->idle_inhibitors) {
+    (void)signals;
+    if (!inhibitor || !inhibitor->surface || !inhibitor->surface->mapped)
+      continue;
+    // Desktop idle inhibitors hidden behind a session lock must not keep the
+    // screen awake (e.g. blocking post-lock DPMS off from DMS).
+    if (
+      this->locked
+      && get_surface_type(inhibitor->surface) != SurfaceType::SessionLock
+    )
+      continue;
+    client_inhibited = true;
+    break;
+  }
+  const bool active = this->manual_idle_inhibited || client_inhibited;
   this->idle_inhibited = active;
-  wlr_idle_notifier_v1_set_inhibited(
-    this->world->resource<SessionLockProtocolState>().idle_notifier,
-    active
-  );
+  if (auto* lock_state = this->world->try_resource<SessionLockProtocolState>();
+      lock_state && lock_state->idle_notifier) {
+    wlr_idle_notifier_v1_set_inhibited(lock_state->idle_notifier, active);
+  }
   if (active)
     this->cancel_idle_timers();
   else {
@@ -402,12 +416,24 @@ void SeatState::attach_new_input(wlr_input_device* device) {
 }
 
 uint32_t SeatState::get_modifiers() {
-  uint32_t modifiers = 0u;
+  // Prefer physical keyboards so a virtual keyboard whose release was dropped
+  // while locked cannot leave modifiers stuck for keybinding matching.
+  uint32_t physical_modifiers = 0u;
+  uint32_t all_modifiers = 0u;
+  bool has_physical = false;
   auto keyboards = (*this->world).view<Keyboard>();
-  for (auto entity : keyboards)
-    modifiers |=
-      wlr_keyboard_get_modifiers(keyboards.get<Keyboard>(entity).handle);
-  return modifiers;
+  for (auto entity : keyboards) {
+    auto& kb = keyboards.get<Keyboard>(entity);
+    if (!kb.handle)
+      continue;
+    auto mods = wlr_keyboard_get_modifiers(kb.handle);
+    all_modifiers |= mods;
+    if (!kb.virt) {
+      has_physical = true;
+      physical_modifiers |= mods;
+    }
+  }
+  return has_physical ? physical_modifiers : all_modifiers;
 }
 
 namespace seat {

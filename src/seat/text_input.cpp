@@ -54,6 +54,23 @@ void TextInputState::unfocus_active_text_input() {
   wlr_text_input_v3_send_leave(active_text_input);
 }
 
+void TextInputState::deactivate_input_method() {
+  // Clear held modifiers on any live IME keyboard grab so a modifier pressed
+  // before lock (e.g. Ctrl+... lock hotkey) cannot stay stuck in the IME
+  // after unlock while keyboard events bypass the grab.
+  wlr_keyboard_modifiers cleared {};
+  for (auto& [keyboard_grab, signals] : this->keyboard_grabs) {
+    (void)signals;
+    if (keyboard_grab && keyboard_grab->resource)
+      wlr_input_method_keyboard_grab_v2_send_modifiers(
+        keyboard_grab,
+        &cleared
+      );
+  }
+  if (this->input_method && this->input_method->active)
+    wlr_input_method_v2_send_deactivate(this->input_method);
+}
+
 wlr_text_input_v3* TextInputState::get_active_text_input() {
   for (auto& text_input : this->text_inputs)
     if (text_input->focused_surface)
@@ -103,6 +120,9 @@ namespace {
     state.text_inputs.push_back(text_input);
     auto& signals = state.text_input_signals[text_input];
     signals.connect(&text_input->events.enable, [&world, text_input] {
+      auto* seat = world.try_resource<SeatState>();
+      if (seat && seat->locked)
+        return;
       auto input_method = world.resource<TextInputState>().input_method;
       if (input_method) {
         if (!input_method->active)
@@ -204,11 +224,14 @@ namespace {
         signals.connect(
           &keyboard_grab->events.destroy,
           [&world, keyboard_grab] {
-            auto seat = world.resource<SeatState>().seat;
-            if (keyboard_grab->keyboard) {
-              wlr_seat_set_keyboard(seat, keyboard_grab->keyboard);
+            auto* seat_state = world.try_resource<SeatState>();
+            if (
+              seat_state && !seat_state->locked && seat_state->seat
+              && keyboard_grab->keyboard
+            ) {
+              wlr_seat_set_keyboard(seat_state->seat, keyboard_grab->keyboard);
               wlr_seat_keyboard_notify_modifiers(
-                seat,
+                seat_state->seat,
                 &keyboard_grab->keyboard->modifiers
               );
             }

@@ -35,6 +35,7 @@ struct TextInputState {
   wlr_text_input_v3* get_active_text_input();
   void send_state(wlr_text_input_v3* text_input);
   void unfocus_active_text_input();
+  void deactivate_input_method();
 };
 
 namespace text_input {

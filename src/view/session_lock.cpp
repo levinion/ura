@@ -10,6 +10,8 @@
 #include "view/output.hpp"
 #include "script/events.hpp"
 #include "seat/cursor.hpp"
+#include "seat/keyboard.hpp"
+#include "seat/text_input.hpp"
 
 namespace ura {
 
@@ -157,11 +159,25 @@ namespace {
 
   void restore_session_after_unlock(hierro::World& world, SessionLock* lock) {
     (void)lock;
-    auto was_locked = world.resource<SeatState>().locked;
-    world.resource<SeatState>().locked = false;
-    world.resource<SeatState>().unfocus();
+    auto& seat = world.resource<SeatState>();
+    auto was_locked = seat.locked;
+    seat.locked = false;
+    seat.unfocus();
+    seat.sync_idle_inhibitor();
     world.resource<CursorState>().set_visible(true);
-    world.resource<SeatState>().focus_lru();
+    // Prefer a physical keyboard when re-entering desktop focus so unlocking
+    // without typing cannot carry over stale state from a virtual keyboard.
+    if (seat.seat) {
+      auto keyboards = world.view<Keyboard>();
+      for (auto entity : keyboards) {
+        auto& kb = keyboards.get<Keyboard>(entity);
+        if (!kb.virt && kb.handle) {
+          wlr_seat_set_keyboard(seat.seat, kb.handle);
+          break;
+        }
+      }
+    }
+    seat.focus_lru();
 
     auto view = (world).view<Output>();
     for (auto output_entity : view) {
@@ -207,8 +223,12 @@ namespace {
     // session is blank immediately, and a locker that dies without
     // unlock must never expose the desktop (see destroy handler).
     const auto was_locked = world.resource<SeatState>().locked;
-    world.resource<SeatState>().locked = true;
-    world.resource<SeatState>().unfocus();
+    auto& seat = world.resource<SeatState>();
+    seat.locked = true;
+    seat.unfocus();
+    if (auto* text_input = world.try_resource<TextInputState>())
+      text_input->deactivate_input_method();
+    seat.sync_idle_inhibitor();
     world.resource<CursorState>().set_visible(false);
     request_all_output_frames(world);
     if (!was_locked)

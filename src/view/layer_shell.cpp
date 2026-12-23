@@ -8,6 +8,7 @@
 #include "core/wlr_headers.hpp"
 #include "scene/scene.hpp"
 #include "seat/seat.hpp"
+#include "seat/text_input.hpp"
 #include "render/plugin.hpp"
 #include "view/output.hpp"
 #include "view/surface_extensions.hpp"
@@ -151,6 +152,8 @@ namespace layer_shell {
   }
 
   void unfocus(hierro::World& world, entt::entity entity) {
+    if (auto* text_input = world.try_resource<TextInputState>())
+      text_input->unfocus_active_text_input();
     dismiss_popups(world, entity);
   }
 
