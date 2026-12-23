@@ -859,13 +859,10 @@ bool RenderPass::render_dmabuf() {
     if (signal_semaphore)
       cleanup.push_back(signal_semaphore);
     if (!cleanup.empty()) {
-      renderer.defer_release(
+      hierro::native::vulkan::defer_destroy_semaphores(
+        *renderer.engine,
         submit_serial,
-        [device, semaphores = std::move(cleanup)]() mutable {
-          for (auto semaphore : semaphores)
-            if (semaphore)
-              device.destroySemaphore(semaphore);
-        }
+        std::move(cleanup)
       );
     }
   }
@@ -1030,14 +1027,10 @@ bool RenderPass::render_shm() {
     waits.semaphores.clear();
     waits.infos.clear();
     if (!cleanup.empty()) {
-      auto device = renderer.device();
-      renderer.defer_release(
+      hierro::native::vulkan::defer_destroy_semaphores(
+        *renderer.engine,
         submit_serial,
-        [device, semaphores = std::move(cleanup)]() mutable {
-          for (auto semaphore : semaphores)
-            if (semaphore)
-              device.destroySemaphore(semaphore);
-        }
+        std::move(cleanup)
       );
     }
   }

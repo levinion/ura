@@ -82,7 +82,7 @@ else()
   CPMFindPackage(
     NAME hierro
     GITHUB_REPOSITORY levinion/hierro
-    GIT_TAG 508a9c796424d5bcf205129af98be1334bec0d18
+    GIT_TAG 9d80e17dcb5de9fc308dea0774f31d5a79ca7fc2
     GIT_SHALLOW TRUE
     EXCLUDE_FROM_ALL YES
     OPTIONS

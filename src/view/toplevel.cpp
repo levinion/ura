@@ -384,11 +384,13 @@ void Toplevel::commit() {
     this->fullscreen_intended = this->handle->current.fullscreen;
   // first commit
   if (this->handle->base->initial_commit) {
-    wlr_xdg_toplevel_set_wm_capabilities(
-      this->handle,
-      WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN
-        | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE
-    );
+    if (this->handle->base->client && this->handle->base->client->shell) {
+      wlr_xdg_toplevel_set_wm_capabilities(
+        this->handle,
+        WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN
+          | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE
+      );
+    }
     if (this->decoration)
       wlr_xdg_toplevel_decoration_v1_set_mode(
         this->decoration,
