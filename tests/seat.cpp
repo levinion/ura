@@ -1536,6 +1536,68 @@ bool test_toplevel_script_geometry_animation() {
 // ready before layout.js/animation.js handle window.map, and the following
 // client commit must not reset the tiled target back to the initial size or
 // re-center the window.
+bool test_toplevel_layout_order_batch() {
+  Fixture fx;
+  if (!setup(fx))
+    return false;
+  auto& world = *fx.world;
+  auto first_entity = spawn_fake_toplevel(fx);
+  auto second_entity = spawn_fake_toplevel(fx);
+  if (first_entity == entt::null || second_entity == entt::null)
+    return false;
+  auto* first = world.try_get_mut<ura::Toplevel>(first_entity);
+  auto* second = world.try_get_mut<ura::Toplevel>(second_entity);
+  if (!first || !second)
+    return false;
+  auto host = ura::make_world_script_host(world);
+  auto first_id = first->id();
+  auto second_id = second->id();
+  auto order = [&]() {
+    std::vector<uint64_t> ids;
+    for (const auto& window : host->windows())
+      ids.push_back(window.id);
+    return ids;
+  };
+  auto initial = order();
+  if (
+    initial.size() != 2 || initial[0] != first_id
+    || initial[1] != second_id
+  )
+    return false;
+  if (!host->swap_window_order(first_id, second_id))
+    return false;
+  auto swapped = order();
+  if (swapped[0] != second_id || swapped[1] != first_id)
+    return false;
+  if (!host->move_window_before(first_id, second_id))
+    return false;
+  auto restored = order();
+  if (restored[0] != first_id || restored[1] != second_id)
+    return false;
+  if (host->move_window_before(first_id, first_id))
+    return false;
+
+  int dirty_events = 0;
+  world.observe<ura::SceneDirtyEvent>(
+    [&](hierro::World&, const ura::SceneDirtyEvent&) { dirty_events++; }
+  );
+  ura::LayoutPlacement placement {
+    .id = first_id,
+    .rect = ura::Rect<int> { .x = 10, .y = 20, .width = 300, .height = 200 },
+    .anim = std::nullopt,
+  };
+  host->apply_layout_batch({ placement });
+  auto target = first->layout().target;
+  if (
+    target.x != 10 || target.y != 20 || target.width != 300
+    || target.height != 200 || dirty_events == 0
+  )
+    return false;
+  const int before_duplicate = dirty_events;
+  host->apply_layout_batch({ placement });
+  return dirty_events == before_duplicate;
+}
+
 bool test_toplevel_map_before_commit() {
   Fixture fx;
   if (!setup(fx))
@@ -1807,6 +1869,8 @@ int main(int argc, char** argv) {
     passed = test_toplevel_fullscreen_geometry();
   else if (name == "toplevel-script-geometry-animation")
     passed = test_toplevel_script_geometry_animation();
+  else if (name == "toplevel-layout-order-batch")
+    passed = test_toplevel_layout_order_batch();
   else if (name == "toplevel-map-before-commit")
     passed = test_toplevel_map_before_commit();
   else {

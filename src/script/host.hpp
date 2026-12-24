@@ -71,6 +71,12 @@ struct WindowAnimParams {
   std::optional<double> rotation;
 };
 
+struct LayoutPlacement {
+  uint64_t id = 0;
+  Rect<int> rect {};
+  std::optional<WindowAnimParams> anim;
+};
+
 struct KeybindSpec {
   std::string mods;
   std::string key;
@@ -171,6 +177,21 @@ public:
     (void)width;
     (void)height;
     (void)anim;
+  }
+  virtual bool swap_window_order(uint64_t id_a, uint64_t id_b) {
+    (void)id_a;
+    (void)id_b;
+    return false;
+  }
+  virtual bool move_window_before(uint64_t id, uint64_t target_id) {
+    (void)id;
+    (void)target_id;
+    return false;
+  }
+  virtual void apply_layout_batch(
+    const std::vector<LayoutPlacement>& placements
+  ) {
+    (void)placements;
   }
   virtual void animate_window_close(
     uint64_t id,

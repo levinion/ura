@@ -1,17 +1,12 @@
 // @ts-check
 
-/**
- * Lazily create and return the named per-instance state slot for a
- * strategy. The slot lives on `ctx.state`, which the orchestrator owns
- * per `layouts()` mount and clears on dispose.
- */
-export function strategyState(ctx, name, create) {
-    if (ctx.state.has(name))
-        return ctx.state.get(name);
-    const created = create();
-    ctx.state.set(name, created);
-    return created;
-}
+export const DEFAULT_RESIZE_STEP = 0.05;
+export const DEFAULT_MIN_FRACTION = 0.1;
+export const LAYOUT_DEFAULTS = Object.freeze({
+    resize_step: DEFAULT_RESIZE_STEP,
+    min_fraction: DEFAULT_MIN_FRACTION,
+});
+
 export function outerEdges(outer) {
     if (typeof outer === "number")
         return { top: outer, right: outer, bottom: outer, left: outer };
@@ -22,6 +17,7 @@ export function outerEdges(outer) {
         left: outer?.left ?? 0,
     };
 }
+
 export function areaFor(usable, outer) {
     const edges = outerEdges(outer);
     return {
@@ -31,9 +27,11 @@ export function areaFor(usable, outer) {
         height: Math.max(0, usable.height - edges.top - edges.bottom),
     };
 }
+
 /** Per-scope normalized fraction assignments with even rebalancing. */
 export class FractionStore {
     scopes = new Map();
+
     mapFor(key) {
         let map = this.scopes.get(key);
         if (!map) {
@@ -42,6 +40,7 @@ export class FractionStore {
         }
         return map;
     }
+
     fractions(key, ids) {
         const map = this.mapFor(key);
         for (const id of [...map.keys()])
@@ -64,6 +63,7 @@ export class FractionStore {
                 map.set(id, value / total);
         return map;
     }
+
     /** Transfer fraction between the focused entry and its next neighbor. */
     transfer(key, ids, focusedId, delta, minFraction) {
         const count = ids.length;
@@ -92,6 +92,7 @@ export class FractionStore {
 export const PROMOTE_DESCRIPTION = "Move the focused window to the master slot";
 export const EXPAND_DESCRIPTION = "Give the focused window more space";
 export const SHRINK_DESCRIPTION = "Give the focused window less space";
+
 /** Resolve an action step argument (number, [number], or { step }). */
 export function stepArg(ctx, args) {
     if (typeof args === "number")
@@ -102,8 +103,19 @@ export function stepArg(ctx, args) {
         typeof args === "object" &&
         typeof args.step === "number")
         return args.step;
-    return ctx.options.resize_step;
+    const fallback = ctx.config?.resize_step;
+    return typeof fallback === "number" && Number.isFinite(fallback)
+        ? fallback
+        : DEFAULT_RESIZE_STEP;
 }
+
+export function minFractionFor(ctx) {
+    const value = ctx.config?.min_fraction;
+    return typeof value === "number" && Number.isFinite(value)
+        ? value
+        : DEFAULT_MIN_FRACTION;
+}
+
 /**
  * dwm-zoom promote: move the focused window before the first
  * visible tiled window, or swap slots 0/1 when already first.

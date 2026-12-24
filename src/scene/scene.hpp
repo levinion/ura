@@ -48,6 +48,14 @@ public:
   void set_tags(entt::entity entity, WindowTags&& tags);
   void raise(entt::entity entity);
 
+  // Authoritative tiled-window order. Floating/fullscreen/tag changes keep
+  // their slots; only destruction removes an entry.
+  const std::vector<entt::entity>& layout_order() const {
+    return this->layout_order_;
+  }
+  bool swap_layout_order(entt::entity a, entt::entity b);
+  bool move_layout_before(entt::entity entity, entt::entity target);
+
   template<typename T>
   T& get(entt::entity entity) {
     return this->world_.get_mut<T>(entity);
@@ -84,6 +92,7 @@ public:
 private:
   hierro::World& world_;
   uint64_t next_order = 1;
+  std::vector<entt::entity> layout_order_;
   mutable std::vector<entt::entity> cached_order;
   mutable bool order_dirty = true;
   entt::scoped_connection destroy_connection;

@@ -1,12 +1,14 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -73,6 +75,16 @@ struct WindowSetGeometry {
   std::optional<double> from_opacity;
   std::optional<double> opacity;
   std::optional<double> rotation;
+};
+
+struct WindowSwapOrder {
+  uint64_t id_a = 0;
+  uint64_t id_b = 0;
+};
+
+struct WindowMoveBefore {
+  uint64_t id = 0;
+  uint64_t target_id = 0;
 };
 
 struct WindowAnimateClose {
@@ -224,6 +236,8 @@ using RecordedAction = std::variant<
   WindowResize,
   WindowSetOpacity,
   WindowSetGeometry,
+  WindowSwapOrder,
+  WindowMoveBefore,
   WindowAnimateClose,
   WindowSetRotation,
   OutputSetDpms,
@@ -276,8 +290,30 @@ public:
   // reports the authoritative logical target instead of the pre-commit node
   // bounds.
   bool track_layout_target = false;
+  std::size_t layout_batch_calls = 0;
+  std::vector<std::size_t> layout_batch_sizes;
 
   void set_state(WorldState next) {
+    // Mirror the compositor's authoritative layout order: an existing
+    // window keeps its slot across state refreshes, and newly appearing
+    // windows are appended in snapshot order.
+    std::vector<WindowInfo> ordered;
+    ordered.reserve(next.windows.size());
+    std::vector<bool> placed(next.windows.size(), false);
+    for (const auto& previous : this->state.windows) {
+      for (std::size_t i = 0; i < next.windows.size(); ++i) {
+        if (placed[i] || next.windows[i].id != previous.id)
+          continue;
+        ordered.push_back(std::move(next.windows[i]));
+        placed[i] = true;
+        break;
+      }
+    }
+    for (std::size_t i = 0; i < next.windows.size(); ++i) {
+      if (!placed[i])
+        ordered.push_back(std::move(next.windows[i]));
+    }
+    next.windows = std::move(ordered);
     this->state = std::move(next);
   }
 
@@ -436,6 +472,108 @@ public:
       }
     );
     this->update_tracked_geometry(id, x, y, width, height);
+  }
+
+  bool swap_window_order(uint64_t id_a, uint64_t id_b) override {
+    if (id_a == id_b)
+      return false;
+    std::size_t first = this->state.windows.size();
+    std::size_t second = this->state.windows.size();
+    for (std::size_t i = 0; i < this->state.windows.size(); ++i) {
+      if (this->state.windows[i].id == id_a)
+        first = i;
+      if (this->state.windows[i].id == id_b)
+        second = i;
+    }
+    if (
+      first >= this->state.windows.size()
+      || second >= this->state.windows.size()
+    )
+      return false;
+    std::swap(this->state.windows[first], this->state.windows[second]);
+    this->actions.emplace_back(WindowSwapOrder { id_a, id_b });
+    return true;
+  }
+
+  bool move_window_before(uint64_t id, uint64_t target_id) override {
+    if (id == target_id)
+      return false;
+    std::size_t from = this->state.windows.size();
+    std::size_t target = this->state.windows.size();
+    for (std::size_t i = 0; i < this->state.windows.size(); ++i) {
+      if (this->state.windows[i].id == id)
+        from = i;
+      if (this->state.windows[i].id == target_id)
+        target = i;
+    }
+    if (
+      from >= this->state.windows.size()
+      || target >= this->state.windows.size()
+    )
+      return false;
+    WindowInfo moved = std::move(this->state.windows[from]);
+    this->state.windows.erase(this->state.windows.begin() + from);
+    target = this->state.windows.size();
+    for (std::size_t i = 0; i < this->state.windows.size(); ++i) {
+      if (this->state.windows[i].id == target_id) {
+        target = i;
+        break;
+      }
+    }
+    this->state.windows.insert(
+      this->state.windows.begin() + target,
+      std::move(moved)
+    );
+    this->actions.emplace_back(WindowMoveBefore { id, target_id });
+    return true;
+  }
+
+  void apply_layout_batch(
+    const std::vector<LayoutPlacement>& placements
+  ) override {
+    this->layout_batch_calls++;
+    this->layout_batch_sizes.push_back(placements.size());
+    for (const auto& placement : placements) {
+      WindowInfo* window = nullptr;
+      for (auto& candidate : this->state.windows) {
+        if (candidate.id == placement.id) {
+          window = &candidate;
+          break;
+        }
+      }
+      if (!window)
+        continue;
+      if (
+        window->x == placement.rect.x && window->y == placement.rect.y
+        && window->width == placement.rect.width
+        && window->height == placement.rect.height
+      )
+        continue;
+      const WindowAnimParams empty {};
+      const auto& anim = placement.anim ? *placement.anim : empty;
+      this->actions.emplace_back(
+        WindowSetGeometry {
+          .id = placement.id,
+          .x = placement.rect.x,
+          .y = placement.rect.y,
+          .width = placement.rect.width,
+          .height = placement.rect.height,
+          .duration = anim.duration,
+          .easing = anim.easing,
+          .from = anim.from,
+          .from_opacity = anim.from_opacity,
+          .opacity = anim.opacity,
+          .rotation = anim.rotation,
+        }
+      );
+      this->update_tracked_geometry(
+        placement.id,
+        placement.rect.x,
+        placement.rect.y,
+        placement.rect.width,
+        placement.rect.height
+      );
+    }
   }
 
   void animate_window_close(

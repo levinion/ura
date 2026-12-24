@@ -7,6 +7,7 @@
 #include "view/session_lock.hpp"
 #include "view/toplevel.hpp"
 
+#include <array>
 #include <iostream>
 #include <string_view>
 #include <vector>
@@ -122,6 +123,66 @@ bool test_layer_shell_order() {
   auto toplevel_hit = scene.topmost_at(25, 75);
   return layer_hit && *layer_hit == ura::to_id(layer_shell) && toplevel_hit
     && *toplevel_hit == ura::to_id(toplevel);
+}
+
+bool test_layout_order() {
+  hierro::World world;
+  ura::Scene scene(world);
+  std::array<entt::entity, 3> entities {
+    ura::spawn_entity(world),
+    ura::spawn_entity(world),
+    ura::spawn_entity(world),
+  };
+  for (auto entity : entities)
+    world.registry().emplace<ura::Toplevel>(entity);
+  for (auto entity : entities)
+    scene.attach_toplevel(
+      entity,
+      ura::Rect<double> { .width = 100, .height = 100 },
+      ura::WindowTags { { tag("1") } },
+      ura::ZOrder { ura::SceneLayer::Normal, 0 }
+    );
+  // Re-attaching an existing toplevel must not duplicate or reorder it.
+  scene.attach_toplevel(
+    entities[1],
+    ura::Rect<double> { .width = 100, .height = 100 },
+    ura::WindowTags { { tag("1") } },
+    ura::ZOrder { ura::SceneLayer::Normal, 0 }
+  );
+  if (scene.layout_order() != std::vector<entt::entity> {
+        entities[0], entities[1], entities[2] }) {
+    return false;
+  }
+  // Temporary floating/fullscreen/tag state keeps the slot.
+  scene.set_layer(entities[1], ura::SceneLayer::Floating);
+  scene.set_tags(entities[1], ura::WindowTags { { tag("2") } });
+  scene.set_layer(entities[1], ura::SceneLayer::Normal);
+  if (scene.layout_order() != std::vector<entt::entity> {
+        entities[0], entities[1], entities[2] }) {
+    return false;
+  }
+  if (!scene.swap_layout_order(entities[0], entities[2]))
+    return false;
+  if (scene.swap_layout_order(entities[0], entities[0]))
+    return false;
+  auto missing = ura::spawn_entity(world);
+  if (scene.swap_layout_order(entities[0], missing))
+    return false;
+  if (scene.layout_order() != std::vector<entt::entity> {
+        entities[2], entities[1], entities[0] }) {
+    return false;
+  }
+  if (!scene.move_layout_before(entities[0], entities[2]))
+    return false;
+  if (scene.layout_order() != std::vector<entt::entity> {
+        entities[0], entities[2], entities[1] }) {
+    return false;
+  }
+  if (scene.move_layout_before(entities[0], missing))
+    return false;
+  scene.destroy(entities[2]);
+  return scene.layout_order()
+    == std::vector<entt::entity> { entities[0], entities[1] };
 }
 
 bool test_snapshot_cache() {
@@ -333,6 +394,8 @@ int main(int argc, char** argv) {
     passed = test_layer_shell_order();
   else if (name == "snapshot-cache")
     passed = test_snapshot_cache();
+  else if (name == "layout-order")
+    passed = test_layout_order();
   else if (name == "session-lock")
     passed = test_session_lock_role();
   else if (name == "rect")

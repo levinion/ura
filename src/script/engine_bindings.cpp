@@ -505,6 +505,90 @@ namespace {
     return JS_UNDEFINED;
   }
 
+  JSValue raw_window_swap_order(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 2)
+      return JS_FALSE;
+    return JS_NewBool(
+      ctx,
+      self(ctx)->host->swap_window_order(
+        arg_u64(ctx, argv[0]), arg_u64(ctx, argv[1])
+      )
+    );
+  }
+
+  JSValue raw_window_move_before(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 2)
+      return JS_FALSE;
+    return JS_NewBool(
+      ctx,
+      self(ctx)->host->move_window_before(
+        arg_u64(ctx, argv[0]), arg_u64(ctx, argv[1])
+      )
+    );
+  }
+
+  JSValue raw_window_apply_layout_batch(
+    JSContext* ctx,
+    JSValueConst,
+    int argc,
+    JSValueConst* argv
+  ) {
+    if (argc < 1 || !JS_IsArray(argv[0]))
+      return JS_UNDEFINED;
+    auto len_val = JsValue(ctx, JS_GetPropertyStr(ctx, argv[0], "length"));
+    uint32_t length = 0;
+    if (JS_ToUint32(ctx, &length, len_val.get()) < 0)
+      return JS_UNDEFINED;
+    std::vector<LayoutPlacement> placements;
+    placements.reserve(length);
+    for (uint32_t i = 0; i < length; ++i) {
+      auto item = JsValue(ctx, JS_GetPropertyUint32(ctx, argv[0], i));
+      if (!JS_IsArray(item.get()))
+        continue;
+      auto field = [&](uint32_t index) {
+        return JsValue(ctx, JS_GetPropertyUint32(ctx, item.get(), index));
+      };
+      auto id_value = field(0);
+      auto x = field(1);
+      auto y = field(2);
+      auto width = field(3);
+      auto height = field(4);
+      LayoutPlacement placement;
+      placement.id = arg_u64(ctx, id_value.get());
+      placement.rect = Rect<int> {
+        .x = arg_int(ctx, x.get()),
+        .y = arg_int(ctx, y.get()),
+        .width = std::max(0, arg_int(ctx, width.get())),
+        .height = std::max(0, arg_int(ctx, height.get())),
+      };
+      auto duration = field(5);
+      if (
+        !JS_IsNull(duration.get()) && !JS_IsUndefined(duration.get())
+      ) {
+        WindowAnimParams anim;
+        anim.duration = arg_double(ctx, duration.get());
+        auto easing = field(6);
+        anim.easing = easing_arg(ctx, easing.get());
+        auto extras = field(7);
+        animation_fields_arg(ctx, extras.get(), anim);
+        placement.anim = anim;
+      }
+      placements.push_back(placement);
+    }
+    self(ctx)->host->apply_layout_batch(placements);
+    return JS_UNDEFINED;
+  }
+
   JSValue raw_reload(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     self(ctx)->host->reload();
     return JS_UNDEFINED;
@@ -1058,6 +1142,9 @@ void install_raw_api(JSContext* ctx) {
   add("windowSetGeometry", &raw_window_geometry, 7);
   add("windowAnimateClose", &raw_window_animate_close, 7);
   add("windowSetZIndex", &raw_window_zindex, 2);
+  add("windowSwapOrder", &raw_window_swap_order, 2);
+  add("windowMoveBefore", &raw_window_move_before, 2);
+  add("windowApplyLayoutBatch", &raw_window_apply_layout_batch, 1);
   add("windowSetTags", &raw_window_tags, 2);
   add("windowSetFullscreen", &raw_window_fullscreen, 2);
   add("windowSetCornerRadius", &raw_window_corner_radius, 2);

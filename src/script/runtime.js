@@ -748,6 +748,12 @@ const ura = {
       }
       return windowFrom(best);
     },
+    swapOrder(idA, idB) {
+      return Boolean(raw.windowSwapOrder(Number(idA), Number(idB)));
+    },
+    moveBefore(id, targetId) {
+      return Boolean(raw.windowMoveBefore(Number(id), Number(targetId)));
+    },
   },
   output: {
     all() {
@@ -1848,6 +1854,48 @@ function hostOn(events, handler, options) {
   return addListener("global", events, handler, once);
 }
 
+function apply_layout_placements(entries) {
+  const payload = [];
+  for (const entry of entries) {
+    const window = entry.window;
+    const rect = entry.rect;
+    const to = {
+      x: Number(rect.x),
+      y: Number(rect.y),
+      width: Number(rect.width),
+      height: Number(rect.height),
+    };
+    const opts = entry.animation
+      ? entry.animation
+      : resolve_transition({ window, to, kind: "geometry" });
+    if (opts === undefined || opts === null) {
+      payload.push([
+        window.id,
+        to.x,
+        to.y,
+        to.width,
+        to.height,
+        null,
+        null,
+        null,
+      ]);
+      continue;
+    }
+    const value = typeof opts === "object" ? opts : {};
+    payload.push([
+      window.id,
+      to.x,
+      to.y,
+      to.width,
+      to.height,
+      Number(value.duration ?? 0),
+      easingPayload(value.easing),
+      animation_extras(value),
+    ]);
+  }
+  if (payload.length > 0) raw.windowApplyLayoutBatch(payload);
+}
+
 const layoutEngine = createLayoutEngine({
   ura,
   on: hostOn,
@@ -1856,6 +1904,7 @@ const layoutEngine = createLayoutEngine({
   registerCommand: (name, spec) => registerCommand("global", name, spec),
   registerKeybind: (combo, handler, options, scope) =>
     registerKeybind(scope ?? "global", combo, handler, options),
+  applyLayoutBatch: apply_layout_placements,
 });
 ura.layout = layoutEngine.api;
 

@@ -54,6 +54,8 @@ using ura::test::WindowBeginResize;
 using ura::test::WindowSetBorderColor;
 using ura::test::WindowSetFullscreen;
 using ura::test::WindowSetGeometry;
+using ura::test::WindowSwapOrder;
+using ura::test::WindowMoveBefore;
 using ura::test::WindowSetCornerRadius;
 using ura::test::WindowSetOpacity;
 using ura::test::WindowSetRotation;
@@ -886,6 +888,11 @@ globalThis.__ura_eval_result = ura.layout.list().join(',');
     return false;
   auto tiled = take_actions(engine, 500);
   if (!tiled)
+    return false;
+  if (
+    engine.host.layout_batch_calls != 1
+    || engine.host.layout_batch_sizes.back() != 3
+  )
     return false;
   auto geom7 = geometry_for_opt(*tiled, 7);
   if (!geom7 || geom7->x != 5 || geom7->width != 50)
@@ -3384,6 +3391,265 @@ globalThis.__ura_eval_result = 'subscribed';
   );
 }
 
+bool test_window_order_primitives() {
+  TestEngine engine;
+  auto snapshot = std::make_shared<WorldState>();
+  snapshot->outputs = { OutputInfo {
+    .id = 1,
+    .name = "OUT-1",
+    .width = 1000,
+    .height = 600,
+    .usable_width = 1000,
+    .usable_height = 600,
+    .focused = true,
+    .tags = { ":1" },
+  } };
+  for (uint64_t id : { 7, 8, 9 }) {
+    snapshot->windows.push_back(
+      WindowInfo {
+        .id = id,
+        .app_id = "app",
+        .title = "app",
+        .output = 1,
+        .width = 100,
+        .height = 100,
+        .mapped = true,
+        .tags = { ":1" },
+      }
+    );
+  }
+  snapshot->focused_window_id = 7;
+  snapshot->focused_output_id = 1;
+  engine.set_state(snapshot);
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+const order = () => ura.window.all().map((window) => window.id).join(',');
+globalThis.__ura_eval_result = [
+  ura.window.swapOrder(7, 9),
+  order(),
+  ura.window.swapOrder(7, 999),
+  ura.window.moveBefore(7, 8),
+  order(),
+  ura.window.moveBefore(7, 7),
+].join('|');
+)JS",
+        "true|9,8,7|false|true|9,7,8|false"
+      ))
+    return false;
+  auto actions = take_actions(engine);
+  if (!actions)
+    return false;
+  bool saw_swap = false;
+  bool saw_move = false;
+  for (const auto& action : *actions) {
+    if (std::get_if<WindowSwapOrder>(&action))
+      saw_swap = true;
+    if (std::get_if<WindowMoveBefore>(&action))
+      saw_move = true;
+  }
+  return saw_swap && saw_move;
+}
+
+bool test_layout_factory() {
+  TestEngine engine;
+  auto snapshot = std::make_shared<WorldState>();
+  snapshot->outputs = { OutputInfo {
+    .id = 1,
+    .name = "OUT-1",
+    .width = 1000,
+    .height = 600,
+    .usable_width = 1000,
+    .usable_height = 600,
+    .focused = true,
+    .tags = { ":1" },
+  } };
+  snapshot->windows = {
+    WindowInfo {
+      .id = 7,
+      .app_id = "app",
+      .title = "app",
+      .output = 1,
+      .width = 100,
+      .height = 100,
+      .mapped = true,
+      .tags = { ":1" },
+    },
+    WindowInfo {
+      .id = 8,
+      .app_id = "app",
+      .title = "app",
+      .output = 1,
+      .width = 100,
+      .height = 100,
+      .mapped = true,
+      .tags = { ":1" },
+    },
+  };
+  snapshot->focused_window_id = 7;
+  snapshot->focused_output_id = 1;
+  engine.set_state(snapshot);
+  if (!expect(
+        engine,
+        R"JS(import ura from 'ura';
+globalThis.__arranges = 0;
+globalThis.__events = [];
+globalThis.__disposed = 0;
+globalThis.__handle = ura.layout.register('factory', {
+  defaults: { step: 10 },
+  create(config) {
+    let offset = 0;
+    return {
+      arrange(ctx) {
+        globalThis.__arranges++;
+        const rects = new Map();
+        ctx.windows.forEach((window, index) => rects.set(window.id, {
+          x: offset + index * config.step, y: 0, width: 50, height: 50,
+        }));
+        return rects;
+      },
+      actions: {
+        shift: {
+          description: 'Shift windows',
+          run(ctx, args) {
+            offset += args && typeof args.step === 'number'
+              ? args.step : config.step;
+            return true;
+          },
+        },
+      },
+      onEvent(name, data, ctx) {
+        globalThis.__events.push(name);
+        return name === 'window.focus';
+      },
+      dispose() { globalThis.__disposed++; },
+    };
+  },
+});
+ura.layout.configure({
+  default: 'factory', inner: 0, outer: 0,
+  keybinds: { shift: 'super+shift+s', next: 'super+n' },
+});
+globalThis.__ura_eval_result = [
+  ura.layout.list().join(','),
+  ura.keybinds().map((entry) => entry.combo + ':' + entry.description).sort().join('|'),
+].join(';');
+)JS",
+        "factory;super+n:Cycle to the next layout|super+shift+s:Shift windows"
+      ))
+    return false;
+  auto actions = take_actions(engine);
+  if (!actions)
+    return false;
+  std::string shift_command;
+  for (const auto& action : *actions) {
+    auto* table = std::get_if<RegisterKeybindTable>(&action);
+    if (!table)
+      continue;
+    for (const auto& spec : table->keybinds)
+      if (spec.key == "s")
+        shift_command = spec.command;
+  }
+  if (shift_command.empty())
+    return false;
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " globalThis.__ura_eval_result ="
+        " String(ura.layout.dispatch('shift'));",
+        "true"
+      ))
+    return false;
+  auto shifted = take_actions(engine);
+  if (!shifted)
+    return false;
+  auto shifted7 = geometry_for_opt(*shifted, 7);
+  if (!shifted7 || shifted7->x != 10)
+    return false;
+  if (!expect(
+        engine,
+        "import ura from 'ura';"
+        " globalThis.__ura_run_command('" + shift_command + "');"
+        " globalThis.__ura_eval_result = 'ok';",
+        "ok"
+      ))
+    return false;
+  auto keybound = take_actions(engine);
+  if (!keybound)
+    return false;
+  auto keybound7 = geometry_for_opt(*keybound, 7);
+  if (!keybound7 || keybound7->x != 20)
+    return false;
+  if (!expect(
+        engine,
+        "globalThis.__ura_eval_result ="
+        " String(globalThis.__arranges);",
+        "3"
+      ))
+    return false;
+  engine.emit_event("window.focus", glz::generic { { "id", 7 } });
+  if (
+    !expect(
+      engine,
+      "globalThis.__ura_eval_result ="
+      " [globalThis.__arranges, globalThis.__events.join(',')].join('|');",
+      "4|window.focus"
+    )
+  )
+    return false;
+  if (
+    !expect(
+      engine,
+      "globalThis.__handle.dispose();"
+      " import ura from 'ura';"
+      " globalThis.__ura_eval_result ="
+      " globalThis.__disposed + '|' + ura.layout.list().join(',');",
+      "1|"
+    )
+  )
+    return false;
+
+  // Legacy plain-object strategies keep focus_tracks_viewport semantics via
+  // the compatibility adapter.
+  TestEngine legacy;
+  legacy.set_state(snapshot);
+  if (!expect(
+        legacy,
+        R"JS(import ura from 'ura';
+globalThis.__legacy_arranges = 0;
+ura.layout.register({
+  name: 'legacy',
+  arrange(ctx) {
+    globalThis.__legacy_arranges++;
+    return new Map(ctx.windows.map((window) => [
+      window.id, { x: 0, y: 0, width: 40, height: 40 },
+    ]));
+  },
+  focus_tracks_viewport: true,
+});
+ura.layout.configure({ default: 'legacy' });
+globalThis.__ura_eval_result = 'ok';
+)JS",
+        "ok"
+      ))
+    return false;
+  (void)take_actions(legacy);
+  if (!expect(
+        legacy,
+        "globalThis.__ura_eval_result ="
+        " String(globalThis.__legacy_arranges);",
+        "1"
+      ))
+    return false;
+  legacy.emit_event("window.focus", glz::generic { { "id", 7 } });
+  return expect(
+    legacy,
+    "globalThis.__ura_eval_result ="
+    " String(globalThis.__legacy_arranges);",
+    "2"
+  );
+}
+
 bool test_types() {
   auto types = ura::script::builtin_ura_dts();
   return !types.empty()
@@ -3460,6 +3726,10 @@ int main(int argc, char** argv) {
     passed = test_config_ergonomics();
   else if (name == "layout-standalone")
     passed = test_layout_standalone();
+  else if (name == "window-order")
+    passed = test_window_order_primitives();
+  else if (name == "layout-factory")
+    passed = test_layout_factory();
   else if (name == "animation-standalone")
     passed = test_animation_standalone();
   else if (name == "runtime-commands")

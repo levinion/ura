@@ -269,8 +269,6 @@ declare module "ura" {
     scope: "tag" | "output";
     inner: number;
     outer: number | { top?: number; right?: number; bottom?: number; left?: number };
-    resize_step: number;
-    min_fraction: number;
     focus_commands: boolean;
   }
 
@@ -289,15 +287,13 @@ declare module "ura" {
     key: string;
     /** Active layout name for this retile. */
     layout: string;
-    /** Merged per-layout config (strategy defaults + user block). */
+    /** Merged per-instance config (strategy defaults + user block). */
     config: Opts;
-    /** Per-instance strategy state shared by every arrange call. */
-    state: Map<string, unknown>;
     options: LayoutEngineOptions;
-    /** Swap two windows in the global dwm-style order list. */
-    swap(idA: number, idB: number): void;
-    /** Move a window immediately before another in the global order. */
-    moveBefore(id: number, targetId: number): void;
+    /** Swap two windows in the authoritative layout order. */
+    swap(idA: number, idB: number): boolean;
+    /** Move a window immediately before another in the layout order. */
+    moveBefore(id: number, targetId: number): boolean;
   }
 
   export type LayoutActionHandler<Opts = Record<string, unknown>> = (
@@ -305,15 +301,15 @@ declare module "ura" {
     args?: unknown,
   ) => boolean | void;
 
-  export interface LayoutStrategy<Opts = Record<string, unknown>> {
-    name: string;
-    /** Default per-layout config, merged under the user's config block. */
-    defaults?: Opts;
+  export interface LayoutActionDescriptor<Opts = Record<string, unknown>> {
+    description?: string;
+    run: LayoutActionHandler<Opts>;
+  }
+
+  export interface LayoutInstance<Opts = Record<string, unknown>> {
     arrange(
       ctx: LayoutContext<Opts>,
     ): Map<number, Rect | { rect: Rect; animation?: AnimationOptions }>;
-    /** When true, window focus changes also retile (scrolling viewport). */
-    focus_tracks_viewport?: boolean;
     /**
      * Pick the focus target for a directional focus request. Return null
      * to fall back to geometric nearest-neighbor focus. Strategies whose
@@ -322,11 +318,61 @@ declare module "ura" {
     focus?(
       ctx: LayoutContext<Opts>,
       direction: FocusDirection,
-    ): WindowHandle | null;
+    ): WindowHandle | number | null;
+    /** Called for layout-relevant events; return true to request a retile. */
+    onEvent?(
+      eventName: string,
+      data: unknown,
+      ctx: LayoutContext<Opts>,
+    ): boolean | void;
     /** Named actions invoked via `layout.dispatch` and `layout.<action>` commands. */
-    actions?: Record<string, LayoutActionHandler<Opts>>;
+    actions?: Record<
+      string,
+      LayoutActionHandler<Opts> | LayoutActionDescriptor<Opts>
+    >;
+    /** Legacy action descriptions map accepted alongside `actions`. */
+    action_descriptions?: Record<string, string>;
+    dispose?(): void;
+  }
+
+  export interface LayoutDefinition<Opts = Record<string, unknown>> {
+    name: string;
+    /** Default per-layout config, merged under the user's config block. */
+    defaults?: Opts;
+    create(config: Opts): LayoutInstance<Opts>;
+  }
+
+  export type LayoutFactory<Opts = Record<string, unknown>> =
+    | LayoutDefinition<Opts>
+    | ((config: Opts) => LayoutInstance<Opts>);
+
+  export interface LayoutStrategy<Opts = Record<string, unknown>> {
+    name: string;
+    /** Default per-layout config, merged under the user's config block. */
+    defaults?: Opts;
+    create?(config: Opts): LayoutInstance<Opts>;
+    arrange?(
+      ctx: LayoutContext<Opts>,
+    ): Map<number, Rect | { rect: Rect; animation?: AnimationOptions }>;
+    /** Legacy: when true, window focus changes additionally retile. */
+    focus_tracks_viewport?: boolean;
+    focus?(
+      ctx: LayoutContext<Opts>,
+      direction: FocusDirection,
+    ): WindowHandle | number | null;
+    onEvent?(
+      eventName: string,
+      data: unknown,
+      ctx: LayoutContext<Opts>,
+    ): boolean | void;
+    /** Named actions invoked via `layout.dispatch` and `layout.<action>` commands. */
+    actions?: Record<
+      string,
+      LayoutActionHandler<Opts> | LayoutActionDescriptor<Opts>
+    >;
     /** Human-readable descriptions for `actions` entries (shown by `ura cmd --list`). */
     action_descriptions?: Record<string, string>;
+    dispose?(): void;
   }
 
   export interface LayoutConfigureOptions {
@@ -335,12 +381,10 @@ declare module "ura" {
     scope?: "tag" | "output";
     inner?: number;
     outer?: number | { top?: number; right?: number; bottom?: number; left?: number };
-    resize_step?: number;
-    min_fraction?: number;
     focus_commands?: boolean;
-    /** Additional or replacement layout strategies keyed by name. */
-    custom?: Record<string, LayoutStrategy>;
-    /** Declarative keybindings for layout actions (expand, next, ...). */
+    /** Additional or replacement layout strategies/factories keyed by name. */
+    custom?: Record<string, LayoutStrategy | LayoutFactory>;
+    /** Open action names mapped to chords; routed to strategy actions first. */
     keybinds?: Record<string, string | string[]>;
     /**
      * Intercept every retile geometry application. When provided, it is
@@ -361,10 +405,18 @@ declare module "ura" {
   }
 
   export interface LayoutApi {
-    /** Register or replace a layout strategy; dispose unregisters it. */
+    /** Register or replace a layout strategy/factory; dispose unregisters it. */
     register(
-      strategy: LayoutStrategy<Record<string, unknown>>,
+      strategy: LayoutStrategy<Record<string, unknown>> | LayoutFactory,
       cfg?: Record<string, unknown>,
+    ): Disposable;
+    /** Named factory form: `register(name, definition, defaults?)`. */
+    register<Opts = Record<string, unknown>>(
+      name: string,
+      factory:
+        | LayoutFactory<Opts>
+        | (Omit<LayoutDefinition<Opts>, "name"> & { name?: string }),
+      defaults?: Partial<Opts>,
     ): Disposable;
     configure(options?: LayoutConfigureOptions): void;
     /** All registered layout names in registration order. */
@@ -381,7 +433,9 @@ declare module "ura" {
     /** Invoke a named action on the active layout's strategy. */
     dispatch(action: string, args?: unknown): boolean;
     /** Identity helper giving custom layouts precise config typing. */
-    define<Opts>(strategy: LayoutStrategy<Opts>): LayoutStrategy<Opts>;
+    define<Opts>(
+      strategy: LayoutStrategy<Opts> | LayoutDefinition<Opts>,
+    ): LayoutStrategy<Opts> | LayoutDefinition<Opts>;
   }
 
   export type BezierEasing = [number, number, number, number];
@@ -610,6 +664,8 @@ declare module "ura" {
       focused(): WindowHandle | null;
       get(id: number): WindowHandle | null;
       atCursor(): WindowHandle | null;
+      swapOrder(idA: number, idB: number): boolean;
+      moveBefore(id: number, targetId: number): boolean;
     };
     output: {
       all(): OutputHandle[];

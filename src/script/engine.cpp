@@ -156,6 +156,25 @@ namespace {
         h.set_window_geometry(id, x, y, width, height, anim);
       });
     }
+    bool swap_window_order(uint64_t id_a, uint64_t id_b) override {
+      this->defer([id_a, id_b](ScriptHost& h) {
+        h.swap_window_order(id_a, id_b);
+      });
+      return true;
+    }
+    bool move_window_before(uint64_t id, uint64_t target_id) override {
+      this->defer([id, target_id](ScriptHost& h) {
+        h.move_window_before(id, target_id);
+      });
+      return true;
+    }
+    void apply_layout_batch(
+      const std::vector<LayoutPlacement>& placements
+    ) override {
+      this->defer([placements](ScriptHost& h) {
+        h.apply_layout_batch(placements);
+      });
+    }
     void animate_window_close(
       uint64_t id,
       int x,

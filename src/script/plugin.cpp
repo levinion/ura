@@ -171,10 +171,23 @@ namespace {
 
     std::vector<WindowInfo> windows() const override {
       std::vector<WindowInfo> result;
-      for (auto* toplevel : toplevel::all(this->world_)) {
-        if (toplevel)
-          result.push_back(window_info_from(*toplevel));
+      std::vector<uint64_t> seen;
+      auto append = [&](Toplevel* toplevel) {
+        if (!toplevel)
+          return;
+        const auto id = toplevel->id();
+        if (std::find(seen.begin(), seen.end(), id) != seen.end())
+          return;
+        seen.push_back(id);
+        result.push_back(window_info_from(*toplevel));
+      };
+      if (auto* scene = this->world_.try_resource<Scene>()) {
+        for (auto entity : scene->layout_order()) {
+          if (auto* toplevel = this->world_.try_get_mut<Toplevel>(entity))
+            append(toplevel);
+        }
       }
+      for (auto* toplevel : toplevel::all(this->world_)) append(toplevel);
       return result;
     }
 
@@ -308,16 +321,52 @@ namespace {
       auto* toplevel = toplevel::from_id(this->world_, id);
       if (!toplevel)
         return;
-      auto options = visual_options(anim);
-      snap_start_opacity(toplevel, anim.from_opacity);
-      Rect<int> to { x, y, width, height };
-      if (anim.from) {
-        toplevel->set_geometry_from(*anim.from, to, options);
-      } else {
-        // Call resize() before move() so WaitingForCommit absorbs the new
-        // anchor without starting a throwaway move animation first.
-        toplevel->resize(to.width, to.height, options);
-        toplevel->move(to.x, to.y, options);
+      this->apply_placement(*toplevel, Rect<int> { x, y, width, height }, anim);
+    }
+
+    bool swap_window_order(uint64_t id_a, uint64_t id_b) override {
+      auto* a = toplevel::from_id(this->world_, id_a);
+      auto* b = toplevel::from_id(this->world_, id_b);
+      if (!a || !b)
+        return false;
+      return this->world_.resource<Scene>().swap_layout_order(
+        a->entity,
+        b->entity
+      );
+    }
+
+    bool move_window_before(uint64_t id, uint64_t target_id) override {
+      auto* entity = toplevel::from_id(this->world_, id);
+      auto* target = toplevel::from_id(this->world_, target_id);
+      if (!entity || !target)
+        return false;
+      return this->world_.resource<Scene>().move_layout_before(
+        entity->entity,
+        target->entity
+      );
+    }
+
+    void apply_layout_batch(
+      const std::vector<LayoutPlacement>& placements
+    ) override {
+      for (const auto& placement : placements) {
+        auto* toplevel = toplevel::from_id(this->world_, placement.id);
+        if (!toplevel)
+          continue;
+        const auto target = toplevel->layout().target;
+        const Rect<double> requested {
+          .x = static_cast<double>(placement.rect.x),
+          .y = static_cast<double>(placement.rect.y),
+          .width = static_cast<double>(placement.rect.width),
+          .height = static_cast<double>(placement.rect.height),
+        };
+        if (target == requested)
+          continue;
+        this->apply_placement(
+          *toplevel,
+          placement.rect,
+          placement.anim.value_or(WindowAnimParams {})
+        );
       }
     }
 
@@ -620,6 +669,23 @@ namespace {
     }
 
   private:
+    void apply_placement(
+      Toplevel& toplevel,
+      const Rect<int>& to,
+      const WindowAnimParams& anim
+    ) {
+      auto options = visual_options(anim);
+      snap_start_opacity(&toplevel, anim.from_opacity);
+      if (anim.from) {
+        toplevel.set_geometry_from(*anim.from, to, options);
+      } else {
+        // Call resize() before move() so WaitingForCommit absorbs the new
+        // anchor without starting a throwaway move animation first.
+        toplevel.resize(to.width, to.height, options);
+        toplevel.move(to.x, to.y, options);
+      }
+    }
+
     hierro::World& world_;
   };
 

@@ -2883,6 +2883,74 @@ globalThis.__ura_eval_result = "ok";
   }
 }
 
+bool test_layout_scope_isolation() {
+  auto plugin = std::string(URA_PLUGIN_DIR) + "/ura-layouts/src/index.js";
+  TestEngine engine;
+  auto snapshot = [](const std::string& output_tag) {
+    auto state = std::make_shared<WorldState>();
+    state->outputs = { OutputInfo {
+      .id = 1,
+      .name = "OUT-1",
+      .width = 1000,
+      .height = 600,
+      .usable_width = 1000,
+      .usable_height = 600,
+      .scale = 1.0,
+      .focused = true,
+      .tags = { output_tag },
+    } };
+    for (uint64_t id : { 7, 8 }) {
+      state->windows.push_back(
+        WindowInfo {
+          .id = id,
+          .app_id = "app",
+          .title = "app",
+          .output = 1,
+          .width = 100,
+          .height = 100,
+          .mapped = true,
+          .tags = { ":1", ":2" },
+        }
+      );
+    }
+    state->focused_window_id = 7;
+    state->focused_output_id = 1;
+    return state;
+  };
+  engine.set_state(snapshot(":1"));
+  if (auto status = engine.load_extension_file(plugin); !status)
+    return false;
+  (void)take_actions(engine, 500);
+
+  auto width_of = [&](uint64_t id) -> int {
+    auto actions = take_actions(engine, 500);
+    auto geom = actions ? geometry_for(*actions, id) : std::nullopt;
+    return geom ? geom->width : -1;
+  };
+  (void)run_command(engine, "layout.expand");
+  if (width_of(7) != 534)
+    return false;
+
+  engine.set_state(snapshot(":2"));
+  engine.emit_event("output.tags", glz::generic { { "id", 1 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  if (width_of(7) != 485)
+    return false;
+  (void)run_command(engine, "layout.expand");
+  if (width_of(7) != 534)
+    return false;
+  (void)run_command(engine, "layout.expand");
+  if (width_of(7) != 582)
+    return false;
+
+  engine.set_state(snapshot(":1"));
+  engine.emit_event("output.tags", glz::generic { { "id", 1 } });
+  if (!engine.wait_until_idle(1000ms))
+    return false;
+  return width_of(7) == 534;
+}
+
 bool test_window_map_layout_animation_target() {
   TestEngine engine;
   engine.host.track_layout_target = true;
@@ -3039,6 +3107,8 @@ int main(int argc, char** argv) {
     passed = test_official_animations();
   else if (name == "layout-strategies")
     passed = test_layout_strategies();
+  else if (name == "layout-scope-isolation")
+    passed = test_layout_scope_isolation();
   else if (name == "layout-remount")
     passed = test_layout_remount();
   else if (name == "layout-command-sync")

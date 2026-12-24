@@ -23,7 +23,7 @@ void Scene::handle_entity_destroy(
   entt::entity entity
 ) {
   (void)registry;
-  (void)entity;
+  std::erase(this->layout_order_, entity);
   this->invalidate();
 }
 
@@ -38,6 +38,15 @@ void Scene::attach_toplevel(
 
   if (z_order.order == 0)
     z_order.order = this->next_order++;
+
+  if (
+    std::find(
+      this->layout_order_.begin(),
+      this->layout_order_.end(),
+      entity
+    ) == this->layout_order_.end()
+  )
+    this->layout_order_.push_back(entity);
 
   WindowLayout layout { .target = target };
   SurfaceContent content {
@@ -243,6 +252,41 @@ void Scene::raise(entt::entity entity) {
   current->order = this->next_order++;
   this->order_dirty = true;
   this->notify_dirty();
+}
+
+bool Scene::swap_layout_order(entt::entity a, entt::entity b) {
+  if (a == b)
+    return false;
+  auto first =
+    std::find(this->layout_order_.begin(), this->layout_order_.end(), a);
+  auto second =
+    std::find(this->layout_order_.begin(), this->layout_order_.end(), b);
+  if (
+    first == this->layout_order_.end()
+    || second == this->layout_order_.end()
+  )
+    return false;
+  std::iter_swap(first, second);
+  return true;
+}
+
+bool Scene::move_layout_before(entt::entity entity, entt::entity target) {
+  if (entity == target)
+    return false;
+  auto entity_it =
+    std::find(this->layout_order_.begin(), this->layout_order_.end(), entity);
+  auto target_it =
+    std::find(this->layout_order_.begin(), this->layout_order_.end(), target);
+  if (
+    entity_it == this->layout_order_.end()
+    || target_it == this->layout_order_.end()
+  )
+    return false;
+  this->layout_order_.erase(entity_it);
+  target_it =
+    std::find(this->layout_order_.begin(), this->layout_order_.end(), target);
+  this->layout_order_.insert(target_it, entity);
+  return true;
 }
 
 const std::vector<entt::entity>& Scene::ordered_entities() const {

@@ -11,6 +11,8 @@ import type {
   ExtensionAPI,
   LayoutApi,
   LayoutContext,
+  LayoutDefinition,
+  LayoutFactory,
   LayoutStrategy,
   Rect,
   WindowHandle,
@@ -19,9 +21,13 @@ import type {
 export type { Rect } from "ura";
 export type {
   FocusDirection,
+  LayoutActionDescriptor,
   LayoutActionHandler,
   LayoutContext,
+  LayoutDefinition,
   LayoutEngineOptions,
+  LayoutFactory,
+  LayoutInstance,
   LayoutStrategy,
 } from "ura";
 
@@ -44,9 +50,6 @@ export type LayoutScope = "tag" | "output";
 export type LayoutAction =
   | "next"
   | "prev"
-  | "expand"
-  | "shrink"
-  | "promote"
   | "focus_left"
   | "focus_right"
   | "focus_up"
@@ -57,8 +60,7 @@ export type LayoutAction =
   | "swap_down"
   | "swap_next"
   | "swap_prev"
-  | "cycle_column_width"
-  | "center_column";
+  | (string & {});
 
 export interface OuterEdges {
   top?: number;
@@ -73,6 +75,8 @@ export type ResolvedLayoutOptions = import("ura").LayoutEngineOptions;
 /** Per-layout configuration block: strategy settings plus its keybinds. */
 export interface LayoutBlockOptions {
   keybinds?: Record<string, string | string[]>;
+  resize_step?: number;
+  min_fraction?: number;
   [key: string]: unknown;
 }
 
@@ -105,8 +109,8 @@ export interface LayoutsOptions {
   resize_step?: number;
   min_fraction?: number;
   focus_commands?: boolean;
-  /** Additional or replacement layout strategies keyed by name. */
-  custom?: Record<string, LayoutStrategy>;
+  /** Additional or replacement layout strategies/factories keyed by name. */
+  custom?: Record<string, LayoutStrategy | LayoutFactory>;
   /**
    * Declarative keybindings for the global layout actions: map a
    * layout action to one chord or an array of chords. Registered on
@@ -139,10 +143,13 @@ export interface LayoutsOptions {
 /** The built-in strategy pack registered with the layout engine. */
 export declare const builtinLayouts: Record<
   BuiltinLayoutName,
-  LayoutStrategy
+  LayoutDefinition
 >;
 
-/** Identity helper giving custom layouts precise config typing. */
+/** Identity helper giving custom layout factories or legacy strategies precise config typing. */
+export function defineLayout<Opts>(
+  strategy: LayoutDefinition<Opts>,
+): LayoutDefinition<Opts>;
 export function defineLayout<Opts>(
   strategy: LayoutStrategy<Opts>,
 ): LayoutStrategy<Opts>;
